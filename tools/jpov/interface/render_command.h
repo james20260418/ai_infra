@@ -1341,6 +1341,40 @@ struct SmaaConfig {
     float threshold = 0.1f;
 };
 
+// ==================== 离群点（坏点）修复 ====================
+//
+// 定位：**与 SMAA 同一张桌子**（tone map 之后、输出分辨率、2D 之前的后处理链），
+// 但排在 SMAA **之前**：先修坏点，再抗锯齿。反过来的话 AA 会先把单点坏点摊成
+// 一小片半透明灰斑，9 邻域判据直接失效。见 docs/jpov_outlier_lut_design.md。
+//
+// 判据（逐像素，3×3 = 8 邻域 + 中心）：
+//   · 在 **luma**（tone map 后的 sRGB 编码值）上算 9 元中值与 MAD；
+//   · 阈值 tol = max(mad_k·1.4826·MAD, luma_floor)；
+//   · 9 个 tap「是否偏离 tol」压成 9 bit 索引 → 查 512 项表得到修复强度 α；
+//   · 只在**中心本身离群**时才动手，修复值只取「未被标记的邻居」的加权均值。
+// 策略全部在表里（src/outlier_lut/outlier_lut_table.h），GPU 只做索引。
+//
+// 前置条件：**cmds.tone_mapping 必须为 true**（同 SMAA，LDR 路径不跑）。
+// 未启用（默认）时零开销、零回归。
+struct OutlierLutConfig {
+    // 是否启用。false（默认）时整个 pass 跳过，下游链路字节不变。
+    bool enabled = false;
+
+    // MAD 倍数（阈值灵敏度）。越小越激进、修的像素越多。
+    // 范围建议 [1.0, 8.0]；3.0 是稳健统计的常用档（≈3σ）。必须 > 0。
+    float mad_k = 3.0f;
+
+    // tol 的**绝对下限**（LDR luma 单位，0..1）。
+    // 为什么必须给下限：平坦区 + 单个坏点时 MAD 可能为 0 ⇒ tol=0 ⇒ 任何微小
+    // 差异（含 8-bit 量化/抖动）都被判离群。0.04 ≈ 10/255：实测 0.02 时每次渲染会有
+    // 十几个「本来就正常」的像素被 ±4/255 的量化差异误触发；0.04 时归零，而真正的
+    // 星火（≥0.2 luma）照样抓得到。
+    float luma_floor = 0.04f;
+
+    // 全局修复强度 [0,1]，与表里的 α 相乘。用于交互式看"修到什么程度合适"。
+    float strength = 1.0f;
+};
+
 // ==================== 植被风（程序化顶点风）====================
 //
 // 无状态程序化风：位移在**顶点着色器**里算（非物理解算、非 CPU 模拟）。见
@@ -2832,6 +2866,11 @@ struct RenderCommandList {
     // 2D/UI **之前**，在输出分辨率下对最终 LDR 图像做 SMAA 1x（见 SmaaConfig）。
     // 默认无值（等同关闭），零额外开销、零回归。**需要 tone_mapping=true**。
     std::optional<SmaaConfig> smaa;
+
+    // 离群点（坏点）修复。有值且 outlier_lut.enabled==true 时，在 tone map 之后、
+    // **SMAA 之前**，在输出分辨率下做一趟 3×3 坏点修复（见 OutlierLutConfig）。
+    // 默认无值（等同关闭），零额外开销、零回归。**需要 tone_mapping=true**。
+    std::optional<OutlierLutConfig> outlier_lut;
 
     // 植被风不在 RenderCommandList 上：风是**逐物体**参数，见 Object3DCommand::wind。
     // （不能要求用户所有物体共用一个风；每棵树的风向/相位/强度都应能独立。）

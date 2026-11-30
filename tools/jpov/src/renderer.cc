@@ -624,6 +624,7 @@ Renderer::~Renderer() {
     particle_renderer_.Finalize();
     strip_renderer_.Finalize();
     smaa_renderer_.Finalize();
+    outlier_lut_renderer_.Finalize();
     debug_overlay_renderer_.Finalize();
     if (tile_index_tex_) { glDeleteTextures(1, &tile_index_tex_); tile_index_tex_ = 0; }
     if (light_data_tex_) { glDeleteTextures(1, &light_data_tex_); light_data_tex_ = 0; }
@@ -1334,6 +1335,7 @@ void Renderer::Init(
     particle_renderer_.Init(&shader_mgr_);
     strip_renderer_.Init(&shader_mgr_);
     smaa_renderer_.Init(&shader_mgr_);
+    outlier_lut_renderer_.Init(&shader_mgr_);
     ssr_opaque_reflection_.Init(&shader_mgr_);
     water_ssr_chain_.Init(&shader_mgr_);
     CreateStreamVBO();
@@ -1505,6 +1507,12 @@ void Renderer::Render(const RenderCommandList& cmds,
         const bool use_smaa = cmds.smaa.has_value() && cmds.smaa->enabled;
         CHECK(!use_smaa || use_hdr)
             << "smaa 需要 tone_mapping=true（SMAA 在 tone map 之后的输出分辨率下工作）；"
+               "否则会静默失效";
+        // 离群点修复：同样工作在 tone map 之后的 LDR 上（判据是感知亮度），
+        // 且在 SMAA **之前**（先修坏点再抗锯齿，见 OutlierLutConfig 头注释）。
+        const bool use_outlier_lut = cmds.outlier_lut.has_value() && cmds.outlier_lut->enabled;
+        CHECK(!use_outlier_lut || use_hdr)
+            << "outlier_lut 需要 tone_mapping=true（它在 tone map 之后的 LDR 上做判据）；"
                "否则会静默失效";
         unsigned int fbo_3d_target = 0;
         if (use_hdr) {
@@ -2331,9 +2339,9 @@ void Renderer::Render(const RenderCommandList& cmds,
             const int vp_y = static_cast<int>(cam.viewport_y);
             const int vp_w = static_cast<int>(cam.viewport_width);
             const int vp_h = static_cast<int>(cam.viewport_height);
-            if (use_smaa && (vp_w <= 0 || vp_h <= 0)) {
-                LOG(FATAL) << "smaa 需要非空的 viewport 宽高（实际 " << vp_w
-                           << "x" << vp_h << "）";
+            if ((use_smaa || use_outlier_lut) && (vp_w <= 0 || vp_h <= 0)) {
+                LOG(FATAL) << "smaa / outlier_lut 需要非空的 viewport 宽高（实际 "
+                           << vp_w << "x" << vp_h << "）";
             }
             glViewport(vp_x, vp_y, vp_w, vp_h);
             glBindFramebuffer(GL_FRAMEBUFFER, fbo_);
@@ -2346,11 +2354,27 @@ void Renderer::Render(const RenderCommandList& cmds,
             glActiveTexture(GL_TEXTURE0);
             glBindTexture(GL_TEXTURE_2D, 0);
 
-            // SMAA：tone map 已把场景写进主 FBO 的 viewport 矩形（输出分辨率）。把它拷进
-            // 本渲染器的 LDR 输入缓冲，在**输出分辨率**下跑三趟 AA，结果写回主 FBO 同一矩形。
-            // 之所以“先 tone map 到主 FBO、再 blit 到 SMAA 输入”而非“tone map 直接写 SMAA 输入”：
-            // 保持 tone map 的输出路径与未开 SMAA 时**字节一致**（零回归），SMAA 只叠加在
-            // 其后再消费。
+            // 后处理链（tone map 已把场景写进主 FBO 的 viewport 矩形，输出分辨率）：
+            // 每个 pass 都走同一条链路 —— 把主 FBO 拷进自己的 LDR 输入缓冲、在**输出
+            // 分辨率**下处理、结果写回主 FBO 同一矩形。之所以“先 tone map 到主 FBO、再 blit”
+            // 而非“tone map 直接写后处理输入”：保持 tone map 的输出路径与不开后处理时
+            // **字节一致**（零回归），后处理只叠加在其后再消费。
+            //
+            // 顺序固定：**先修坏点（outlier_lut），再抗锯齿（SMAA）**。反过来的话 SMAA 会把
+            // 单点坏点摊成一小片半透明灰斑，9 邻域判据就失效了（见 OutlierLutConfig）。
+            if (use_outlier_lut) {
+                outlier_lut_renderer_.EnsureSceneFBO(vp_w, vp_h);
+                glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo_);
+                glBindFramebuffer(GL_DRAW_FRAMEBUFFER, outlier_lut_renderer_.scene_fbo());
+                glBlitFramebuffer(vp_x, vp_y, vp_x + vp_w, vp_y + vp_h,
+                                  0, 0, vp_w, vp_h,
+                                  GL_COLOR_BUFFER_BIT, GL_LINEAR);
+                outlier_lut_renderer_.Apply(/*mad_k=*/cmds.outlier_lut->mad_k,
+                                            /*luma_floor=*/cmds.outlier_lut->luma_floor,
+                                            /*strength=*/cmds.outlier_lut->strength,
+                                            vp_w, vp_h, fbo_, vp_x, vp_y);
+            }
+
             if (use_smaa) {
                 smaa_renderer_.EnsureSceneFBO(vp_w, vp_h);
                 glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo_);
