@@ -70,18 +70,25 @@ void AppendPngBytes(void* context, void* data, int size) {
 //
 // 密度档（千分比）：0=干净，1: 0.3%，2: 1%，3: 3%（面板滑条直接选档）。
 void InstallPhotoTest(jpov_skylight::SkylightApp& app) {
-    app.photo_quad_mesh_ = app.RegisterMesh(jpov_skylight::MakePhotoQuad());
-
     // 交付态：素材在 exe 旁 test_images/（build 脚本拷贝，与 fonts//models/ 同一套惯例）。
     constexpr const char* kPhotoPath = "test_images/outlier_photo.png";
     int w = 0;
     int h = 0;
     int comp = 0;
     unsigned char* px = stbi_load(kPhotoPath, &w, &h, &comp, 4);
-    CHECK(px != nullptr) << "加载贴图失败: " << kPhotoPath
-                         << "（分发态需 build 脚本把 test_images/ 拷到 exe 旁）";
+    if (px == nullptr) {
+        // **不 CHECK**：本素材只服务场景 6，而 InstallScene 是所有 capture 的公共入口
+        // （--capture-smaa / --capture-ssr …）。素材缺失时把无关的拍摄一起打挂，
+        // 比"场景 6 空着"糟糕得多（而空场景是**看得见**的，不存在静默错误）。
+        LOG(WARNING) << "贴图素材缺失: " << kPhotoPath
+                     << "（分发态需 build 脚本把 test_images/ 拷到 exe 旁）"
+                        "；场景 6「贴图坏点」将画不出内容，其它场景不受影响";
+        return;
+    }
     std::vector<unsigned char> base(px, px + static_cast<size_t>(w) * h * 4);
     stbi_image_free(px);
+
+    app.photo_quad_mesh_ = app.RegisterMesh(jpov_skylight::MakePhotoQuad());
 
     // 档 0：干净原图（按路径注册，纹理管理器自己解码）。
     app.photo_tex_[0] = app.RegisterTexture(kPhotoPath);

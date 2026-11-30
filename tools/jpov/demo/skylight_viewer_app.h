@@ -262,13 +262,14 @@ public:
     // ── 场景 6 的贴图资源（由 demo 侧 InstallPhotoTest 装配；全 0 = 未装配）──
     //   photo_quad_mesh_：单位 quad（MakePhotoQuad）
     //   photo_tex_[0..3]：同一张照片的 4 个坏点档（0=干净，1/2/3 依次更密）
-    //   装配前（0）本场景不画东西；这也让"其它场景不加载素材"成立。
+    // 装配是**启动时一次性**的（InstallScene 里），素材缺失时只告警、保持全 0 ⇒
+    // 本场景不画东西（其它场景与其它 capture 不受影响）。
     uint32_t photo_quad_mesh_ = 0;
     uint32_t photo_tex_[4] = {0, 0, 0, 0};
     // 贴图高度（像素）。场景 6 据此把 quad 摆成 **1 texel = 1 屏幕像素**：
     // 只有 1:1 时，注入的坏点才真的是「单像素坏点」；被放大 1.27× 后一个坏 texel
     // 会糊成 2×2 的块，正好落进表里「≥2 个邻居离群 ⇒ 是结构」的保护分支（实测
-    // 修复率只有 19%）。详见 docs/jpov_outlier_lut_design.md §8。
+    // 修复率只有 19%）。详见 docs/jpov_outlier_lut_design.md §7.1。
     int photo_tex_height_ = 0;
     // 面板滑条值（float 因为 Ui 只有 SliderFloat）：0=干净，1/2/3=坏点密度档；
     // 使用时四舍五入取整并夹到 [0,3]（单一出处：见 OneIteration 的贴图场景分支）。
@@ -1090,8 +1091,8 @@ public:
                                      m.up, m.front, m.scale);
             }
         } else if (draw_scene && photo_test) {
-            // 广告牌：quad 正面恒朝相机；尺寸按 R 与 fov=60° 自适应（竖直方向铺满 ~90%），
-            // 所以拖动/缩放相机时照片始终"怼在相机面前"。
+            // 广告牌：quad 正面恒朝相机。尺寸取 1:1（texel ≈ 屏幕像素，见下方注释），
+            // 所以缩放/转动相机时照片始终"怼在相机面前"，且坏点始终是单像素。
             const int step = std::min(
                 std::max(static_cast<int>(std::lround(photo_density_step_)), 0), 3);
             if (photo_quad_mesh_ != 0 && photo_tex_[step] != 0) {
@@ -1379,7 +1380,8 @@ private:
         constexpr int kOceanLabPanelRows = 22;   // 场景4：row(0,0..13,14..21) + row(1,0..20)
         constexpr int kWaterPanelRows    = 16;   // 场景3：row(0,0..13) + row(1,0..15)
         constexpr int kUnderwaterRows    = 10;   // 场景5：row(0,0..9)
-        constexpr int kDefaultPanelRows  = 20;   // 场景0/1/2：row(0,0..19) + row(1,0..14)
+        // 场景0/1/2/6：row(0,0..19) + row(1,0..15)；row(1,15) 是场景6 专用的坏点密度档
+        constexpr int kDefaultPanelRows  = 20;
         const int kRows = IsOceanLab()   ? kOceanLabPanelRows
                         : IsUnderwater() ? kUnderwaterRows
                         : IsWaterScene() ? kWaterPanelRows

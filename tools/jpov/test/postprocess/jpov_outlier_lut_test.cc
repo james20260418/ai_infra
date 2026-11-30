@@ -36,7 +36,7 @@ constexpr float kLumaR = 0.2126f;
 constexpr float kLumaG = 0.7152f;
 constexpr float kLumaB = 0.0722f;
 
-// 与 OutlierLutConfig 的默认值一致（本 test 用默认参数渲染）。
+// 本 test 显式用这一组参数渲染（同时写进 cfg 与 CPU 参考，两处必须同步改）。
 constexpr float kMadK = 3.0f;
 constexpr float kLumaFloor = 0.04f;
 
