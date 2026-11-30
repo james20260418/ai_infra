@@ -128,6 +128,49 @@ void InstallModels(jpov_skylight::SkylightApp& app) {
                  /*up*/ {0, 1, 0}, /*front*/ {-1, 0, 0}, oak_scale);
 }
 
+// ── 远景荷兰帆船（场景 4「海面选型场」的水上反射源；2026-11-27）──
+//
+// 为什么需要它：选型场里露出水面的只有一根立柱，水面 SSR 的倒影没有可读形状，
+// 也就没法验收"倒影到底对不对"。帆船 = 远、剪影明确、正好落在掠射倒影带里。
+//
+// 资产：Tripo 生成的 20k 三角 fluyt（`models/dutch_ship.glb`，build 脚本拷到 exe 旁）。
+// 尺度按**桅顶高度**归一（资产原始尺寸未知，见 gen3d 的既定做法）；吃水用"包围盒最低点
+// 压到水位以下 kShipDraftM"表达 —— 模型没有水位线，这是纯摆放约定，不是几何裁剪。
+inline constexpr const char* kShipModelPath   = "models/dutch_ship.glb";
+inline constexpr float kShipMastHeightM = 24.0f;   // 龙骨 → 桅顶（fluyt 量级）
+inline constexpr float kShipDraftM      = 1.6f;    // 水面以下的船体深度
+// 摆放方位与默认距离的常量在 skylight_viewer_app.h（kShipDirX/Z、kShipDistanceDefaultM）——
+// 面板滑条也要用它们，两个编译单元必须同一份。
+// 船头朝向（模型局部 +Z 指向的世界方向）：斜对相机比纯侧影更有体积。
+inline constexpr float kShipFrontX = -0.55f;
+inline constexpr float kShipFrontZ =  0.835f;
+
+void InstallShip(jpov_skylight::SkylightApp& app) {
+    jpov::GltfObject ship = app.LoadGltf(kShipModelPath);
+    if (ship.empty() || !ship.bounds_valid) {
+        // **可选美术资源**：缺了只告警、不打崩查看器（场景 4 少一艘船，其余全部照常）。
+        // 常见原因：直接跑 bazel-bin 里的 exe，而没有 build 脚本铺的 exe 旁 models/。
+        LOG(WARNING) << "远景帆船加载失败（缺 " << kShipModelPath
+                     << " 或资产无包围盒）—— 场景 4 将没有帆船；"
+                        "跑过 build_jpov_skylight_viewer.sh 后 exe 旁才有 models/";
+        return;
+    }
+    const float h = ship.bounds_max[1] - ship.bounds_min[1];
+    CHECK_GT(h, 1.0e-6f) << "帆船资产 Y 向高度≈0: " << kShipModelPath;
+    const float scale = kShipMastHeightM / h;
+    const float level_y = app.water_cfg_.level_y;
+    const float min_y = ship.bounds_min[1];
+
+    app.ship_.obj = std::move(ship);
+    app.ship_.up = {0.0f, 1.0f, 0.0f};
+    app.ship_.front = {kShipFrontX, 0.0f, kShipFrontZ};
+    app.ship_.scale = scale;
+    app.ship_base_y_ = level_y - kShipDraftM - scale * min_y;
+    app.SetShipDistance(app.ship_distance_m_);
+    LOG(INFO) << "dutch ship assembled: asset_h=" << h << " scale=" << scale
+              << " center_y=" << app.ship_.center.y();
+}
+
 // 蓝人（mixamo_male）：一份蒙皮 mesh + 一份骨架（单 identity pose = T-pose），
 // 每个方块顶面各摆一个实例 —— 三人共用同一份几何/骨架，只差摆放，**一次 instanced
 // draw call** 画完（见 SkylightApp::OneIteration）。
@@ -1227,6 +1270,7 @@ int RunCaptureOceanLab(const std::string& out_dir, bool show_ui, float wave_time
     app.SetShowScene(true);
     app.Init();
     InstallScene(app);
+    InstallShip(app);   // 场景 4 的反射源（UI/无 UI 两种拍摄都要）
     if (show_ui) {
         InstallModels(app);
     }
@@ -1307,6 +1351,110 @@ int RunCaptureOceanLab(const std::string& out_dir, bool show_ui, float wave_time
                   << " rms_slope=" << r.rms_slope;
     }
     LOG(INFO) << "ocean lab captured to " << out_dir;
+    app.Finalize();
+    return 0;
+}
+
+// 用法：jpov_skylight_viewer --capture-water-ssr <out_dir>
+//
+// 水皮 SSR 的 A/B 验收（2026-11-27）。同一机位、同一时刻，**只切** `water.ssr.enabled`：
+//   <shot>_ssr_on.png / <shot>_ssr_off.png
+// 判据：
+//   · off 必须与改动前**逐字节**一致（纯探针 = 旧行为）；
+//   · on 时帆船/立柱的倒影应该出现在水面倒影带里，A（覆盖率）随掠射/距离连续淡出。
+// --capture-water-ssr 的全部旋钮（<0 / -1 = 用默认）。
+struct WaterSsrCaptureOpts {
+    float truncate_px = -1.0f;
+    float truncate_main_px = -1.0f;
+    float truncate_detail_px = -1.0f;
+    int clamp = -1;
+    int water_debug = 0;
+    float ship_distance_m = -1.0f;
+    float downscale_n = -1.0f;
+};
+
+int RunCaptureWaterSsr(const std::string& out_dir, const WaterSsrCaptureOpts& opt) {
+    const float ssr_truncate_px = opt.truncate_px;
+    const float ssr_truncate_main_px = opt.truncate_main_px;
+    const float ssr_truncate_detail_px = opt.truncate_detail_px;
+    const int ssr_clamp = opt.clamp;
+    const int water_debug = opt.water_debug;
+    const float ship_distance_m = opt.ship_distance_m;
+    const float ssr_downscale_n = opt.downscale_n;
+    const float kPi = 3.14159265358979323846f;
+    JPOV::Config cfg;
+    cfg.title = "JPOV — 水皮 SSR A/B（headless）";
+    cfg.width  = jpov_skylight::kViewerWidth;
+    cfg.height = jpov_skylight::kViewerHeight;
+    cfg.headless = true;
+    cfg.fonts = {
+        {"fonts/NotoSansCJK-Regular.ttc", 0, jpov::kFontBuiltinCJK},
+        {"fonts/DejaVuSans.ttf",            0, jpov::kFontBuiltinLatin},
+    };
+
+    jpov_skylight::SkylightApp app(cfg);
+    app.SetShowPanel(false);
+    app.SetShowScene(true);
+    app.Init();
+    InstallScene(app);
+    InstallShip(app);
+    app.InstallTextMeasure();
+    app.SetOceanLab(true);
+    if (ssr_truncate_px >= 0.0f) {
+        app.water_ssr_truncate_main_px_ = ssr_truncate_px;
+        app.water_ssr_truncate_detail_px_ = ssr_truncate_px;
+    }
+    if (ssr_truncate_main_px >= 0.0f) {
+        app.water_ssr_truncate_main_px_ = ssr_truncate_main_px;
+    }
+    if (ssr_truncate_detail_px >= 0.0f) {
+        app.water_ssr_truncate_detail_px_ = ssr_truncate_detail_px;
+    }
+    if (ssr_clamp >= 0) {
+        app.water_ssr_clamp_normal_ = (ssr_clamp != 0);
+    }
+    if (ssr_downscale_n > 0.0f) {
+        // 与面板同一个入口：小数在这里被 round 成 1..4，倍率在消费点算（不会再翻）。
+        // 日志读**存下来的 N**：原始 float 可能是 NaN/Inf（strtof 会给），对它 lround 是 UB。
+        app.SetWaterSsrDownscaleN(ssr_downscale_n);
+        LOG(INFO) << "water ssr downscale: N=" << app.water_ssr_downscale_n_
+                  << " → resolution_scale="
+                  << 1.0f / static_cast<float>(app.water_ssr_downscale_n_);
+    }
+    app.SetWaterWaveDebug(water_debug);
+    if (ship_distance_m >= 0.0f) {
+        app.SetShipDistance(ship_distance_m);
+    }
+    app.SetWaterWaveTime(/*wave_time_s=*/6.0f);   // 冻结时刻：差异只来自 SSR
+
+    jpov::WindowInfo winfo;
+    winfo.width  = jpov_skylight::kViewerWidth;
+    winfo.height = jpov_skylight::kViewerHeight;
+    jpov::InputSnapshot input{};
+
+    struct Shot { const char* name; float phi_deg; float R; float theta_deg; };
+    const float theta_toward = app.deg_.sun_azim_deg - 180.0f;
+    const Shot kShots[5] = {
+        {"cam45_5m",   45.0f, 5.0f / std::sin(45.0f * kPi / 180.0f), theta_toward},
+        {"cam25_20m",  25.0f, 20.0f, theta_toward},
+        {"cam10_graze", 10.0f, 18.0f, theta_toward},
+        {"cam60_40m",  60.0f, 40.0f, theta_toward},
+        // 20°/25 m：船（桅顶 24 m、离相机约 100 m）刚好落在画面上沿里；
+        // 45° 俯视的机位拍到的是水面本身，水上的东西一律在画面之外（SSR 的屏幕空间前提）。
+        {"cam20_25m",  20.0f, 25.0f, theta_toward},
+    };
+    for (const Shot& s : kShots) {
+        app.view_ = jpov_viewer::DefaultView();
+        app.view_.phi = s.phi_deg * kPi / 180.0f;
+        app.view_.theta = s.theta_deg * kPi / 180.0f;
+        app.view_.R = s.R;
+        app.SetWaterSsr(true);
+        app.RunOnce(input, winfo, (out_dir + "/" + s.name + "_ssr_on.png").c_str());
+        app.SetWaterSsr(false);
+        app.RunOnce(input, winfo, (out_dir + "/" + s.name + "_ssr_off.png").c_str());
+        LOG(INFO) << "capture: " << out_dir << "/" << s.name << "_{ssr_on,ssr_off}.png";
+    }
+    app.SetWaterSsr(true);
     app.Finalize();
     return 0;
 }
@@ -2356,9 +2504,16 @@ int main(int argc, char** argv) {
     std::string point_spec_out_dir;
     std::string camera_cross_out_dir;
     std::string sky_refract_out_dir;
+    std::string water_ssr_out_dir;   // --capture-water-ssr：水皮 SSR 的 A/B（场景 4）
     std::string ocean_lab_out_dir;
     std::string ocean_lab_ui_out_dir;
     bool start_ocean_lab = false;   // --ocean-lab：直接进海面选型场（交互）
+    float water_ssr_truncate_px = -1.0f;        // --water-ssr-truncate：两族同值（<0 = 用默认）
+    float water_ssr_truncate_main_px = -1.0f;   // --water-ssr-truncate-main：只主波
+    float water_ssr_truncate_detail_px = -1.0f; // --water-ssr-truncate-detail：只细节波
+    int water_ssr_clamp = -1;              // --water-ssr-clamp 0|1：query 法线是否钳到地平线
+    float ship_distance_m = -1.0f;         // --ship-distance：帆船离场景原点的距离（<0 = 默认）
+    float water_ssr_downscale_n = -1.0f;   // --water-ssr-downscale：N（会被 snap 到 1..4 的整数）
     std::string ocean_report_out_dir;
     std::string ocean_config_path;
     float ocean_time_s = 7.0f;   // 海面选型场拍摄用哪个时刻（秒；冻结）
@@ -2431,6 +2586,8 @@ int main(int argc, char** argv) {
             start_ocean_lab = true;
         } else if (std::strcmp(argv[i], "--capture-ocean-lab") == 0 && i + 1 < argc) {
             ocean_lab_out_dir = argv[i + 1];
+        } else if (std::strcmp(argv[i], "--capture-water-ssr") == 0 && i + 1 < argc) {
+            water_ssr_out_dir = argv[i + 1];
         } else if (std::strcmp(argv[i], "--capture-ocean-lab-ui") == 0 && i + 1 < argc) {
             ocean_lab_ui_out_dir = argv[i + 1];
         } else if (std::strcmp(argv[i], "--ocean-config") == 0 && i + 1 < argc) {
@@ -2439,12 +2596,35 @@ int main(int argc, char** argv) {
             ocean_time_s = std::strtof(argv[i + 1], nullptr);
         } else if (std::strcmp(argv[i], "--water-debug") == 0 && i + 1 < argc) {
             water_debug = std::atoi(argv[i + 1]);
+        } else if (std::strcmp(argv[i], "--water-ssr-truncate") == 0 && i + 1 < argc) {
+            water_ssr_truncate_px = std::strtof(argv[i + 1], nullptr);
+        } else if (std::strcmp(argv[i], "--water-ssr-truncate-main") == 0 && i + 1 < argc) {
+            water_ssr_truncate_main_px = std::strtof(argv[i + 1], nullptr);
+        } else if (std::strcmp(argv[i], "--water-ssr-truncate-detail") == 0 && i + 1 < argc) {
+            water_ssr_truncate_detail_px = std::strtof(argv[i + 1], nullptr);
+        } else if (std::strcmp(argv[i], "--water-ssr-clamp") == 0 && i + 1 < argc) {
+            water_ssr_clamp = std::atoi(argv[i + 1]);
+        } else if (std::strcmp(argv[i], "--ship-distance") == 0 && i + 1 < argc) {
+            ship_distance_m = std::strtof(argv[i + 1], nullptr);
+        } else if (std::strcmp(argv[i], "--water-ssr-downscale") == 0 && i + 1 < argc) {
+            water_ssr_downscale_n = std::strtof(argv[i + 1], nullptr);
         } else if (std::strcmp(argv[i], "--smaa-threshold") == 0 && i + 1 < argc) {
             smaa_threshold = std::strtof(argv[i + 1], nullptr);
         }
     }
     if (!env_out_dir.empty()) {
         return RunCaptureEnv(env_out_dir);
+    }
+    if (!water_ssr_out_dir.empty()) {
+        WaterSsrCaptureOpts opt;
+        opt.truncate_px = water_ssr_truncate_px;
+        opt.truncate_main_px = water_ssr_truncate_main_px;
+        opt.truncate_detail_px = water_ssr_truncate_detail_px;
+        opt.clamp = water_ssr_clamp;
+        opt.water_debug = water_debug;
+        opt.ship_distance_m = ship_distance_m;
+        opt.downscale_n = water_ssr_downscale_n;
+        return RunCaptureWaterSsr(water_ssr_out_dir, opt);
     }
     if (!ocean_lab_ui_out_dir.empty()) {
         return RunCaptureOceanLab(ocean_lab_ui_out_dir, /*show_ui=*/true, ocean_time_s,
@@ -2553,6 +2733,9 @@ int main(int argc, char** argv) {
     LOG(INFO) << "[stage] InstallPerson 开始（骨骼/实例）";
     InstallPerson(app);
     LOG(INFO) << "[stage] InstallPerson 完成";
+    LOG(INFO) << "[stage] InstallShip 开始（场景 4 的远景帆船，可选）";
+    InstallShip(app);
+    LOG(INFO) << "[stage] InstallShip 完成";
 
     // --water-waves：直接进水体场景 + 打开波浪（省掉下拉/勾选两步，验收用）。
     if (start_ocean_lab) {
@@ -2593,6 +2776,16 @@ int main(int argc, char** argv) {
     }
     if (water_truncate_detail >= 0.0f) {
         app.SetWaterSkinV2TruncateDetail(water_truncate_detail);
+    }
+    if (water_ssr_truncate_px >= 0.0f) {
+        app.water_ssr_truncate_main_px_ = water_ssr_truncate_px;
+        app.water_ssr_truncate_detail_px_ = water_ssr_truncate_px;
+    }
+    if (water_ssr_truncate_main_px >= 0.0f) {
+        app.water_ssr_truncate_main_px_ = water_ssr_truncate_main_px;
+    }
+    if (water_ssr_truncate_detail_px >= 0.0f) {
+        app.water_ssr_truncate_detail_px_ = water_ssr_truncate_detail_px;
     }
 
     // ── 初始视角：三方块斜前方，R=6 使三块（总宽 ~4.2m）完整入画。──

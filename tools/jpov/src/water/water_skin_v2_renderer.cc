@@ -104,13 +104,23 @@ void WaterSkinV2Renderer::Init(ShaderManager* shader_mgr) {
     prog_above_debug_ = shader_mgr_->GetOrCreate(
         "water_skin_v2_above_debug",
         {water::kWaterSkinVs,
-         (above_fs + water::kWaterSkinV2DebugGlsl + water::kWaterSkinV2AboveDebugMainGlsl)
+         (above_fs + water::kWaterSkinV2DebugGlsl + water::kWaterSkinV2SsrDebugGlsl +
+          water::kWaterSkinV2AboveDebugMainGlsl)
              .c_str()});
     prog_below_debug_ = shader_mgr_->GetOrCreate(
         "water_skin_v2_below_debug",
         {water::kWaterSkinVs,
          (below_fs + water::kWaterSkinV2DebugGlsl + water::kWaterSkinV2BelowDebugMainGlsl)
              .c_str()});
+    // SSR 的 query 趟（2026-11-27）：只拼接求交/法线所需的片段（无 GGX / 无探针 / 无介质），
+    // 所以它与水上/水下的着色 program 是**两份互不影响的编译单元**。
+    std::string query_fs = "#version 330 core\n";
+    query_fs += water::kWaterInterfaceUniformsGlsl;
+    query_fs += water::kWaterWaveGlsl;
+    query_fs += water::kWaterSkinV2CommonGlsl;
+    query_fs += water::kWaterSkinV2QueryGlsl;
+    prog_query_ = shader_mgr_->GetOrCreate("water_skin_v2_ssr_query",
+                                          {water::kWaterSkinVs, query_fs.c_str()});
     glGenVertexArrays(1, &vao_);
     CHECK_NE(vao_, 0u) << "WaterSkinV2Renderer::Init: glGenVertexArrays 失败";
     initialized_ = true;
@@ -127,11 +137,13 @@ unsigned int WaterSkinV2Renderer::SelectProgram(const Inputs& in) const {
 
 void WaterSkinV2Renderer::Finalize() {
     wbo_.Destroy();
+    DestroyQueryTarget();
     if (vao_ != 0) {
         glDeleteVertexArrays(1, &vao_);
         vao_ = 0;
     }
     // 4 个 program 由 ShaderManager 拥有（它在自己的析构里 glDeleteProgram），这里只抹掉句柄。
+    prog_query_ = 0;
     prog_above_ = 0;
     prog_below_ = 0;
     prog_above_debug_ = 0;
@@ -156,7 +168,9 @@ void WaterSkinV2Renderer::Begin(int full_w, int full_h) {
 }
 
 void WaterSkinV2Renderer::UploadCommonUniforms(unsigned int prog, const Inputs& in,
-                                               int sample_count, const WaterCsmShadow* csm) {
+                                               int sample_count, const WaterCsmShadow* csm,
+                                               float truncate_main_px,
+                                               float truncate_detail_px) {
     // ⚠️ 四个 program 各只声明自己需要的 uniform（水上无介质、水下无 env/太阳），这里**统一全传**：
     //    未声明的 uniform 在 GetUniform 返回 -1，glUniform* 对 -1 是静默 no-op（GL 惯例）。
     //    与 V1 的差异共四条：S、谱不截断、相位局部原点 + 局部系相机 xz；
@@ -283,9 +297,17 @@ void WaterSkinV2Renderer::UploadCommonUniforms(unsigned int prog, const Inputs& 
 
     // 波浪谱：口径由 WaterWaves::{v2_truncation_px} 决定（V1 = 3/8 px，V2 默认不截断）
     // + 相位局部原点（float 精度手段）。与天球折射共用同一份上传实现。
-    const water::WaveTruncation trunc =
+    water::WaveTruncation trunc =
         in.waves != nullptr ? water::ResolveWaveTruncation(*in.waves)
                             : water::WaveTruncation{};
+    // query 趟专用：**同一个机制、另一组值**（3T~8T px），主波/细节波各自独立。
+    // 传 0 = 明确"这一族不截断"（覆盖谱自己的值）；传负 = 不覆盖。
+    if (truncate_main_px >= 0.0f) {
+        trunc.truncate_px_main = truncate_main_px;
+    }
+    if (truncate_detail_px >= 0.0f) {
+        trunc.truncate_px_detail = truncate_detail_px;
+    }
     water::WaveUniformParams wp;
     wp.time_s = in.wave_time_s;
     wp.depth_m = in.wave_depth_m;
@@ -297,6 +319,175 @@ void WaterSkinV2Renderer::UploadCommonUniforms(unsigned int prog, const Inputs& 
     wp.origin_x = origin_x;
     wp.origin_z = origin_z;
     water::UploadWaterWaveUniforms(*shader_mgr_, prog, in.waves, wp);
+}
+
+void WaterSkinV2Renderer::DestroyQueryTarget() {
+    if (query_fbo_ != 0) {
+        glDeleteFramebuffers(1, &query_fbo_);
+        query_fbo_ = 0;
+    }
+    // 三张纹理都是本类生成的（不是别名）⇒ 必须显式删；先解 FBO 再删纹理。
+    const unsigned int texs[3] = {query_.depth_tex, query_.normal_tex, query_.rough_tex};
+    for (unsigned int tex : texs) {
+        if (tex != 0) {
+            glDeleteTextures(1, &tex);
+        }
+    }
+    query_ = WaterSsrQueryTextures{};
+}
+
+void WaterSkinV2Renderer::EnsureQueryTarget(int w, int h) {
+    if (query_fbo_ != 0 && query_.width == w && query_.height == h) {
+        return;
+    }
+    DestroyQueryTarget();
+
+    // 三张全分辨率纹理：窗口深度（R32F，装置按 1/z 用）、视空间法线、rough。
+    // 显式钉在 0 号单元上创建：否则会写当前 active unit（调用方可能停在 5 号等），
+    // 而 DrawQuery 只负责归还它自己用到的 0/2 号单元（2026-11-30 P8 review）。
+    glActiveTexture(GL_TEXTURE0);
+    glGenTextures(1, &query_.depth_tex);
+    glBindTexture(GL_TEXTURE_2D, query_.depth_tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_R32F, w, h, 0, GL_RED, GL_FLOAT, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
+    const auto make_half = [&](unsigned int* out) {
+        glGenTextures(1, out);
+        glBindTexture(GL_TEXTURE_2D, *out);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, w, h, 0, GL_RGBA, GL_HALF_FLOAT, nullptr);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    };
+    make_half(&query_.normal_tex);
+    make_half(&query_.rough_tex);
+    glBindTexture(GL_TEXTURE_2D, 0);
+
+    glGenFramebuffers(1, &query_fbo_);
+    glBindFramebuffer(GL_FRAMEBUFFER, query_fbo_);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                           query_.depth_tex, 0);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, GL_TEXTURE_2D,
+                           query_.normal_tex, 0);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT2, GL_TEXTURE_2D,
+                           query_.rough_tex, 0);
+    const GLenum bufs[3] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1,
+                            GL_COLOR_ATTACHMENT2};
+    glDrawBuffers(3, bufs);
+    CHECK_EQ(static_cast<int>(glCheckFramebufferStatus(GL_FRAMEBUFFER)),
+             static_cast<int>(GL_FRAMEBUFFER_COMPLETE))
+        << "WaterSkinV2Renderer: SSR query FBO 不完整";
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+
+    query_.width = w;
+    query_.height = h;
+}
+
+void WaterSkinV2Renderer::DrawQuery(const Inputs& in, const WaterSsrQueryTuning& tuning) {
+    CHECK(initialized_) << "WaterSkinV2Renderer::DrawQuery: 未 Init";
+    CHECK_GT(in.full_w, 0);
+    CHECK_GT(in.full_h, 0);
+    CHECK_EQ(in.full_w, wbo_.width()) << "DrawQuery: 与 Begin 的宽度不一致";
+    CHECK_EQ(in.full_h, wbo_.height()) << "DrawQuery: 与 Begin 的高度不一致";
+    CHECK_NE(in.scene_depth_tex, 0u) << "DrawQuery: scene_depth_tex 不能为 0";
+    CHECK(in.waves == nullptr || in.waves->v2)
+        << "DrawQuery: Query 的几何口径必须与着色趟一致（waves.v2 == true）";
+    CHECK(tuning.resolution_scale > 0.0f);
+    CHECK(tuning.roughness_to_lod >= 0.0f);   // 0 = 永远锐利（与 SsrConfig 同一条语义）
+    CHECK(tuning.rough_max > 0.0f && tuning.rough_max <= 1.0f);
+    CHECK(tuning.normal_truncate_main_px >= 0.0f);
+    CHECK(tuning.normal_truncate_detail_px >= 0.0f);
+
+    // 保存本趟会动到的状态（调用方后续还要接着画水皮/合成）。
+    // ⚠️ 必须在 EnsureQueryTarget **之前**：它建纹理/FBO 时会绑 0 号单元和 FBO，
+    //    先建再存会把"它的临时状态"当成调用方状态恢复回去（2026-11-30 P8 review）。
+    GLint prev_fbo = 0;
+    GLint prev_viewport[4] = {0, 0, 0, 0};
+    GLint prev_program = 0;
+    GLint prev_active = GL_TEXTURE0;
+    GLint prev_bind0 = 0;
+    GLint prev_bind2 = 0;
+    const GLint prev_depth_test = glIsEnabled(GL_DEPTH_TEST);
+    const GLint prev_blend = glIsEnabled(GL_BLEND);
+    const GLint prev_cull = glIsEnabled(GL_CULL_FACE);
+    GLint prev_depth_mask = GL_TRUE;
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prev_fbo);
+    glGetIntegerv(GL_VIEWPORT, prev_viewport);
+    glGetIntegerv(GL_CURRENT_PROGRAM, &prev_program);
+    glGetIntegerv(GL_DEPTH_WRITEMASK, &prev_depth_mask);
+    glGetIntegerv(GL_ACTIVE_TEXTURE, &prev_active);
+    glActiveTexture(GL_TEXTURE0);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &prev_bind0);
+    glActiveTexture(GL_TEXTURE2);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &prev_bind2);
+    glActiveTexture(static_cast<GLenum>(prev_active));
+
+    EnsureQueryTarget(in.full_w, in.full_h);
+
+    glBindFramebuffer(GL_FRAMEBUFFER, query_fbo_);
+    glViewport(0, 0, in.full_w, in.full_h);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_BLEND);
+    glDisable(GL_CULL_FACE);
+    glDepthMask(GL_FALSE);
+
+    glUseProgram(prog_query_);
+    // 与着色趟共用同一份 uniform 上传（相机 / 波浪谱 / 介质 / 太阳 / 深度容差）。
+    // 传 sample_count = 1：query 只要中心法线（S 不影响几何，也不进这一趟的成本）。
+    UploadCommonUniforms(prog_query_, in, /*sample_count=*/1, /*csm=*/nullptr,
+                         tuning.normal_truncate_main_px,
+                         tuning.normal_truncate_detail_px);
+    glUniform1i(shader_mgr_->GetUniform(prog_query_, "uSsrClampNormal"),
+                tuning.clamp_normal_above_horizon ? 1 : 0);
+    glUniform1f(shader_mgr_->GetUniform(prog_query_, "uSsrResolutionScale"),
+                tuning.resolution_scale);
+    glUniform1f(shader_mgr_->GetUniform(prog_query_, "uSsrRoughnessToLod"),
+                tuning.roughness_to_lod);
+    glUniform1f(shader_mgr_->GetUniform(prog_query_, "uSsrRoughMax"), tuning.rough_max);
+
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, in.scene_depth_tex);
+    glUniform1i(shader_mgr_->GetUniform(prog_query_, "uSceneDepth"), 0);
+    glActiveTexture(GL_TEXTURE2);
+    glBindTexture(GL_TEXTURE_2D, in.wave_flow_tex);
+    glUniform1i(shader_mgr_->GetUniform(prog_query_, "uWaveFlowMap"), 2);
+    glActiveTexture(GL_TEXTURE0);
+
+    glBindVertexArray(vao_);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    glBindVertexArray(0);
+
+    glUseProgram(0);
+
+    // 恢复调用方的状态（本趟没有用 WBO 的 BindForDraw/EndDraw 对，也就不碰混合方程）。
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, static_cast<unsigned int>(prev_bind0));
+    glActiveTexture(GL_TEXTURE2);
+    glBindTexture(GL_TEXTURE_2D, static_cast<unsigned int>(prev_bind2));
+    glActiveTexture(static_cast<GLenum>(prev_active));
+    glBindFramebuffer(GL_FRAMEBUFFER, static_cast<unsigned int>(prev_fbo));
+    glViewport(prev_viewport[0], prev_viewport[1], prev_viewport[2], prev_viewport[3]);
+    glUseProgram(static_cast<unsigned int>(prev_program));
+    glDepthMask(prev_depth_mask);
+    if (prev_depth_test != 0) {
+        glEnable(GL_DEPTH_TEST);
+    } else {
+        glDisable(GL_DEPTH_TEST);
+    }
+    if (prev_blend != 0) {
+        glEnable(GL_BLEND);
+    } else {
+        glDisable(GL_BLEND);
+    }
+    if (prev_cull != 0) {
+        glEnable(GL_CULL_FACE);
+    } else {
+        glDisable(GL_CULL_FACE);
+    }
 }
 
 void WaterSkinV2Renderer::Draw(const Inputs& in, int sample_count,
@@ -337,6 +528,13 @@ void WaterSkinV2Renderer::Draw(const Inputs& in, int sample_count,
     glActiveTexture(GL_TEXTURE2);
     glBindTexture(GL_TEXTURE_2D, in.wave_flow_tex);
     glUniform1i(shader_mgr_->GetUniform(prog, "uWaveFlowMap"), 2);
+    // SSR 反射图（可选）：纹理单元 3。0 = 关（uSsrOn=0 ⇒ 着色器不采样、逐字节等于旧行为）。
+    // 只有水上 program 声明这两个 uniform；水下/调试 program 上 glUniform(-1) 是 no-op。
+    const bool ssr_on = (in.ssr_reflection_tex != 0u);
+    glUniform1i(shader_mgr_->GetUniform(prog, "uSsrOn"), ssr_on ? 1 : 0);
+    glActiveTexture(GL_TEXTURE3);
+    glBindTexture(GL_TEXTURE_2D, in.ssr_reflection_tex);
+    glUniform1i(shader_mgr_->GetUniform(prog, "uSsrReflection"), 3);
     glActiveTexture(GL_TEXTURE0);
 
     glBindVertexArray(vao_);

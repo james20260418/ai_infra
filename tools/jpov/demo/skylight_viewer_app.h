@@ -52,6 +52,20 @@ using jpov_viewer::kViewerHeight;
 using jpov_viewer::kViewerFps;
 using jpov_viewer::kViewerFontAlias;
 
+// ── 远景帆船的摆放方位（**固定世界方向**，从场景原点出发）──
+// 面板上的距离滑条沿这条线推远/拉近；机位怎么转都不会让船跟着跑。
+// 方向取默认机位（25°、朝太阳侧）的视线方位 ⇒ 默认距离下船正好在画面上沿。
+inline constexpr float kShipDirX = -0.5547f;   // = normalize(-40, -60)
+inline constexpr float kShipDirZ = -0.8321f;
+inline constexpr float kShipDistanceDefaultM = 72.0f;
+
+// 面板滑条 → SSR 装置倍率的**唯一入口**：装置的约定是 1/N（N = 1..4），
+// SliderFloat 会在拖动中途给出小数（decimals 只影响显示）⇒ 必须在这里四舍五入并夹住。
+inline float SnapDownscaleTo1OverN(float n) {
+    const int ni = std::clamp(static_cast<int>(std::lround(n)), 1, 4);
+    return 1.0f / static_cast<float>(ni);
+}
+
 // 天光查看器渲染核心 App。
 class SkylightApp : public JPOV {
 public:
@@ -124,6 +138,13 @@ public:
         float scale = 1.0f;   // 整体缩放（资产原始尺寸差异很大，需按目标高度归一）
     };
     std::vector<ModelSlot> models_;
+
+    // ── 远景荷兰帆船（场景 4 的「水上反射源」；2026-11-27）──
+    // 为什么要有它：海面选型场里露出水面的只有一根立柱，水面 SSR 的倒影没有可读形状。
+    // 帆船 = 远、剪影明确、正好落在掠射倒影带里，是这条链路的验收工件。
+    // 它**只**在场景 4 画（不进 models_：那是场景 0/1 共用的）。
+    ModelSlot ship_;
+    bool ship_on_ = true;
 
     void AddModel(jpov::GltfObject obj, jpov::Vec3f center,
                   jpov::Vec3f up, jpov::Vec3f front, float scale = 1.0f) {
@@ -297,6 +318,9 @@ public:
         view_.R = 5.0;
     }
 
+    // 水皮 SSR 总闸（面板/A-B 拍摄用；参数整份独立于实心场景的 ssr_）。
+    void SetWaterSsr(bool on) { water_ssr_.enabled = on; }
+
     void SetOceanLab(bool on) {
         if (!on) {
             scene_index_ = 0;
@@ -308,13 +332,19 @@ public:
         SetOceanLabView();
     }
 
-    // 选型场默认机位：45° 俯视、相机高 5 m、朝太阳（= 上轮实验的 ① 机位）。
+    // 选型场默认机位：25° 俯视、相机高 ≈10.6 m、朝太阳（R=25）。
+    //
+    // 2026-11-27 从「45° 俯视 5 m」改过来（Danis 报障"交互式看不到帆船"）：
+    //   · 45° 俯视的视锥上沿在地平线**以下 15°** ⇒ 水面上的一切（船/岸/立柱顶）永远在画面外；
+    //     而水皮 SSR 只反射**屏幕内**的东西 ⇒ 那个机位等于把倒影靶子全裁掉了。
+    //   · 25° 仍能看清浪型/谱结构（掠射角下坡面明暗最敏感），同时地平线与远景帆船在画面上沿。
+    //   · 想看纯水面细节仍可用 `--capture-ocean-lab` 的多机位表（里面保留 45°/5 m）。
     void SetOceanLabView() {
         constexpr double kDegToRad = 3.14159265358979323846 / 180.0;
         view_ = jpov_viewer::DefaultView();
-        view_.phi = 45.0 * kDegToRad;
+        view_.phi = 25.0 * kDegToRad;
         view_.theta = (static_cast<double>(deg_.sun_azim_deg) - 180.0) * kDegToRad;
-        view_.R = 5.0 / std::sin(view_.phi);
+        view_.R = 25.0;
     }
 
     // 选型场的动画时钟：真实时间（frame_count/60 掉帧会变慢）。
@@ -337,6 +367,44 @@ public:
     //   · water_skin_on_   = 界面层（水皮 WBO）：反射 / 透射 / 水面高光 / Snell 窗；
     //   · water_medium_on_ = 水体介质（体积）：水下吸收 + 单次散射注入。
     // 默认都开（旧行为逐字节不变）。
+    // 水皮 SSR 的整份配置（**独立**于实心场景的 ssr_；默认开，见 DefaultWaterSsrConfig）。
+    jpov::SsrConfig water_ssr_ = jpov::DefaultWaterSsrConfig();
+    // query 法线钳位开关（与 WaterCommand::ssr_clamp_normal_above_horizon 同义）
+    bool water_ssr_clamp_normal_ = true;
+    // 降采样倍率**只存 N（1..4）**，`resolution_scale = 1/N` 在唯一的消费点算。
+    // 为什么这样存：之前存倍率、面板里又 `1/Snap(1/倍率)` 取了一次倒数 ⇒ 算出 2 撞 CHECK
+    //（2026-11-27 第二次崩，Danis 贴日志 `得到 2`）。存在 N 上从结构上不可能再翻。
+    int water_ssr_downscale_n_ = 2;
+    void SetWaterSsrDownscaleN(float n) {
+        // NaN / Inf 直接忽略（面板不会给，但 CLI `strtof` 会给）：lround(NaN/Inf) 是未定义值，
+        // 再 cast 到 int 属于 UB，不能让它流进 resolution_scale。
+        if (!std::isfinite(n)) {
+            return;
+        }
+        water_ssr_downscale_n_ =
+            std::clamp(static_cast<int>(std::lround(n)), 1, 4);   // 拖拽中途的小数在这里消失
+    }
+    // 帆船：距离（米，沿固定世界方位）+ 吃水后的基准高度（由 InstallShip 填）
+    float ship_distance_m_ = kShipDistanceDefaultM;
+    float ship_distance_f_ = kShipDistanceDefaultM;   // 滑条绑定（SliderFloat 只收 float*）
+    float ship_base_y_ = 0.0f;
+
+    // 沿固定世界方位摆船（距离 = 离场景原点；船体最低点始终压在水位下 kShipDraftM）
+    void SetShipDistance(float distance_m) {
+        // 面板范围 0~1000 m；CLI 没有面板的夹取 ⇒ 在这里做唯一的合法化点。
+        if (!std::isfinite(distance_m)) {
+            return;
+        }
+        distance_m = std::clamp(distance_m, 0.0f, 1000.0f);
+        ship_distance_m_ = distance_m;
+        ship_distance_f_ = distance_m;
+        ship_.center = {kShipDirX * distance_m, ship_base_y_, kShipDirZ * distance_m};
+    }
+    // query 法线的谱截断乘数（0 = 该族不截断）。主波 / 细节波**分开**：
+    //   截细节波 = 只去噪（它只进法线）；截主波 = 会把水面反射"压平"（它还管几何/剪影）。
+    // 默认细节波 1（= 3~8 px 线，与着色趟同一条），主波 0。
+    float water_ssr_truncate_main_px_ = 0.0f;
+    float water_ssr_truncate_detail_px_ = 1.0f;
     bool water_skin_on_ = true;
     bool water_medium_on_ = true;
     // 短波（毛细波/短重力波）：只进 MSS（不改 displacement / 法线 / 求交）。
@@ -669,15 +737,15 @@ public:
     float ssr_fade_budget_px_ = 0.0f;      // ① 命中点离射线预算还剩多少
     float ssr_fade_edge_px_ = 0.0f;        // ② 反射体像素 P 贴边
     float ssr_fade_hit_edge_px_ = 0.0f;    // ③ 命中点 Q 贴边
-    // 遮丑滤波器（2026-11-13）：三个 toggle 各自独立，默认全关 = 旧行为。
-    bool  ssr_filter_hole_ = false;        // ① 形态学补洞（1px 梳齿缝）
-    bool  ssr_filter_clamp_ = false;       // ② 方差引导离群抑制（毛刺）
+    // 遮丑滤波器（2026-11-13）：三个 toggle 各自独立。2026-11-27 起补洞/离群默认开。
+    bool  ssr_filter_hole_ = true;         // ① 形态学补洞（1px 梳齿缝）—— 2026-11-27 默认开
+    bool  ssr_filter_clamp_ = true;        // ② 方差引导离群抑制（毛刺）—— 2026-11-27 默认开
     bool  ssr_filter_atrous_ = false;      // ③ 边缘保持 à-trous（多尺度）
     float ssr_filter_atrous_iters_ = 1.0f; // ③ 趟数 1..3（步长 1/2/4）
     float ssr_filter_clamp_k_ = 2.0f;      // ② 允许偏离几倍标准差（面板暂未暴露，拍摄用 env）
     // 背面命中的两个正交 flag（2026-11-13）：模块照常给颜色，处置在这里。
     // 默认 (false, 1.0) = 交回 env = 与旧行为逐字节相同（gold 不动）；交互时再打开。
-    bool  ssr_backface_use_ssr_ = false;   // false = 用 env；true = 用 SSR 颜色
+    bool  ssr_backface_use_ssr_ = true;    // true = 用 SSR 颜色（2026-11-27 默认开）
     float ssr_backface_dim_ = 1.0f;        // 该像素最终采用那份颜色的亮度因子
     void SetSsr(bool on) { ssr_on_ = on; }
 
@@ -795,6 +863,11 @@ public:
                                {0.0f, bed_y, 0.0f},
                                /*up*/ {0.0f, 1.0f, 0.0f},
                                /*front*/ {0.0f, 0.0f, 1.0f}, /*scale*/ 5.0f);
+            // 远景帆船：水面上唯一的"可读形状"，水面 SSR 的倒影靠它验收。
+            if (ship_on_ && !ship_.obj.empty()) {
+                cmds->DrawGltfObject(ship_.obj, ship_.center, ship_.up, ship_.front,
+                                     ship_.scale);
+            }
         } else if (draw_scene && underwater) {
             const float bed_y = water_cfg_.level_y - water_cfg_.depth_m;   // −0.5 m
             // 海底（object3d）：40×40 m 中性沙色。颜色的任何变化只能来自光/水。
@@ -1076,6 +1149,12 @@ public:
             w.waves.v2_m1 = water_v2_m1_;
             w.waves.v2_m2 = water_v2_m2_;
             w.waves.v2_m3 = water_v2_m3_;
+            // 水皮自己的 SSR 配置（默认开；与 cmds.ssr 是两个独立实例）。
+            w.ssr = water_ssr_;
+            w.ssr.resolution_scale = 1.0f / static_cast<float>(water_ssr_downscale_n_);
+            w.ssr_normal_truncate_main_px = water_ssr_truncate_main_px_;
+            w.ssr_normal_truncate_detail_px = water_ssr_truncate_detail_px_;
+            w.ssr_clamp_normal_above_horizon = water_ssr_clamp_normal_;
             cmds->water = w;
         }
 
@@ -1141,7 +1220,7 @@ private:
         // 水面/水位那两格直接画到屏幕外）。面板底对齐 ⇒ 行数必须 =「该面板最大行号 + 1」，
         // 多给的行变成顶部一片空白。
         // ⚠️ 改某个面板的 row 索引时，只需改对应的那个常量。
-        constexpr int kOceanLabPanelRows = 21;   // 场景4：row(0,0..13) + row(1,0..20)
+        constexpr int kOceanLabPanelRows = 22;   // 场景4：row(0,0..13,14..21) + row(1,0..20)
         constexpr int kWaterPanelRows    = 16;   // 场景3：row(0,0..13) + row(1,0..15)
         constexpr int kUnderwaterRows    = 10;   // 场景5：row(0,0..9)
         const int kRows = IsOceanLab()   ? kOceanLabPanelRows
@@ -1312,11 +1391,51 @@ private:
                     // 不额外做事：time_s 的取值在渲染体里按开关分叉
                 }
                 // 亚像素补偿三条通道（σ² 本身按谱截断自动推导，没有开关）
-                ui_.Checkbox("V2 探针模糊 (env LOD←σ²)", &water_v2_env_lod_, row(1, 16));
-                ui_.Checkbox("V2 M1 lobe 拉宽 (a2←2σ²)", &water_v2_m1_, row(1, 17));
-                ui_.Checkbox("V2 M2 多散射对账", &water_v2_m2_, row(1, 18));
+                // 2026-11-27 Danis：V2 探针模糊 / M1 / M2 **默认常开**，UI 撤掉
+                //（它们是正确性的一部分，不是调参手感；关掉只会看到假象）。
+                // 代码里仍可经 WaterWaves::v2_env_lod / v2_m1 / v2_m2 关掉（A/B 用 CLI 场景）。
                 ui_.Checkbox("V2 M3 glints (各向异性+颗粒)", &water_v2_m3_, row(1, 19));
                 ui_.Checkbox("SMAA 抗锯齿", &smaa_on_, row(1, 20));
+                // 遮丑三件套里的小波（à-trous）：补洞/离群默认开，这一根留成开关。
+                ui_.Checkbox("水皮 SSR 小波遮丑 (à-trous)", &water_ssr_.filter_atrous,
+                             row(1, 16));
+
+                // ── 水皮 SSR（2026-11-27）：倒影 = SSR + 探针兜底 ──
+                // 关掉 = 逐字节回到纯探针；这是验收"单调改进"的 A/B 基线。
+                ui_.Checkbox("水皮 SSR 倒影", &water_ssr_.enabled, row(0, 14));
+                {
+                    // 降采样倍率 1/N。装置的约定是**只支持 1/N（N = 1..4）**。
+                    // ⚠️ SliderFloat 即使 decimals=0 也会在拖动中途给出 1.1473 这种值
+                    //   ⇒ 必须四舍五入 + 夹，否则 1/1.1473 = 0.871489 撞装置 CHECK 直接 abort
+                    //   （2026-11-27 Danis 实拍：拖这根滑条把查看器拖崩了）。
+                    float ssr_n = static_cast<float>(water_ssr_downscale_n_);
+                    if (ui_.SliderFloat("水皮 SSR 降采样 1/N", &ssr_n, row(0, 15), 1.0f, 4.0f,
+                                        0)) {
+                        SetWaterSsrDownscaleN(ssr_n);
+                    }
+                }
+                // query 法线的谱截断：0 = 逐字用中心法线（倒影会被亚像素波切碎）。
+                // 谱截断**主波/细节波分开**：细节波默认 1（纯去噪），主波默认 0
+                //（截主波会把水面反射压平）。截掉的细节波不做任何补偿。
+                ui_.SliderFloat("水皮 SSR 截断 T 主波", &water_ssr_truncate_main_px_,
+                                row(0, 20), 0.0f, 8.0f, 1);
+                ui_.SliderFloat("水皮 SSR 截断 T 细节波", &water_ssr_truncate_detail_px_,
+                                row(0, 21), 0.0f, 8.0f, 1);
+                // 法线钳位：把"反射方向指到水下"的像素魔改到 R.y ≥ sin1°（与 env 同口径）
+                ui_.Checkbox("水皮 SSR 法线钳到地平线", &water_ssr_clamp_normal_, row(0, 18));
+                // 远景帆船的远近（沿固定世界方位推远/拉近；改机位不会让它跟着跑）
+                if (ui_.SliderFloat("帆船 距离 m (0~1000)", &ship_distance_f_, row(0, 19),
+                                    0.0f, 1000.0f, 0)) {
+                    SetShipDistance(ship_distance_f_);
+                }
+                {
+                    float ssr_budget_px = static_cast<float>(water_ssr_.max_ray_pixels);
+                    if (ui_.SliderFloat("水皮 SSR 射线预算 px", &ssr_budget_px, row(0, 16),
+                                        32.0f, 512.0f, 0)) {
+                        water_ssr_.max_ray_pixels =
+                            static_cast<int>(std::lround(ssr_budget_px));
+                    }
+                }
 
                 // 只读派生量（把"自动推出来的东西"亮出来，否则用户不知道自己调出了什么海）
                 EnsureLabWater();
@@ -1549,9 +1668,8 @@ private:
             // 降采样倍率滑条 N（1..4）：分辨率 = 1/N。N=3 也能跑（整数格 + 加权，不要求 2 的幂）。
             float n_f = static_cast<float>(ssr_downscale_n_);
             if (ui_.SliderFloat("SSR 降采样倍率 1:N", &n_f, row(1, 9), 1.0f, 4.0f, 0)) {
-                ssr_downscale_n_ = static_cast<int>(std::lround(n_f));
-                ssr_downscale_n_ = std::max(1, std::min(4, ssr_downscale_n_));
-                ssr_scale_ = 1.0f / static_cast<float>(ssr_downscale_n_);
+                ssr_scale_ = SnapDownscaleTo1OverN(n_f);   // 与水面共用同一个入口
+                ssr_downscale_n_ = static_cast<int>(std::lround(1.0f / ssr_scale_));
             }
             ui_.SliderFloat("SSR 厚度 N_px", &ssr_thickness_px_, row(1, 11), 1.0f, 24.0f, 1);
             float mrp = static_cast<float>(ssr_max_ray_px_);
