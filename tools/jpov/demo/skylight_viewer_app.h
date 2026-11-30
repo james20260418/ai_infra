@@ -52,6 +52,22 @@ using jpov_viewer::kViewerHeight;
 using jpov_viewer::kViewerFps;
 using jpov_viewer::kViewerFontAlias;
 
+// ── 远景荷兰帆船（场景 4「海面选型场」的水上反射源；2026-11-27）──
+// 为什么需要它：选型场里露出水面的只有一根立柱，水面 SSR 的倒影没有可读形状，
+// 也就没法验收"倒影到底对不对"。帆船 = 远、剪影明确、正好落在掠射倒影带里。
+//
+// 资产：Tripo 生成的 20k 三角 fluyt（`models/dutch_ship.glb`，build 脚本拷到 exe 旁）。
+// 尺度按**桅顶高度**归一（资产原始尺寸未知，见 gen3d 的既定做法）；吃水用"包围盒最低点
+// 压到水位以下 kShipDraftM"表达 —— 模型没有水位线，这是纯摆放约定，不是几何裁剪。
+// 常量放在这里（而不是 demo 的 .cc）是为了让 gold 生成器/测试也能用同一份
+// `SkylightApp::InstallShip()`，不必复制第二份摆放逻辑。
+inline constexpr const char* kShipModelPath = "models/dutch_ship.glb";
+inline constexpr float kShipMastHeightM = 24.0f;   // 龙骨 → 桅顶（fluyt 量级）
+inline constexpr float kShipDraftM      = 1.6f;    // 水面以下的船体深度
+// 船头朝向（模型局部 +Z 指向的世界方向）：斜对相机比纯侧影更有体积。
+inline constexpr float kShipFrontX = -0.55f;
+inline constexpr float kShipFrontZ =  0.835f;
+
 // ── 远景帆船的摆放方位（**固定世界方向**，从场景原点出发）──
 // 面板上的距离滑条沿这条线推远/拉近；机位怎么转都不会让船跟着跑。
 // 方向取默认机位（25°、朝太阳侧）的视线方位 ⇒ 默认距离下船正好在画面上沿。
@@ -149,6 +165,28 @@ public:
     void AddModel(jpov::GltfObject obj, jpov::Vec3f center,
                   jpov::Vec3f up, jpov::Vec3f front, float scale = 1.0f) {
         models_.push_back({std::move(obj), center, up, front, scale});
+    }
+
+    // ── 基础场景装配（2026-11-30 从 demo 的 InstallScene 搬进来）──
+    // 注册标定场/场景 3/4 要用的 mesh + 材质（盒子、方形立柱、地面、24 个散布方块）。
+    // 搬进 app 的理由：gold 生成器/测试也要**同一份**装配，不能复制第二份（会漂）。
+    // Pre-condition: Init() 已调用（RegisterMesh 需要 GL 上下文）。
+    void InstallBaseScene() {
+        box_mesh_ = RegisterMesh(
+            jpov::MeshData::MakeBox(jpov_skylight::kBoxHalf, jpov_skylight::kBoxHalf,
+                                    jpov_skylight::kBoxHalf));
+        // 方形立柱（1.2 × 12 × 1.2 m）：给水面投一条影，验收 CSM 用。
+        pillar_mesh_ = RegisterMesh(jpov::MeshData::MakeBox(0.6f, 6.0f, 0.6f));
+        ground_mesh_ = RegisterMesh(jpov_skylight::MakeGroundQuad());
+        ground_strip_mesh_ = RegisterMesh(jpov_skylight::MakeGroundQuad(
+            jpov_skylight::kLadderStripHalfWidth, jpov_skylight::kLadderStripHalfDepth));
+        mat_low_ = jpov_skylight::MaterialLowGloss();
+        mat_high_ = jpov_skylight::MaterialHighGloss();
+        mat_metal_ = jpov_skylight::MaterialMetal();
+        mat_ground_ = jpov_skylight::GroundMaterial();
+        mat_clutter_ = jpov_skylight::MirrorClutterMaterial();
+        mat_mirror_skin_ = jpov_skylight::MirrorSkinMaterial();
+        BuildClutter(/*count=*/24);
     }
 
     // ── 视角：沿用 ViewConfig（y-up 球面角 + 右键拖拽/滚轮缩放）──
@@ -389,6 +427,34 @@ public:
     float ship_distance_f_ = kShipDistanceDefaultM;   // 滑条绑定（SliderFloat 只收 float*）
     float ship_base_y_ = 0.0f;
 
+    // 装配远景帆船（场景 4 的水上反射源）。**可选美术资源**：缺了只告警、不打崩。
+    // Pre-condition: Init() 已调用（LoadGltf 需要资源目录已配好）。
+    // model_path 默认是"exe 旁的相对路径"（交互式用）；gold/测试传资产目录里的绝对路径。
+    void InstallShip(const std::string& model_path = kShipModelPath) {
+        jpov::GltfObject ship = LoadGltf(model_path);
+        if (ship.empty() || !ship.bounds_valid) {
+            // 常见原因：直接跑 bazel-bin 里的 exe，而没有 build 脚本铺的 exe 旁 models/。
+            LOG(WARNING) << "远景帆船加载失败（缺 " << model_path
+                         << " 或资产无包围盒）—— 场景 4 将没有帆船；"
+                            "跑过 build_jpov_skylight_viewer.sh 后 exe 旁才有 models/";
+            return;
+        }
+        const float h = ship.bounds_max[1] - ship.bounds_min[1];
+        CHECK_GT(h, 1.0e-6f) << "帆船资产 Y 向高度≈0: " << model_path;
+        const float scale = kShipMastHeightM / h;
+        const float level_y = water_cfg_.level_y;
+        const float min_y = ship.bounds_min[1];
+
+        ship_.obj = std::move(ship);
+        ship_.up = {0.0f, 1.0f, 0.0f};
+        ship_.front = {kShipFrontX, 0.0f, kShipFrontZ};
+        ship_.scale = scale;
+        ship_base_y_ = level_y - kShipDraftM - scale * min_y;
+        SetShipDistance(ship_distance_m_);
+        LOG(INFO) << "dutch ship assembled: asset_h=" << h << " scale=" << scale
+                  << " center_y=" << ship_.center.y();
+    }
+
     // 沿固定世界方位摆船（距离 = 离场景原点；船体最低点始终压在水位下 kShipDraftM）
     void SetShipDistance(float distance_m) {
         // 面板范围 0~1000 m；CLI 没有面板的夹取 ⇒ 在这里做唯一的合法化点。
@@ -402,9 +468,14 @@ public:
     }
     // query 法线的谱截断乘数（0 = 该族不截断）。主波 / 细节波**分开**：
     //   截细节波 = 只去噪（它只进法线）；截主波 = 会把水面反射"压平"（它还管几何/剪影）。
-    // 默认细节波 1（= 3~8 px 线，与着色趟同一条），主波 0。
-    float water_ssr_truncate_main_px_ = 0.0f;
+    // 海面选型场（场景 4）默认两族都 1（= 3~8 px 线）；被截掉的那部分由下面的
+    // 「横向拉丝」补回横向位移。注意 `WaterCommand` 自己的默认仍是 0 / 1（gold 零回归）。
+    float water_ssr_truncate_main_px_ = 1.0f;
     float water_ssr_truncate_detail_px_ = 1.0f;
+    // 横向拉丝修补（2026-11-30）：把被谱截断丢掉的**主波**坡度补回横向的倒影位移。
+    // 默认开（这一轮就是来感它的手感的）；关 = 逐字节退回「只截断、不补偿」。
+    // 细节波不参与（实测定案：细节波残差在像素间不相关 ⇒ 只会把倒影撕成麻点）。
+    bool water_ssr_streak_ = true;
     bool water_skin_on_ = true;
     bool water_medium_on_ = true;
     // 短波（毛细波/短重力波）：只进 MSS（不改 displacement / 法线 / 求交）。
@@ -1155,6 +1226,7 @@ public:
             w.ssr_normal_truncate_main_px = water_ssr_truncate_main_px_;
             w.ssr_normal_truncate_detail_px = water_ssr_truncate_detail_px_;
             w.ssr_clamp_normal_above_horizon = water_ssr_clamp_normal_;
+            w.ssr_streak = water_ssr_streak_;
             cmds->water = w;
         }
 
@@ -1358,9 +1430,9 @@ private:
                                 1.0f, 16.0f, 0);
                 // 谱截断：**主波 / 细节波分开**。0 = 该族不截断，1 = 与 V1 同一条线（3~8 px）。
                 // 主波管几何/剪影，细节波只进法线 —— 噪点来自哪一族，用这两根分开归因。
-                ui_.SliderFloat("水皮 截断 T 主波（×3~8px，0=关）", &water_v2_truncate_main_,
+                ui_.SliderFloat("水皮 着色截断 T 主波（×3~8px，0=关）", &water_v2_truncate_main_,
                                 row(1, 5), 0.0f, 4.0f, 2);
-                ui_.SliderFloat("水皮 截断 T 细节波（×3~8px，0=关）", &water_v2_truncate_detail_,
+                ui_.SliderFloat("水皮 着色截断 T 细节波（×3~8px，0=关）", &water_v2_truncate_detail_,
                                 row(1, 6), 0.0f, 4.0f, 2);
                 // 谱的离散条数（WaterQuality）：主波贵（每条都要参与求交二分），细节波便宜。
                 // 改了就重建谱（BuildWater 有范围 CHECK，面板这里先夹到合法区间）。
@@ -1414,15 +1486,25 @@ private:
                         SetWaterSsrDownscaleN(ssr_n);
                     }
                 }
-                // query 法线的谱截断：0 = 逐字用中心法线（倒影会被亚像素波切碎）。
-                // 谱截断**主波/细节波分开**：细节波默认 1（纯去噪），主波默认 0
-                //（截主波会把水面反射压平）。截掉的细节波不做任何补偿。
-                ui_.SliderFloat("水皮 SSR 截断 T 主波", &water_ssr_truncate_main_px_,
+                // ── 面板上共有 **4 根**谱截断旋钮，分两组，别混 ──
+                // ① 右列「水皮 着色截断 T 主波/细节波」（= WaterWaves::v2_truncate_px_*）：
+                //    只作用于**着色趟的法线**（S 个样本各自的法线），决定亚像素波的能量
+                //    进不进 F/α/lobe。**天球折射（Snell 窗缘）必须同口径**，所以它住在
+                //    WaterWaves 里而不是 WaterCommand 里。
+                // ② 左列「水皮 SSR截断 T 主波/细节波」（= WaterCommand::ssr_normal_truncate_*_px）：
+                //    只作用于 **SSR 的 query 法线**（装置 marched 的那一条射线）。截得越多，
+                //    倒影越稳（不逐像素乱跳），但被截掉的主波坡度会走下面的「横向拉丝」补回。
+                //    推荐：着色 0/1（主波不截、细节波按 3~8px 线）、SSR 1/1。
+                // 两组独立：改动其中一组不会自动同步另一组（这是刻意的，方便归因）。
+                ui_.SliderFloat("水皮 SSR截断 T 主波", &water_ssr_truncate_main_px_,
                                 row(0, 20), 0.0f, 8.0f, 1);
-                ui_.SliderFloat("水皮 SSR 截断 T 细节波", &water_ssr_truncate_detail_px_,
+                ui_.SliderFloat("水皮 SSR截断 T 细节波", &water_ssr_truncate_detail_px_,
                                 row(0, 21), 0.0f, 8.0f, 1);
                 // 法线钳位：把"反射方向指到水下"的像素魔改到 R.y ≥ sin1°（与 env 同口径）
                 ui_.Checkbox("水皮 SSR 法线钳到地平线", &water_ssr_clamp_normal_, row(0, 18));
+                // 横向拉丝（2026-11-30）：把被谱截断丢掉的**主波**坡度补回横向的倒影位移
+                //（只补切向分量：径向那半会让倒影上下滑 = 幽灵倒影，图像域做不了）。
+                ui_.Checkbox("水皮 SSR 横向拉丝", &water_ssr_streak_, row(1, 17));
                 // 远景帆船的远近（沿固定世界方位推远/拉近；改机位不会让它跟着跑）
                 if (ui_.SliderFloat("帆船 距离 m (0~1000)", &ship_distance_f_, row(0, 19),
                                     0.0f, 1000.0f, 0)) {

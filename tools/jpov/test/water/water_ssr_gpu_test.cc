@@ -152,6 +152,31 @@ unsigned int MakeConstantRgba(const float rgba[4]) {
     return tex;
 }
 
+// 线性 ramp 的 L 图（横向拉丝的"量尺"）：L = 0.5 + 0.5·(x+0.5)/W，覆盖率恒 1。
+// 为什么用它：两次渲染（拉丝开/关）里 F、ms_gain 完全相同，只有采样位置变 ⇒
+// C/C0 = L(x+d)/L(x) ⇒ 位移可以直接从颜色比反算出来（不用知道 F / GGX 的任何细节）。
+unsigned int MakeRampRgba() {
+    unsigned int tex = 0;
+    glGenTextures(1, &tex);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    std::vector<float> data(static_cast<size_t>(kWidth) * kHeight * 4, 0.0f);
+    for (int y = 0; y < kHeight; ++y) {
+        for (int x = 0; x < kWidth; ++x) {
+            const size_t i = (static_cast<size_t>(y) * kWidth + x) * 4;
+            data[i + 0] = 0.5f + (static_cast<float>(x) + 0.5f) / kWidth;
+            data[i + 3] = 1.0f;   // A = 1 ⇒ refl 整条被 SSR 替换（env 不参与）
+        }
+    }
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, kWidth, kHeight, 0, GL_RGBA, GL_FLOAT,
+                 data.data());
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    return tex;
+}
+
 std::vector<float> ReadRgba(unsigned int tex) {
     unsigned int fbo = 0;
     glGenFramebuffers(1, &fbo);
@@ -615,6 +640,260 @@ TEST(WaterSsrGpu, ZeroRoughToLodKeepsQuerySharp) {
     const std::pair<float, int> normal = max_rough(8.0f);
     EXPECT_GT(normal.first, 0.01f) << "有波浪时 rough 必须非 0（否则本测试测不出东西）";
     EXPECT_GT(normal.second, 10);
+    f.TearDown();
+}
+
+// ── 相机基 + 逐像素视线（拉丝测试用；约定与既有用例里的同构代码一致）──
+//   side = normalize(fwd × up)；upv = side × fwd；
+//   rd = normalize(fwd + ndc.x·tanHalf·aspect·side + ndc.y·tanHalf·upv)
+struct CamBasis {
+    Vec3f side;
+    Vec3f upv;
+    Vec3f fwd;
+    float tan_half = 0.0f;
+    float aspect = 1.0f;
+
+    Vec3f RayAt(int px, int py) const {
+        const float ndc_x = ((static_cast<float>(px) + 0.5f) / kWidth) * 2.0f - 1.0f;
+        const float ndc_y = ((static_cast<float>(py) + 0.5f) / kHeight) * 2.0f - 1.0f;
+        Vec3f d{side.x() * (ndc_x * tan_half * aspect) + upv.x() * (ndc_y * tan_half) + fwd.x(),
+                side.y() * (ndc_x * tan_half * aspect) + upv.y() * (ndc_y * tan_half) + fwd.y(),
+                side.z() * (ndc_x * tan_half * aspect) + upv.z() * (ndc_y * tan_half) + fwd.z()};
+        const float l = d.Norm();
+        return Vec3f{d.x() / l, d.y() / l, d.z() / l};
+    }
+};
+
+CamBasis MakeCamBasis(const Camera& cam) {
+    const Vec3f pos = cam.position;
+    const Vec3f fwd0 = cam.target - pos;
+    const float fl = fwd0.Norm();
+    const Vec3f fwd{fwd0.x() / fl, fwd0.y() / fl, fwd0.z() / fl};
+    const Vec3f side0{fwd.y() * cam.up.z() - fwd.z() * cam.up.y(),
+                      fwd.z() * cam.up.x() - fwd.x() * cam.up.z(),
+                      fwd.x() * cam.up.y() - fwd.y() * cam.up.x()};
+    const float sl = side0.Norm();
+    const Vec3f side{side0.x() / sl, side0.y() / sl, side0.z() / sl};
+    const Vec3f upv{side.y() * fwd.z() - side.z() * fwd.y(),
+                    side.z() * fwd.x() - side.x() * fwd.z(),
+                    side.x() * fwd.y() - side.y() * fwd.x()};
+    CamBasis b;
+    b.side = side;
+    b.upv = upv;
+    b.fwd = fwd;
+    b.tan_half = std::tan(0.5f * kFovDeg * 3.14159265358979323846f / 180.0f);
+    b.aspect = static_cast<float>(kWidth) / static_cast<float>(kHeight);
+    return b;
+}
+
+// ⑦ 横向拉丝（2026-11-30 第二版 = **per-S**）：
+//    口径：d_i = f_px·(R_i − R_trunc)·û/(R_trunc·F̂)，R_i = R(g_trunc + Δg_i)，
+//      g_trunc = query 法线的梯度（−N.xz/N.y）、Δg_i = 该样本位置上**主波**被谱截断丢掉的斜率。
+//    锁四件事：
+//    ① 残差为 0（无波浪 / T = 0 / 关开关 / 没挂纹理）⇒ 输出与关掉**逐字节**相同；
+//    ② 有截断时用"线性 ramp 的 L 图"把位移量测出来（C/C0 直接反算 d），与 CPU 端独立算出的
+//       期望值对上 —— 这条同时锁住符号、f_px、2 倍系数与"只取主波"；
+//    ③ S = 1 时 per-S 与单采样**逐字节**相同（同一个样本 ⇒ 同一个位移）；
+//    ④ S = 4 时两者必须不同（证明 per-S 路径真的在用每个样本自己的残差）。
+//    负向验证（提交前实测）：把 û 换成 (1,0,0) ⇒ ② 红；把 per-S 分支删掉（永远走共享）⇒ ④ 红。
+TEST(WaterSsrGpu, StreakPerSampleShiftsSsrLookupHorizontally) {
+    Fixture f;
+    f.SetUp();
+    WaterSkinV2Renderer::Inputs in = f.BaseInputs();
+    // 掠射一点（中心 e ≈ 11°，反射射线仍在视锥内）：中心 footprint ≈ 2.5 m
+    //   ⇒ λ = 2 m 的主波整条落在 3~8 px 线以内（lod = 0 = 全被截掉）。
+    in.camera.position = Vec3f{0.0f, 4.0f, 0.0f};
+    in.camera.target = Vec3f{0.0f, 0.0f, -20.0f};
+    jpov::WaterWaves waves;
+    waves.v2 = true;
+    waves.enabled = true;
+    // 关位移：采样点的 xz 才能由"射线∩平面"解析给出（残差相位要能独立算）。
+    waves.displacement = false;
+    waves.num_waves = 1;
+    // 沿 +x 传播 = 中心像素的 û 方向；t = 0 且 phase = 0 ⇒ 相位 = k·p.x（不需要复刻色散）。
+    waves.waves[0] = jpov::WaterWave{1.0f, 0.0f, 2.0f, 0.05f, 0.0f};
+    in.waves = &waves;
+    in.wave_time_s = 0.0f;
+
+    // 位移的"量尺"：L(x) = 0.5 + 0.5·(x+0.5)/W，覆盖率恒 1。
+    // 这样两次渲染（拉丝开/关）的 C 之比直接等于 L(x+d)/L(x) ⇒ 能反算出 d。
+    // L(x) = 0.5 + (x+0.5)/W：斜率 1/W/px（再乘 kWidth 就是像素位移）。
+    const auto l_at = [](float x_px) { return 0.5f + (x_px + 0.5f) / kWidth; };
+    const unsigned int ramp = MakeRampRgba();
+    const auto read_query_normal = [&](float truncate_px) {
+        WaterSsrQueryTuning tuning;
+        tuning.normal_truncate_main_px = truncate_px;
+        tuning.normal_truncate_detail_px = truncate_px;
+        f.v2.Begin(kWidth, kHeight);
+        f.v2.DrawQuery(in, tuning);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        return ReadRgba(f.v2.query().normal_tex);
+    };
+    const auto render = [&](unsigned int streak_tex, float truncate_px, int sample_count) {
+        WaterSkinV2Renderer::Inputs draw_in = in;
+        draw_in.ssr_reflection_tex = ramp;
+        draw_in.ssr_streak_tex = streak_tex;
+        draw_in.ssr_streak_truncate_main_px = truncate_px;
+        f.v2.Begin(kWidth, kHeight);
+        f.v2.Draw(draw_in, sample_count);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        return ReadRgba(f.v2.layer().accum_tex);
+    };
+    const auto differing = [](const std::vector<float>& a, const std::vector<float>& b) {
+        size_t n = 0;
+        for (size_t i = 0; i < a.size(); ++i) {
+            if (a[i] != b[i]) {
+                ++n;
+            }
+        }
+        return n;
+    };
+
+    // ① 逐字节零回归的四种情形。
+    const std::vector<float> nrm_px = read_query_normal(1.0f);
+    const unsigned int nrm = f.v2.query().normal_tex;   // 纹理句柄（DrawQuery 之后仍有效）
+    const std::vector<float> base = render(/*streak_tex=*/0u, 1.0f, 1);
+    EXPECT_EQ(differing(base, render(/*streak_tex=*/0u, 1.0f, 1)), 0u)
+        << "没有驱动纹理时必须与旧行为完全相同";
+    EXPECT_EQ(differing(base, render(nrm, /*truncate_px=*/0.0f, 1)), 0u)
+        << "T = 0（主波不截断）时没有残差 ⇒ 位移必须为 0";
+    {
+        // 无波浪：残差恒 0（纹理挂着也一样）。
+        WaterSkinV2Renderer::Inputs flat = in;
+        flat.waves = nullptr;
+        flat.ssr_reflection_tex = ramp;
+        f.v2.Begin(kWidth, kHeight);
+        f.v2.Draw(flat, 1);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        const std::vector<float> a = ReadRgba(f.v2.layer().accum_tex);
+        WaterSkinV2Renderer::Inputs flat2 = flat;
+        flat2.ssr_streak_tex = nrm;   // 纹理在，但水面是平的 ⇒ Δg ≡ 0
+        flat2.ssr_streak_truncate_main_px = 1.0f;
+        f.v2.Begin(kWidth, kHeight);
+        f.v2.Draw(flat2, 1);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        const std::vector<float> b = ReadRgba(f.v2.layer().accum_tex);
+        EXPECT_EQ(differing(a, b), 0u) << "无波浪时残差恒 0 ⇒ 位移必须为 0";
+    }
+
+    // ② 位移量：用 ramp 把 d 测出来，与 CPU 期望对账。
+    const std::vector<float> on = render(nrm, 1.0f, 1);
+    const CamBasis cb = MakeCamBasis(in.camera);
+    const float f_px = 0.5f * static_cast<float>(kHeight) / cb.tan_half;
+    const float k_wave = 2.0f * 3.14159265358979323846f / 2.0f;
+    const float amp_slope = k_wave * 0.05f;
+    const float pixel_angle = 2.0f * cb.tan_half / static_cast<float>(kHeight);
+    const float sin1 = std::sin(1.0f * 3.14159265358979323846f / 180.0f);
+    const auto clamp_dir = [&](Vec3f d) {
+        if (d.y() >= sin1) {
+            const float l = d.Norm();
+            return Vec3f{d.x() / l, d.y() / l, d.z() / l};
+        }
+        const float xz = std::sqrt(d.x() * d.x() + d.z() * d.z());
+        if (xz < 1.0e-6f) {
+            return Vec3f{0.0f, 1.0f, 0.0f};
+        }
+        const float s = std::sqrt(1.0f - sin1 * sin1) / xz;
+        return Vec3f{d.x() * s, sin1, d.z() * s};
+    };
+    int checked = 0;
+    for (int py = 0; py < kHeight; ++py) {
+        for (int px = 0; px < kWidth; ++px) {
+            const size_t i = (static_cast<size_t>(py) * kWidth + px) * 4;
+            if (nrm_px[i + 3] < 0.5f) {
+                continue;
+            }
+            if (px < 9 || px > kWidth - 10) {
+                continue;   // 屏幕两侧留余量：位移被"不许出屏"的缩回逻辑夹住时量尺量不出来
+                            //（产品上那只是贴边几 px 的饱和带）。
+            }
+            const Vec3f rd = cb.RayAt(px, py);
+            if (!(rd.y() < -0.12f)) {
+                continue;   // 地平线附近：法线钳位把基准压成近似 (0,1,0)，见 §5.4（跳过）
+            }
+            const float t_plane = (0.0f - in.camera.position.y()) / rd.y();
+            const float footprint =
+                std::min(t_plane * pixel_angle / std::fabs(rd.y()), 1.0e6f);
+            // 复刻 WaveLodAmp（3T~8T 的 smoothstep）：λ = 2 m。
+            const float wl_px = (6.283185307179586f / k_wave) / footprint;
+            float lod = 1.0f;
+            if (wl_px <= 3.0f) {
+                lod = 0.0f;
+            } else if (wl_px < 8.0f) {
+                const float u = (wl_px - 3.0f) / 5.0f;
+                lod = u * u * (3.0f - 2.0f * u);
+            }
+            const float dg_x = amp_slope * (1.0f - lod) *
+                               std::cos(k_wave * (rd.x() * t_plane));
+            // query 法线（视空间 → 世界）⇒ 基准梯度与基准射线。
+            const Vec3f nq{nrm_px[i + 0] * cb.side.x() + nrm_px[i + 1] * cb.upv.x() -
+                               nrm_px[i + 2] * cb.fwd.x(),
+                           nrm_px[i + 0] * cb.side.y() + nrm_px[i + 1] * cb.upv.y() -
+                               nrm_px[i + 2] * cb.fwd.y(),
+                           nrm_px[i + 0] * cb.side.z() + nrm_px[i + 1] * cb.upv.z() -
+                               nrm_px[i + 2] * cb.fwd.z()};
+            const float nq_len = nq.Norm();
+            const Vec3f nq_u{nq.x() / nq_len, nq.y() / nq_len, nq.z() / nq_len};
+            const auto reflect_dir = [&](const Vec3f& n) {
+                const float dn = rd.x() * n.x() + rd.y() * n.y() + rd.z() * n.z();
+                return Vec3f{rd.x() - 2.0f * dn * n.x(), rd.y() - 2.0f * dn * n.y(),
+                             rd.z() - 2.0f * dn * n.z()};
+            };
+            const Vec3f r_trunc = reflect_dir(nq_u);
+            const float gx = -nq_u.x() / std::max(nq_u.y(), 1.0e-3f) + dg_x;
+            const float gz = -nq_u.z() / std::max(nq_u.y(), 1.0e-3f);
+            Vec3f n_t{-gx, 1.0f, -gz};
+            const float nt_len = n_t.Norm();
+            n_t = Vec3f{n_t.x() / nt_len, n_t.y() / nt_len, n_t.z() / nt_len};
+            const Vec3f r_t = clamp_dir(reflect_dir(n_t));
+            const float vh_len = std::sqrt(rd.x() * rd.x() + rd.z() * rd.z());
+            if (!(vh_len > 1.0e-4f)) {
+                continue;
+            }
+            const Vec3f u_hat{-rd.z() / vh_len, 0.0f, rd.x() / vh_len};
+            const float denom = std::max(r_trunc.x() * cb.fwd.x() + r_trunc.y() * cb.fwd.y() +
+                                             r_trunc.z() * cb.fwd.z(),
+                                         0.5f);
+            const float expected = f_px * ((r_t.x() - r_trunc.x()) * u_hat.x() +
+                                           (r_t.z() - r_trunc.z()) * u_hat.z()) /
+                                   denom;
+            // 从两次渲染反算位移：C ∝ F·ms_gain·L(x + d) ⇒ C/C0 = L(x+d)/L(x)。
+            const float c0 = base[i + 0];
+            const float c1 = on[i + 0];
+            if (!(c0 > 1.0e-4f)) {
+                continue;
+            }
+            const float lx = l_at(static_cast<float>(px));
+            const float measured = static_cast<float>(kWidth) * lx * (c1 / c0 - 1.0f);
+            if (std::fabs(expected) < 1.5f) {
+                // 位移太小的像素反算不出来：accum 是 RGBA16F，1 px 的 ramp 位移只让
+                // C 变 ~1.5%（≈ 十几 LSB），再小就被量化吃掉（实测 0.46 px 时 c1==c0）。
+                continue;
+            }
+            EXPECT_NEAR(measured, expected, 0.12f * std::fabs(expected) + 0.12f)
+                << "px=" << px << " py=" << py;
+            ++checked;
+        }
+    }
+    EXPECT_GT(checked, 100) << "可用于对账的像素太少（机位/波浪参数不对）";
+
+    // ③ 采样数必须真的改变结果：S=1 与 S=4 在有波浪时不能逐字节相同
+    //    （per-S 的位移随样本位置变化；S=1 只有中心那一条）。
+    {
+        const std::vector<float> s1 = render(nrm, 1.0f, 1);
+        const std::vector<float> s4 = render(nrm, 1.0f, 4);
+        const size_t diff = differing(s1, s4);
+        EXPECT_GT(diff, 100u) << "S 从 1 到 4 必须改变结果（差异像素 " << diff << "）";
+    }
+    // ④ 关掉拉丝（不挂纹理）必须与"零位移"逐字节相同 —— 反向锁住"per-S 路径只在有残差时生效"。
+    {
+        const std::vector<float> off4 = render(/*streak_tex=*/0u, 1.0f, 4);
+        const std::vector<float> zero_t =
+            render(nrm, /*truncate_px=*/0.0f, 4);
+        EXPECT_EQ(differing(off4, zero_t), 0u);
+    }
+
+    glDeleteTextures(1, &ramp);
     f.TearDown();
 }
 

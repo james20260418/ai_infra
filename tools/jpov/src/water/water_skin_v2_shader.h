@@ -419,6 +419,154 @@ uniform samplerCube uEnvCube;  // 天光探针（大气色，不含日月盘）
 uniform sampler2D uSsrReflection;
 uniform int uSsrOn;
 
+// ── SSR 采样位置的横向拉丝（2026-11-30；第二版 = per-S）──
+// uSsrStreakNrm：query 趟的**法线**纹理（全分辨率 RGBA16F，视空间法线 + a = 有水面）。
+//   它是"装置真正 marched 的那条射线"：R_trunc = reflect(rd, N_query)。query 已把法线钳到
+//   地平线 ⇒ 由此得到的反射方向就是钳位后的那个方向（与 ClampReflectionAboveHorizon 同口径）。
+// 样本 i 的位移 d_i = f_px·(R_i − R_trunc)·û / (R_trunc·F̂)，
+//   R_i = R(g_trunc + Δg_i)，Δg_i = **该样本位置上主波**被谱截断丢掉的那部分斜率。
+// ⇒ SSR 与 env 一样是"S 个方向各自采样、再按 α 合成"，残差不再由中心像素的一个值代表。
+uniform sampler2D uSsrStreakNrm;
+uniform int uSsrStreakOn;
+// query 趟的主波谱截断乘数（= WaterCommand::ssr_normal_truncate_main_px）。必须与 query
+// 同值，否则"被截掉的那部分"不是同一个场；T = 0 ⇒ 残差恒 0 ⇒ 拉丝自然关闭。
+uniform float uSsrStreakTruncateMainPx;
+
+// 覆盖率加权双线性（预乘 lerp）。L 是**未预乘**的辐亮度、A 是覆盖率：
+// 直接 lerp L 会把"未覆盖 texel 的 L = 0"混进来 ⇒ 覆盖率边界一圈发黑
+//（与 2026-11-28 的"3-tap 展宽漏光"同源）。这里按 A 加权：
+//     L = Σ(Lᵢ·Aᵢ·wᵢ) / Σ(Aᵢ·wᵢ)、A = Σ(Aᵢ·wᵢ)
+// 四个 texel 全未覆盖 ⇒ A = 0 ⇒ 调用方照旧退回探针（逐字节）。
+// ⚠️ A = 0 的 texel 的 L 可能是 NaN/Inf（升采样残留）⇒ 必须**跳过**而不是乘 0
+//    （NaN × 0 仍是 NaN，会把相邻的合法像素一起污染）。
+vec4 SsrSampleWeighted(vec2 px) {
+    vec2 p = px - 0.5;               // texel 中心在 +0.5
+    vec2 base = floor(p);
+    vec2 f = p - base;
+    vec2 hi = uViewport - 1.0;
+    ivec2 i0 = ivec2(clamp(base, vec2(0.0), hi));
+    ivec2 i1 = ivec2(clamp(base + 1.0, vec2(0.0), hi));
+    vec4 s00 = texelFetch(uSsrReflection, ivec2(i0.x, i0.y), 0);
+    vec4 s10 = texelFetch(uSsrReflection, ivec2(i1.x, i0.y), 0);
+    vec4 s01 = texelFetch(uSsrReflection, ivec2(i0.x, i1.y), 0);
+    vec4 s11 = texelFetch(uSsrReflection, ivec2(i1.x, i1.y), 0);
+    float w00 = (1.0 - f.x) * (1.0 - f.y);
+    float w10 = f.x * (1.0 - f.y);
+    float w01 = (1.0 - f.x) * f.y;
+    float w11 = f.x * f.y;
+    float a00 = s00.a * w00;
+    float a10 = s10.a * w10;
+    float a01 = s01.a * w01;
+    float a11 = s11.a * w11;
+    float a = a00 + a10 + a01 + a11;
+    if (!(a > 1.0e-6)) {
+        return vec4(0.0);
+    }
+    vec3 l = vec3(0.0);
+    if (a00 > 0.0) {
+        l += s00.rgb * a00;
+    }
+    if (a10 > 0.0) {
+        l += s10.rgb * a10;
+    }
+    if (a01 > 0.0) {
+        l += s01.rgb * a01;
+    }
+    if (a11 > 0.0) {
+        l += s11.rgb * a11;
+    }
+    return vec4(l / a, a);
+}
+
+// 横向拉丝的"逐像素常量"（S 个样本共享：同一个视线、同一个 û、同一条基准射线）。
+struct SsrStreakFrame {
+    vec3 rd;       // 视线方向（本 pass 所有样本相同）
+    vec3 u_hat;    // 横向轴（世界 = 水平面内、垂直视线）
+    vec3 r_trunc;  // query 法线对应的反射方向（已钳位）
+    vec2 g_trunc;  // query 法线的梯度（xz）
+    vec2 uv_dir;   // û 在像素坐标里的单位图像方向（含相机 roll）
+    float f_px;    // 像素焦距
+    float denom;   // R_trunc·F̂（夹到 ≥ 0.5）
+    bool valid;    // false ⇒ 这一像素不挪（没有 query / 正天顶）
+};
+
+// 兜底（valid = false）：只在 uSsrStreakOn = 0 时用于初始化，不读任何纹理。
+SsrStreakFrame SsrStreakNoFrame(vec3 rd) {
+    SsrStreakFrame fr;
+    fr.rd = rd;
+    fr.u_hat = vec3(1.0, 0.0, 0.0);
+    fr.r_trunc = reflect(rd, vec3(0.0, 1.0, 0.0));
+    fr.g_trunc = vec2(0.0);
+    fr.uv_dir = vec2(1.0, 0.0);
+    fr.f_px = 0.0;
+    fr.denom = 1.0;
+    fr.valid = false;
+    return fr;
+}
+
+// 由本像素的 query 法线建 frame。
+// 不挪的两种情形：① 法线纹理 a < 0.25（这一像素没有 query ⇒ 装置覆盖率必然 0，挪了也白挪）；
+// ② |V_h| ≈ 0（正天顶的一个像素，û 未定义；那片像素的反射射线在相机背后、覆盖率也是 0）。
+SsrStreakFrame SsrStreakMakeFrame(vec3 rd) {
+    SsrStreakFrame fr = SsrStreakNoFrame(rd);
+    vec2 vh = vec2(rd.x, rd.z);
+    float vh_len = length(vh);
+    vec4 nq = texelFetch(uSsrStreakNrm, ivec2(gl_FragCoord.xy), 0);
+    if (nq.a < 0.25 || !(vh_len > 1.0e-4)) {
+        return fr;
+    }
+    // 视空间法线 → 世界（与 query 写入时同一套基：行 = right / up / −fwd）。
+    vec3 n_q = nq.x * uCamRight + nq.y * uCamUp - nq.z * uCamFwd;
+    fr.g_trunc = -n_q.xz / max(n_q.y, 1.0e-3);
+    fr.u_hat = vec3(-vh.y, 0.0, vh.x) * (1.0 / vh_len);
+    fr.r_trunc = reflect(rd, n_q);
+    vec2 dir_px = vec2(dot(fr.u_hat, uCamRight), dot(fr.u_hat, uCamUp));
+    float dl = length(dir_px);
+    fr.uv_dir = (dl > 1.0e-6) ? dir_px / dl : vec2(1.0, 0.0);
+    fr.f_px = 0.5 * uViewport.y / uTanHalfFov;
+    fr.denom = max(dot(fr.r_trunc, uCamFwd), 0.5);
+    fr.valid = true;
+    return fr;
+}
+
+// 某个样本（自己的 xz + 足迹）的采样点像素偏移：沿 û 的**图像方向**走 d_px 像素。
+vec2 SsrStreakOffset(SsrStreakFrame fr, vec2 pos_xz, float footprint) {
+    if (!fr.valid) {
+        return vec2(0.0);
+    }
+    vec2 dg = WaveMainUnresolvedGradAt(pos_xz, uWaveTime, footprint,
+                                       uSsrStreakTruncateMainPx);
+    if (dg.x == 0.0 && dg.y == 0.0) {
+        return vec2(0.0);
+    }
+    vec2 g = fr.g_trunc + dg;
+    vec3 n_t = normalize(vec3(-g.x, 1.0, -g.y));
+    vec3 r_t = ClampReflectionAboveHorizon(reflect(fr.rd, n_t));
+    float d_px = fr.f_px * dot(r_t - fr.r_trunc, fr.u_hat) / fr.denom;
+    // ① 绝对值限幅：纯数值防御。有覆盖率的像素上分母 ≥ cos(视锥半对角)（射线留在屏幕内
+    //    才有命中）⇒ 本来就有界，这里不会咬到正常值。
+    d_px = clamp(d_px, -64.0, 64.0);
+    // ② **不许把采样点推出屏幕**：位移只会沿 û 的图像方向（含 roll 时是斜的），越界后
+    //    SsrSampleWeighted 会把 texel 索引夹到边界 ⇒ 采到边缘那一列的颜色（"边缘重复"），
+    //    在贴边的反射带上会看到一条横向的假色带。这里按比例**缩回**（保持方向、只缩长度），
+    //    于是贴边时位移自然收敛到 0，不会读屏外。
+    vec2 off = fr.uv_dir * d_px;
+    vec2 lo = vec2(0.5);
+    vec2 hi = uViewport - 0.5;
+    float scale = 1.0;
+    if (off.x > 0.0) {
+        scale = min(scale, (hi.x - gl_FragCoord.x) / off.x);
+    } else if (off.x < 0.0) {
+        scale = min(scale, (lo.x - gl_FragCoord.x) / off.x);
+    }
+    if (off.y > 0.0) {
+        scale = min(scale, (hi.y - gl_FragCoord.y) / off.y);
+    } else if (off.y < 0.0) {
+        scale = min(scale, (lo.y - gl_FragCoord.y) / off.y);
+    }
+    return off * clamp(scale, 0.0, 1.0);
+}
+
 // 粗糙界面的**反射方向反照率**（角度平均菲涅尔）：与 V1 / water_optics.h 同源。
 // ⚠️ 输入是**斜率方差 σ²**（不是 a2）：a2 = 2σ²（GGX 自身方差 = α²/2）。
 float RoughFresnelAlbedo(float cos_i, float slope_var, float ior) {
@@ -583,16 +731,25 @@ void ShadeAboveV2(WaterSurfaceV2 s, out WaterShadeV2 o) {
         float n = SkinV2Hash12(gl_FragCoord.xy);
         sparkle = 1.0 + amp * (2.0 * n - 1.0);
     }
-    // ── SSR：逐像素取一次（装置给的是**屏幕空间**反射图，与样本无关）──
-    // 循环外取 → S 个样本共用同一份 L，只把各自的 env_i 按同一个 A 混过去。
+    // ── SSR 的采样位置（2026-11-30：per-S 横向拉丝）──
+    // 每个样本 i 用**它自己的**主波残差把采样位置沿 û 的图像方向挪开，再各自取 (L, A)
+    // ⇒ SSR 与 env 一样是"S 个方向各自采样、按 α 合成"，残差不再由中心像素一个值代表。
+    // 只沿**水平**方向挪：竖直挪会把船那格的事实搬到没打到的像素上（幽灵倒影，11-28 已踩）。
+    // 偏移恒 0（无波浪 / T = 0 / 开关关）⇒ 采样点仍在像素中心 ⇒ 逐字节等于旧 texelFetch。
     //
-    // ⚠️ 这里**只做融合**：L/A 是装置对本像素那条射线的结果，不再被"未解析细节波"
-    //    补偿（不位移、不展宽、不按残差抖采样）。亚像素细节波在 query 趟就被谱截断
-    //    去掉了；想改倒影位置只能改射线本身，图像域后处理与几何脱钩，已否决
-    //    （2026-11-30 Danis：只留干净的谱截断 + SSR）。
-    vec4 ssr_refl = vec4(0.0);
-    if (uSsrOn != 0) {
-        ssr_refl = texelFetch(uSsrReflection, ivec2(gl_FragCoord.xy), 0);
+    // ⚠️ 这里不做别的事：不展宽、不抖射线、不改射线本身（射线只由解析法线决定）。
+    // 逐样本（**固定**走这条）：每个样本一条位移，各自取 (L, A) 再按 α 合成。
+    // Danis 2026-11-30 实测：S 越大越好，S=8 已经很顶；单采样（共用中心那条）明显更碎。
+    SsrStreakFrame streak_frame = SsrStreakNoFrame(s.rd);
+    bool streak_on = false;
+    if (uSsrOn != 0 && uSsrStreakOn != 0) {
+        streak_frame = SsrStreakMakeFrame(s.rd);
+        streak_on = true;
+    }
+    // 关掉拉丝时**逐像素只取一次**（与旧实现同路径，省 S−1 次四纹素采样）。
+    vec4 ssr_fixed = vec4(0.0);
+    if (uSsrOn != 0 && !streak_on) {
+        ssr_fixed = SsrSampleWeighted(gl_FragCoord.xy);
     }
     int S = SkinV2SampleCount();
     vec3 sum_c = vec3(0.0);
@@ -608,10 +765,16 @@ void ShadeAboveV2(WaterSurfaceV2 s, out WaterShadeV2 o) {
         vec3 refl = textureLod(uEnvCube, ClampReflectionAboveHorizon(reflect(g.rd, g.N)),
                               env_lod).rgb * uEnvScale;
         // SSR 替换（不叠加）：A 是装置给的覆盖率，A = 0 的行**逐字节**退回探针。
+        // 这个样本用自己的残差位移取 (L, A) —— 位移为 0 时退化成单 texel（逐字节等于旧版）。
         // clamp 是防御：装置理论上给 [0,1]，但升采样权重和可能带一点浮点越界；
         // mix 的外插会把倒影提亮，属于"不该有但也不该信"的输入。
-        if (uSsrOn != 0 && ssr_refl.a > 0.0) {
-            refl = mix(refl, ssr_refl.rgb, clamp(ssr_refl.a, 0.0, 1.0));
+        vec4 ssr_i = ssr_fixed;
+        if (streak_on) {
+            ssr_i = SsrSampleWeighted(gl_FragCoord.xy +
+                                      SsrStreakOffset(streak_frame, g.pos_xz, g.footprint));
+        }
+        if (uSsrOn != 0 && ssr_i.a > 0.0) {
+            refl = mix(refl, ssr_i.rgb, clamp(ssr_i.a, 0.0, 1.0));
         }
         // 半向量随 rd 变（将来接子像素射线时每个样本一条）⇒ 逐样本算，别提到循环外。
         vec3 H = uSunToward - g.rd;
@@ -717,6 +880,7 @@ void main() {
     float rough = (uSsrRoughnessToLod > 0.0)
                       ? clamp(lod / uSsrRoughnessToLod, 0.0, uSsrRoughMax)
                       : 0.0;
+
     oQueryRough = vec4(0.0, 0.0, 0.0, rough);
 }
 )glsl";

@@ -2198,6 +2198,13 @@ void Renderer::Render(const RenderCommandList& cmds,
                             const SsrChainResult& ref = water_ssr_chain_.Render(
                                 wsrc, wqry, BuildSsrParams(cmds.water->ssr, ssr_cam));
                             wsi.ssr_reflection_tex = ref.reflection_tex;
+                            // 横向拉丝的依据 = query 的**法线**纹理（着色趟按样本算残差）。
+                            // 只在开关打开时挂：关 = 着色趟不采样它 ⇒ 逐字节等于旧行为。
+                            if (cmds.water->ssr_streak) {
+                                wsi.ssr_streak_tex = q.normal_tex;
+                                wsi.ssr_streak_truncate_main_px =
+                                    cmds.water->ssr_normal_truncate_main_px;
+                            }
 
                             // 装置内已存/恢 FBO/viewport/program，但主 pass 后续假设
                             // "3D FBO 已绑 + MRT 两附件"：补齐（用本帧的 3D 目标，

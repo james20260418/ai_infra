@@ -78,6 +78,17 @@ public:
         // 语义：refl_i = mix(env_i, L, A) ⇒ 0 = 纯探针（V1 与水下支路永远走这条）。
         // 所有权：调用方（Renderer/SsrChain）所有，本类只借不改。
         unsigned int ssr_reflection_tex = 0;
+
+        // ── 横向拉丝修补的依据（2026-11-30；**只有 V2 水上支路**消费）──
+        // = query 趟的**法线**纹理（全分辨率 RGBA16F，视空间法线 + a = 有水面）。
+        // 着色趟从这里取"装置真正 marched 的那条射线"的基准法线：每个样本 i 用自己的主波
+        // 残差相对它做横向位移（见 water_skin_v2_shader.h 的 SsrStreakFrame）。
+        // 0 = 关闭（uSsrStreakOn = 0 ⇒ 采样点仍在像素中心 ⇒ 逐字节等于旧行为）。
+        // 所有权：调用方（= WaterSkinV2Renderer 的 query 目标）所有，本类只借不改。
+        unsigned int ssr_streak_tex = 0;
+        // query 趟的主波谱截断乘数（= WaterCommand::ssr_normal_truncate_main_px）。着色趟
+        // 要用**同一个值**算"该样本被丢掉的主波斜率"；T = 0 ⇒ 残差恒 0 ⇒ 拉丝自动关闭。
+        float ssr_streak_truncate_main_px = 0.0f;
     };
 
     WaterSkinRenderer();

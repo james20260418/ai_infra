@@ -54,21 +54,8 @@ namespace {
 
 // 装配场景静态资源（交互与 headless 共用，避免两处各写一套而分叉）。
 void InstallScene(jpov_skylight::SkylightApp& app) {
-    app.box_mesh_    = app.RegisterMesh(jpov::MeshData::MakeBox(
-        jpov_skylight::kBoxHalf, jpov_skylight::kBoxHalf,
-        jpov_skylight::kBoxHalf));
-    // 方形立柱（1.2 × 12 × 1.2 m）：给水面投一条影，验收 CSM 用。
-    app.pillar_mesh_ = app.RegisterMesh(jpov::MeshData::MakeBox(0.6f, 6.0f, 0.6f));
-    app.ground_mesh_ = app.RegisterMesh(jpov_skylight::MakeGroundQuad());
-    app.ground_strip_mesh_ = app.RegisterMesh(jpov_skylight::MakeGroundQuad(
-        jpov_skylight::kLadderStripHalfWidth, jpov_skylight::kLadderStripHalfDepth));
-    app.mat_low_    = jpov_skylight::MaterialLowGloss();
-    app.mat_high_   = jpov_skylight::MaterialHighGloss();
-    app.mat_metal_  = jpov_skylight::MaterialMetal();
-    app.mat_ground_ = jpov_skylight::GroundMaterial();
-    app.mat_clutter_ = jpov_skylight::MirrorClutterMaterial();
-    app.mat_mirror_skin_ = jpov_skylight::MirrorSkinMaterial();
-    app.BuildClutter(/*count=*/24);
+    // 实现搬进了 SkylightApp::InstallBaseScene（gold 也要同一份装配）。
+    app.InstallBaseScene();
 }
 
 // 额外模型（桌子 / 高模橡树）的**相对路径**（相对 exe 所在目录）。
@@ -126,49 +113,6 @@ void InstallModels(jpov_skylight::SkylightApp& app) {
     }
     app.AddModel(std::move(oak), /*center*/ {3.2f, 0.0f, -0.6f},
                  /*up*/ {0, 1, 0}, /*front*/ {-1, 0, 0}, oak_scale);
-}
-
-// ── 远景荷兰帆船（场景 4「海面选型场」的水上反射源；2026-11-27）──
-//
-// 为什么需要它：选型场里露出水面的只有一根立柱，水面 SSR 的倒影没有可读形状，
-// 也就没法验收"倒影到底对不对"。帆船 = 远、剪影明确、正好落在掠射倒影带里。
-//
-// 资产：Tripo 生成的 20k 三角 fluyt（`models/dutch_ship.glb`，build 脚本拷到 exe 旁）。
-// 尺度按**桅顶高度**归一（资产原始尺寸未知，见 gen3d 的既定做法）；吃水用"包围盒最低点
-// 压到水位以下 kShipDraftM"表达 —— 模型没有水位线，这是纯摆放约定，不是几何裁剪。
-inline constexpr const char* kShipModelPath   = "models/dutch_ship.glb";
-inline constexpr float kShipMastHeightM = 24.0f;   // 龙骨 → 桅顶（fluyt 量级）
-inline constexpr float kShipDraftM      = 1.6f;    // 水面以下的船体深度
-// 摆放方位与默认距离的常量在 skylight_viewer_app.h（kShipDirX/Z、kShipDistanceDefaultM）——
-// 面板滑条也要用它们，两个编译单元必须同一份。
-// 船头朝向（模型局部 +Z 指向的世界方向）：斜对相机比纯侧影更有体积。
-inline constexpr float kShipFrontX = -0.55f;
-inline constexpr float kShipFrontZ =  0.835f;
-
-void InstallShip(jpov_skylight::SkylightApp& app) {
-    jpov::GltfObject ship = app.LoadGltf(kShipModelPath);
-    if (ship.empty() || !ship.bounds_valid) {
-        // **可选美术资源**：缺了只告警、不打崩查看器（场景 4 少一艘船，其余全部照常）。
-        // 常见原因：直接跑 bazel-bin 里的 exe，而没有 build 脚本铺的 exe 旁 models/。
-        LOG(WARNING) << "远景帆船加载失败（缺 " << kShipModelPath
-                     << " 或资产无包围盒）—— 场景 4 将没有帆船；"
-                        "跑过 build_jpov_skylight_viewer.sh 后 exe 旁才有 models/";
-        return;
-    }
-    const float h = ship.bounds_max[1] - ship.bounds_min[1];
-    CHECK_GT(h, 1.0e-6f) << "帆船资产 Y 向高度≈0: " << kShipModelPath;
-    const float scale = kShipMastHeightM / h;
-    const float level_y = app.water_cfg_.level_y;
-    const float min_y = ship.bounds_min[1];
-
-    app.ship_.obj = std::move(ship);
-    app.ship_.up = {0.0f, 1.0f, 0.0f};
-    app.ship_.front = {kShipFrontX, 0.0f, kShipFrontZ};
-    app.ship_.scale = scale;
-    app.ship_base_y_ = level_y - kShipDraftM - scale * min_y;
-    app.SetShipDistance(app.ship_distance_m_);
-    LOG(INFO) << "dutch ship assembled: asset_h=" << h << " scale=" << scale
-              << " center_y=" << app.ship_.center.y();
 }
 
 // 蓝人（mixamo_male）：一份蒙皮 mesh + 一份骨架（单 identity pose = T-pose），
@@ -1270,7 +1214,7 @@ int RunCaptureOceanLab(const std::string& out_dir, bool show_ui, float wave_time
     app.SetShowScene(true);
     app.Init();
     InstallScene(app);
-    InstallShip(app);   // 场景 4 的反射源（UI/无 UI 两种拍摄都要）
+    app.InstallShip();   // 场景 4 的反射源（UI/无 UI 两种拍摄都要）
     if (show_ui) {
         InstallModels(app);
     }
@@ -1371,6 +1315,7 @@ struct WaterSsrCaptureOpts {
     int water_debug = 0;
     float ship_distance_m = -1.0f;
     float downscale_n = -1.0f;
+    int streak = -1;              // 横向拉丝：-1 = 用 app 默认（开）
 };
 
 int RunCaptureWaterSsr(const std::string& out_dir, const WaterSsrCaptureOpts& opt) {
@@ -1378,6 +1323,7 @@ int RunCaptureWaterSsr(const std::string& out_dir, const WaterSsrCaptureOpts& op
     const float ssr_truncate_main_px = opt.truncate_main_px;
     const float ssr_truncate_detail_px = opt.truncate_detail_px;
     const int ssr_clamp = opt.clamp;
+    const int ssr_streak = opt.streak;
     const int water_debug = opt.water_debug;
     const float ship_distance_m = opt.ship_distance_m;
     const float ssr_downscale_n = opt.downscale_n;
@@ -1397,7 +1343,7 @@ int RunCaptureWaterSsr(const std::string& out_dir, const WaterSsrCaptureOpts& op
     app.SetShowScene(true);
     app.Init();
     InstallScene(app);
-    InstallShip(app);
+    app.InstallShip();
     app.InstallTextMeasure();
     app.SetOceanLab(true);
     if (ssr_truncate_px >= 0.0f) {
@@ -1412,6 +1358,9 @@ int RunCaptureWaterSsr(const std::string& out_dir, const WaterSsrCaptureOpts& op
     }
     if (ssr_clamp >= 0) {
         app.water_ssr_clamp_normal_ = (ssr_clamp != 0);
+    }
+    if (ssr_streak >= 0) {
+        app.water_ssr_streak_ = (ssr_streak != 0);
     }
     if (ssr_downscale_n > 0.0f) {
         // 与面板同一个入口：小数在这里被 round 成 1..4，倍率在消费点算（不会再翻）。
@@ -2512,6 +2461,7 @@ int main(int argc, char** argv) {
     float water_ssr_truncate_main_px = -1.0f;   // --water-ssr-truncate-main：只主波
     float water_ssr_truncate_detail_px = -1.0f; // --water-ssr-truncate-detail：只细节波
     int water_ssr_clamp = -1;              // --water-ssr-clamp 0|1：query 法线是否钳到地平线
+    int water_ssr_streak = -1;             // --water-ssr-streak 0|1：横向拉丝修补开关
     float ship_distance_m = -1.0f;         // --ship-distance：帆船离场景原点的距离（<0 = 默认）
     float water_ssr_downscale_n = -1.0f;   // --water-ssr-downscale：N（会被 snap 到 1..4 的整数）
     std::string ocean_report_out_dir;
@@ -2604,6 +2554,8 @@ int main(int argc, char** argv) {
             water_ssr_truncate_detail_px = std::strtof(argv[i + 1], nullptr);
         } else if (std::strcmp(argv[i], "--water-ssr-clamp") == 0 && i + 1 < argc) {
             water_ssr_clamp = std::atoi(argv[i + 1]);
+        } else if (std::strcmp(argv[i], "--water-ssr-streak") == 0 && i + 1 < argc) {
+            water_ssr_streak = std::atoi(argv[i + 1]);
         } else if (std::strcmp(argv[i], "--ship-distance") == 0 && i + 1 < argc) {
             ship_distance_m = std::strtof(argv[i + 1], nullptr);
         } else if (std::strcmp(argv[i], "--water-ssr-downscale") == 0 && i + 1 < argc) {
@@ -2621,6 +2573,7 @@ int main(int argc, char** argv) {
         opt.truncate_main_px = water_ssr_truncate_main_px;
         opt.truncate_detail_px = water_ssr_truncate_detail_px;
         opt.clamp = water_ssr_clamp;
+        opt.streak = water_ssr_streak;
         opt.water_debug = water_debug;
         opt.ship_distance_m = ship_distance_m;
         opt.downscale_n = water_ssr_downscale_n;
@@ -2734,7 +2687,7 @@ int main(int argc, char** argv) {
     InstallPerson(app);
     LOG(INFO) << "[stage] InstallPerson 完成";
     LOG(INFO) << "[stage] InstallShip 开始（场景 4 的远景帆船，可选）";
-    InstallShip(app);
+    app.InstallShip();
     LOG(INFO) << "[stage] InstallShip 完成";
 
     // --water-waves：直接进水体场景 + 打开波浪（省掉下拉/勾选两步，验收用）。
