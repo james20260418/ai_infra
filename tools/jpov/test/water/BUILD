@@ -185,3 +185,47 @@ cc_test(
     copts = ["-std=c++20"],
     linkstatic = 1,
 )
+
+# ── 水皮端到端 gold（场景 4「海面选型场」+ 远景帆船，2026-11-30）──
+# 保护「水皮 V2 + 水皮 SSR + 未解析主波横向拉丝」的成图。机位/参数见
+# jpov_water_gold_common.h（钉死 Danis 给的默认/推荐参数：S=4、着色 0/1、SSR 1/1、拉丝开）。
+cc_binary(
+    name = "jpov_water_gold_generator",
+    srcs = [
+        "jpov_water_gold_common.h",
+        "jpov_water_gold_generator.cc",
+    ],
+    data = [
+        "//tools/jpov/assets/models:scene_assets",
+    ],
+    deps = [
+        "//tools/jpov:skylight_viewer_app",
+        "//tools/jpov/include/jpov:jpov",
+        "//tools/jpov/test:test_utils",
+        "@glog_static//:glog",
+    ],
+    copts = ["-std=c++20"],
+    linkstatic = 1,
+    target_compatible_with = ["@platforms//os:linux", "@platforms//cpu:x86_64"],
+)
+
+cc_test(
+    name = "jpov_water_gold_test",
+    srcs = [
+        "jpov_water_gold_common.h",
+        "jpov_water_gold_test.cc",
+    ],
+    data = glob(["water_gold_*_1280x720.png"]) + [
+        "//tools/jpov/assets/models:scene_assets",
+    ],
+    deps = [
+        "//tools/jpov:skylight_viewer_app",
+        "//tools/jpov/include/jpov:jpov",
+        "//tools/jpov/test:compare_light",
+        "//tools/jpov/test:test_utils",
+        "@glog_static//:glog",
+    ],
+    copts = ["-std=c++20"],
+    linkstatic = 1,
+    target_compatible_with = ["@platforms//os:linux", "@platforms//cpu:x86_64"],
+)

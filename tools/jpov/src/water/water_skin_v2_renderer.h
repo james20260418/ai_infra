@@ -67,6 +67,7 @@ struct WaterSsrQueryTuning {
     // 1 = 把 query 法线魔改到"反射方向 ≥ sin1°"（与着色趟 env 的钳位同口径）。
     // 关掉 = 逐字用中心法线（A/B 用；关掉时会有 10%~20% 的射线指到水面以下）。
     bool clamp_normal_above_horizon = true;
+
 };
 
 class WaterSkinV2Renderer {

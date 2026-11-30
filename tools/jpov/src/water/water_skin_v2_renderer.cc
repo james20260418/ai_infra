@@ -535,6 +535,15 @@ void WaterSkinV2Renderer::Draw(const Inputs& in, int sample_count,
     glActiveTexture(GL_TEXTURE3);
     glBindTexture(GL_TEXTURE_2D, in.ssr_reflection_tex);
     glUniform1i(shader_mgr_->GetUniform(prog, "uSsrReflection"), 3);
+    // 横向拉丝驱动量（可选）：纹理单元 4（query 的 rough 纹理，只读 .r）。
+    // 0 = 不位移（uSsrStreakOn = 0 ⇒ 采样点仍在像素中心）。
+    glUniform1i(shader_mgr_->GetUniform(prog, "uSsrStreakOn"),
+                (in.ssr_streak_tex != 0u) ? 1 : 0);
+    glUniform1f(shader_mgr_->GetUniform(prog, "uSsrStreakTruncateMainPx"),
+                in.ssr_streak_truncate_main_px);
+    glActiveTexture(GL_TEXTURE4);
+    glBindTexture(GL_TEXTURE_2D, in.ssr_streak_tex);
+    glUniform1i(shader_mgr_->GetUniform(prog, "uSsrStreakNrm"), 4);
     glActiveTexture(GL_TEXTURE0);
 
     glBindVertexArray(vao_);

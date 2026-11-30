@@ -326,6 +326,73 @@ vec3 WaveNormalFromGrad(vec2 grad) {
     return normalize(vec3(-grad.x, 1.0, -grad.y));
 }
 
+// ── **主波**未解析残差梯度（2026-11-30，水皮 SSR「横向拉丝」的驱动量）────────────
+// 返回 Δg = 主波全谱梯度 − 主波按 `truncate_px` 截断后的梯度（xz，无量纲）：
+//      Δg = Σ_main A·(1 − lod)·g·cos(θ)
+// 即「query 法线被谱截断丢掉的那部分主波斜率」。(1 − lod) 与被截掉的振幅严格互补 ⇒
+// 不是近似；且 truncate_px <= 0 时 lod ≡ 1 ⇒ Δg ≡ 0（没有任何东西被丢掉 ⇒ 无需补偿）。
+//
+// ⚠️ **细节波刻意不参与**（Danis 2026-11-30 实测结论）：细节波（0.3~2 m）在足迹内的
+//    相位变化远超一个像素 ⇒ 它的残差在相邻像素间不相关，拿来挪采样位置只会让倒影
+//    「沿横向撕成麻点」；主波的残差是相干的（缓变）⇒ 挪出来的是连续的弯曲/拉丝。
+//    这也是这条链路只保留主波的原因，不是漏写。
+//
+// ⚠️ 相位 / g / amp_gain / Stokes 与 WaveSampleAt 的**主波段逐句同构**：改一处必须同步
+//    另一处（否则「残差」与「法线」不是同一个场）。单独一个循环只为两件事：
+//    ① 振幅权重换成 (1 − lod)；② lod == 1（已解析）的波直接跳过（省掉它的 cos）。
+vec2 WaveMainUnresolvedGradAt(vec2 p, float t, float footprint, float truncate_px) {
+    vec2 res = vec2(0.0);
+    if (uWaveCount <= 0) {
+        return res;
+    }
+    vec2 flow = WaveFlowAt(p + uWaveOriginXZ);
+    float flen = length(flow);
+    vec2 fdir = (flen > 1.0e-6) ? flow / flen : vec2(0.0);
+    float blend = (flen > 1.0e-6) ? clamp(uWaveFlowAlign * flen, 0.0, 1.0) : 0.0;
+    float amp_gain = 1.0 + uWaveFlowWindGain * clamp(flen, 0.0, 1.0);
+    vec2 wu, wdux, wduz;
+    WaveWarpAt(p, /*need_grad=*/true, wu, wdux, wduz);
+    float warp_u_slope = WaveWarpSlopeBound();
+    for (int i = 0; i < 8; ++i) {
+        if (i >= uWaveCount) {
+            break;
+        }
+        vec4 L = uWaveL[i];
+        vec2 d = uWaveDir[i];
+        float dl = length(d);
+        if (dl > 1.0e-6) {
+            d = d / dl;
+        }
+        if (flen > 1.0e-6) {
+            vec2 m = mix(d, fdir, blend);
+            float ml = length(m);
+            if (ml > 1.0e-4) {
+                d = m / ml;
+            }
+        }
+        float k = L.x;
+        float lod = WaveLodAmp(k, footprint, truncate_px);
+        if (lod >= 1.0) {
+            continue;   // 这条波在几何里全幅保留 ⇒ 残差为 0，省掉下面的三角函数
+        }
+        float amp = L.z * amp_gain;
+        float warp_scale = (warp_u_slope > 0.0)
+                               ? min(1.0, kWarpSlopeLimit / (k * warp_u_slope))
+                               : 1.0;
+        float wk = k * warp_scale;
+        float phase = k * dot(d, p) - L.y * t + L.w + wk * dot(wu, d);
+        vec2 g = vec2(k * d.x + wk * dot(wdux, d), k * d.y + wk * dot(wduz, d));
+        res += amp * (1.0 - lod) * g * cos(phase);
+        if (uWaveStokes2 != 0) {
+            // Stokes 项的梯度是 k·amp²·sin2θ·g（振幅**二次**进入）⇒ 被去掉的那部分是
+            // (1 − lod²) 倍（与 WaveSlopeTensor 的能量口径同源）。
+            float sin2 = 2.0 * sin(phase) * cos(phase);
+            res += k * amp * amp * (1.0 - lod * lod) * sin2 * g;
+        }
+    }
+    return res;
+}
+
 // **平面上任意一点**的完整法线（主波梯度 + 细节波梯度）。
 // 唯一出处：WaveNormalAt 与 V2 水皮（按采样点求法线）都走这里。
 vec3 WaveNormalAtXZ(vec2 p_xz, float footprint) {
