@@ -157,8 +157,8 @@ cc_test(
     target_compatible_with = ["@platforms//os:linux", "@platforms//cpu:x86_64"],
 )
 
-# 水皮 SSR 的 GPU 测试：query 趟的 depth/法线口径 + A=0 逐字节等于纯探针。
-# 见 water_ssr_gpu_test.cc 顶部（含三条负向验证的做法）。
+# 水皮 SSR 的 GPU 测试：query 趟的 depth/法线口径 + A=0 逐字节等于纯探针 + 法线钳位
+# + GL 状态归还 + roughness_to_lod=0 语义。见 water_ssr_gpu_test.cc 顶部（六条，含负向验证）。
 cc_test(
     name = "water_ssr_gpu_test",
     srcs = ["water_ssr_gpu_test.cc"],

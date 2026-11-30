@@ -322,11 +322,18 @@ void WaterSkinV2Renderer::UploadCommonUniforms(unsigned int prog, const Inputs& 
 }
 
 void WaterSkinV2Renderer::DestroyQueryTarget() {
-    query_ = WaterSsrQueryTextures{};
     if (query_fbo_ != 0) {
         glDeleteFramebuffers(1, &query_fbo_);
         query_fbo_ = 0;
     }
+    // 三张纹理都是本类生成的（不是别名）⇒ 必须显式删；先解 FBO 再删纹理。
+    const unsigned int texs[3] = {query_.depth_tex, query_.normal_tex, query_.rough_tex};
+    for (unsigned int tex : texs) {
+        if (tex != 0) {
+            glDeleteTextures(1, &tex);
+        }
+    }
+    query_ = WaterSsrQueryTextures{};
 }
 
 void WaterSkinV2Renderer::EnsureQueryTarget(int w, int h) {
@@ -336,6 +343,9 @@ void WaterSkinV2Renderer::EnsureQueryTarget(int w, int h) {
     DestroyQueryTarget();
 
     // 三张全分辨率纹理：窗口深度（R32F，装置按 1/z 用）、视空间法线、rough。
+    // 显式钉在 0 号单元上创建：否则会写当前 active unit（调用方可能停在 5 号等），
+    // 而 DrawQuery 只负责归还它自己用到的 0/2 号单元（2026-11-30 P8 review）。
+    glActiveTexture(GL_TEXTURE0);
     glGenTextures(1, &query_.depth_tex);
     glBindTexture(GL_TEXTURE_2D, query_.depth_tex);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_R32F, w, h, 0, GL_RED, GL_FLOAT, nullptr);
@@ -387,17 +397,20 @@ void WaterSkinV2Renderer::DrawQuery(const Inputs& in, const WaterSsrQueryTuning&
     CHECK(in.waves == nullptr || in.waves->v2)
         << "DrawQuery: Query 的几何口径必须与着色趟一致（waves.v2 == true）";
     CHECK(tuning.resolution_scale > 0.0f);
-    CHECK(tuning.roughness_to_lod > 0.0f);
+    CHECK(tuning.roughness_to_lod >= 0.0f);   // 0 = 永远锐利（与 SsrConfig 同一条语义）
     CHECK(tuning.rough_max > 0.0f && tuning.rough_max <= 1.0f);
     CHECK(tuning.normal_truncate_main_px >= 0.0f);
     CHECK(tuning.normal_truncate_detail_px >= 0.0f);
 
-    EnsureQueryTarget(in.full_w, in.full_h);
-
     // 保存本趟会动到的状态（调用方后续还要接着画水皮/合成）。
+    // ⚠️ 必须在 EnsureQueryTarget **之前**：它建纹理/FBO 时会绑 0 号单元和 FBO，
+    //    先建再存会把"它的临时状态"当成调用方状态恢复回去（2026-11-30 P8 review）。
     GLint prev_fbo = 0;
     GLint prev_viewport[4] = {0, 0, 0, 0};
     GLint prev_program = 0;
+    GLint prev_active = GL_TEXTURE0;
+    GLint prev_bind0 = 0;
+    GLint prev_bind2 = 0;
     const GLint prev_depth_test = glIsEnabled(GL_DEPTH_TEST);
     const GLint prev_blend = glIsEnabled(GL_BLEND);
     const GLint prev_cull = glIsEnabled(GL_CULL_FACE);
@@ -406,6 +419,14 @@ void WaterSkinV2Renderer::DrawQuery(const Inputs& in, const WaterSsrQueryTuning&
     glGetIntegerv(GL_VIEWPORT, prev_viewport);
     glGetIntegerv(GL_CURRENT_PROGRAM, &prev_program);
     glGetIntegerv(GL_DEPTH_WRITEMASK, &prev_depth_mask);
+    glGetIntegerv(GL_ACTIVE_TEXTURE, &prev_active);
+    glActiveTexture(GL_TEXTURE0);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &prev_bind0);
+    glActiveTexture(GL_TEXTURE2);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &prev_bind2);
+    glActiveTexture(static_cast<GLenum>(prev_active));
+
+    EnsureQueryTarget(in.full_w, in.full_h);
 
     glBindFramebuffer(GL_FRAMEBUFFER, query_fbo_);
     glViewport(0, 0, in.full_w, in.full_h);
@@ -442,8 +463,12 @@ void WaterSkinV2Renderer::DrawQuery(const Inputs& in, const WaterSsrQueryTuning&
 
     glUseProgram(0);
 
-    // 恢复调用方的状态（本趟没有用 WBO 的 BindForDraw/EndDraw 对，
-    // 也就不碰它的混合方程 —— 只改 GL 开关，全部在这里还原）。
+    // 恢复调用方的状态（本趟没有用 WBO 的 BindForDraw/EndDraw 对，也就不碰混合方程）。
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, static_cast<unsigned int>(prev_bind0));
+    glActiveTexture(GL_TEXTURE2);
+    glBindTexture(GL_TEXTURE_2D, static_cast<unsigned int>(prev_bind2));
+    glActiveTexture(static_cast<GLenum>(prev_active));
     glBindFramebuffer(GL_FRAMEBUFFER, static_cast<unsigned int>(prev_fbo));
     glViewport(prev_viewport[0], prev_viewport[1], prev_viewport[2], prev_viewport[3]);
     glUseProgram(static_cast<unsigned int>(prev_program));
@@ -463,7 +488,6 @@ void WaterSkinV2Renderer::DrawQuery(const Inputs& in, const WaterSsrQueryTuning&
     } else {
         glDisable(GL_CULL_FACE);
     }
-    glActiveTexture(GL_TEXTURE0);
 }
 
 void WaterSkinV2Renderer::Draw(const Inputs& in, int sample_count,

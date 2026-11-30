@@ -906,11 +906,12 @@ struct SsrConfig {
 // 没有逐像素材质）。共用一个实例会变成"调水皮把地板搞坏"。
 //
 // 与实心不同的几处（都体现在下面的默认值里）：
-//   · roughness_cutoff = 1：水面的粗糙度已经按**波浪方差**逐像素算好（见水皮 query pass），
-//     再按阈值跳过射线等于把远处整片倒影扔掉；
+//   · roughness_cutoff = 1：水面的粗糙度已经按**像素内法线方差**逐像素算好（见水皮 query
+//     pass），再按阈值跳过射线等于把远处整片倒影扔掉；
 //   · max_distance_m / max_ray_pixels 更宽松：水面上能看到的反射都很远（岸/船）；
 //   · 遮丑滤波器默认开（补洞/离群；小波关）：水面的 SSR 也是屏幕空间，1px 缝/毛刺同样要压。
-// 用不到的字段（ao / backface_* / debug_coverage）只在实心合成层里生效，水皮忽略。
+// 明确**不设**的字段：ao / backface_* / debug_coverage 只由实心 `SsrComposite` 解释，
+// 水皮直接消费 `SsrChainResult::reflection_tex`，这些字段在水皮链路上没有语义。
 inline SsrConfig DefaultWaterSsrConfig() {
     SsrConfig c;
     c.enabled = true;
@@ -921,9 +922,8 @@ inline SsrConfig DefaultWaterSsrConfig() {
     c.max_ray_pixels = 220;
     c.roughness_cutoff = 1.0f;
     c.roughness_to_lod = 8.0f;
-    // 2026-11-27 Danis：背面命中默认用 SSR 颜色；遮丑三件套里补洞/离群默认开、小波关。
-    c.backface_use_ssr = true;
-    c.backface_dim = 1.0f;
+    // 遮丑三件套里补洞/离群默认开、小波关（水面用的就是装置里的这三个，实心那套 backface
+    // 字段在水皮链路上不参与，故不设）。
     c.filter_hole_fill = true;
     c.filter_outlier_clamp = true;
     c.filter_atrous = false;
@@ -1005,7 +1005,8 @@ struct WaterWaves {
     bool displacement = true;
 
     // debug：0 = 正常；1 = 把交点法线编码成颜色输出（N*0.5+0.5）。
-    // 只用于定位「法线噪点」，不属于产品配置。
+    // 水皮 SSR 另有三档：20 = 覆盖率 A，21 = 命中辐亮度 L，22 = 反射方向仰角符号
+    // （红 = 指到水面以下 / 绿 = 指到天上）。只用于定位，不属于产品配置。
     int debug = 0;
 
     // ── 大尺度流向（flow map）──

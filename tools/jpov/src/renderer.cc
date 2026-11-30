@@ -2200,8 +2200,9 @@ void Renderer::Render(const RenderCommandList& cmds,
                             wsi.ssr_reflection_tex = ref.reflection_tex;
 
                             // 装置内已存/恢 FBO/viewport/program，但主 pass 后续假设
-                            // "3D FBO 已绑 + MRT 两附件"：补齐。
-                            glBindFramebuffer(GL_FRAMEBUFFER, fbo_hdr_);
+                            // "3D FBO 已绑 + MRT 两附件"：补齐（用本帧的 3D 目标，
+                            // 不写死 fbo_hdr_ —— 虽然水皮已 CHECK use_hdr，少一层隐含假设）。
+                            glBindFramebuffer(GL_FRAMEBUFFER, fbo_3d_target);
                             glViewport(0, 0, fbo_3d_w, fbo_3d_h);
                             const GLenum mrt_w2[2] = {GL_COLOR_ATTACHMENT0,
                                                       GL_COLOR_ATTACHMENT1};

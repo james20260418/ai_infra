@@ -5,8 +5,9 @@
 //   **两个独立实例**（实心场景与水面各一套，值差得很远），两份各自手写 26 行映射必然漂移
 //   ——「加一个旋钮改一处、另一处静默用默认值」是最难查的那类 bug。
 //
-// 调用方责任：`SsrConfig` 里用不到的字段（水皮不看 ao / backface_* / debug_coverage）
-// 照样被复制进 `SsrParams`，无害 —— 装置层面这些量只由消费端解释。
+// 调用方责任：`SsrConfig` 里只有装置参数会进 `SsrParams`；`ao` / `backface_*` /
+// `debug_coverage` 是**消费端**字段（水皮直接忽略，实心由 `SsrComposite` 解释），
+// 本映射刻意不复制（`SsrParams` 也没有这些字段）。
 
 #ifndef JPOV_SRC_SSR_SSR_PARAMS_H_
 #define JPOV_SRC_SSR_SSR_PARAMS_H_

@@ -376,6 +376,11 @@ public:
     //（2026-11-27 第二次崩，Danis 贴日志 `得到 2`）。存在 N 上从结构上不可能再翻。
     int water_ssr_downscale_n_ = 2;
     void SetWaterSsrDownscaleN(float n) {
+        // NaN / Inf 直接忽略（面板不会给，但 CLI `strtof` 会给）：lround(NaN/Inf) 是未定义值，
+        // 再 cast 到 int 属于 UB，不能让它流进 resolution_scale。
+        if (!std::isfinite(n)) {
+            return;
+        }
         water_ssr_downscale_n_ =
             std::clamp(static_cast<int>(std::lround(n)), 1, 4);   // 拖拽中途的小数在这里消失
     }
@@ -386,6 +391,11 @@ public:
 
     // 沿固定世界方位摆船（距离 = 离场景原点；船体最低点始终压在水位下 kShipDraftM）
     void SetShipDistance(float distance_m) {
+        // 面板范围 0~1000 m；CLI 没有面板的夹取 ⇒ 在这里做唯一的合法化点。
+        if (!std::isfinite(distance_m)) {
+            return;
+        }
+        distance_m = std::clamp(distance_m, 0.0f, 1000.0f);
         ship_distance_m_ = distance_m;
         ship_distance_f_ = distance_m;
         ship_.center = {kShipDirX * distance_m, ship_base_y_, kShipDirZ * distance_m};

@@ -53,16 +53,15 @@ struct WaterSsrQueryTextures {
     int height = 0;
 };
 
-// query 趟的三个换算量（属于**装置**的口径，由 Renderer 从 SsrConfig 取）。
+// query 趟的参数（属于**装置**的口径，由 Renderer 从 SsrConfig / WaterCommand 取）。
 // 放这里而不是放进 Inputs：它们只影响"如何向装置描述自己"，不影响水皮出图。
 struct WaterSsrQueryTuning {
     float resolution_scale = 0.5f;    // 1/N（> 0），装置的降采样倍率
-    float roughness_to_lod = 8.0f;    // > 0，装置的 roughness → mip 级斜率
+    float roughness_to_lod = 8.0f;    // >= 0，装置的 roughness → mip 级斜率（0 = 永远锐利）
     float rough_max = 0.35f;          // (0, 1]，rough 上限（≈ 探针 LOD cap）
-    // 谱截断乘数（波长 < 3T~8T 像素的波**不进 query 法线**；0 = 不截断）。
-    // 见 WaterCommand::ssr_normal_truncate_px 的注释：这是倒影噪点的直接旋钮。
     // 谱截断乘数（波长 < 3T~8T 像素的波**不进 query 法线**；0 = 该族不截断）。
     // 主波 / 细节波分开：截细节波只去噪，截主波会把水面反射"压平"。
+    // 这里的 0 是"不覆盖"的中性默认；产品默认由 WaterCommand 给（主波 0 / 细节波 1）。
     float normal_truncate_main_px = 0.0f;
     float normal_truncate_detail_px = 0.0f;
     // 1 = 把 query 法线魔改到"反射方向 ≥ sin1°"（与着色趟 env 的钳位同口径）。
@@ -122,8 +121,6 @@ private:
     // query 趟的三附件目标（R32F 深度 / RGBA16F 法线 / RGBA16F rough）。懒创建。
     void EnsureQueryTarget(int w, int h);
     void DestroyQueryTarget();
-    // truncate_override_px > 0 ⇒ 覆盖波浪谱自带的截断乘数（只给 query 趟用：
-    // 着色趟必须与天球折射同口径，query 趟刻意用更强的截断压掉亚像素噪声）。
     // truncate_*_px >= 0 ⇒ 覆盖波浪谱自带的截断乘数（只给 query 趟用：
     // 着色趟必须与天球折射同口径，query 趟刻意用自己的一组值）。
     // < 0（默认）= 不覆盖，用谱自己的口径。

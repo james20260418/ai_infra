@@ -1,4 +1,4 @@
-// JPOV 水皮 SSR 的 GPU 测试 —— 锁三件事
+// JPOV 水皮 SSR 的 GPU 测试 —— 锁六件事
 //
 // ① **query 趟的 depth 口径**（`QueryDepthMatchesAnalyticPlane`）：
 //    平水面 + 已知机位 ⇒ 窗口深度必须等于解析射线∩平面再投影的值。
@@ -13,11 +13,19 @@
 //    这条同时守住"L 在 A=0 处可能是 NaN/Inf"的防线（乘 0 会污染 env）。
 // ④ **query 法线钳到地平线**（`QueryNormalClampKeepsRayAboveHorizon`）：
 //    关掉钳位时必须存在反射方向低于地平线的像素（否则测不出东西），打开后必须全部 ≥ sin1°。
+// ⑤ **DrawQuery 归还调用方 GL 状态**（`DrawQueryRestoresCallerGlState`）：
+//    FBO / active texture / 用到的 0、2 号单元绑定必须原样；P8 review 抓到的纹理泄漏与
+//    "先建目标再存状态"都在同一条链路上。
+// ⑥ **roughness_to_lod = 0 永远锐利**（`ZeroRoughToLodKeepsQuerySharp`）：
+//    0 不能被写成"除一个极小值再夹到 rough_max"（方向正好反了）。
 //
 // 负向验证（提交前实测过）：
 //   · 把 query 的 depth 写成"欧氏 t 原样"⇒ ① 红；
 //   · 把视空间法线的 z 符号写反（−dot 写成 +dot）⇒ ② 红；
-//   · 把 `if (ssr.a > 0)` 去掉、直接 mix ⇒ ③ 红（NaN 传播）。
+//   · 把 `if (ssr.a > 0)` 去掉、直接 mix ⇒ ③ 红（NaN 传播）；
+//   · 把钳位函数改成直接 `return N` ⇒ ④ 红（on.first > 0）；
+//   · 把 DrawQuery 的恢复段删掉 ⇒ ⑤ 红；
+//   · 把 rough 算式换回 `lod / max(x, 1e-6)` ⇒ ⑥ 红。
 //
 // 合成输入：不需要场景/物体 —— 水皮的输入只有「相机 + 平面 + 场景深度」，
 // SSR 的输入只有「L/A 两张屏幕图」，两者都能直接造出来。
@@ -493,5 +501,121 @@ TEST(WaterSsrGpu, QueryNormalClampKeepsRayAboveHorizon) {
 }
 
 
+
+
+// ⑤ DrawQuery 必须**原样归还**调用方的 GL 状态（P8 review 2026-11-30 的回归锁）。
+//    历史坑：EnsureQueryTarget 在建纹理/FBO 时会把 FBO 绑到 0、把当前纹理单元改掉；
+//    如果先建再存状态，就会把"它的临时状态"当成调用方状态恢复回去（首帧/改窗口尺寸时
+//    后面的 pass 会画到默认 framebuffer）。这条测试把 FBO / active texture / 0/2 号单元
+//    的绑定都钉住。
+TEST(WaterSsrGpu, DrawQueryRestoresCallerGlState) {
+    Fixture f;
+    f.SetUp();
+    WaterSkinV2Renderer::Inputs in = f.BaseInputs();
+    WaterSsrQueryTuning tuning;
+
+    // Begin 是"本帧目标准备"，不属于 DrawQuery 的要归还范围；先 Begin，再摆调用方状态。
+    f.v2.Begin(kWidth, kHeight);
+
+    // 调用方状态：自己的 FBO + 5 号单元 + 0/2 号单元各绑一张哨兵纹理。
+    unsigned int caller_fbo = 0;
+    glGenFramebuffers(1, &caller_fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, caller_fbo);
+    unsigned int sentinel[3] = {0, 0, 0};
+    glGenTextures(3, sentinel);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, sentinel[0]);
+    glActiveTexture(GL_TEXTURE2);
+    glBindTexture(GL_TEXTURE_2D, sentinel[1]);
+    glActiveTexture(GL_TEXTURE5);
+    glBindTexture(GL_TEXTURE_2D, sentinel[2]);
+    GLint caller_active = GL_TEXTURE0;
+    glGetIntegerv(GL_ACTIVE_TEXTURE, &caller_active);   // = GL_TEXTURE5
+    EXPECT_EQ(caller_active, static_cast<GLint>(GL_TEXTURE5));
+
+    // 前置：确认哨兵真的在 0 号单元上（否则测的是 setup，不是 DrawQuery）。
+    GLint before_bind0 = 0;
+    glActiveTexture(GL_TEXTURE0);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &before_bind0);
+    EXPECT_EQ(before_bind0, static_cast<GLint>(sentinel[0]));
+    glActiveTexture(static_cast<GLenum>(caller_active));
+
+    f.v2.DrawQuery(in, tuning);
+
+    GLint after_fbo = 0;
+    GLint after_active = GL_TEXTURE0;
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &after_fbo);
+    glGetIntegerv(GL_ACTIVE_TEXTURE, &after_active);
+    EXPECT_EQ(after_fbo, static_cast<GLint>(caller_fbo));
+    EXPECT_EQ(after_active, caller_active);
+
+    const GLenum units[3] = {GL_TEXTURE0, GL_TEXTURE2, GL_TEXTURE5};
+    for (int i = 0; i < 3; ++i) {
+        GLint bound = 0;
+        glActiveTexture(units[i]);
+        glGetIntegerv(GL_TEXTURE_BINDING_2D, &bound);
+        EXPECT_EQ(bound, static_cast<GLint>(sentinel[i])) << "unit " << units[i];
+    }
+
+    // 收尾：把状态还原到测试自己的基线，避免污染同一进程里的后续 case。
+    for (GLenum unit : units) {
+        glActiveTexture(unit);
+        glBindTexture(GL_TEXTURE_2D, 0);
+    }
+    glActiveTexture(GL_TEXTURE0);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glDeleteTextures(3, sentinel);
+    glDeleteFramebuffers(1, &caller_fbo);
+    f.TearDown();
+}
+
+// ⑥ roughness_to_lod = 0 的语义是"永远锐利"（SsrConfig 字段注释）：
+//    query 的 rough 必须恒 0，而不是"除一个极小值再夹到上限"（方向正好反了）。
+//    负向验证：把 shader 里的三元式换回 `lod / max(x,1e-6)` ⇒ 本测试红。
+TEST(WaterSsrGpu, ZeroRoughToLodKeepsQuerySharp) {
+    Fixture f;
+    f.SetUp();
+    WaterSkinV2Renderer::Inputs in = f.BaseInputs();
+    in.camera.position = Vec3f{0.0f, 1.5f, 9.0f};
+    in.camera.target = Vec3f{0.0f, 0.0f, -20.0f};
+    jpov::WaterWaves waves;
+    waves.v2 = true;
+    waves.enabled = true;
+    waves.num_waves = 3;
+    waves.waves[0] = jpov::WaterWave{1.0f, 0.0f, 9.0f, 0.6f, 0.2f};
+    waves.waves[1] = jpov::WaterWave{0.4f, 0.9f, 5.0f, 0.35f, 1.4f};
+    waves.waves[2] = jpov::WaterWave{-0.7f, 0.7f, 0.8f, 0.15f, 2.2f};
+    in.waves = &waves;
+
+    const auto max_rough = [&](float slope) {
+        WaterSsrQueryTuning tuning;
+        tuning.roughness_to_lod = slope;
+        f.v2.Begin(kWidth, kHeight);
+        f.v2.DrawQuery(in, tuning);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        const std::vector<float> rgh = ReadRgba(f.v2.query().rough_tex);
+        float m = 0.0f;
+        int n = 0;
+        for (int py = 0; py < kHeight; ++py) {
+            for (int px = 0; px < kWidth; ++px) {
+                const size_t i = (static_cast<size_t>(py) * kWidth + px) * 4;
+                m = std::max(m, rgh[i + 3]);
+                if (rgh[i + 3] > 0.01f) {
+                    ++n;
+                }
+            }
+        }
+        return std::pair<float, int>{m, n};
+    };
+
+    const std::pair<float, int> zero = max_rough(0.0f);
+    EXPECT_EQ(zero.first, 0.0f) << "roughness_to_lod=0 时 rough 必须恒 0（旧式会夹到 0.35）";
+    EXPECT_EQ(zero.second, 0);
+
+    const std::pair<float, int> normal = max_rough(8.0f);
+    EXPECT_GT(normal.first, 0.01f) << "有波浪时 rough 必须非 0（否则本测试测不出东西）";
+    EXPECT_GT(normal.second, 10);
+    f.TearDown();
+}
 
 }  // namespace

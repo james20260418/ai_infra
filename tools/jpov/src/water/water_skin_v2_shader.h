@@ -608,8 +608,10 @@ void ShadeAboveV2(WaterSurfaceV2 s, out WaterShadeV2 o) {
         vec3 refl = textureLod(uEnvCube, ClampReflectionAboveHorizon(reflect(g.rd, g.N)),
                               env_lod).rgb * uEnvScale;
         // SSR 替换（不叠加）：A 是装置给的覆盖率，A = 0 的行**逐字节**退回探针。
+        // clamp 是防御：装置理论上给 [0,1]，但升采样权重和可能带一点浮点越界；
+        // mix 的外插会把倒影提亮，属于"不该有但也不该信"的输入。
         if (uSsrOn != 0 && ssr_refl.a > 0.0) {
-            refl = mix(refl, ssr_refl.rgb, ssr_refl.a);
+            refl = mix(refl, ssr_refl.rgb, clamp(ssr_refl.a, 0.0, 1.0));
         }
         // 半向量随 rd 变（将来接子像素射线时每个样本一条）⇒ 逐样本算，别提到循环外。
         vec3 H = uSunToward - g.rd;
@@ -710,8 +712,12 @@ void main() {
     float blur_screen_px = 2.0 * refl_sigma / max(pixel_angle, 1.0e-6);
     float blur_ssr_px = blur_screen_px / max(uSsrResolutionScale, 1.0e-6);
     float lod = log2(max(blur_ssr_px, 1.0));
-    oQueryRough = vec4(0.0, 0.0, 0.0,
-                       clamp(lod / max(uSsrRoughnessToLod, 1.0e-6), 0.0, uSsrRoughMax));
+    // uSsrRoughnessToLod = 0 的语义是"永远锐利"（与 SsrConfig 字段注释一致）：
+    // 不能用 max(x, 1e-6) 除 —— 那会得到无穷大再夹到 rough_max，方向正好反了。
+    float rough = (uSsrRoughnessToLod > 0.0)
+                      ? clamp(lod / uSsrRoughnessToLod, 0.0, uSsrRoughMax)
+                      : 0.0;
+    oQueryRough = vec4(0.0, 0.0, 0.0, rough);
 }
 )glsl";
 
@@ -879,7 +885,9 @@ bool EmitSsrDebugV2(WaterSurfaceV2 s, int mode) {
     if (mode != 20 && mode != 21) {
         return false;
     }
-    vec4 ssr = texelFetch(uSsrReflection, ivec2(gl_FragCoord.xy), 0);
+    // SSR 关闭时不要采未绑定的 sampler（GL 未定义行为）；直接给黑。
+    vec4 ssr = (uSsrOn != 0) ? texelFetch(uSsrReflection, ivec2(gl_FragCoord.xy), 0)
+                             : vec4(0.0);
     vec3 c = (mode == 20) ? vec3(ssr.a) : ssr.rgb;
     oAccum = vec4(c, 1.0);
     oReveal = 1.0;

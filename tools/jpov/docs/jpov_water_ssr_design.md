@@ -72,9 +72,9 @@ refl_i = mix( env_i , L_ssr , A )        // 逐样本（F 逐样本，mean(F·E)
 
 | 字段 | 水皮 | 理由 |
 |---|---|---|
-| `roughness_cutoff` | **1.0** | 水面的 rough 已按波浪方差逐像素算好；再按阈值跳过射线 = 把远处倒影整片扔掉 |
+| `roughness_cutoff` | **1.0** | 水面的 rough 已按像素内法线方差逐像素算好；再按阈值跳过射线 = 把远处倒影整片扔掉 |
 | `max_distance_m` / `max_ray_pixels` | 1000 / 220 | 水面上的反射都很远（岸/船） |
-| 三个遮丑滤波器 | 关 | 它们是为金属调的形状，先按原样看 |
+| 三个遮丑滤波器 | 补洞/离群开，小波关 | 水面 SSR 也是屏幕空间：1px 缝/毛刺同样要压；小波会明显发虚，留成开关 |
 
 ## 5. query 法线：钳到地平线（默认开）+ 可选谱截断
 
@@ -137,6 +137,10 @@ T 越大倒影越"成块"（SSR 与纯探针的差异面积变小、带内 HF �
 截断的判据与 V1 的老口径是同一个（3~8 px 带 × T），不是新概念；面板两根滑条 +
 `--water-ssr-truncate-main/-detail` 只为归因"噪点来自哪一族"。
 
+⚠️ query 的 T 同时作用于**求交高度与法线**（复用同一份 `ResolveWaveTruncation`）。
+产品默认两侧完全一致（主波 0 / 细节波 1）；调试时把 SSR 的 T 拖到与着色趟不同，
+query 深度对应的是"截断后的水面"，与着色水面会有亚像素差（倒影可能轻微错位）。
+
 ### 5.4 未解析的细节波：**只截断，不补偿**（2026-11-30 定案）
 
 **结论：被谱截断的波就这样丢掉，不做任何图像域或粗糙度侧的"补全"。**
@@ -183,15 +187,19 @@ T 越大倒影越"成块"（SSR 与纯探针的差异面积变小、带内 HF �
    由 rough→mip 的模糊吸收；S 取 4 已经超出 SSR 能表达的分辨率（Danis 2026-11-27 判断）。
 4. 水下支路（TIR + 深海积分）与 V1 完全没动。
 5. 链路成本按**全屏面积**算，不是只算水面像素。
+6. 源法线来自属性 pass：覆盖**所有 object3d + 蒙皮反射体**；`instanced_object` 不进属性 pass
+   （既有边界，实心 SSR 同理）。场景 4 的遮挡物（海底/立柱/帆船）都是 object3d，不受影响。
 
 ## 8. 验收
 
-- `bazel test //tools/jpov/test/water:all` → 10 targets / 98 cases 全绿（含 V1/V2 gold 逐字节）；
+- `bazel test //tools/jpov/test/water:all` → 10 targets / 100 cases 全绿（含 V1/V2 gold 逐字节）；
   `//tools/jpov/test/ssr:all` → 5 targets / 43 cases 全绿（装置本身没改）。
-- 新增 `water_ssr_gpu_test`（4 cases，前三条做过负向验证）：
+- 新增 `water_ssr_gpu_test`（6 cases，逐条做过负向验证）：
   ① query 深度 = 解析射线∩平面再投影；② query 法线 = `(0,1,0)` 的视空间坐标；
   ③ `A = 0` 且 `L = NaN` ⇒ 输出与"没有 SSR"**逐字节**相同（去掉 `if (a > 0)` 闸门立刻红）；
-  ④ 开钳位后 query 法线的反射方向 y 分量半正定（关掉时必须存在低于地平线的像素）。
+  ④ 开钳位后 query 法线的反射方向 y 分量半正定（关掉时必须存在低于地平线的像素）；
+  ⑤ `DrawQuery` 原样归还调用方 FBO / active texture / 0、2 号单元绑定；
+  ⑥ `roughness_to_lod = 0` ⇒ query rough 恒 0（旧式除以 1e-6 会反向夹到上限）。
 - 视觉：`--capture-water-ssr <dir>` 出 5 机位 × on/off；调试档 `--water-debug 20`（A）/`21`（L）；
   面板滑条：SSR 开关 / 降采样 1/N / 截断 T 主波+细节波 / 法线钳位 / 帆船距离 / 射线预算。
 - 场景 4 新增远景荷兰帆船（Tripo 生成，20k 三角，`models/dutch_ship.glb`）：水面倒影的可读靶子，
