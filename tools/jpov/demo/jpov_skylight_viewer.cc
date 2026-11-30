@@ -1362,10 +1362,25 @@ int RunCaptureOceanLab(const std::string& out_dir, bool show_ui, float wave_time
 // 判据：
 //   · off 必须与改动前**逐字节**一致（纯探针 = 旧行为）；
 //   · on 时帆船/立柱的倒影应该出现在水面倒影带里，A（覆盖率）随掠射/距离连续淡出。
-int RunCaptureWaterSsr(const std::string& out_dir, float ssr_truncate_px,
-                       float ssr_truncate_main_px, float ssr_truncate_detail_px,
-                       int ssr_clamp, int water_debug, float ship_distance_m,
-                       float ssr_downscale_n) {
+// --capture-water-ssr 的全部旋钮（<0 / -1 = 用默认）。
+struct WaterSsrCaptureOpts {
+    float truncate_px = -1.0f;
+    float truncate_main_px = -1.0f;
+    float truncate_detail_px = -1.0f;
+    int clamp = -1;
+    int water_debug = 0;
+    float ship_distance_m = -1.0f;
+    float downscale_n = -1.0f;
+};
+
+int RunCaptureWaterSsr(const std::string& out_dir, const WaterSsrCaptureOpts& opt) {
+    const float ssr_truncate_px = opt.truncate_px;
+    const float ssr_truncate_main_px = opt.truncate_main_px;
+    const float ssr_truncate_detail_px = opt.truncate_detail_px;
+    const int ssr_clamp = opt.clamp;
+    const int water_debug = opt.water_debug;
+    const float ship_distance_m = opt.ship_distance_m;
+    const float ssr_downscale_n = opt.downscale_n;
     const float kPi = 3.14159265358979323846f;
     JPOV::Config cfg;
     cfg.title = "JPOV — 水皮 SSR A/B（headless）";
@@ -2600,10 +2615,15 @@ int main(int argc, char** argv) {
         return RunCaptureEnv(env_out_dir);
     }
     if (!water_ssr_out_dir.empty()) {
-        return RunCaptureWaterSsr(water_ssr_out_dir, water_ssr_truncate_px,
-                                  water_ssr_truncate_main_px, water_ssr_truncate_detail_px,
-                                  water_ssr_clamp, water_debug, ship_distance_m,
-                                  water_ssr_downscale_n);
+        WaterSsrCaptureOpts opt;
+        opt.truncate_px = water_ssr_truncate_px;
+        opt.truncate_main_px = water_ssr_truncate_main_px;
+        opt.truncate_detail_px = water_ssr_truncate_detail_px;
+        opt.clamp = water_ssr_clamp;
+        opt.water_debug = water_debug;
+        opt.ship_distance_m = ship_distance_m;
+        opt.downscale_n = water_ssr_downscale_n;
+        return RunCaptureWaterSsr(water_ssr_out_dir, opt);
     }
     if (!ocean_lab_ui_out_dir.empty()) {
         return RunCaptureOceanLab(ocean_lab_ui_out_dir, /*show_ui=*/true, ocean_time_s,

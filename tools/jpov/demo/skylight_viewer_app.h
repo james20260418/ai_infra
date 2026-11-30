@@ -392,8 +392,9 @@ public:
     }
     // query 法线的谱截断乘数（0 = 该族不截断）。主波 / 细节波**分开**：
     //   截细节波 = 只去噪（它只进法线）；截主波 = 会把水面反射"压平"（它还管几何/剪影）。
+    // 默认细节波 1（= 3~8 px 线，与着色趟同一条），主波 0。
     float water_ssr_truncate_main_px_ = 0.0f;
-    float water_ssr_truncate_detail_px_ = 0.0f;
+    float water_ssr_truncate_detail_px_ = 1.0f;
     bool water_skin_on_ = true;
     bool water_medium_on_ = true;
     // 短波（毛细波/短重力波）：只进 MSS（不改 displacement / 法线 / 求交）。
@@ -726,15 +727,15 @@ public:
     float ssr_fade_budget_px_ = 0.0f;      // ① 命中点离射线预算还剩多少
     float ssr_fade_edge_px_ = 0.0f;        // ② 反射体像素 P 贴边
     float ssr_fade_hit_edge_px_ = 0.0f;    // ③ 命中点 Q 贴边
-    // 遮丑滤波器（2026-11-13）：三个 toggle 各自独立，默认全关 = 旧行为。
-    bool  ssr_filter_hole_ = false;        // ① 形态学补洞（1px 梳齿缝）
-    bool  ssr_filter_clamp_ = false;       // ② 方差引导离群抑制（毛刺）
+    // 遮丑滤波器（2026-11-13）：三个 toggle 各自独立。2026-11-27 起补洞/离群默认开。
+    bool  ssr_filter_hole_ = true;         // ① 形态学补洞（1px 梳齿缝）—— 2026-11-27 默认开
+    bool  ssr_filter_clamp_ = true;        // ② 方差引导离群抑制（毛刺）—— 2026-11-27 默认开
     bool  ssr_filter_atrous_ = false;      // ③ 边缘保持 à-trous（多尺度）
     float ssr_filter_atrous_iters_ = 1.0f; // ③ 趟数 1..3（步长 1/2/4）
     float ssr_filter_clamp_k_ = 2.0f;      // ② 允许偏离几倍标准差（面板暂未暴露，拍摄用 env）
     // 背面命中的两个正交 flag（2026-11-13）：模块照常给颜色，处置在这里。
     // 默认 (false, 1.0) = 交回 env = 与旧行为逐字节相同（gold 不动）；交互时再打开。
-    bool  ssr_backface_use_ssr_ = false;   // false = 用 env；true = 用 SSR 颜色
+    bool  ssr_backface_use_ssr_ = true;    // true = 用 SSR 颜色（2026-11-27 默认开）
     float ssr_backface_dim_ = 1.0f;        // 该像素最终采用那份颜色的亮度因子
     void SetSsr(bool on) { ssr_on_ = on; }
 
@@ -1380,11 +1381,14 @@ private:
                     // 不额外做事：time_s 的取值在渲染体里按开关分叉
                 }
                 // 亚像素补偿三条通道（σ² 本身按谱截断自动推导，没有开关）
-                ui_.Checkbox("V2 探针模糊 (env LOD←σ²)", &water_v2_env_lod_, row(1, 16));
-                ui_.Checkbox("V2 M1 lobe 拉宽 (a2←2σ²)", &water_v2_m1_, row(1, 17));
-                ui_.Checkbox("V2 M2 多散射对账", &water_v2_m2_, row(1, 18));
+                // 2026-11-27 Danis：V2 探针模糊 / M1 / M2 **默认常开**，UI 撤掉
+                //（它们是正确性的一部分，不是调参手感；关掉只会看到假象）。
+                // 代码里仍可经 WaterWaves::v2_env_lod / v2_m1 / v2_m2 关掉（A/B 用 CLI 场景）。
                 ui_.Checkbox("V2 M3 glints (各向异性+颗粒)", &water_v2_m3_, row(1, 19));
                 ui_.Checkbox("SMAA 抗锯齿", &smaa_on_, row(1, 20));
+                // 遮丑三件套里的小波（à-trous）：补洞/离群默认开，这一根留成开关。
+                ui_.Checkbox("水皮 SSR 小波遮丑 (à-trous)", &water_ssr_.filter_atrous,
+                             row(1, 16));
 
                 // ── 水皮 SSR（2026-11-27）：倒影 = SSR + 探针兜底 ──
                 // 关掉 = 逐字节回到纯探针；这是验收"单调改进"的 A/B 基线。
@@ -1400,9 +1404,9 @@ private:
                         SetWaterSsrDownscaleN(ssr_n);
                     }
                 }
-                // query 法线的谱截断：0 = 逐字用中心法线（倒影会被亚像素波切碎）
-                // 谱截断**主波/细节波分开**：细节波只进法线（截它=纯去噪），
-                // 主波还管几何/剪影（截它会把水面反射压平）—— 归因必须能分开。
+                // query 法线的谱截断：0 = 逐字用中心法线（倒影会被亚像素波切碎）。
+                // 谱截断**主波/细节波分开**：细节波默认 1（纯去噪），主波默认 0
+                //（截主波会把水面反射压平）。截掉的细节波不做任何补偿。
                 ui_.SliderFloat("水皮 SSR 截断 T 主波", &water_ssr_truncate_main_px_,
                                 row(0, 20), 0.0f, 8.0f, 1);
                 ui_.SliderFloat("水皮 SSR 截断 T 细节波", &water_ssr_truncate_detail_px_,

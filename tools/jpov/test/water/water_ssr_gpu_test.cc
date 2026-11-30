@@ -11,6 +11,8 @@
 // ③ **A = 0 ⇒ 逐字节等于纯探针**（`ZeroCoverageEqualsEnvOnly`）：
 //    装置报 A = 0 的像素，着色器必须**完全**走环境探针那条路（不是"乘 0"）。
 //    这条同时守住"L 在 A=0 处可能是 NaN/Inf"的防线（乘 0 会污染 env）。
+// ④ **query 法线钳到地平线**（`QueryNormalClampKeepsRayAboveHorizon`）：
+//    关掉钳位时必须存在反射方向低于地平线的像素（否则测不出东西），打开后必须全部 ≥ sin1°。
 //
 // 负向验证（提交前实测过）：
 //   · 把 query 的 depth 写成"欧氏 t 原样"⇒ ① 红；
@@ -489,5 +491,7 @@ TEST(WaterSsrGpu, QueryNormalClampKeepsRayAboveHorizon) {
                            << on.first << "/" << on.second << " 个像素低于它";
     f.TearDown();
 }
+
+
 
 }  // namespace

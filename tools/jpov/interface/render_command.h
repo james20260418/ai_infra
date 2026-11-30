@@ -909,7 +909,7 @@ struct SsrConfig {
 //   · roughness_cutoff = 1：水面的粗糙度已经按**波浪方差**逐像素算好（见水皮 query pass），
 //     再按阈值跳过射线等于把远处整片倒影扔掉；
 //   · max_distance_m / max_ray_pixels 更宽松：水面上能看到的反射都很远（岸/船）；
-//   · 三个遮丑滤波器保持关：它们是为金属调的形状，水面先按原样看，需要再加。
+//   · 遮丑滤波器默认开（补洞/离群；小波关）：水面的 SSR 也是屏幕空间，1px 缝/毛刺同样要压。
 // 用不到的字段（ao / backface_* / debug_coverage）只在实心合成层里生效，水皮忽略。
 inline SsrConfig DefaultWaterSsrConfig() {
     SsrConfig c;
@@ -921,6 +921,12 @@ inline SsrConfig DefaultWaterSsrConfig() {
     c.max_ray_pixels = 220;
     c.roughness_cutoff = 1.0f;
     c.roughness_to_lod = 8.0f;
+    // 2026-11-27 Danis：背面命中默认用 SSR 颜色；遮丑三件套里补洞/离群默认开、小波关。
+    c.backface_use_ssr = true;
+    c.backface_dim = 1.0f;
+    c.filter_hole_fill = true;
+    c.filter_outlier_clamp = true;
+    c.filter_atrous = false;
     return c;
 }
 
@@ -1186,17 +1192,18 @@ struct WaterCommand {
     // 波长 < 3·T 个**像素**的波不进 query 法线（T=0 = 不截断 = 逐字用中心法线）。
     //
     // 为什么有这条：着色趟每个像素有 S 个法线样本、而且探针是连续的（env LOD 按方差糊），
-    // 亚像素波在那里只是**能量**；而 SSR 只有**一条**射线 —— 亚像素波让这条射线逐像素乱跳。
-    // 截断的判据与 V1 的老口径同一个（3~8 px 带 × T），不是新概念。
+    // 亚像素波在那里只是**能量**；而 SSR 只有**一条**射线 —— 亚像素波让这条射线逐像素乱跳，
+    // 倒影目标（船/岸）被切成"命中 / 落空"交替的噪点。
     //
-    // **默认 0（不截断）**：实测"把反射方向钳到地平线以上"（ssr_clamp_normal_above_horizon）
-    // 已经把噪点降了 3/4，截断的边际收益在带内几乎为零、而且会牺牲倒影的波浪扭曲
-    //（Danis 2026-11-27：最不济才接受截断，不想丢细节）⇒ 留成可选旋钮。
-    // **主波 / 细节波分开**（Danis 2026-11-27）：两族在倒影里的角色不同 —— 主波还管几何/
-    // 剪影（截它会让水面"变平"），细节波只进法线（截它只去噪、不动形状）⇒ 噪点归因必须
-    // 能分开。0 = 该族不截断（默认两族都是 0）。
+    // **只做截断，不做补偿**（2026-11-30 Danis 定案）：被截掉的未解析细节波**就这样丢掉** ——
+    // 不做图像域位移/展宽（会把船倒影搬到船上方、把亮命中抹到水体上，且与几何脱钩），
+    // 也不再设"未解析斜率 → 粗糙度"的专用补偿通道。倒影的位置只由解析出来的法线决定，
+    // 干净链路 = 谱截断 + SSR 融合。
+    //
+    // 默认值：细节波 **1**（= V1 的 3~8 px 线，纯去噪）；主波 **0**（不截断）——
+    // 主波还管水面几何/剪影，截它会把倒影压平。两族独立只为归因"噪点来自哪一族"。
     float ssr_normal_truncate_main_px = 0.0f;
-    float ssr_normal_truncate_detail_px = 0.0f;
+    float ssr_normal_truncate_detail_px = 1.0f;
 
     // 把 query 法线魔改到"反射方向 ≥ sin 1°"（默认开）。
     // 理由：掠射水面上约 10%~20% 的波面法线会让反射线指到水面以下，而屏幕空间里
