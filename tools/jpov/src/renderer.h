@@ -21,8 +21,6 @@
 #include "tools/jpov/src/water/water_skin_v2_renderer.h"
 #include "tools/jpov/src/particles/particle_renderer.h"
 #include "tools/jpov/src/strip/strip_renderer.h"
-#include "tools/jpov/src/volume_fire/volume_fire_renderer.h"
-#include "tools/jpov/src/volume_manager.h"
 #include "tools/jpov/src/smaa/smaa_renderer.h"
 #include "tools/jpov/src/ssr/ssr_opaque_reflection.h"
 #include "tools/jpov/src/font2d/font_renderer.h"
@@ -80,19 +78,6 @@ struct Renderer {
 
     TextureManager& GetTextureManager() { return texture_mgr_; }
 
-    // 体积纹理管理器（与 texture_mgr_ 并列）：供 cmds->DrawVolumeFire 引用。
-    VolumeManager& GetVolumeManager() { return volume_mgr_; }
-
-    // 加载一个 .jpovvol 体积（JPVOL2）→ 供 cmds->DrawVolumeFire 引用。返回体积 id（0=失败）。
-    uint32_t RegisterVolume(const std::string& path) {
-        return volume_mgr_.LoadFromFile(path);
-    }
-    int VolumeFrameCount(uint32_t volume_id) const {
-        return volume_mgr_.FrameCount(volume_id);
-    }
-    void SetVolumeDebugDump(const std::string& dir) {
-        volume_fire_renderer_.SetDebugDump(dir);
-    }
     MeshManager& GetMeshManager() { return mesh_mgr_; }
 
     // 上一次拾取查询的结果（方法甲：渲染时填入 last_pick_，下帧读取）。
@@ -388,10 +373,8 @@ private:
     WaterSkinRenderer water_skin_renderer_;
     WaterSkinV2Renderer water_skin_v2_renderer_;
     ParticleRenderer particle_renderer_;
-    VolumeFireRenderer volume_fire_renderer_;
-    // 半透明条带（effect pass，与粒子/体积火平级；体积火之后、远景雾之前）。
+    // 半透明条带（effect pass，与粒子平级）。
     StripRenderer strip_renderer_;
-    VolumeManager volume_mgr_;
     // SMAA 后处理抗锯齿子渲染器（tone map 之后、2D 之前的最后一站）。见 src/smaa/。
     SmaaRenderer smaa_renderer_;
 

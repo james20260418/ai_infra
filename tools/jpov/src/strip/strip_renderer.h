@@ -1,6 +1,6 @@
 // JPOV StripRenderer —— 半透明条带（Strip3D）画进 1× WBO 纹理，再 over 合成进 HDR
 //
-// 与 particles / volume_fire **平级**的独立 effect pass（Danis 2026-10-21 定：
+// 与 particles **平级**的独立 effect pass（Danis 2026-10-21 定：
 // 「这个 renderer 算在 effect 大类下，和 particle 并列」）。
 // 设计文档：tools/jpov/docs/jpov_strip3d_translucent_design.md
 //

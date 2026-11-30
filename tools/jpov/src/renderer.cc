@@ -622,7 +622,6 @@ Renderer::~Renderer() {
     water_skin_v2_renderer_.Finalize();
     water_ssr_chain_.Finalize();
     particle_renderer_.Finalize();
-    volume_fire_renderer_.Finalize();
     strip_renderer_.Finalize();
     smaa_renderer_.Finalize();
     debug_overlay_renderer_.Finalize();
@@ -1333,7 +1332,6 @@ void Renderer::Init(
     water_skin_renderer_.Init(&shader_mgr_);
     water_skin_v2_renderer_.Init(&shader_mgr_);
     particle_renderer_.Init(&shader_mgr_);
-    volume_fire_renderer_.Init(&shader_mgr_);
     strip_renderer_.Init(&shader_mgr_);
     smaa_renderer_.Init(&shader_mgr_);
     ssr_opaque_reflection_.Init(&shader_mgr_);
@@ -1443,7 +1441,7 @@ void Renderer::Render(const RenderCommandList& cmds,
     // 水体也必须在里面：水皮是 3D 空间里的一层（要 MRT#1 场景深度 + HDR），
     // 漏掉会让「只配了 water、没有 sky/物体/粒子」的帧整块跳过 3D ⇒ 水**静默不画**。
     bool has_3d = cmds.sky.has_value() || cmds.water.has_value() ||
-                  !cmds.particles.empty() || !cmds.volume_fires.empty();
+                  !cmds.particles.empty();
     for (const auto& [type, idx] : cmds.order) {
         (void)idx;
         if (type == DrawCommandType::kTriangle3D ||
@@ -1986,22 +1984,6 @@ void Renderer::Render(const RenderCommandList& cmds,
                                             hdr_scene_depth_tex, fbo_3d_w, fbo_3d_h);
                 }
                 layers.Add(particle_renderer_.layer());
-            }
-
-            // ── 体积火（逐像素 raymarch）—— 与粒子同套 WBO；结果作为薄层 over 合成进 HDR。──
-            if (!cmds.volume_fires.empty()) {
-                CHECK(use_hdr) << "体积火需要 tone_mapping=true（HDR/MRT 场景深度）";
-                volume_fire_renderer_.Begin(fbo_3d_w, fbo_3d_h);
-                for (const VolumeFireCommand& vc : cmds.volume_fires) {
-                    volume_fire_renderer_.Draw(vc, volume_mgr_, cmds.camera, mvp_,
-                                               hdr_scene_depth_tex, fbo_3d_w, fbo_3d_h);
-                }
-                glBindFramebuffer(GL_FRAMEBUFFER, fbo_hdr_);
-                const GLenum vdraw[1] = {GL_COLOR_ATTACHMENT0};
-                glDrawBuffers(1, vdraw);
-                volume_fire_renderer_.Composite(fbo_3d_w, fbo_3d_h);
-                const GLenum mrt_bufs_v[2] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1};
-                glDrawBuffers(2, mrt_bufs_v);
             }
 
             // ── 半透明条带（1× WBO 覆盖集 + 可选加法集）—— 同样只解算、交给合成趟。

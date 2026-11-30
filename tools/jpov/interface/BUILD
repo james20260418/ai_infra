@@ -69,17 +69,6 @@ cc_library(
     copts = ["-std=c++20"],
 )
 
-# VolumeFireTypes — 体积火（raymarch）接口层类型（GL-free，render_command 与 src/volume_fire 共用）
-cc_library(
-    name = "volume_fire_types",
-    hdrs = ["volume_fire_types.h"],
-    visibility = ["//visibility:public"],
-    deps = [
-        "//geom/common:vec",
-    ],
-    copts = ["-std=c++20"],
-)
-
 # StripTypes — 半透明条带接口层类型（GL-free：Strip16 / TranslucentStripBatch）
 cc_library(
     name = "strip_types",
@@ -108,7 +97,6 @@ cc_library(
         ":particle_types",
         ":skeleton_types",
         ":strip_types",
-        ":volume_fire_types",
         "//geom/common:vec",
         "//geom/math:piecewise_linear_function",
         "@glog_static//:glog",

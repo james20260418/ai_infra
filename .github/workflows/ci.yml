@@ -77,7 +77,6 @@ jobs:
             //tools/jpov:jpov_fog_viewer.exe \
             //tools/jpov:jpov_soft_mesh_viewer.exe \
             //tools/jpov:jpov_particle_viewer.exe \
-            //tools/jpov:jpov_volume_fire_viewer.exe \
             //tools/jpov:jpov_strip_viewer.exe \
             //tools/jpov/demo/fbx_viewer:jpov_fbx_viewer.exe \
             //tools/jpov/tools/vegetation_tool_v2:jpov_vegetation_v2_viewer.exe
