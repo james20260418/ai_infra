@@ -214,6 +214,19 @@ public:
         smaa_threshold_ = threshold;
     }
 
+    // 是否开启离群点（坏点）修复 LUT（与 SMAA 同一张桌子，排在它之前）。
+    // headless 拍摄可显式设；交互时走面板（左列 16..19）。
+    //   mad_k      : MAD 倍数（越小越激进）
+    //   luma_floor : tol 的绝对下限（LDR luma；防 MAD=0 误判）
+    //   strength   : 全局修复强度 [0,1]
+    void SetOutlierLut(bool on, float mad_k = 3.0f, float luma_floor = 0.04f,
+                       float strength = 1.0f) {
+        outlier_lut_on_ = on;
+        outlier_mad_k_ = mad_k;
+        outlier_luma_floor_ = luma_floor;
+        outlier_strength_ = strength;
+    }
+
     // 环境镜面（IBL specular）开关 + 天光消费量。headless A/B 拍摄显式设，
     // 交互时走面板（⑦）。默认开、消费量 1.0（即“所有镜面都消费天光”）。
     void SetEnvSpecular(bool on, float sky_scale = 1.0f) {
@@ -911,6 +924,17 @@ public:
             cmds->smaa = sc;
         }
 
+        // 离群点（坏点）修复（可选）：与 SMAA 同一张桌子，但排在它**之前**
+        // （先修坏点再抗锯齿；反过来 AA 会把单点坏点摊成灰斑，判据失效）。
+        if (outlier_lut_on_) {
+            jpov::OutlierLutConfig oc;
+            oc.enabled = true;
+            oc.mad_k = outlier_mad_k_;
+            oc.luma_floor = outlier_luma_floor_;
+            oc.strength = outlier_strength_;
+            cmds->outlier_lut = oc;
+        }
+
         // 场景（下拉）：
         //   0 标定场：灰地面 + 三方块（低反/高光/金属）+ 桌子/橡树 + 蓝人
         //   1 镜面地板 + 随机模型：SSR 的验收场景（地板是 ssr_reflector）
@@ -1295,10 +1319,11 @@ private:
         constexpr int kOceanLabPanelRows = 22;   // 场景4：row(0,0..13,14..21) + row(1,0..20)
         constexpr int kWaterPanelRows    = 16;   // 场景3：row(0,0..13) + row(1,0..15)
         constexpr int kUnderwaterRows    = 10;   // 场景5：row(0,0..9)
+        constexpr int kDefaultPanelRows  = 20;   // 场景0/1/2：row(0,0..19) + row(1,0..14)
         const int kRows = IsOceanLab()   ? kOceanLabPanelRows
                         : IsUnderwater() ? kUnderwaterRows
                         : IsWaterScene() ? kWaterPanelRows
-                                         : 17;
+                                         : kDefaultPanelRows;
         const float top      = h - kBottom
                              - (static_cast<float>(kRows) * kRowH
                                 + static_cast<float>(kRows - 1) * kSpacing);
@@ -1705,6 +1730,19 @@ private:
         ui_.Checkbox("遮丑① 补洞 (1px 缝)", &ssr_filter_hole_, row(0, 14));
         ui_.Checkbox("遮丑② 离群抑制 (方差)", &ssr_filter_clamp_, row(0, 15));
 
+        // ── 左列 16..19：离群点（坏点）修复 LUT（2026-11-30）──
+        // 与 SMAA 同一张桌子（tone map 之后、输出分辨率），但排在 SMAA **之前**。
+        // 交互验收：勾上后坏点（镜面地板的 SSR 火花、条带端点）应当被邻域均值取代，
+        // 而平坦区/纹理/细线像素逐字节不变 —— 判据全在 src/outlier_lut/outlier_lut_table.h。
+        // 注：**只在本面板（场景 0/1/2）暴露**；水/海面/水下三个面板各自的行预算已满，
+        // 且它们的几何不是本功能的主战场（坏点主要来自 SSR 与条带）。
+        ui_.Checkbox("离群点 LUT (坏点修复)", &outlier_lut_on_, row(0, 16));
+        ui_.SliderFloat("离群 k (MAD 倍数，小=激进)", &outlier_mad_k_, row(0, 17),
+                        1.0f, 8.0f, 1);
+        ui_.SliderFloat("离群地板 (luma，防 MAD=0)", &outlier_luma_floor_, row(0, 18),
+                        0.0f, 0.10f, 3);
+        ui_.SliderFloat("离群修复强度", &outlier_strength_, row(0, 19), 0.0f, 1.0f, 2);
+
         // 远景雾：整条功能已删除（2026-11-23 Danis：不值得为这点收益多一层心智负担，
         // 尤其是还要牵涉透明物体的各类合成）。需要地平线发白时，摆一个大薄板 PointFog；
         // 见 render_command.h 的 PointFog 头注释（注意它吃光照、占每 tile 预算）。
@@ -1777,6 +1815,11 @@ private:
     float env_specular_scale_ = 1.0f; // 天光消费量 [0,1]（1 = 全部消费天光）
     bool smaa_on_ = false;            // SMAA 抗锯齿开关（默认关=零回归；交互面板可开）
     float smaa_threshold_ = 0.1f;     // SMAA luma 边缘阈值（越小越敏感）
+    // 离群点（坏点）修复 LUT。默认关=零回归；与 SMAA 同一条后处理链，排在它之前。
+    bool outlier_lut_on_ = false;
+    float outlier_mad_k_ = 3.0f;       // MAD 倍数（越小越激进）
+    float outlier_luma_floor_ = 0.04f; // tol 的绝对下限（LDR luma，≈10/255）
+    float outlier_strength_ = 1.0f;    // 全局修复强度 [0,1]
     jpov::Ui ui_;
 
     static constexpr float kSliderFontSize = 15.0f;

@@ -22,6 +22,7 @@
 #include "tools/jpov/src/particles/particle_renderer.h"
 #include "tools/jpov/src/strip/strip_renderer.h"
 #include "tools/jpov/src/smaa/smaa_renderer.h"
+#include "tools/jpov/src/outlier_lut/outlier_lut_renderer.h"
 #include "tools/jpov/src/ssr/ssr_opaque_reflection.h"
 #include "tools/jpov/src/font2d/font_renderer.h"
 #include "tools/jpov/src/debug_overlay/debug_overlay_renderer.h"
@@ -377,6 +378,9 @@ private:
     StripRenderer strip_renderer_;
     // SMAA 后处理抗锯齿子渲染器（tone map 之后、2D 之前的最后一站）。见 src/smaa/。
     SmaaRenderer smaa_renderer_;
+    // 离群点（坏点）修复子渲染器：与 SMAA 同一张桌子，**排在 SMAA 之前**（先修坏点
+    // 再抗锯齿；反过来 AA 会把单点坏点摊成灰斑，判据失效）。见 src/outlier_lut/。
+    OutlierLutRenderer outlier_lut_renderer_;
 
 public:
     // ---- 骨架（SkeletonManager）注册 / 取用 ----

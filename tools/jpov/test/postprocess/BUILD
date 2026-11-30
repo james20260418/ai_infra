@@ -197,3 +197,42 @@ cc_test(
         "@platforms//cpu:x86_64",
     ],
 )
+
+# ============================================================================
+# OutlierLut（离群点/坏点修复）决策表 test（纯 CPU，零渲染）。
+# 512 项逐项钉值 + 安全阀（中心正常必须不动）+ α=255 的计数锚点。
+# 见 outlier_lut_table_test.cc。
+# ============================================================================
+cc_test(
+    name = "outlier_lut_table_test",
+    srcs = ["outlier_lut_table_test.cc"],
+    deps = [
+        "//tools/jpov/src/outlier_lut:outlier_lut_table",
+        "@glog_static//:glog",
+    ],
+    copts = ["-std=c++20"],
+    linkstatic = 1,
+)
+
+# ============================================================================
+# OutlierLut 行为锚点 test（headless 渲染）。
+# 场景 = 深色背景 + 80 个亚像素亮三角（孤立单像素坏点）。
+# 断言：GPU 与 CPU 参考判据逐像素一致（不该动的必须逐字节不变）、
+#       应修的命中 ≥90%、输出确定。见 jpov_outlier_lut_test.cc。
+# ============================================================================
+cc_test(
+    name = "jpov_outlier_lut_test",
+    srcs = ["jpov_outlier_lut_test.cc"],
+    deps = [
+        "//tools/jpov/include/jpov:jpov",
+        "//tools/common:utils",
+        "//third_party/stb:stb_image",
+        "//tools/jpov/test:test_utils",
+    ],
+    copts = ["-std=c++20"],
+    linkstatic = 1,
+    target_compatible_with = [
+        "@platforms//os:linux",
+        "@platforms//cpu:x86_64",
+    ],
+)

@@ -386,6 +386,79 @@ int RunCaptureSmaa(const std::string& out_dir, float threshold) {
     return 0;
 }
 
+// 离群点（坏点）修复 LUT 的 A/B 拍摄。
+// 用法：jpov_skylight_viewer --capture-outlier-lut <out_dir> [--outlier-k <k>]
+//                                              [--outlier-floor <f>]
+//                                              [--outlier-strength <s>]
+// 场景固定为**镜面地板 + 随机模型 + SSR**（火花/梳齿的来源），机位同 --capture-ssr 的掠射角。
+// 出图：
+//   outlier_off.png        SSR 开、修复关（基线）
+//   outlier_on.png         修复开（k 用命令行值，默认 3.0）
+//   outlier_aggressive.png 修复开但 k=1.5（看"更激进"会误杀什么）
+//   outlier_and_smaa.png   修复 + SMAA 同时开（验证两者不打架；顺序是修复在前）
+int RunCaptureOutlierLut(const std::string& out_dir, float mad_k, float luma_floor,
+                         float strength) {
+    JPOV::Config cfg;
+    cfg.title = "JPOV — 离群点 LUT A/B（headless）";
+    cfg.width  = jpov_skylight::kViewerWidth;
+    cfg.height = jpov_skylight::kViewerHeight;
+    cfg.headless = true;
+    cfg.fonts = {
+        {"fonts/NotoSansCJK-Regular.ttc", 0, jpov::kFontBuiltinCJK},
+        {"fonts/DejaVuSans.ttf",            0, jpov::kFontBuiltinLatin},
+    };
+
+    jpov_skylight::SkylightApp app(cfg);
+    app.SetShowPanel(false);
+    app.Init();
+    InstallScene(app);
+    InstallModels(app);
+    InstallPerson(app);
+
+    jpov::WindowInfo winfo;
+    winfo.width  = jpov_skylight::kViewerWidth;
+    winfo.height = jpov_skylight::kViewerHeight;
+    jpov::InputSnapshot input{};
+
+    // 场景 1 = 镜面地板（200×200 m）+ 随机方块；半分辨率 SSR 会放出更多火花/梳齿 ——
+    // 这正是本 pass 要处理的东西，所以基线刻意用"有瑕疵"的配置。
+    app.scene_index_ = 1;
+    app.SetEnvSpecular(true, 1.0f);
+    app.deg_.turbidity = jpov_skylight::kTurbidityDef;
+    app.deg_.daylight_season = 0.0f;
+    app.deg_.sun_elev_deg = 35.0f;
+    app.deg_.sun_azim_deg = 60.0f;
+    app.view_ = jpov_viewer::DefaultView();
+    app.view_.phi   = 0.21;   // ≈12°：掠射最能暴露 SSR 的单点火花
+    app.view_.theta = 0.6;
+    app.view_.R     = 45.0;
+    app.ssr_scale_  = 0.5f;
+    app.ssr_debug_  = 0;
+    app.SetSsr(true);
+
+    app.SetOutlierLut(false);
+    app.RunOnce(input, winfo, (out_dir + "/outlier_off.png").c_str());
+    LOG(INFO) << "capture: " << out_dir << "/outlier_off.png";
+
+    app.SetOutlierLut(true, mad_k, luma_floor, strength);
+    app.RunOnce(input, winfo, (out_dir + "/outlier_on.png").c_str());
+    LOG(INFO) << "capture: " << out_dir << "/outlier_on.png"
+              << " (k=" << mad_k << ", strength=" << strength << ")";
+
+    app.SetOutlierLut(true, 1.5f, luma_floor, strength);
+    app.RunOnce(input, winfo, (out_dir + "/outlier_aggressive.png").c_str());
+    LOG(INFO) << "capture: " << out_dir << "/outlier_aggressive.png (k=1.5)";
+
+    // 两者同时开：顺序固定为「先修复、再 SMAA」（见 OutlierLutConfig 头注释）。
+    app.SetOutlierLut(true, mad_k, luma_floor, strength);
+    app.SetSmaa(true, 0.1f);
+    app.RunOnce(input, winfo, (out_dir + "/outlier_and_smaa.png").c_str());
+    LOG(INFO) << "capture: " << out_dir << "/outlier_and_smaa.png";
+
+    app.Finalize();
+    return 0;
+}
+
 // 环境镜面 A/B 拍摄：固定机位/光照，只切“天光消费量”。
 // 用法：jpov_skylight_viewer --capture-env <out_dir>
 // 出图：env_off.png（关闭）/ env_half.png（0.5）/ env_on.png（1.0）
@@ -2469,6 +2542,10 @@ int main(int argc, char** argv) {
     float ocean_time_s = 7.0f;   // 海面选型场拍摄用哪个时刻（秒；冻结）
     int water_debug = 0;         // 水皮 debug 档（1=法线 2=法线方差 11=探针 LOD）
     float smaa_threshold = 0.1f;
+    std::string outlier_out_dir;
+    float outlier_k = 3.0f;          // --outlier-k：MAD 倍数（小=激进）
+    float outlier_floor = 0.04f;     // --outlier-floor：tol 的绝对下限（LDR luma）
+    float outlier_strength = 1.0f;   // --outlier-strength：全局修复强度 [0,1]
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--capture") == 0 && i + 1 < argc) {
             out_dir = argv[i + 1];
@@ -2562,6 +2639,14 @@ int main(int argc, char** argv) {
             water_ssr_downscale_n = std::strtof(argv[i + 1], nullptr);
         } else if (std::strcmp(argv[i], "--smaa-threshold") == 0 && i + 1 < argc) {
             smaa_threshold = std::strtof(argv[i + 1], nullptr);
+        } else if (std::strcmp(argv[i], "--capture-outlier-lut") == 0 && i + 1 < argc) {
+            outlier_out_dir = argv[i + 1];
+        } else if (std::strcmp(argv[i], "--outlier-k") == 0 && i + 1 < argc) {
+            outlier_k = std::strtof(argv[i + 1], nullptr);
+        } else if (std::strcmp(argv[i], "--outlier-floor") == 0 && i + 1 < argc) {
+            outlier_floor = std::strtof(argv[i + 1], nullptr);
+        } else if (std::strcmp(argv[i], "--outlier-strength") == 0 && i + 1 < argc) {
+            outlier_strength = std::strtof(argv[i + 1], nullptr);
         }
     }
     if (!env_out_dir.empty()) {
@@ -2643,6 +2728,10 @@ int main(int argc, char** argv) {
     }
     if (!smaa_out_dir.empty()) {
         return RunCaptureSmaa(smaa_out_dir, smaa_threshold);
+    }
+    if (!outlier_out_dir.empty()) {
+        return RunCaptureOutlierLut(outlier_out_dir, outlier_k, outlier_floor,
+                                    outlier_strength);
     }
     if (!out_dir.empty()) {
         return RunCapture(out_dir);
