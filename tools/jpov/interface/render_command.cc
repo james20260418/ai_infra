@@ -281,11 +281,6 @@ void RenderCommandList::DrawParticles(ParticleRenderCommand cmd) {
     particles.push_back(std::move(cmd));
 }
 
-void RenderCommandList::DrawVolumeFire(VolumeFireCommand cmd) {
-    CHECK_NE(cmd.volume_id, 0u) << "DrawVolumeFire: volume_id 不能为 0";
-    volume_fires.push_back(std::move(cmd));
-}
-
 void RenderCommandList::DrawStrip16Batch(TranslucentStrip16Batch cmd) {
     CHECK(!cmd.strips.empty()) << "DrawStrip16Batch: strips 不能为空";
     translucent_strips.push_back(std::move(cmd));

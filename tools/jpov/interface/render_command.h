@@ -37,7 +37,6 @@
 #include "tools/jpov/interface/flipbook.h"
 #include "tools/jpov/interface/particle_types.h"
 #include "tools/jpov/interface/strip_types.h"
-#include "tools/jpov/interface/volume_fire_types.h"
 #include "tools/jpov/interface/pbr_material.h"
 // 骨架蒙皮(command 引用 SkinnedInstanceState / skeleton_id)。GL-free：仅类型,不含 GPU 细节。
 #include "tools/jpov/interface/skeleton_types.h"
@@ -2675,11 +2674,6 @@ struct RenderCommandList {
     // 在**不透明 3D 之后**由独立粒子 pass 渲染（自带混合/深度/排序）。见 ParticleRenderCommand。
     std::vector<ParticleRenderCommand> particles;
 
-    // 体积火（逐像素 raymarch）批（世界空间）。每条命令 = 一团火。
-    // 在不透明 3D 之后由独立体积 pass 渲染：把 (发射, 透射, 期望深度) 作为**薄层**写进
-    // WBO 透明纹理再合成。见 VolumeFireCommand / docs/jpov_volumetric_fire_design.md。
-    std::vector<VolumeFireCommand> volume_fires;
-
     // 半透明条带批（世界空间）。每条命令 = 一批「同材质」条带，**一次 draw call**。
     // 在体积火之后、远景雾之前渲染：写 1× WBO 覆盖集再 over 合成进 HDR。
     // 见 docs/jpov_strip3d_translucent_design.md。
@@ -3121,11 +3115,6 @@ struct RenderCommandList {
     // 只是把命令推入 particles 列表；粒子在 3D 不透明内容之后的独立 pass 渲染。
     // Pre-condition: cmd.particles 非空。
     void DrawParticles(ParticleRenderCommand cmd);
-
-    // DrawVolumeFire：追加一团体积火（见 VolumeFireCommand）。
-    // 只是把命令推入 volume_fires 列表；在不透明 3D 之后由体积 pass 渲染。
-    // Pre-condition: cmd.volume_id != 0。
-    void DrawVolumeFire(VolumeFireCommand cmd);
 
     // DrawStrip16Batch：追加一批 16 采样点的半透明条带（见 TranslucentStrip16Batch）。
     // 只是把命令推入 translucent_strips 列表；整批在条带 pass 里**一次 draw call** 画完。

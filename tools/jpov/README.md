@@ -134,12 +134,11 @@ GL: hardware | renderer=NVIDIA GeForce RTX … | vendor=NVIDIA Corporation | …
 | `//tools/jpov:jpov_fog_viewer.exe` | `build_jpov_fog_viewer.sh --windows` |
 | `//tools/jpov:jpov_soft_mesh_viewer.exe` | `build_soft_mesh_simulator.sh --windows` |
 | `//tools/jpov:jpov_particle_viewer.exe` | `build_particle_viewer.sh --windows` |
-| `//tools/jpov:jpov_volume_fire_viewer.exe` | `build_volume_fire_viewer.sh --windows` |
 | `//tools/jpov:jpov_strip_viewer.exe` | `build_jpov_strip_viewer.sh --windows` |
 | `//tools/jpov/demo/fbx_viewer:jpov_fbx_viewer.exe` | `build_jpov_fbx_viewer.sh --windows` |
 | `//tools/jpov/tools/vegetation_tool_v2:jpov_vegetation_v2_viewer.exe` | `build_jpov_vegetation_v2_viewer.sh --windows` |
 
-这 13 个 exe 全部列进了 CI 的 `windows-build` job —— 没人交叉编译的 target 不会自己保持可编译。
+这 12 个 exe 全部列进了 CI 的 `windows-build` job —— 没人交叉编译的 target 不会自己保持可编译。
 
 还没做 exe 的：`jpov_clothing_tool`、`jpov_model_editor`（编辑器/工具链未做交叉编译验证）。
 要加一个：照 BUILD 里现有 `.exe` target 复制一份，只把 `target_compatible_with` 换成

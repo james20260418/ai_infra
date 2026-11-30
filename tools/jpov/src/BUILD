@@ -73,25 +73,6 @@ cc_library(
     linkstatic = 1,
 )
 
-# VolumeManager — 3D 体积纹理（.jpovvol）加载/去重/释放（与 texture_manager 并列）
-cc_library(
-    name = "volume_manager",
-    srcs = ["volume_manager.cc"],
-    hdrs = ["volume_manager.h"],
-    visibility = ["//visibility:public"],
-    deps = [
-        "//tools/jpov/interface:id_allocator",
-        "@glog_static//:glog",
-    ] + select({
-        "@platforms//os:windows": [
-            "//third_party/gl_loader-mingw:gl_loader",
-        ],
-        "//conditions:default": [],
-    }),
-    copts = ["-std=c++20"],
-    linkstatic = 1,
-)
-
 # MeshManager — CPU MeshData → GPU（VAO + 分离 VBO + EBO）上传/更新/释放
 cc_library(
     name = "mesh_manager",
@@ -387,14 +368,12 @@ cc_library(
         "//tools/jpov/src/fog:fog_composite_renderer",
         "//tools/jpov/src/fog:fog_renderer",
         "//tools/jpov/src/particles:particle_renderer",
-        "//tools/jpov/src/volume_fire:volume_fire_renderer",
         "//tools/jpov/src/water:water_medium_math",   # 水体介质（场的第二个来源）
         "//tools/jpov/src/water:water_skin_renderer",  # 水皮（界面层）
         "//tools/jpov/src/water:water_skin_v2_renderer",  # 水皮 V2（多法线采样），与 V1 二选一
         "//tools/jpov/src/strip:strip_renderer",
         "//tools/jpov/src/smaa:smaa_renderer",
         ":texture_manager",
-        "//tools/jpov/src:volume_manager",
         ":gltf_loader",
         ":orm_unpack",
         "//tools/common:utils",

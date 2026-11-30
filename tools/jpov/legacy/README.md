@@ -38,3 +38,24 @@ v2 生成链自己扫管，每个顶点的关节归属是**已知**的（同一�
 ## 想跑起来？
 
 别跑。要看树请用 v2：`tools/jpov/build_jpov_vegetation_v2_viewer.sh`。
+
+### `volume_fire/` —— 体积火（逐像素 raymarch）整套实现
+
+**2026-11-30 下线（Danis 决定：「体素问题太贵」）。**
+
+- `volume_fire_renderer.{h,cc}`：逐像素 raymarch 渲染器（emission–absorption，沿视线的世界 AABB 盒内步进）。
+- `volume_manager.{h,cc}`：`.jpovvol`（JPVOL2）体积纹理的加载/去重/释放。
+- `volume_fire_types.h`：接口层 `VolumeFireCommand`（GL-free）。
+- `jpov_volume_fire_viewer.cc` / `volume_fire_viewer_app.h`：体积火查看器（已删 bazel target）。
+- `volume_fire_gold.cc` + `campfire_1280x720.png`：原 gold 测试（gold generator / test）。
+- `campfire.jpovvol`：篝火样例体积（原 `data/fire_vdb/`）。
+- `jpov_volumetric_fire_design.md` / `jpov_campfire_repro_plan.md`：设计 + 复现计划。
+- `build_volume_fire_viewer.sh`：当时的构建/分发脚本（target 已删，跑不通）。
+
+**为何清除**：体积火是 JPOV 里唯一一个【每像素体射线步进】的物件，本钱与粒子/fog 不在
+一个量级；且它是最后一个「自己 Composite 进 HDR」的透明物件（粒子/条带/水皮早已统一交给
+`fog_composite_` 的场↔层合成趟），删除后透明合成才真正收口。
+
+**取舍**：彻底删除，不留接口死字段（`RenderCommandList::volume_fires` / `DrawVolumeFire` /
+`JPOV::RegisterVolumeTexture` / `VolumeFrameCount` / `SetVolumeDebugDump` 一起退役），而非“替换成更轻的实现”。
+现役的粒子火（flipbook 广告牌）仍够用；要体积火请先把体素存储/压缩方案定了再谈。

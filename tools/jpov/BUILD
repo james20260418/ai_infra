@@ -652,61 +652,6 @@ cc_binary(
     ],
 )
 
-# 体积火查看器（逐像素 raymarch → WBO 薄层合成）。
-cc_library(
-    name = "volume_fire_viewer_app",
-    hdrs = [
-        "demo/volume_fire_viewer_app.h",
-    ],
-    visibility = ["//visibility:public"],
-    deps = [
-        "//tools/jpov:skylight_scene",
-        "//tools/jpov:view_config",
-        "//tools/jpov:viewer_app",
-        "//tools/jpov/include/jpov:jpov",
-        "//tools/jpov/interface:ui",
-        "//tools/jpov/interface:volume_fire_types",
-    ],
-    copts = ["-std=c++20"],
-)
-
-cc_binary(
-    name = "jpov_volume_fire_viewer",
-    srcs = ["demo/jpov_volume_fire_viewer.cc"],
-    deps = [
-        "//tools/jpov:viewer_render_preference",
-        "//tools/jpov:volume_fire_viewer_app",
-        "//tools/jpov:skylight_scene",
-        "//tools/jpov:view_config",
-        "//tools/jpov/include/jpov:jpov",
-        "//tools/common:utils",
-    ],
-    target_compatible_with = [
-        "@platforms//os:linux",
-        "@platforms//cpu:x86_64",
-    ],
-)
-
-cc_binary(
-    name = "jpov_volume_fire_viewer.exe",
-    srcs = ["demo/jpov_volume_fire_viewer.cc"],
-    deps = [
-        "//tools/jpov:viewer_render_preference",
-        "//tools/jpov:volume_fire_viewer_app",
-        "//tools/jpov:skylight_scene",
-        "//tools/jpov:view_config",
-        "//tools/jpov/include/jpov:jpov",
-        "//tools/common:utils",
-    ],
-    # Windows 版（MinGW 交叉编译）：不弹控制台黑框（GUI 子系统）；日志仍落盘到
-    # exe 旁，见 Config::log_file 与 jpov.cc 的 stderr 重定向。
-    linkopts = ["-mwindows"],
-    target_compatible_with = [
-        "@platforms//os:windows",
-        "@platforms//cpu:x86_64",
-    ],
-)
-
 # 半透明条带查看器（Strip3D）：一批三条带 = 一次 draw call，验收 WBO 覆盖集混合。
 cc_library(
     name = "strip_viewer_app",
