@@ -220,6 +220,9 @@ cc_binary(
         "//tools/jpov/interface:skeleton_types",
         "//tools/jpov/src:gltf_loader",
         "//tools/common:utils",
+        # 贴图坏点验收（场景 6）：读照片像素 + 内存编码 PNG（注入坏点后上传）
+        "//third_party/stb:stb_image",
+        "//third_party/stb:stb_image_write",
     ],
     target_compatible_with = [
         "@platforms//os:linux",
@@ -241,6 +244,8 @@ cc_binary(
         "//tools/jpov/interface:skeleton_types",
         "//tools/jpov/src:gltf_loader",
         "//tools/common:utils",
+        "//third_party/stb:stb_image",
+        "//third_party/stb:stb_image_write",
     ],
     # Windows 上不要弹控制台黑框（GUI 子系统）。日志仍然落盘到 exe 旁，
     # 见 Config::log_file 与 jpov.cc 的 stderr 重定向。

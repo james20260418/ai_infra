@@ -134,6 +134,54 @@ inline jpov::PBRMaterial GroundMaterial() {
         /*roughness*/ 1.0f);
 }
 
+// ── 贴图坏点验收（场景 6）的 quad ──
+//
+// 单位正方形 [-1,1]²（z=0，法线 +Z，UV 铺满），由 DrawObject3D 的 up/front/scale
+// 摆成「正对相机的广告牌」。位置无关，尺寸交给 scale。
+//
+// ⚠️ V 轴是**翻转**的：stb_image 按行自上而下解码，而 GL 的 v=0 在纹理底部；
+//    若直接把 v=0 给 y=−1，照片上下会倒。这里用 v=1 对 y=−1，保证正看。
+inline jpov::MeshData MakePhotoQuad() {
+    jpov::MeshData mesh;
+    mesh.flags = static_cast<jpov::MeshVertexFlags>(
+        static_cast<uint8_t>(jpov::MeshVertexFlags::kPosition) |
+        static_cast<uint8_t>(jpov::MeshVertexFlags::kNormal) |
+        static_cast<uint8_t>(jpov::MeshVertexFlags::kUV));
+    mesh.positions = {
+        {-1.0f, -1.0f, 0.0f},  // 0 左下
+        { 1.0f, -1.0f, 0.0f},  // 1 右下
+        { 1.0f,  1.0f, 0.0f},  // 2 右上
+        {-1.0f,  1.0f, 0.0f},  // 3 左上
+    };
+    mesh.normals = {
+        {0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, 1.0f},
+        {0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, 1.0f},
+    };
+    mesh.uvs = {
+        {0.0f, 1.0f},  // y=−1 → v=1（见上面的翻转说明）
+        {1.0f, 1.0f},
+        {1.0f, 0.0f},
+        {0.0f, 0.0f},
+    };
+    mesh.indices = {0, 1, 2, 0, 2, 3};
+    mesh.Validate();
+    return mesh;
+}
+
+// 贴图验收 quad 的材质：**只走 emissive**（base_color 黑、metallic 0）。
+//
+// 为什么用 emissive 而不是 base_color：PBR 的 base_color 会被光照（平行光 + ambient
+// + 环境镜面）调制 ⇒ 照片会被光照重新染色、还会随太阳角度变化。emissive 是直加的，
+// 在场景里把 env_specular 关掉之后输出 ≈ 贴图本身，A/B 对比才干净。
+inline jpov::PBRMaterial PhotoTestMaterial(uint32_t tex) {
+    jpov::PBRMaterial m;
+    m.base_color = {0.0f, 0.0f, 0.0f, 1.0f};
+    m.metallic = 0.0f;
+    m.roughness = 1.0f;
+    m.emissive_tex = tex;
+    return m;
+}
+
 // 镜面皮肤的蓝人（2026-10-31）：曲面的 SSR 反射体（"铬人"）。
 //
 // ⚠️ 底色必须**亮**：金属没有漫反射，`F0 = mix(0.04, base_color, metallic)` 就是底色本身

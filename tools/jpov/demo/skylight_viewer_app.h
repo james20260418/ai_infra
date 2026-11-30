@@ -259,6 +259,21 @@ public:
     // 排除方块遮挡与受光干扰，只留天光背景。
     void SetShowScene(bool show) { show_scene_ = show; }
 
+    // ── 场景 6 的贴图资源（由 demo 侧 InstallPhotoTest 装配；全 0 = 未装配）──
+    //   photo_quad_mesh_：单位 quad（MakePhotoQuad）
+    //   photo_tex_[0..3]：同一张照片的 4 个坏点档（0=干净，1/2/3 依次更密）
+    //   装配前（0）本场景不画东西；这也让"其它场景不加载素材"成立。
+    uint32_t photo_quad_mesh_ = 0;
+    uint32_t photo_tex_[4] = {0, 0, 0, 0};
+    // 贴图高度（像素）。场景 6 据此把 quad 摆成 **1 texel = 1 屏幕像素**：
+    // 只有 1:1 时，注入的坏点才真的是「单像素坏点」；被放大 1.27× 后一个坏 texel
+    // 会糊成 2×2 的块，正好落进表里「≥2 个邻居离群 ⇒ 是结构」的保护分支（实测
+    // 修复率只有 19%）。详见 docs/jpov_outlier_lut_design.md §8。
+    int photo_tex_height_ = 0;
+    // 面板滑条值（float 因为 Ui 只有 SliderFloat）：0=干净，1/2/3=坏点密度档；
+    // 使用时四舍五入取整并夹到 [0,3]（单一出处：见 OneIteration 的贴图场景分支）。
+    float photo_density_step_ = 1.0f;
+
     // ── 场景下拉（见面板“场景”）────────────────────────────────────────────
     //   0 = 标定场：灰地面 + 三方块 + 桌子/橡树 + 蓝人（原有）
     //   1 = **镜面地板 + 随机模型**：SSR 的验收场景（地表大镜子，上方随机摆方块/模型）
@@ -288,6 +303,14 @@ public:
     // 镜面材质 + 两条条带（折线 / 平滑各一条，都开天光 ⇒ 都会被衰减）。
     static constexpr int kSceneUnderwater = 5;
     bool IsUnderwater() const { return scene_index_ == kSceneUnderwater; }
+
+    // ── 场景 6：贴图坏点（离群点 LUT 的验收样板）──
+    // 为什么需要它：JPOV 本身很干净，没有现成的坏点可以喂给 LUT；所以这里把一张
+    // **真实照片**贴在正对相机的 quad 上，再按密度注入椒盐坏点 ⇒ 有 ground truth
+    // （干净那张）可比对，也能直接看出"修掉了什么 / 有没有误杀结构"。
+    // 素材与坏点变体由 demo 侧的 InstallPhotoTest 装配（那里才 include stb）。
+    static constexpr int kScenePhotoTest = 6;
+    bool IsPhotoTest() const { return scene_index_ == kScenePhotoTest; }
     // 场景 5 两条条带的逐点 alpha（面板滑条）：
     //   直条带默认 1（实心，只验照明侧衰减）；拱形默认 0.35（半透明，验合成趟）。
     //   两者都是**素材级**参数 —— 合成趟只负责「α 是多少就按多少衰减背景」。
@@ -875,6 +898,7 @@ public:
         const bool water_scene = IsWaterScene();
         const bool ocean_lab = IsOceanLab();
         const bool underwater = IsUnderwater();
+        const bool photo_test = IsPhotoTest();
         jpov::SkyCommand sky = nl.sky;
         // 地平线以下的填充色与探针下半球**不在这里配**：Renderer 在有水面时统一按
         // 「深海渐近色 + 水面 Fresnel」自动填（单一出处，见 renderer.cc 的天空段）。
@@ -902,13 +926,18 @@ public:
         cmds->exposure = exposure_;
 
         // 环境镜面（IBL specular）：让 metallic 材质从天空 cubemap 取反射。
+        // 贴图验收场景（6）**本帧不挂**：那里的 quad 只该输出贴图本身，任何环境反射都会
+        // 给照片叠一层天空色，破坏"与 ground truth 逐像素比"的前提。
+        // ⚠️ 只影响本帧的指令，**不改**面板上的 env_specular_on_（否则切回别的场景
+        //    会静默保持关闭 —— 用户会以为是画面坏了）。
+        const bool env_specular_active = env_specular_on_ && !photo_test;
         // 没这一项时，金属块只有太阳/点光源的直射高光，其余全黑——
         // 三块方块的 index 2（metallic=1, “无漫反射，纯环境反射”）是验收工件。
         // ⚠️ 水场景**必须**有环境镜面：水面唯一的反射源是天光探针，Renderer 对
         //    「有水面却没 env_specular / sky_scale=0 / 探针没建」直接 CHECK（宁可崩也不静默
         //    退化成黑水面）。所以这里在水场景强制打开并把消费量抬到 (0,1]，避免用户在面板上
         //    一勾就把进程打挂。
-        if (env_specular_on_ || water_scene || ocean_lab || underwater) {
+        if (env_specular_active || water_scene || ocean_lab || underwater) {
             jpov::EnvSpecular es;
             es.sky_scale = (water_scene || ocean_lab || underwater)
                                ? std::max(env_specular_scale_, 0.05f)
@@ -1059,6 +1088,37 @@ public:
             for (const ModelSlot& m : models_) {
                 cmds->DrawGltfObject(m.obj, {m.center.x(), top + m.center.y(), m.center.z()},
                                      m.up, m.front, m.scale);
+            }
+        } else if (draw_scene && photo_test) {
+            // 广告牌：quad 正面恒朝相机；尺寸按 R 与 fov=60° 自适应（竖直方向铺满 ~90%），
+            // 所以拖动/缩放相机时照片始终"怼在相机面前"。
+            const int step = std::min(
+                std::max(static_cast<int>(std::lround(photo_density_step_)), 0), 3);
+            if (photo_quad_mesh_ != 0 && photo_tex_[step] != 0) {
+                const jpov::Vec3f cam = view_.Position();
+                const float len = std::sqrt(cam.x() * cam.x() + cam.y() * cam.y() +
+                                            cam.z() * cam.z());
+                CHECK_GT(len, 0.0f) << "贴图验收场景要求相机不在原点（R > 0）";
+                const jpov::Vec3f front{cam.x() / len, cam.y() / len, cam.z() / len};
+                // 相机正上方/正下方时 (0,1,0) 与 front 平行 ⇒ 换一个不与 front 平行的 up。
+                const jpov::Vec3f up = (std::fabs(front.y()) > 0.99f)
+                                           ? jpov::Vec3f{0.0f, 0.0f, 1.0f}
+                                           : jpov::Vec3f{0.0f, 1.0f, 0.0f};
+                // 半高 = R·tan(fov/2) × (贴图像素高 / 视口高) ⇒ 贴图恰好 1:1 落在屏幕上
+                // （texel ≈ 1 px）。photo_tex_height_ 未装配（0）时退回「竖直填 90%」。
+                const float kTanHalfFov = 0.57735026919f;   // tan(60°/2)
+                const float height_ratio =
+                    (photo_tex_height_ > 0)
+                        ? static_cast<float>(photo_tex_height_) /
+                              static_cast<float>(kViewerHeight)
+                        : 0.90f;
+                const float half_h =
+                    static_cast<float>(view_.R) * kTanHalfFov * height_ratio;
+                cmds->DrawObject3D(photo_quad_mesh_,
+                                   jpov_skylight::PhotoTestMaterial(photo_tex_[step]),
+                                   /*center*/ {0.0f, 0.0f, 0.0f},
+                                   up, front,
+                                   /*scale*/ half_h);
             }
         } else if (draw_scene && scene_index_ == 1) {
             // 地面：按档位选材质。四段拼接时每段各画一遍（材质不同 ⇒ 必须是不同命令；
@@ -1343,7 +1403,8 @@ private:
                                                      "场景2 只天空",
                                                      "场景3 水凝胶（水体介质）",
                                                      "场景4 海面选型（WaterConfig）",
-                                                     "场景5 水下照明（衰减 A/B）"};
+                                                     "场景5 水下照明（衰减 A/B）",
+                                                     "场景6 贴图坏点（LUT 验收）"};
             int sel = scene_index_;
             if (ui_.Combo("场景", &sel, scenes, row(0, 0))) {
                 scene_index_ = sel;
@@ -1365,6 +1426,11 @@ private:
                     view_.phi = 0.62;   // ≈35° 仰角
                     view_.theta = 0.6;
                     view_.R = 26.0;
+                } else if (sel == kScenePhotoTest) {
+                    // 贴图验收：正对相机的机位（phi/theta 归零），距离按 quad 自适应的规则给。
+                    view_.phi = 0.0;
+                    view_.theta = 0.0;
+                    view_.R = 4.0;
                 }
             }
 
@@ -1742,6 +1808,12 @@ private:
         ui_.SliderFloat("离群地板 (luma，防 MAD=0)", &outlier_luma_floor_, row(0, 18),
                         0.0f, 0.10f, 3);
         ui_.SliderFloat("离群修复强度", &outlier_strength_, row(0, 19), 0.0f, 1.0f, 2);
+        // 场景 6 专用：照片的坏点密度档（0=干净，1/2/3 依次更密）。
+        // 只在贴图验收场景显示 —— 其它场景没有这张贴图，滑条会是死的。
+        if (IsPhotoTest()) {
+            ui_.SliderFloat("贴图坏点密度档 (0=干净)", &photo_density_step_, row(1, 15),
+                            0.0f, 3.0f, 0);
+        }
 
         // 远景雾：整条功能已删除（2026-11-23 Danis：不值得为这点收益多一层心智负担，
         // 尤其是还要牵涉透明物体的各类合成）。需要地平线发白时，摆一个大薄板 PointFog；

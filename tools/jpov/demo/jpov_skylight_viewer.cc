@@ -50,12 +50,81 @@
 #include "tools/jpov/src/gltf_loader.h"
 #include "tools/common/utils.h"
 
+#include "third_party/stb/stb_image.h"
+#include "third_party/stb/stb_image_write.h"
+
 namespace {
+
+// stb_image_write 的内存回调：把编码后的 PNG 字节追加到 vector。
+void AppendPngBytes(void* context, void* data, int size) {
+    std::vector<unsigned char>* out = static_cast<std::vector<unsigned char>*>(context);
+    const unsigned char* p = static_cast<const unsigned char*>(data);
+    out->insert(out->end(), p, p + size);
+}
+
+// 贴图坏点验收（场景 6）的素材装配：一张真实照片 + 三档椒盐坏点。
+//
+// 为什么在 CPU 侧改像素、而不是在 shader 里加噪声：
+//   坏点必须在**进入后处理链之前**就存在于图像里，LUT 才有东西可修；而且这样
+//   密度/位置完全可控（固定种子）⇒ 同一档每次得到同一张图，A/B 与回归可复现。
+//
+// 密度档（千分比）：0=干净，1: 0.3%，2: 1%，3: 3%（面板滑条直接选档）。
+void InstallPhotoTest(jpov_skylight::SkylightApp& app) {
+    app.photo_quad_mesh_ = app.RegisterMesh(jpov_skylight::MakePhotoQuad());
+
+    // 交付态：素材在 exe 旁 test_images/（build 脚本拷贝，与 fonts//models/ 同一套惯例）。
+    constexpr const char* kPhotoPath = "test_images/outlier_photo.png";
+    int w = 0;
+    int h = 0;
+    int comp = 0;
+    unsigned char* px = stbi_load(kPhotoPath, &w, &h, &comp, 4);
+    CHECK(px != nullptr) << "加载贴图失败: " << kPhotoPath
+                         << "（分发态需 build 脚本把 test_images/ 拷到 exe 旁）";
+    std::vector<unsigned char> base(px, px + static_cast<size_t>(w) * h * 4);
+    stbi_image_free(px);
+
+    // 档 0：干净原图（按路径注册，纹理管理器自己解码）。
+    app.photo_tex_[0] = app.RegisterTexture(kPhotoPath);
+    app.photo_tex_height_ = h;   // 场景 6 用它把 quad 摆成 1 texel = 1 px
+
+    const int kDensityPermille[4] = {0, 3, 10, 30};
+    for (int step = 1; step <= 3; ++step) {
+        std::vector<unsigned char> noisy = base;
+        // 固定种子：同一档每次的坏点位置完全相同（gold / 前后对比的前提）。
+        uint32_t seed = 20261130u;
+        auto next = [&seed]() -> uint32_t {
+            seed = seed * 1664525u + 1013904223u;
+            return seed;
+        };
+        const long total = static_cast<long>(w) * h;
+        const long count = total * kDensityPermille[step] / 1000;
+        for (long i = 0; i < count; ++i) {
+            const uint32_t r = next();
+            const int x = static_cast<int>(r % static_cast<uint32_t>(w));
+            const int y = static_cast<int>((r / static_cast<uint32_t>(w)) %
+                                           static_cast<uint32_t>(h));
+            const bool bright = ((r >> 20) & 1u) != 0;
+            unsigned char* p = &noisy[(static_cast<size_t>(y) * w + x) * 4];
+            const unsigned char v = bright ? 255 : 0;
+            p[0] = v;
+            p[1] = v;
+            p[2] = v;
+        }
+        std::vector<unsigned char> png;
+        stbi_write_png_to_func(&AppendPngBytes, &png, w, h, 4, noisy.data(), w * 4);
+        CHECK(!png.empty()) << "PNG 编码失败（密度档 " << step << "）";
+        app.photo_tex_[step] = app.RegisterTextureFromMemory(
+            png, "outlier_photo_step" + std::to_string(step));
+    }
+    LOG(INFO) << "贴图坏点验收素材就绪: " << w << "x" << h << "（4 档密度）";
+}
 
 // 装配场景静态资源（交互与 headless 共用，避免两处各写一套而分叉）。
 void InstallScene(jpov_skylight::SkylightApp& app) {
-    // 实现搬进了 SkylightApp::InstallBaseScene（gold 也要同一份装配）。
+    // 基础场景的实现搬进了 SkylightApp::InstallBaseScene（gold 也要同一份装配）。
     app.InstallBaseScene();
+    // 贴图坏点素材（场景 6）是本 demo 独有的验收件，仍在这里装配。
+    InstallPhotoTest(app);
 }
 
 // 额外模型（桌子 / 高模橡树）的**相对路径**（相对 exe 所在目录）。
@@ -2493,6 +2562,73 @@ int RunCaptureUnderwater(const std::string& out_dir) {
     return 0;
 }
 
+// 贴图坏点 A/B 拍摄（场景 6）：把一张真实照片贴在正对相机的 quad 上，注入椒盐坏点，
+// 同一张坏点图分别「关 / 开」LUT ⇒ 能直接看出修掉了什么、以及有没有误杀结构。
+//
+// 用法：jpov_skylight_viewer --capture-outlier-lut-photo <out_dir>
+//                            [--outlier-k <k>] [--outlier-floor <f>] [--outlier-strength <s>]
+// 出图（密度档 2 = 1% 坏点）：
+//   photo_clean.png               干净原图（LUT 关）= 视觉上的 ground truth
+//   photo_noisy_off.png           1% 坏点，LUT 关
+//   photo_noisy_on.png            同一张坏点图，LUT 开
+//   photo_noisy_on_aggressive.png 同图，k=1.5（更激进）
+//   photo_dense_on.png            3% 坏点，LUT 开（压力档）
+int RunCaptureOutlierLutPhoto(const std::string& out_dir, float mad_k, float luma_floor,
+                              float strength) {
+    JPOV::Config cfg;
+    cfg.title = "JPOV — 贴图坏点 LUT A/B（headless）";
+    cfg.width  = jpov_skylight::kViewerWidth;
+    cfg.height = jpov_skylight::kViewerHeight;
+    cfg.headless = true;
+    cfg.fonts = {
+        {"fonts/NotoSansCJK-Regular.ttc", 0, jpov::kFontBuiltinCJK},
+        {"fonts/DejaVuSans.ttf",            0, jpov::kFontBuiltinLatin},
+    };
+
+    jpov_skylight::SkylightApp app(cfg);
+    app.SetShowPanel(false);
+    app.Init();
+    InstallScene(app);   // 含贴图素材（InstallPhotoTest）；不需要 glb 模型/蓝人
+
+    jpov::WindowInfo winfo;
+    winfo.width  = jpov_skylight::kViewerWidth;
+    winfo.height = jpov_skylight::kViewerHeight;
+    jpov::InputSnapshot input{};
+
+    app.scene_index_ = jpov_skylight::SkylightApp::kScenePhotoTest;
+    app.view_.phi   = 0.0;    // 正对相机
+    app.view_.theta = 0.0;
+    app.view_.R     = 4.0;
+    // 环境镜面必须关：quad 只该输出贴图本身（见 PhotoTestMaterial 的头注释）。
+    app.SetEnvSpecular(false, 0.0f);
+
+    // 档 2 = 1% 坏点（每 100 个像素 1 个）。
+    constexpr float kNoisyStep = 2.0f;
+
+    app.photo_density_step_ = 0.0f;
+    app.SetOutlierLut(false);
+    app.RunOnce(input, winfo, (out_dir + "/photo_clean.png").c_str());
+
+    app.photo_density_step_ = kNoisyStep;
+    app.RunOnce(input, winfo, (out_dir + "/photo_noisy_off.png").c_str());
+
+    app.SetOutlierLut(true, mad_k, luma_floor, strength);
+    app.RunOnce(input, winfo, (out_dir + "/photo_noisy_on.png").c_str());
+
+    app.SetOutlierLut(true, 1.5f, luma_floor, strength);
+    app.RunOnce(input, winfo, (out_dir + "/photo_noisy_on_aggressive.png").c_str());
+
+    app.photo_density_step_ = 3.0f;   // 3% 压力档
+    app.SetOutlierLut(true, mad_k, luma_floor, strength);
+    app.RunOnce(input, winfo, (out_dir + "/photo_dense_on.png").c_str());
+
+    LOG(INFO) << "贴图坏点 A/B captured to " << out_dir
+              << " (k=" << mad_k << ", floor=" << luma_floor
+              << ", strength=" << strength << ")";
+    app.Finalize();
+    return 0;
+}
+
 int main(int argc, char** argv) {
     // ── headless 拍摄分支：--capture <out_dir> ──
     // 用法：jpov_skylight_viewer --capture /tmp/sky_out
@@ -2543,6 +2679,7 @@ int main(int argc, char** argv) {
     int water_debug = 0;         // 水皮 debug 档（1=法线 2=法线方差 11=探针 LOD）
     float smaa_threshold = 0.1f;
     std::string outlier_out_dir;
+    std::string outlier_photo_out_dir;
     float outlier_k = 3.0f;          // --outlier-k：MAD 倍数（小=激进）
     float outlier_floor = 0.04f;     // --outlier-floor：tol 的绝对下限（LDR luma）
     float outlier_strength = 1.0f;   // --outlier-strength：全局修复强度 [0,1]
@@ -2641,6 +2778,8 @@ int main(int argc, char** argv) {
             smaa_threshold = std::strtof(argv[i + 1], nullptr);
         } else if (std::strcmp(argv[i], "--capture-outlier-lut") == 0 && i + 1 < argc) {
             outlier_out_dir = argv[i + 1];
+        } else if (std::strcmp(argv[i], "--capture-outlier-lut-photo") == 0 && i + 1 < argc) {
+            outlier_photo_out_dir = argv[i + 1];
         } else if (std::strcmp(argv[i], "--outlier-k") == 0 && i + 1 < argc) {
             outlier_k = std::strtof(argv[i + 1], nullptr);
         } else if (std::strcmp(argv[i], "--outlier-floor") == 0 && i + 1 < argc) {
@@ -2732,6 +2871,10 @@ int main(int argc, char** argv) {
     if (!outlier_out_dir.empty()) {
         return RunCaptureOutlierLut(outlier_out_dir, outlier_k, outlier_floor,
                                     outlier_strength);
+    }
+    if (!outlier_photo_out_dir.empty()) {
+        return RunCaptureOutlierLutPhoto(outlier_photo_out_dir, outlier_k, outlier_floor,
+                                         outlier_strength);
     }
     if (!out_dir.empty()) {
         return RunCapture(out_dir);

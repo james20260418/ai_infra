@@ -75,7 +75,14 @@ cp -v "$PROJECT_DIR/tools/jpov/assets/models/scene/scene_assets/table.glb"      
 cp -v "$PROJECT_DIR/tools/jpov/assets/models/scene/scene_assets/dutch_ship.glb"         "$OUTPUT_DIR/models/"
 cp -v "$PROJECT_DIR/tools/jpov/assets/models/samples/oak_negative/tripo_oak_4k.glb" "$OUTPUT_DIR/models/"
 cp -v "$PROJECT_DIR/tools/jpov/assets/models/characters/mixamo_male.glb"         "$OUTPUT_DIR/models/"
-ls -lh "$OUTPUT_DIR/" "$OUTPUT_DIR/fonts/" "$OUTPUT_DIR/models/"
+
+# 测试用图（不是生产资产）：场景 6「贴图坏点」把这张照片贴到正对相机的 quad 上。
+# 来源/许可见 tools/jpov/assets/test_images/README.md（NASA 公有领域）。
+echo ""
+echo "==> 5. 拷贝测试用图到 output/jpov_skylight_viewer/test_images/"
+mkdir -p "$OUTPUT_DIR/test_images"
+cp -v "$PROJECT_DIR/tools/jpov/assets/test_images/outlier_photo.png" "$OUTPUT_DIR/test_images/"
+ls -lh "$OUTPUT_DIR/" "$OUTPUT_DIR/fonts/" "$OUTPUT_DIR/models/" "$OUTPUT_DIR/test_images/"
 
 echo ""
 echo "============================================"
