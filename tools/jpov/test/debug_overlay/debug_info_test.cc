@@ -324,7 +324,7 @@ TEST(DebugInfo, TimingTableShowsActiveAndInactivePasses) {
     EXPECT_TRUE(IsRenderableAscii(s)) << s;
 }
 
-// 13 个 pass 全部出现在表里（枚举完整性：加新 pass 忘了进 PassName 会在这里暴露）。
+// 15 个 pass 全部出现在表里（枚举完整性：加新 pass 忘了进 PassName 会在这里暴露）。
 TEST(DebugInfo, TimingTableListsAllPasses) {
     jpov::DebugInfo info;
     const std::string s = info.DebugString();
@@ -334,7 +334,7 @@ TEST(DebugInfo, TimingTableListsAllPasses) {
         EXPECT_NE(s.find(name), std::string::npos)
             << "pass " << name << " 没出现在表里；实际：\n" << s;
     }
-    EXPECT_EQ(jpov::kNumPasses, 13) << "pass 数量变了要同步设计文档";
+    EXPECT_EQ(jpov::kNumPasses, 15) << "pass 数量变了要同步设计文档";
 }
 
 }  // namespace

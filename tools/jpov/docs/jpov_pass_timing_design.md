@@ -26,26 +26,31 @@
 - **多帧统计**：两端都用**指数滑动平均（EMA，α=0.1）**，稳定、可比、抗 GPU 频率抖动。
   pass 本帧没跑（没开 SSR / 没粒子）→ 不更新 EMA（避免衰减到 0），显示 `-`。
 
-## 4. Pass 清单（最新 main，13 个，执行顺序）
+## 4. Pass 清单（最新 main，15 个，执行顺序）
 
 | # | pass | 触发条件 | 实心/透明 |
 |---|---|---|---|
 | 1 | `shadow` | `eff_sun` 有值 | **实心 ①**（深度预 pass） |
 | 2 | `sky` | `cmds.sky` | —（天光 + env cubemap） |
-| 3 | `object3d` | 有 3D 几何 | **实心 ②**（主不透明 3D） |
-| 4 | `ssr_opaque` | `cmds.ssr.enabled` | **实心 ③**（实心 SSR） |
-| 5 | `particle` | 有粒子 | 透明（画进 WBO） |
-| 6 | `strip` | 有条带批 | 透明（**独立统计**） |
-| 7 | `water_skin` | `cmds.water.skin` | 透明（V1/V2；**含水皮 SSR**，见 §5） |
-| 8 | `fog_build` | `run_fog` | —（雾场烘焙） |
-| 9 | `composite` | `run_medium_composite` | —（统一合成趟） |
-| 10 | `highlight` | `cmds.highlight_style` | 后处理 |
-| 11 | `bloom` | `cmds.bloom.enabled` | 后处理 |
-| 12 | `tone_map` | HDR 路径恒有 | 后处理（含 SMAA） |
-| 13 | `2d` | 有 2D 指令 | 2D |
+| 3 | `instanced` | 有 `instanced_object` | **实心 ②**（静态批量实例） |
+| 4 | `object3d` | 有 `object3d` / 调试图元 | **实心 ③**（常规 object3d + primitives3d） |
+| 5 | `skeleton` | 有 `skinned_mesh` | **实心 ④**（蒙皮） |
+| 6 | `ssr_opaque` | `cmds.ssr.enabled` | **实心 ⑤**（实心 SSR） |
+| 7 | `particle` | 有粒子 | 透明（画进 WBO） |
+| 8 | `strip` | 有条带批 | 透明（**独立统计**） |
+| 9 | `water_skin` | `cmds.water.skin` | 透明（V1/V2；**含水皮 SSR**，见 §5） |
+| 10 | `fog_build` | `run_fog` | —（雾场烘焙） |
+| 11 | `composite` | `run_medium_composite` | —（统一合成趟） |
+| 12 | `highlight` | `cmds.highlight_style` | 后处理 |
+| 13 | `bloom` | `cmds.bloom.enabled` | 后处理 |
+| 14 | `tone_map` | HDR 路径恒有 | 后处理（含 SMAA） |
+| 15 | `2d` | 有 2D 指令 | 2D |
 
-「三实心」= `shadow` / `object3d` / `ssr_opaque`，各自独立统计（实现细节不同：
-深度-only / PBR 颜色 / 屏幕空间反射）。
+原「object3d」一个 pass 按 renderer 拆成三个：`instanced` / `object3d` / `skeleton`。
+「实心」= `shadow` / `instanced` / `object3d` / `skeleton` / `ssr_opaque`，各自独立统计
+（实现细节不同：深度-only / 实例 PBR / 常规 PBR / 蒙皮 PBR / 屏幕空间反射）。
+primitives3d（triangle3d/strip3d/line3d/text3d）归入 `object3d` 桶：同属「常规不透明 3D」
+且是 debug 图元、极少用，不单列。
 
 ## 5. 为什么水皮 SSR 并进水皮（`water_skin`），不单列
 
@@ -57,7 +62,7 @@ GPU 段（或用 `glQueryCounter(GL_TIMESTAMP)` 打点算差），成本不值�
 ## 6. 实现结构
 
 - `interface/frame_timing.h`（GL-free）：`PassId` 枚举 + `PassTiming`（name/cpu_ms/gpu_ms/active）
-  + `FrameTiming`（固定 13 槽 + `total_ms`）。可脱离 GL context 单测。
+  + `FrameTiming`（固定 15 槽 + `total_ms`）。可脱离 GL context 单测。
 - `renderer.h/cc`：`Renderer` 持有 `FrameTiming` 累计器（CPU 起点时间戳 + 每 pass 的 GPU query
   池），`Render()` 里每 pass 前后打点；`frame_timing()` 返回快照。
 - `jpov.cc`：`RunOnceInternal` 把 `renderer_->frame_timing()` 拷进 `debug_`，并填 `total_ms`。
@@ -69,7 +74,9 @@ GPU 段（或用 `glQueryCounter(GL_TIMESTAMP)` 打点算差），成本不值�
 PASS        CPU      GPU
 shadow      0.12    0.88
 sky         0.31    0.42
+instanced   0.35    1.10
 object3d    1.02    3.41
+skeleton    0.44    1.35
 ssr_opaque  0.42    2.07
 particle    0.08    0.55
 strip       0.18    1.15
@@ -87,7 +94,7 @@ TOTAL 16.71ms
 
 ## 8. 为什么这样开销可忽略
 
-- CPU：每 pass 两次 `steady_clock::now()`（~20ns），13 pass ≈ 26 次 < 1μs。
+- CPU：每 pass 两次 `steady_clock::now()`（~20ns），15 pass ≈ 30 次 < 1μs。
 - GPU：query 只是命令流里的标记点，零开销；读回延迟 2 帧 + `AVAILABLE` 轮询，不阻塞、不强制同步。
 - 整表只在 `DebugString()` 里拼字符串，几 μs。
 

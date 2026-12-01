@@ -1984,11 +1984,9 @@ void Renderer::Render(const RenderCommandList& cmds,
             glEnable(GL_BLEND);
         }
 
-        // 用 3D FBO 尺寸计算 MVP
-        {
-            ScopedPass object3d_timer(this, PassId::kObject3d);
-            Draw3DCommands(cmds, fbo_3d_w, fbo_3d_h);
-        }
+        // 用 3D FBO 尺寸计算 MVP（per-pass 计时在 Draw3DCommands 内部按
+        // renderer 分三个桶：instanced / object3d / skeleton，见 frame_timing.h）
+        Draw3DCommands(cmds, fbo_3d_w, fbo_3d_h);
 
         // 本帧属性纹理（视空间法线）是否已经是**本帧**的：实心 SSR 与水皮 SSR 共用它
         // （实心用它当查询+源法线；水皮只用它当**源法线** —— 射线会不会扎进某张面）。
@@ -2588,87 +2586,104 @@ void Renderer::Draw3DCommands(const RenderCommandList& cmds, int fbo_w, int fbo_
     // 先用当前 Camera 计算 MVP（View * Proj，不含 Model）
     Primitives3DRenderer::BuildMVP(cmds.camera, fbo_w, fbo_h, mvp_);
 
-    // 遍历 order，绘制 3D 指令
-    for (const auto& [type, idx] : cmds.order) {
-        switch (type) {
-            case DrawCommandType::kTriangle3D: {
-                CHECK_GE(idx, 0);
-                CHECK_LT(idx, static_cast<int>(cmds.triangle3d.size()));
-                Primitives3DRenderer::DrawTriangle3D(
-                    cmds.triangle3d[idx], stream_vbo_, Solid3DProg(), mvp_);
-                break;
-            }
-            case DrawCommandType::kStrip3D: {
-                CHECK_GE(idx, 0);
-                CHECK_LT(idx, static_cast<int>(cmds.strip3d.size()));
-                Primitives3DRenderer::DrawStrip3D(
-                    cmds.strip3d[idx], strip_vbo_, Solid3DProg(), mvp_);
-                break;
-            }
-            case DrawCommandType::kLine3D: {
-                CHECK_GE(idx, 0);
-                CHECK_LT(idx, static_cast<int>(cmds.line3d.size()));
-                Primitives3DRenderer::DrawLine3D(
-                    cmds.line3d[idx], stream_vbo_, Solid3DProg(), mvp_);
-                break;
-            }
-            case DrawCommandType::kText3D: {
-                CHECK_GE(idx, 0);
-                CHECK_LT(idx, static_cast<int>(cmds.text3d.size()));
-                // 3D 文本：世界空间 quad + 字形 atlas（无光照纯色，参与深度测试）。
-                //
-                // 像素/米 换算：用 anchor 处的换算比（与用户用 PixelsPerMeterAt()
-                // 自行换算时同一个公式），用于**选字形光栅化精度**——字在屏上
-                // 该多大，就按多大的像素高质量光栅化。
-                // 注意：若 anchor 在相机前方不成立（在相机平面/后方），
-                // PixelsPerMeterAt 会 crash；但那种位置根本不可见，crash 是
-                // 正向的信号（不静默猜一个值）。
-                const Text3DCommand& t3 = cmds.text3d[idx];
-                const float ppm = jpov::PixelsPerMeterAt(
-                    t3.anchor, cmds.camera, fbo_h);
-                font_renderer_.DrawText3D(t3, ppm, stream_vbo_,
-                                          Text3DProg(), mvp_);
-                break;
-            }
-            case DrawCommandType::kObject3D: {
-                CHECK_GE(idx, 0);
-                CHECK_LT(idx, static_cast<int>(cmds.object3d.size()));
-                const Object3DCommand& obj = cmds.object3d[idx];
+    // per-pass 计时按 renderer 分三个桶（instanced / object3d / skeleton），各自一段
+    // 循环遍历 order、只画自己的类型。3D 全是不透明 + 深度测试，相对顺序无关
+    //（见 RenderCommandList::order 注释「由深度测试自动处理遮挡」），所以可按类型
+    // 分组重排。primitives3d（triangle3d/strip3d/line3d/text3d）归入 object3d 桶：
+    // 同属「常规不透明 3D」且是 debug 图元、极少用，不单列。
 
-                // 3D 内容绘制保持纯净：高亮由独立的 DrawHighlightPass 在 3D 内容全部
-                // 画完后统一叠加（见 Render()）。此处不掺任何 stencil 状态，DrawObject3D
-                // 只负责本体着色。
-                Object3DRenderer::DrawObject3D(obj, cmds,
-                    mesh_mgr_, texture_mgr_, shader_mgr_, mvp_,
-                    DrawObject3DProg(), DrawObject3DProgFull(),
-                    DrawObject3DProgCutout(), DrawObject3DProgFullCutout(),
-                    tile_index_tex_);
-                break;
+    if (!cmds.instanced_object.empty()) {
+        ScopedPass instanced_timer(this, PassId::kInstanced);
+        for (const auto& [type, idx] : cmds.order) {
+            if (type != DrawCommandType::kInstancedObject) continue;
+            CHECK_GE(idx, 0);
+            CHECK_LT(idx, static_cast<int>(cmds.instanced_object.size()));
+            const InstancedObjectCommand& io = cmds.instanced_object[idx];
+            // 摆放走 per-instance attribute，原 mvp_（= proj*view，不含 model）即 uViewProj。
+            InstancedObjectRenderer::DrawInstancedObject(io, cmds,
+                mesh_mgr_, texture_mgr_, shader_mgr_, mvp_,
+                DrawInstancedObjectProg(), DrawInstancedObjectProgFull(),
+                DrawInstancedObjectProgCutout(), DrawInstancedObjectProgFullCutout(),
+                tile_index_tex_, instanced_object_model_buf_,
+                instanced_object_wind_dir_blow_buf_,
+                instanced_object_wind_params_buf_, instanced_object_tint0_buf_,
+                instanced_object_tint1_buf_, instanced_object_tint_enabled_buf_);
+        }
+    }
+
+    if (!cmds.object3d.empty() || !cmds.triangle3d.empty() || !cmds.strip3d.empty() ||
+        !cmds.line3d.empty() || !cmds.text3d.empty()) {
+        ScopedPass object3d_timer(this, PassId::kObject3d);
+        for (const auto& [type, idx] : cmds.order) {
+            switch (type) {
+                case DrawCommandType::kTriangle3D: {
+                    CHECK_GE(idx, 0);
+                    CHECK_LT(idx, static_cast<int>(cmds.triangle3d.size()));
+                    Primitives3DRenderer::DrawTriangle3D(
+                        cmds.triangle3d[idx], stream_vbo_, Solid3DProg(), mvp_);
+                    break;
+                }
+                case DrawCommandType::kStrip3D: {
+                    CHECK_GE(idx, 0);
+                    CHECK_LT(idx, static_cast<int>(cmds.strip3d.size()));
+                    Primitives3DRenderer::DrawStrip3D(
+                        cmds.strip3d[idx], strip_vbo_, Solid3DProg(), mvp_);
+                    break;
+                }
+                case DrawCommandType::kLine3D: {
+                    CHECK_GE(idx, 0);
+                    CHECK_LT(idx, static_cast<int>(cmds.line3d.size()));
+                    Primitives3DRenderer::DrawLine3D(
+                        cmds.line3d[idx], stream_vbo_, Solid3DProg(), mvp_);
+                    break;
+                }
+                case DrawCommandType::kText3D: {
+                    CHECK_GE(idx, 0);
+                    CHECK_LT(idx, static_cast<int>(cmds.text3d.size()));
+                    // 3D 文本：世界空间 quad + 字形 atlas（无光照纯色，参与深度测试）。
+                    //
+                    // 像素/米 换算：用 anchor 处的换算比（与用户用 PixelsPerMeterAt()
+                    // 自行换算时同一个公式），用于**选字形光栅化精度**——字在屏上
+                    // 该多大，就按多大的像素高质量光栅化。
+                    // 注意：若 anchor 在相机前方不成立（在相机平面/后方），
+                    // PixelsPerMeterAt 会 crash；但那种位置根本不可见，crash 是
+                    // 正向的信号（不静默猜一个值）。
+                    const Text3DCommand& t3 = cmds.text3d[idx];
+                    const float ppm = jpov::PixelsPerMeterAt(
+                        t3.anchor, cmds.camera, fbo_h);
+                    font_renderer_.DrawText3D(t3, ppm, stream_vbo_,
+                                              Text3DProg(), mvp_);
+                    break;
+                }
+                case DrawCommandType::kObject3D: {
+                    CHECK_GE(idx, 0);
+                    CHECK_LT(idx, static_cast<int>(cmds.object3d.size()));
+                    const Object3DCommand& obj = cmds.object3d[idx];
+
+                    // 3D 内容绘制保持纯净：高亮由独立的 DrawHighlightPass 在 3D 内容全部
+                    // 画完后统一叠加（见 Render()）。此处不掺任何 stencil 状态，DrawObject3D
+                    // 只负责本体着色。
+                    Object3DRenderer::DrawObject3D(obj, cmds,
+                        mesh_mgr_, texture_mgr_, shader_mgr_, mvp_,
+                        DrawObject3DProg(), DrawObject3DProgFull(),
+                        DrawObject3DProgCutout(), DrawObject3DProgFullCutout(),
+                        tile_index_tex_);
+                    break;
+                }
+                default:
+                    break;
             }
-            case DrawCommandType::kInstancedObject: {
-                CHECK_GE(idx, 0);
-                CHECK_LT(idx, static_cast<int>(cmds.instanced_object.size()));
-                const InstancedObjectCommand& io = cmds.instanced_object[idx];
-                // 摆放走 per-instance attribute，原 mvp_（= proj*view，不含 model）即 uViewProj。
-                InstancedObjectRenderer::DrawInstancedObject(io, cmds,
-                    mesh_mgr_, texture_mgr_, shader_mgr_, mvp_,
-                    DrawInstancedObjectProg(), DrawInstancedObjectProgFull(),
-                    DrawInstancedObjectProgCutout(), DrawInstancedObjectProgFullCutout(),
-                    tile_index_tex_, instanced_object_model_buf_,
-                    instanced_object_wind_dir_blow_buf_,
-                    instanced_object_wind_params_buf_, instanced_object_tint0_buf_,
-                    instanced_object_tint1_buf_, instanced_object_tint_enabled_buf_);
-                break;
-            }
-            case DrawCommandType::kSkinnedMesh: {
-                CHECK_GE(idx, 0);
-                CHECK_LT(idx, static_cast<int>(cmds.skinned_mesh.size()));
-                const SkinnedMeshCommand& sm = cmds.skinned_mesh[idx];
-                DrawSkinnedMeshCommand(sm, cmds, fbo_w, fbo_h);
-                break;
-            }
-            default:
-                break;
+        }
+    }
+
+    if (!cmds.skinned_mesh.empty()) {
+        ScopedPass skeleton_timer(this, PassId::kSkeleton);
+        for (const auto& [type, idx] : cmds.order) {
+            if (type != DrawCommandType::kSkinnedMesh) continue;
+            CHECK_GE(idx, 0);
+            CHECK_LT(idx, static_cast<int>(cmds.skinned_mesh.size()));
+            const SkinnedMeshCommand& sm = cmds.skinned_mesh[idx];
+            DrawSkinnedMeshCommand(sm, cmds, fbo_w, fbo_h);
         }
     }
 }

@@ -17,13 +17,17 @@ namespace jpov {
 
 // 渲染 pass 的固定枚举（执行顺序）。顺序即表里从上到下的顺序。
 //
-// 「三实心」= kShadow / kObject3d / kSsrOpaque，各自独立统计（实现细节不同）。
+// 不透明 3D 按 renderer 拆成三个独立统计：kInstanced（静态批量实例）/
+// kObject3d（常规 object3d + primitives3d 调试图元）/ kSkeleton（蒙皮）。
+// 再加上 kShadow（深度预 pass）与 kSsrOpaque（实心 SSR），实心类共 5 个 pass。
 // 水皮 SSR 并进水皮（kWaterSkin），不单列 —— GL_TIME_ELAPSED 的 query 不能嵌套，
 // 而水皮 SSR 内嵌在水皮 V2 分支里（见设计文档 §5）。
 enum class PassId : int {
     kShadow = 0,
     kSky,
+    kInstanced,
     kObject3d,
+    kSkeleton,
     kSsrOpaque,
     kParticle,
     kStrip,
@@ -44,7 +48,9 @@ constexpr const char* PassName(PassId id) {
     switch (id) {
         case PassId::kShadow:    return "shadow";
         case PassId::kSky:       return "sky";
+        case PassId::kInstanced: return "instanced";
         case PassId::kObject3d:  return "object3d";
+        case PassId::kSkeleton:  return "skeleton";
         case PassId::kSsrOpaque: return "ssr_opaque";
         case PassId::kParticle:  return "particle";
         case PassId::kStrip:     return "strip";
