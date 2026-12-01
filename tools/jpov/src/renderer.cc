@@ -626,6 +626,10 @@ Renderer::~Renderer() {
     smaa_renderer_.Finalize();
     outlier_lut_renderer_.Finalize();
     debug_overlay_renderer_.Finalize();
+    // per-pass 耗时统计的 GPU query 池
+    for (GpuTimerPool& pool : gpu_timer_) {
+        glDeleteQueries(3, pool.query);
+    }
     if (tile_index_tex_) { glDeleteTextures(1, &tile_index_tex_); tile_index_tex_ = 0; }
     if (light_data_tex_) { glDeleteTextures(1, &light_data_tex_); light_data_tex_ = 0; }
     if (pick_fbo_) {
@@ -1341,12 +1345,74 @@ void Renderer::Init(
     CreateStreamVBO();
     font_renderer_.Init(font_entries, default_fonts);
     debug_overlay_renderer_.Init();
+    // per-pass 耗时统计的 GPU query 池（每 pass 3 槽，读回落后写 2 帧）
+    for (GpuTimerPool& pool : gpu_timer_) {
+        glGenQueries(3, pool.query);
+    }
 }
 
 void Renderer::DrawDebugOverlay(std::string_view text, int glyph_scale) {
     CHECK_GT(fbo_w_, 0) << "DrawDebugOverlay: 主 FBO 未建立（Render() 未调用？）";
     debug_overlay_renderer_.Draw(text, stream_vbo_, TextProg(), fbo_w_, fbo_h_,
                                  glyph_scale);
+}
+
+// ---- per-pass 耗时统计（见 interface/frame_timing.h + docs/jpov_pass_timing_design.md）----
+namespace {
+// EMA 平滑系数：α=0.1 → 约 10 帧收敛，既稳定又跟得上变化。
+constexpr double kTimingEmaAlpha = 0.1;
+}  // namespace
+
+void Renderer::TimePassBegin(PassId id) {
+    const int idx = static_cast<int>(id);
+    GpuTimerPool& pool = gpu_timer_[idx];
+    const int slot = timing_frame_ % 3;
+    glBeginQuery(GL_TIME_ELAPSED, pool.query[slot]);
+    pool.issued[slot] = true;
+    frame_timing_.pass[idx].active = true;
+    pass_cpu_start_ = std::chrono::steady_clock::now();
+}
+
+void Renderer::TimePassEnd(PassId id) {
+    glEndQuery(GL_TIME_ELAPSED);
+    const int idx = static_cast<int>(id);
+    const double cpu_ms = std::chrono::duration<double, std::milli>(
+                              std::chrono::steady_clock::now() - pass_cpu_start_)
+                              .count();
+    PassTiming& p = frame_timing_.pass[idx];
+    if (p.cpu_ms == 0.0) {
+        p.cpu_ms = cpu_ms;  // 首个样本直接取，避免 EMA 从 0 爬升前几帧偏低
+    } else {
+        p.cpu_ms += kTimingEmaAlpha * (cpu_ms - p.cpu_ms);
+    }
+}
+
+void Renderer::TimingReadback() {
+    // 读回 2 帧前的 query 结果（slot = (F-2) mod 3 = (F+1) mod 3）。
+    // 未读到（GPU 还没执行到）就跳过，下帧再试 —— 不阻塞、不强制同步。
+    const int read_slot = (timing_frame_ + 1) % 3;
+    for (int i = 0; i < kNumPasses; ++i) {
+        GpuTimerPool& pool = gpu_timer_[i];
+        if (!pool.issued[read_slot]) {
+            continue;
+        }
+        unsigned int available = 0;
+        glGetQueryObjectuiv(pool.query[read_slot], GL_QUERY_RESULT_AVAILABLE, &available);
+        if (!available) {
+            continue;
+        }
+        unsigned int ns = 0;
+        glGetQueryObjectuiv(pool.query[read_slot], GL_QUERY_RESULT, &ns);
+        pool.issued[read_slot] = false;
+        const double gpu_ms = static_cast<double>(ns) / 1e6;
+        PassTiming& p = frame_timing_.pass[i];
+        if (!p.has_gpu) {
+            p.gpu_ms = gpu_ms;
+            p.has_gpu = true;
+        } else {
+            p.gpu_ms += kTimingEmaAlpha * (gpu_ms - p.gpu_ms);
+        }
+    }
 }
 
 
@@ -1359,6 +1425,20 @@ void Renderer::BeginFrame(int render_w, int render_h) {
 }
 
 namespace {
+
+// RAII 守卫：TimePassBegin/End 配对，保证每 pass 的 CPU 计时 + GPU query 一定成对收尾。
+// 放在 Render() 每个 pass 块的块首（`ScopedPass t(this, PassId::kXxx);`），退出作用域自动 End。
+class ScopedPass {
+public:
+    ScopedPass(Renderer* r, PassId id) : r_(r), id_(id) { r_->TimePassBegin(id_); }
+    ~ScopedPass() { r_->TimePassEnd(id_); }
+    ScopedPass(const ScopedPass&) = delete;
+    ScopedPass& operator=(const ScopedPass&) = delete;
+
+private:
+    Renderer* r_;
+    PassId id_;
+};
 
 // 四档条带批（4/8/16/32）共用同一套批级字段（StripBatchStyle），但类型不同 ⇒ 没法塞进
 // 同一个容器。这里把「本帧有没有需要加法集 / 需要 CSM 的批」的四次扫描收成两个函数，
@@ -1418,6 +1498,10 @@ void Renderer::Render(const RenderCommandList& cmds,
                        const WindowInfo& winfo) {
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+
+    // ---- per-pass 耗时统计：读回 2 帧前的 GPU 结果 + 重置本帧 active 标志 ----
+    frame_timing_.ClearFlags();
+    TimingReadback();
 
     // ---- 补全 viewport 和 3D FBO 尺寸 ----
     // 如果 viewport 全 0，用窗口尺寸补全为全屏
@@ -1495,6 +1579,7 @@ void Renderer::Render(const RenderCommandList& cmds,
         // EnsureHDRFBO 之前：后续 Ensure+FBO + bind + clear 会恢复正常 3D 状态。
         if (eff_sun.has_value()) {
             EnsureShadowFBO(shadow_cfg_);
+            ScopedPass shadow_timer(this, PassId::kShadow);
             DrawShadowPass(cmds, *eff_sun);
         }
 
@@ -1641,6 +1726,7 @@ void Renderer::Render(const RenderCommandList& cmds,
         // 独立 shader program（sky），一帧一次 draw，与 object3d PBR 完全分开。
         // 纯 Preetham 程序化天空 + 日月圆盘，不依赖 HDRI/纹理。
         if (cmds.sky.has_value()) {
+            ScopedPass sky_timer(this, PassId::kSky);
             // 天空垫底：关深度测试（背景永远最远），关面剔除（全屏三角形）
             glDisable(GL_DEPTH_TEST);
             glDisable(GL_CULL_FACE);
@@ -1899,7 +1985,10 @@ void Renderer::Render(const RenderCommandList& cmds,
         }
 
         // 用 3D FBO 尺寸计算 MVP
-        Draw3DCommands(cmds, fbo_3d_w, fbo_3d_h);
+        {
+            ScopedPass object3d_timer(this, PassId::kObject3d);
+            Draw3DCommands(cmds, fbo_3d_w, fbo_3d_h);
+        }
 
         // 本帧属性纹理（视空间法线）是否已经是**本帧**的：实心 SSR 与水皮 SSR 共用它
         // （实心用它当查询+源法线；水皮只用它当**源法线** —— 射线会不会扎进某张面）。
@@ -1908,6 +1997,7 @@ void Renderer::Render(const RenderCommandList& cmds,
         // SSR：**不透明 3D 画完、半透明之前**，用屏幕数据替换环境镜面项。
         // 放这里而不是更后面，是因为它要"没有雾、没有半透明"的颜色（见 SsrConfig 注释）。
         if (cmds.ssr.has_value() && cmds.ssr->enabled) {
+            ScopedPass ssr_opaque_timer(this, PassId::kSsrOpaque);
             if (!env_on) {
                 LOG(FATAL) << "开启 SSR 时必须同时开 env_specular：SSR 是替换那一项的估计器，"
                               "没有 env 就没有可替换的对象（也会让金属直接发黑）";
@@ -1985,6 +2075,7 @@ void Renderer::Render(const RenderCommandList& cmds,
             //    只画进 1/2 WBO FBO（accum/reveal/additive/depth），把结果作为一个透明层
             //    交给下面的合成趟 —— 由它按粒子的代表深度与雾/介质交替积分。
             if (!cmds.particles.empty()) {
+                ScopedPass particle_timer(this, PassId::kParticle);
                 CHECK(use_hdr) << "粒子需要 tone_mapping=true（HDR/MRT 场景深度）";
                 particle_renderer_.Begin(fbo_3d_w, fbo_3d_h);
                 for (const ParticleRenderCommand& pc : cmds.particles) {
@@ -1997,6 +2088,7 @@ void Renderer::Render(const RenderCommandList& cmds,
             // ── 半透明条带（1× WBO 覆盖集 + 可选加法集）—— 同样只解算、交给合成趟。
             //    与体积火不共 FBO：火权重恒 1、条带用 WeightWbo，混一个 accum 会被权重尺度偏置。
             if (has_strip_batches) {
+                ScopedPass strip_timer(this, PassId::kStrip);
                 CHECK(use_hdr) << "半透明条带需要 tone_mapping=true（HDR/MRT 场景深度）";
                 // 加法集附件按需申请：本帧有 kEmissive 批才建 att2。
                 const bool strips_need_additive = StripBatchesNeedAdditive(cmds);
@@ -2052,6 +2144,7 @@ void Renderer::Render(const RenderCommandList& cmds,
             // 约定「水皮一定包住水体」只在水上成立（水下时水皮在相机头顶，前缀不是空的）。
             int water_layer_index = -1;
             if (water_skin_on) {
+                ScopedPass water_skin_timer(this, PassId::kWaterSkin);
                 CHECK(use_hdr) << "水皮需要 tone_mapping=true（HDR + MRT#1 场景深度）";
                 CHECK(cmds.sky.has_value())
                     << "水皮需要 sky：窗内内容由天空 pass 的折射天球提供";
@@ -2262,14 +2355,18 @@ void Renderer::Render(const RenderCommandList& cmds,
                     //（本帧已在上面的「点光源数据纹理」处统一上传一次）。
                     // 烘场（inject/reduce/scatter）与合成（场 + 透明层交替积分）是两个类：
                     // 前者产出 FogField，后者按场把所有层一次合成进当前 HDR FBO。
+                    ScopedPass fog_build_timer(this, PassId::kFogBuild);
                     fog_renderer_.Build(cmds.point_fogs, cmds.point_lights,
                                         light_data_tex_, cam, mvp_, fbo_3d_w, fbo_3d_h,
                                         ff_params, ff_light, &fog_field);
                 }
 
-                fog_composite_.Draw(fog_field, hdr_scene_depth_tex, cam, mvp_,
-                                    ff_params, layers, water_medium_ptr,
-                                    water_layer_index);
+                {
+                    ScopedPass composite_timer(this, PassId::kComposite);
+                    fog_composite_.Draw(fog_field, hdr_scene_depth_tex, cam, mvp_,
+                                        ff_params, layers, water_medium_ptr,
+                                        water_layer_index);
+                }
                 glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1,
                                        GL_TEXTURE_2D, scene_depth_tex_hdr_, 0);
                 const GLenum mrt_bufs_ff[2] = {GL_COLOR_ATTACHMENT0,
@@ -2284,6 +2381,7 @@ void Renderer::Render(const RenderCommandList& cmds,
             //（见 DrawHighlightPass），输出叠加了高亮的颜色纹理，作为 tone map 的唯一输入。
             // 有高亮 → 用 hl_color_tex_；无高亮 → 用 color 原始纹理（零开销）。
             if (cmds.highlight_style.has_value()) {
+                ScopedPass highlight_timer(this, PassId::kHighlight);
                 hdr_input_tex = DrawHighlightPass(cmds,
                                                   fbo_3d_w, fbo_3d_h);
             }
@@ -2291,12 +2389,14 @@ void Renderer::Render(const RenderCommandList& cmds,
             // ── Bloom pass —— 在 tone map **之前**把 HDR 高亮提取、模糊、加回。
             // 确定性后处理；无 bloom（默认）时返回原 hdr_input_tex（零开销零回归）。
             if (cmds.bloom.has_value() && cmds.bloom->enabled) {
+                ScopedPass bloom_timer(this, PassId::kBloom);
                 hdr_input_tex = DrawBloomPass(cmds, *cmds.bloom,
                                               hdr_input_tex,
                                               fbo_3d_w, fbo_3d_h);
             }
 
             // ---- 统一 tone map pass：ACES filmic 把 HDR 压缩到 LDR 主 FBO ----
+            ScopedPass tonemap_timer(this, PassId::kToneMap);
             unsigned int prog = TonemapProg();
             glUseProgram(prog);
 
@@ -2406,8 +2506,10 @@ void Renderer::Render(const RenderCommandList& cmds,
     glBindFramebuffer(GL_FRAMEBUFFER, fbo_);
     glViewport(0, 0, fbo_w_, fbo_h_);
 
-    for (const auto& [type, idx] : cmds.order) {
-        switch (type) {
+    {
+        ScopedPass two_d_timer(this, PassId::k2d);
+        for (const auto& [type, idx] : cmds.order) {
+            switch (type) {
             case DrawCommandType::kRect2D: {
                 CHECK_GE(idx, 0);
                 CHECK_LT(idx, static_cast<int>(cmds.rect2d.size()));
@@ -2475,7 +2577,11 @@ void Renderer::Render(const RenderCommandList& cmds,
             default:
                 break;
         }
+        }
     }
+
+    // ---- 帧计数推进（供 GPU query 环形下标下帧换槽）----
+    ++timing_frame_;
 }
 
 void Renderer::Draw3DCommands(const RenderCommandList& cmds, int fbo_w, int fbo_h) {

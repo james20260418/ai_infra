@@ -412,9 +412,11 @@ int main() {
         LOG(INFO) << "[PASS] cfg.debug_overlay = true 生效（headless 也照画）";
         // 放大 2 倍后最长一行 61 字符 x 16px = 976px ⇒ 窗口要比前面宽，
         // 否则文字会被视口裁掉（那是设计行为，但会让比对无法进行）。
+        // 高度也要够：现在 HUD 里多了 per-pass 耗时表（约 24 行 x 22px ≈ 528px），
+        // 520px 会把表底部（"2d"/TOTAL 行）裁掉。
         jpov::WindowInfo winfo_big;
         winfo_big.width = 1600.0f;
-        winfo_big.height = 520.0f;
+        winfo_big.height = 900.0f;
         const std::string scaled_path = Shot(outdir, "overlay_scale2.png");
         app2.RunOnce(/*frame_count=*/0, input, winfo_big, scaled_path.c_str());
         const Image scaled = LoadRgba(scaled_path);

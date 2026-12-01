@@ -84,6 +84,12 @@ typedef void (*GL_PopAttrib)(void);
 //   accum(GL_ONE,GL_ONE) 与 reveal(GL_ZERO,GL_ONE_MINUS_SRC_COLOR) 需按附件用不同 blend func。
 typedef void (*GL_BlendEquation)(unsigned int);
 typedef void (*GL_BlendFunci)(unsigned int, unsigned int, unsigned int);
+// GL timer query（GL 3.3 核心 / ARB_timer_query）：per-pass GPU 耗时统计用。
+typedef void (*GL_GenQueries)(int, unsigned int*);
+typedef void (*GL_DeleteQueries)(int, const unsigned int*);
+typedef void (*GL_BeginQuery)(unsigned int, unsigned int);
+typedef void (*GL_EndQuery)(unsigned int);
+typedef void (*GL_GetQueryObjectuiv)(unsigned int, unsigned int, unsigned int*);
 
 // Loaded function pointers
 extern GL_GenBuffers             gl_GenBuffers;
@@ -154,6 +160,11 @@ extern GL_PushAttrib            gl_PushAttrib;
 extern GL_PopAttrib             gl_PopAttrib;
 extern GL_BlendEquation         gl_BlendEquation;
 extern GL_BlendFunci            gl_BlendFunci;
+extern GL_GenQueries            gl_GenQueries;
+extern GL_DeleteQueries         gl_DeleteQueries;
+extern GL_BeginQuery            gl_BeginQuery;
+extern GL_EndQuery              gl_EndQuery;
+extern GL_GetQueryObjectuiv     gl_GetQueryObjectuiv;
 
 // Load all function pointers. Call once after GL context creation.
 int gl_loader_init(void);
@@ -193,6 +204,11 @@ int gl_loader_init(void);
 #define glPopAttrib              gl_PopAttrib
 #define glBlendEquation          gl_BlendEquation
 #define glBlendFunci             gl_BlendFunci
+#define glGenQueries             gl_GenQueries
+#define glDeleteQueries          gl_DeleteQueries
+#define glBeginQuery             gl_BeginQuery
+#define glEndQuery               gl_EndQuery
+#define glGetQueryObjectuiv      gl_GetQueryObjectuiv
 #define glBlitFramebuffer        gl_BlitFramebuffer
 #define glDrawBuffers            gl_DrawBuffers
 #define glClearBufferfv          gl_ClearBufferfv
@@ -316,6 +332,15 @@ int gl_loader_init(void);
 #endif
 #ifndef GL_TEXTURE12
 #define GL_TEXTURE12 0x84CC
+#endif
+#ifndef GL_TIME_ELAPSED
+#define GL_TIME_ELAPSED 0x88BF
+#endif
+#ifndef GL_QUERY_RESULT
+#define GL_QUERY_RESULT 0x8866
+#endif
+#ifndef GL_QUERY_RESULT_AVAILABLE
+#define GL_QUERY_RESULT_AVAILABLE 0x8867
 #endif
 
 #endif  // _WIN32

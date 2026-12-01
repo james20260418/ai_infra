@@ -12,9 +12,11 @@
 //   4. 超长 GL 字符串**换行而不截断**（一个字符都不许丢），且每行长度有界
 //   5. 空 GL 字符串显示占位符（不出现空白的 "vendor  |" 这种断裂格式）
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>   // std::sscanf：机位行的 float round-trip 断言用
 #include <string>
+#include <vector>
 
 #include <glog/logging.h>
 #include <gtest/gtest.h>
@@ -251,6 +253,88 @@ TEST(DebugInfo, EmptyGlStringsUsePlaceholder) {
     // 占位符为 "?"：一个 GL 字段一行，空串不产生断裂格式
     EXPECT_NE(s.find("vendor ?"), std::string::npos) << "实际：\n" << s;
     EXPECT_NE(s.find("GL ?"), std::string::npos) << "实际：\n" << s;
+}
+
+// ---- per-pass 耗时表（docs/jpov_pass_timing_design.md）----
+// 表头 + 每个 pass 一行；active 的显示数字、没跑的显示 '-'；末尾有 TOTAL。
+// 用「按行找 + 子串断言」而非硬编码空格：列对齐由 %-11s/%7s 格式保证（确定性），
+// 测试只锁语义（数字在不在、'-' 在不在、有没有数字泄漏），不被空格数绑死。
+namespace {
+std::vector<std::string> SplitLines(const std::string& s) {
+    std::vector<std::string> lines;
+    std::string cur;
+    for (const char ch : s) {
+        if (ch == '\n') {
+            lines.push_back(cur);
+            cur.clear();
+        } else {
+            cur += ch;
+        }
+    }
+    lines.push_back(cur);
+    return lines;
+}
+}  // namespace
+
+TEST(DebugInfo, TimingTableShowsActiveAndInactivePasses) {
+    jpov::DebugInfo info;
+    info.timing.total_ms = 16.71;
+    // shadow：active + 有 GPU 数据；strip：active 但还没 GPU 数据。
+    auto& sh = info.timing.pass[static_cast<int>(jpov::PassId::kShadow)];
+    sh.active = true;
+    sh.cpu_ms = 0.12;
+    sh.gpu_ms = 0.88;
+    sh.has_gpu = true;
+    auto& st = info.timing.pass[static_cast<int>(jpov::PassId::kStrip)];
+    st.active = true;
+    st.cpu_ms = 0.18;
+
+    const std::string s = info.DebugString();
+    const std::vector<std::string> lines = SplitLines(s);
+
+    auto find = [&](const std::string& prefix) {
+        return std::find_if(lines.begin(), lines.end(),
+                            [&](const std::string& l) { return l.rfind(prefix, 0) == 0; });
+    };
+
+    const auto header = find("PASS");
+    ASSERT_NE(header, lines.end()) << "没找到表头：\n" << s;
+    EXPECT_NE(header->find("CPU"), std::string::npos);
+    EXPECT_NE(header->find("GPU"), std::string::npos);
+
+    const auto shadow_line = find("shadow");
+    ASSERT_NE(shadow_line, lines.end()) << s;
+    EXPECT_NE(shadow_line->find("0.12"), std::string::npos) << *shadow_line;
+    EXPECT_NE(shadow_line->find("0.88"), std::string::npos) << *shadow_line;
+
+    const auto strip_line = find("strip");
+    ASSERT_NE(strip_line, lines.end()) << s;
+    EXPECT_NE(strip_line->find("0.18"), std::string::npos) << *strip_line;
+    EXPECT_NE(strip_line->find('-'), std::string::npos)
+        << "strip 还没 GPU 数据，GPU 列应显示 '-'：" << *strip_line;
+
+    const auto bloom_line = find("bloom");
+    ASSERT_NE(bloom_line, lines.end()) << s;
+    EXPECT_EQ(bloom_line->find_first_of("0123456789"), std::string::npos)
+        << "没跑的 pass 整行不该有数字：" << *bloom_line;
+
+    const auto total_line = find("TOTAL");
+    ASSERT_NE(total_line, lines.end()) << s;
+    EXPECT_NE(total_line->find("16.71"), std::string::npos) << *total_line;
+    EXPECT_TRUE(IsRenderableAscii(s)) << s;
+}
+
+// 13 个 pass 全部出现在表里（枚举完整性：加新 pass 忘了进 PassName 会在这里暴露）。
+TEST(DebugInfo, TimingTableListsAllPasses) {
+    jpov::DebugInfo info;
+    const std::string s = info.DebugString();
+    for (int i = 0; i < jpov::kNumPasses; ++i) {
+        const char* name = jpov::PassName(static_cast<jpov::PassId>(i));
+        EXPECT_NE(std::string(name), "?") << "PassId " << i << " 没有名字";
+        EXPECT_NE(s.find(name), std::string::npos)
+            << "pass " << name << " 没出现在表里；实际：\n" << s;
+    }
+    EXPECT_EQ(jpov::kNumPasses, 13) << "pass 数量变了要同步设计文档";
 }
 
 }  // namespace

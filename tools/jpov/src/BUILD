@@ -380,6 +380,7 @@ cc_library(
         "//tools/common:utils",
         "//tools/jpov/src/skeleton:skeleton",
         "//tools/jpov/interface:camera",
+        "//tools/jpov/interface:frame_timing",
         "//tools/jpov/interface:render_command",
         "//tools/jpov/interface:window_info",
         "//tools/jpov/interface:gltf_object",
