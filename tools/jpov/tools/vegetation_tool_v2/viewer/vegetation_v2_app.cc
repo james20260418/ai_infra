@@ -1492,7 +1492,7 @@ int RunViewer(const CliArgs& args) {
   winfo.height = kViewerHeight;
   jpov::InputSnapshot input{};
   for (int i = 0; i < 3; ++i) {
-    app.RunOnce(input, winfo, "/tmp/_veg_v2_warm.png");
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, "/tmp/_veg_v2_warm.png");
   }
   const std::string dir = args.out_dir.empty() ? "/tmp" : args.out_dir;
   const std::pair<const char*, double> shots[] = {
@@ -1501,7 +1501,7 @@ int RunViewer(const CliArgs& args) {
     app.view_.theta = s.second * 3.14159265358979323846 / 180.0;
     const std::string path = dir + "/veg_v2_" + s.first + ".png";
     LOG(INFO) << "[camera] " << app.CamString();
-    app.RunOnce(input, winfo, path.c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, path.c_str());
     LOG(INFO) << "capture: " << path;
   }
   app.Shutdown();

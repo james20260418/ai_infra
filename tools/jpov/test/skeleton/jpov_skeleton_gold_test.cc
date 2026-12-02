@@ -53,7 +53,7 @@ int main() {
     winfo.width  = (float)jpov_skeleton_gold::kOutW;
     winfo.height = (float)jpov_skeleton_gold::kOutH;
     jpov::InputSnapshot input{};
-    app.RunOnce(input, winfo, outpath.c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, outpath.c_str());
     app.Finalize();
 
     // smoke：效果图非空

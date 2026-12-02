@@ -86,9 +86,9 @@ inline bool RenderClothLag(bool lag_on, bool second_order, const std::string& ou
         const float f = static_cast<float>(i) / static_cast<float>(kWarmup);
         app.body_trans_ui_[0] = kTransX * f;
         app.body_trans_ui_[1] = kTransY * f;
-        app.RunOnce(jpov::InputSnapshot(), winfo, "/tmp/jpov_cloth_lag_warmup.png");
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), jpov::InputSnapshot(), winfo, "/tmp/jpov_cloth_lag_warmup.png");
     }
-    app.RunOnce(jpov::InputSnapshot(), winfo, out_png.c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), jpov::InputSnapshot(), winfo, out_png.c_str());
     app.Finalize();
     LOG(INFO) << "cloth LAG gold 渲图: " << out_png << "（lag=" << lag_on
               << ", second=" << second_order << "）";

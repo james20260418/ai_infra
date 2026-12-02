@@ -46,13 +46,13 @@ int main() {
         }
         jpov_ssr_gold::ApplyCase(app, c);
         const std::string path = dir + jpov_ssr_gold::GoldFileName(c);
-        app.RunOnce(input, winfo, path.c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, path.c_str());
         LOG(INFO) << "gold generated: " << path;
 
         if (!ab_dir.empty()) {
             jpov_ssr_gold::DisableAllFeatures(app);
             const std::string off = ab_dir + "/" + c.name + "_off.png";
-            app.RunOnce(input, winfo, off.c_str());
+            app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, off.c_str());
             LOG(INFO) << "   [AB] off variant: " << off;
         }
     }

@@ -136,7 +136,7 @@ int main() {
     winfo.height = 360.0f;
 
     jpov::InputSnapshot input{};
-    app.RunOnce(input, winfo, outpath.c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, outpath.c_str());
     app.Finalize();
 
     LOG(INFO) << "PBR normal gold image generated: " << outpath;

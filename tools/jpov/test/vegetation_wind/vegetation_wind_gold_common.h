@@ -144,7 +144,7 @@ inline bool BakeSamplePlant(const std::string& sample_dir, const std::string& gl
 //   app.ground_mesh_ = app.RegisterMesh(MeshData::MakeBox(60, 0.1, 60));
 //   app.LoadPlant(glb_path);          // 内部记下包围盒，相机/摆位据此算
 //   app.SetShot(shot);
-//   app.RunOnce(input, winfo, png_path);
+//   app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, png_path);
 class WindSceneApp : public JPOV {
 public:
     using JPOV::JPOV;

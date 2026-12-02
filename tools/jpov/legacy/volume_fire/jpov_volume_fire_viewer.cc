@@ -108,11 +108,11 @@ int RunCapture(const std::string& out_dir, const std::string& volume_path,
     auto shoot = [&](const char* name) {
         LOG(INFO) << "[camera] " << name << " | " << app.CamString();
         const std::string path = out_dir + "/" + name + ".png";
-        app.RunOnce(input, winfo, path.c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, path.c_str());
         LOG(INFO) << "capture: " << path;
     };
     for (int w = 0; w < 30; ++w) {
-        app.RunOnce(input, winfo, "/tmp/_vf_warm.png");
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, "/tmp/_vf_warm.png");
     }
     // 不同播放时刻。
     for (int i = 0; i < 6; ++i) {
@@ -239,10 +239,10 @@ int RunAbCapture(const std::string& out_png, const std::string& volume_path,
     jpov::InputSnapshot input{};
     // 预热：让首帧的 GL 资源就绪（相机/帧都固定，无状态演化）。
     for (int w = 0; w < 30; ++w) {
-        app.RunOnce(input, winfo, "/tmp/_vf_ab_warm.png");
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, "/tmp/_vf_ab_warm.png");
     }
     LOG(INFO) << "[ab] " << app.CamString();
-    app.RunOnce(input, winfo, out_png.c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, out_png.c_str());
     LOG(INFO) << "ab capture: " << out_png;
     app.Finalize();
     return 0;

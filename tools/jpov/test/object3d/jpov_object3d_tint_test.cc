@@ -131,7 +131,7 @@ int main() {
     winfo.width = static_cast<float>(kResW);
     winfo.height = static_cast<float>(kResH);
     jpov::InputSnapshot input{};
-    app.RunOnce(input, winfo, png.c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, png.c_str());
     app.Finalize();
 
     int w = 0;

@@ -82,7 +82,7 @@ int RunCapture(const std::string& out_dir, const std::string& glb_path) {
 
     auto shoot = [&](const std::string& name) {
         const std::string path = out_dir + "/" + name + ".png";
-        app.RunOnce(input, winfo, path.c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, path.c_str());
         LOG(INFO) << "capture: " << path;
     };
 
@@ -145,9 +145,9 @@ int RunCaptureSmaa(const std::string& out_dir, const std::string& glb_path,
     const jpov::InputSnapshot input{};
 
     app.SetSmaa(false);
-    app.RunOnce(input, winfo, (out_dir + "/smaa_off.png").c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/smaa_off.png").c_str());
     app.SetSmaa(true, threshold);
-    app.RunOnce(input, winfo, (out_dir + "/smaa_on.png").c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/smaa_on.png").c_str());
     LOG(INFO) << "SMAA A/B captured to " << out_dir
               << " (threshold=" << threshold << ")";
     app.Finalize();
@@ -178,7 +178,7 @@ int RunCaptureUi(const std::string& out_dir, const std::string& glb_path) {
     winfo.height = kHeight;
     const jpov::InputSnapshot input{};
     const std::string path = out_dir + "/ui.png";
-    app.RunOnce(input, winfo, path.c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, path.c_str());
     LOG(INFO) << "capture(ui): " << path;
     app.Finalize();
     return 0;
@@ -212,7 +212,7 @@ int RunCaptureWind(const std::string& out_dir, const std::string& glb_path) {
 
     auto shoot = [&](const std::string& name) {
         const std::string path = out_dir + "/" + name + ".png";
-        app.RunOnce(input, winfo, path.c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, path.c_str());
         LOG(INFO) << "capture(wind): " << path;
     };
 
@@ -269,7 +269,7 @@ int RunCaptureBlow(const std::string& out_dir, const std::string& glb_path) {
         char nm[64];
         std::snprintf(nm, sizeof(nm), "blow_%03d", static_cast<int>(r * 100.0f + 0.5f));
         const std::string path = out_dir + "/" + nm + ".png";
-        app.RunOnce(input, winfo, path.c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, path.c_str());
         LOG(INFO) << "capture(blow): " << path;
     }
 
@@ -281,11 +281,11 @@ int RunCaptureBlow(const std::string& out_dir, const std::string& glb_path) {
         app.view_.R = keep_r * 0.55f;
         app.SetBlowAwayRatio(0.0f);
         app.SetWindEnabled(false);
-        app.RunOnce(input, winfo, (out_dir + "/detail_windoff.png").c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/detail_windoff.png").c_str());
         app.SetWindEnabled(true);
-        app.RunOnce(input, winfo, (out_dir + "/detail_r000.png").c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/detail_r000.png").c_str());
         app.SetBlowAwayRatio(0.5f);
-        app.RunOnce(input, winfo, (out_dir + "/detail_r050.png").c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/detail_r050.png").c_str());
         app.view_.R = keep_r;
     }
 
@@ -297,7 +297,7 @@ int RunCaptureBlow(const std::string& out_dir, const std::string& glb_path) {
         char nm[64];
         std::snprintf(nm, sizeof(nm), "count_%02d", c);
         const std::string path = out_dir + "/" + nm + ".png";
-        app.RunOnce(input, winfo, path.c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, path.c_str());
         LOG(INFO) << "capture(blow count): " << path;
     }
     app.SetInstanceCount(4);
@@ -309,7 +309,7 @@ int RunCaptureBlow(const std::string& out_dir, const std::string& glb_path) {
         char nm[64];
         std::snprintf(nm, sizeof(nm), "blow_expo_%03d", static_cast<int>(n * 100.0f + 0.5f));
         const std::string path = out_dir + "/" + nm + ".png";
-        app.RunOnce(input, winfo, path.c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, path.c_str());
         LOG(INFO) << "capture(blow expo): " << path;
     }
 

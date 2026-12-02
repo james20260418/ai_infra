@@ -295,7 +295,7 @@ int RunCapture(const std::string& out_dir) {
 
     auto shoot = [&](const char* name) {
         const std::string path = out_dir + "/" + name + ".png";
-        app.RunOnce(input, winfo, path.c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, path.c_str());
         LOG(INFO) << "capture: " << path;
     };
 
@@ -452,9 +452,9 @@ int RunCaptureSmaa(const std::string& out_dir, float threshold) {
 
     // 关 → 开：同一机位只切 SMAA。
     app.SetSmaa(false);
-    app.RunOnce(input, winfo, (out_dir + "/smaa_off.png").c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/smaa_off.png").c_str());
     app.SetSmaa(true, threshold);
-    app.RunOnce(input, winfo, (out_dir + "/smaa_on.png").c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/smaa_on.png").c_str());
 
     LOG(INFO) << "SMAA A/B captured to " << out_dir
               << " (threshold=" << threshold << ")";
@@ -513,22 +513,22 @@ int RunCaptureOutlierLut(const std::string& out_dir, float mad_k, float luma_flo
     app.SetSsr(true);
 
     app.SetOutlierLut(false);
-    app.RunOnce(input, winfo, (out_dir + "/outlier_off.png").c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/outlier_off.png").c_str());
     LOG(INFO) << "capture: " << out_dir << "/outlier_off.png";
 
     app.SetOutlierLut(true, mad_k, luma_floor, strength);
-    app.RunOnce(input, winfo, (out_dir + "/outlier_on.png").c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/outlier_on.png").c_str());
     LOG(INFO) << "capture: " << out_dir << "/outlier_on.png"
               << " (k=" << mad_k << ", strength=" << strength << ")";
 
     app.SetOutlierLut(true, 1.5f, luma_floor, strength);
-    app.RunOnce(input, winfo, (out_dir + "/outlier_aggressive.png").c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/outlier_aggressive.png").c_str());
     LOG(INFO) << "capture: " << out_dir << "/outlier_aggressive.png (k=1.5)";
 
     // 两者同时开：顺序固定为「先修复、再 SMAA」（见 OutlierLutConfig 头注释）。
     app.SetOutlierLut(true, mad_k, luma_floor, strength);
     app.SetSmaa(true, 0.1f);
-    app.RunOnce(input, winfo, (out_dir + "/outlier_and_smaa.png").c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/outlier_and_smaa.png").c_str());
     LOG(INFO) << "capture: " << out_dir << "/outlier_and_smaa.png";
 
     app.Finalize();
@@ -577,11 +577,11 @@ int RunCaptureEnv(const std::string& out_dir) {
     app.view_.R     = 5.2;
 
     app.SetEnvSpecular(false);
-    app.RunOnce(input, winfo, (out_dir + "/env_off.png").c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/env_off.png").c_str());
     app.SetEnvSpecular(true, 0.5f);
-    app.RunOnce(input, winfo, (out_dir + "/env_half.png").c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/env_half.png").c_str());
     app.SetEnvSpecular(true, 1.0f);
-    app.RunOnce(input, winfo, (out_dir + "/env_on.png").c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/env_on.png").c_str());
 
     LOG(INFO) << "env specular A/B captured to " << out_dir
               << " (env_off / env_half / env_on)";
@@ -652,17 +652,17 @@ int RunCaptureWater(const std::string& out_dir) {
     };
 
     app.SetWaterMedium(false);
-    app.RunOnce(input, winfo, (out_dir + "/water_off.png").c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/water_off.png").c_str());
 
     app.SetWaterMedium(true);
     app.SetSlabDepth(2.0f);
-    app.RunOnce(input, winfo, (out_dir + "/water_on_d2.png").c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/water_on_d2.png").c_str());
     app.SetSlabDepth(5.0f);
-    app.RunOnce(input, winfo, (out_dir + "/water_on_d5.png").c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/water_on_d5.png").c_str());
     app.SetSlabDepth(10.0f);
-    app.RunOnce(input, winfo, (out_dir + "/water_on_d10.png").c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/water_on_d10.png").c_str());
     app.SetSlabDepth(20.0f);
-    app.RunOnce(input, winfo, (out_dir + "/water_on_d20.png").c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/water_on_d20.png").c_str());
 
     // ── 水下两张（M2 水皮验收）──
     // (a) 水下俯视：把**水位**抬到 +6 m（相机 4.2 m ⇒ 水下 1.8 m），目标仍是原点 ⇒ 看下去。
@@ -674,7 +674,7 @@ int RunCaptureWater(const std::string& out_dir) {
     app.view_.phi   = 0.62f;
     app.view_.theta = 0.6f;
     app.view_.R     = 26.0f;
-    app.RunOnce(input, winfo, (out_dir + "/water_under_down.png").c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/water_under_down.png").c_str());
 
     // (a2) 半浸方块：水位 +6、岩板深度 0.5 ⇒ 岩板顶面 +5.5 m（水面下 0.5 m），
     //      2.2 m 高的方块露出水面 —— 用来看「水线上下的物体」的地色/反射是否各归各位。
@@ -684,7 +684,7 @@ int RunCaptureWater(const std::string& out_dir) {
     app.view_.phi   = 0.55f;
     app.view_.theta = 0.6f;
     app.view_.R     = 16.0f;
-    app.RunOnce(input, winfo, (out_dir + "/water_halfbox.png").c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/water_halfbox.png").c_str());
 
     // (b) 水下抬头：水位回 0、相机在原点下方（phi<0）⇒ 直视上方的 Snell 窗与 TIR 环。
     app.SetWaterLevel(0.0f);
@@ -692,16 +692,16 @@ int RunCaptureWater(const std::string& out_dir) {
     app.view_.phi   = -0.60f;
     app.view_.theta = 0.70f + 3.14159265f;
     app.view_.R     = 8.0f;
-    app.RunOnce(input, winfo, (out_dir + "/water_under_up.png").c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/water_under_up.png").c_str());
 
     // 天色吸收：不画任何几何 + 近水平机位 ⇒ 上半屏是空气里的天，下半屏是“被水柱吃掉的天色”。
     app.SetSlabDepth(jpov_skylight::kSlabTopDepthDefM);
     app.SetShowScene(false);
     setCameraB();
     app.SetWaterMedium(false);
-    app.RunOnce(input, winfo, (out_dir + "/water_sky_off.png").c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/water_sky_off.png").c_str());
     app.SetWaterMedium(true);
-    app.RunOnce(input, winfo, (out_dir + "/water_sky_on.png").c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/water_sky_on.png").c_str());
 
     LOG(INFO) << "water medium A/B captured to " << out_dir
               << " (water_off / on_d2,5,10,20 / sky_off,on)";
@@ -763,7 +763,7 @@ int RunCaptureHorizonRepro(const std::string& out_dir) {
         app.view_.phi = v.phi;
         app.view_.theta = v.theta;
         app.view_.R = v.radius;
-        app.RunOnce(input, winfo, (out_dir + v.name).c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + v.name).c_str());
     }
 
     // ── Danis 的实际机位（从他截图左上调试面板读出来）──
@@ -779,22 +779,22 @@ int RunCaptureHorizonRepro(const std::string& out_dir) {
         app.view_.theta = kTheta;
         app.view_.R = kR;
         app.SetWaterWaves(true);
-        app.RunOnce(input, winfo, (out_dir + "/repro_his_waves_on.png").c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/repro_his_waves_on.png").c_str());
         app.SetWaterWaves(false);   // ← 他在 UI 里关掉了波浪
-        app.RunOnce(input, winfo, (out_dir + "/repro_his_waves_off.png").c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/repro_his_waves_off.png").c_str());
         // debug：alpha / t（波幅 0 = 与关掉等价，但能让 debug 透传）
         app.SetWaterWaves(true);
         app.SetWaterWaveAmplitudeScale(0.0f);
         app.SetWaterWaveDebug(6);
-        app.RunOnce(input, winfo, (out_dir + "/repro_dbg_cover.png").c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/repro_dbg_cover.png").c_str());
         // 二分：关掉**水体介质**（保留水皮）——暗线还在=反射/探针；消失=介质合成
         app.SetWaterMedium(false);
-        app.RunOnce(input, winfo, (out_dir + "/repro_no_medium.png").c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/repro_no_medium.png").c_str());
         app.SetWaterMedium(true);
         app.SetWaterWaveDebug(4);
-        app.RunOnce(input, winfo, (out_dir + "/repro_dbg_alpha.png").c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/repro_dbg_alpha.png").c_str());
         app.SetWaterWaveDebug(5);
-        app.RunOnce(input, winfo, (out_dir + "/repro_dbg_t.png").c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/repro_dbg_t.png").c_str());
         app.SetWaterWaveDebug(0);
         app.SetWaterWaveAmplitudeScale(1.0f);
     }
@@ -807,7 +807,7 @@ int RunCaptureHorizonRepro(const std::string& out_dir) {
     app.view_.phi = 0.27236f;
     app.view_.theta = 0.536186f;
     app.view_.R = 18.0f;
-    app.RunOnce(input, winfo, (out_dir + "/repro_skyonly.png").c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/repro_skyonly.png").c_str());
     app.SetWaterScene(true);
 
     // ── 水下仰视：Snell 窗（天球折射消费波浪法线的验收）──
@@ -819,10 +819,10 @@ int RunCaptureHorizonRepro(const std::string& out_dir) {
     app.view_.theta = 0.7f + 3.14159265f;
     app.view_.R = 6.0f;
     app.SetWaterWaves(false);
-    app.RunOnce(input, winfo, (out_dir + "/under_snell_waves_off.png").c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/under_snell_waves_off.png").c_str());
     app.SetWaterWaves(true);
     app.SetWaterWaveAmplitudeScale(2.0f);
-    app.RunOnce(input, winfo, (out_dir + "/under_snell_waves_on.png").c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/under_snell_waves_on.png").c_str());
     // （水下不能关介质：renderer 有 CHECK，"水下必须开 medium"否则环外 α=1 会盖成黑环）
     app.SetWaterWaveAmplitudeScale(1.0f);
     app.SetWaterLevel(0.0f);
@@ -835,17 +835,17 @@ int RunCaptureHorizonRepro(const std::string& out_dir) {
     app.view_.theta = 3.9973f;
     app.view_.R = 18.0f;
     app.SetWaterWaves(true);
-    app.RunOnce(input, winfo, (out_dir + "/bug_shallow_wave_on.png").c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/bug_shallow_wave_on.png").c_str());
     // debug：alpha / wave_ok / cos_i（同一机位 + 同一冻结时间）
     for (int dbg : {7, 8, 9}) {
         app.SetWaterWaveDebug(dbg);
         char nm[64];
         std::snprintf(nm, sizeof(nm), "/bug_dbg_%d.png", dbg);
-        app.RunOnce(input, winfo, (out_dir + nm).c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + nm).c_str());
     }
     app.SetWaterWaveDebug(0);
     app.SetWaterWaves(false);
-    app.RunOnce(input, winfo, (out_dir + "/bug_shallow_wave_off.png").c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/bug_shallow_wave_off.png").c_str());
     app.SetWaterWaves(true);
 
     LOG(INFO) << "horizon repro captured to " << out_dir;
@@ -906,12 +906,12 @@ int RunCaptureWaterCoverage(const std::string& out_dir) {
     app.view_.phi   = 0.4907;    // pos (-181.745285, 141.326981, -192.341721)
     app.view_.theta = -2.3844;
     app.view_.R     = 300.0;
-    app.RunOnce(input, winfo, (out_dir + "/cov_1_default.png").c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/cov_1_default.png").c_str());
     app.SetWaterSkin(false);
-    app.RunOnce(input, winfo, (out_dir + "/cov_2_skin_off.png").c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/cov_2_skin_off.png").c_str());
     app.SetWaterSkin(true);
     app.SetWaterMedium(false);
-    app.RunOnce(input, winfo, (out_dir + "/cov_3_medium_off.png").c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/cov_3_medium_off.png").c_str());
     app.SetWaterMedium(true);
 
     // 机位 B：贴水面（2° 太阳）—— 覆盖/地平线对齐
@@ -919,9 +919,9 @@ int RunCaptureWaterCoverage(const std::string& out_dir) {
     app.view_.phi   = 0.05658142;   // pos (-172.770751, 15.819922, -219.447536)
     app.view_.theta = -2.47464456;
     app.view_.R     = 279.744926;
-    app.RunOnce(input, winfo, (out_dir + "/cov_4_horizon_cam.png").c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/cov_4_horizon_cam.png").c_str());
     app.SetWaterScene(false);       // 无水对照：天球自己的地平线
-    app.RunOnce(input, winfo, (out_dir + "/cov_5_horizon_cam_sky.png").c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/cov_5_horizon_cam_sky.png").c_str());
     app.SetWaterScene(true);
 
     LOG(INFO) << "water coverage captured to " << out_dir;
@@ -972,12 +972,12 @@ int RunCaptureBoxCut(const std::string& out_dir) {
     app.view_.theta = -1.8299;
     app.view_.R     = 9.0;
 
-    app.RunOnce(input, winfo, (out_dir + "/box_1_default.png").c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/box_1_default.png").c_str());
     app.SetWaterSkin(false);
-    app.RunOnce(input, winfo, (out_dir + "/box_2_skin_off.png").c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/box_2_skin_off.png").c_str());
     app.SetWaterSkin(true);
     app.SetWaterWaves(false);
-    app.RunOnce(input, winfo, (out_dir + "/box_3_waves_off.png").c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/box_3_waves_off.png").c_str());
     app.SetWaterWaves(true);
 
     LOG(INFO) << "box cut captured to " << out_dir;
@@ -1039,7 +1039,7 @@ int RunCaptureWaterWaves(const std::string& out_dir) {
     // A/B：波浪**整个关掉**（命令里不带 waves）vs 开着但波幅 0。
     // 这两张应当逐字节相同；不同就说明「波浪路径在 amp=0 时不等价于平面」。
     app.SetWaterWaves(false);
-    app.RunOnce(input, winfo, (out_dir + "/debug_wave_disabled.png").c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/debug_wave_disabled.png").c_str());
     app.SetWaterWaves(true);
 
     // ── 地平线暗带复现（Danis：默认参数 + 波幅 0）──
@@ -1059,7 +1059,7 @@ int RunCaptureWaterWaves(const std::string& out_dir) {
             app.view_.phi = r.phi;
             app.view_.theta = r.theta;
             app.view_.R = r.radius;
-            app.RunOnce(input, winfo, (out_dir + r.name).c_str());
+            app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + r.name).c_str());
         }
     }
     app.SetWaterWaveAmplitudeScale(1.0f);
@@ -1071,18 +1071,18 @@ int RunCaptureWaterWaves(const std::string& out_dir) {
     //   两者都脏 ⇒ 法线/着色。
     app.SetWaterWaveAmplitudeScale(3.0f);
     app.SetWaterWaveDisplacement(false);
-    app.RunOnce(input, winfo, (out_dir + "/debug_normal_only.png").c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/debug_normal_only.png").c_str());
     app.SetWaterWaveDisplacement(true);
-    app.RunOnce(input, winfo, (out_dir + "/debug_displaced.png").c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/debug_displaced.png").c_str());
     // 法线可视化：N*0.5+0.5。连续渐变 = 法线正常；彩色椒盐 = 法线场跳变。
     app.SetWaterWaveDebug(1);
     app.SetWaterWaveDisplacement(false);
-    app.RunOnce(input, winfo, (out_dir + "/debug_normal_color.png").c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/debug_normal_color.png").c_str());
     app.SetWaterWaveDisplacement(true);
-    app.RunOnce(input, winfo, (out_dir + "/debug_displaced_color.png").c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/debug_displaced_color.png").c_str());
     app.SetWaterWaveDebug(2);
     app.SetWaterWaveDisplacement(false);
-    app.RunOnce(input, winfo, (out_dir + "/debug_normalvar.png").c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/debug_normalvar.png").c_str());
     app.SetWaterWaveDebug(0);
 
     // 四档波幅（0 / 1× / 3× / 6×）：3× 与 6× 是**夸张档**，专门让人一眼确认
@@ -1096,7 +1096,7 @@ int RunCaptureWaterWaves(const std::string& out_dir) {
     };
     for (int i = 0; i < 4; ++i) {
         app.SetWaterWaveAmplitudeScale(kScales[i]);
-        app.RunOnce(input, winfo, (out_dir + kNames[i]).c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + kNames[i]).c_str());
     }
 
     // 近水平掠射（phi 0.05 ≈ 2.9°）：水面几乎全反射，波纹会把天空打碎成碎银光带 ——
@@ -1105,14 +1105,14 @@ int RunCaptureWaterWaves(const std::string& out_dir) {
     app.view_.theta = 0.6f;
     app.view_.R     = 24.0f;
     app.SetWaterWaveAmplitudeScale(1.5f);
-    app.RunOnce(input, winfo, (out_dir + "/water_waves_grazing.png").c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/water_waves_grazing.png").c_str());
 
     // 贴近水面（R=8）：波峰剪影遮住远处物体 —— 几何置换的直接证据（不是 bump）。
     app.view_.phi   = 0.16f;
     app.view_.theta = 0.6f;
     app.view_.R     = 8.0f;
     app.SetWaterWaveAmplitudeScale(2.0f);
-    app.RunOnce(input, winfo, (out_dir + "/water_waves_close.png").c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/water_waves_close.png").c_str());
 
     LOG(INFO) << "water waves A/B captured to " << out_dir
               << " (water_waves_off / low / mid / high)";
@@ -1180,15 +1180,15 @@ int RunCaptureWaterSkinV2(const std::string& out_dir) {
         app.view_.R     = shot.radius;
 
         const std::string base = out_dir + "/" + shot.prefix + "_";
-        app.RunOnce(input, winfo, (base + "1_v2_default.png").c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (base + "1_v2_default.png").c_str());
 
         app.SetWaterSkinV2TruncateMain(0.0f);
         app.SetWaterSkinV2TruncateDetail(0.0f);
         app.SetWaterSkinV2Samples(4);
-        app.RunOnce(input, winfo, (base + "2_hammer_s4.png").c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (base + "2_hammer_s4.png").c_str());
 
         app.SetWaterSkinV2Samples(16);
-        app.RunOnce(input, winfo, (base + "3_hammer_s16.png").c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (base + "3_hammer_s16.png").c_str());
 
         app.SetWaterSkinV2Samples(4);
         // 截断归因扫：主波 T / 细节波 T 四个组合（谁是噪点的来源，一眼分开）。
@@ -1201,7 +1201,7 @@ int RunCaptureWaterSkinV2(const std::string& out_dir) {
             for (const TS& ts : kTs) {
                 app.SetWaterSkinV2TruncateMain(ts.main_t);
                 app.SetWaterSkinV2TruncateDetail(ts.detail_t);
-                app.RunOnce(input, winfo, (base + ts.suffix).c_str());
+                app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (base + ts.suffix).c_str());
             }
             app.SetWaterSkinV2TruncateMain(0.0f);
             app.SetWaterSkinV2TruncateDetail(0.0f);
@@ -1380,7 +1380,7 @@ int RunCaptureOceanLab(const std::string& out_dir, bool show_ui, float wave_time
 
     if (show_ui) {
         app.SetOceanLabView();
-        app.RunOnce(input, winfo, (out_dir + "/oceanlab_ui.png").c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/oceanlab_ui.png").c_str());
         LOG(INFO) << "ocean lab UI captured to " << out_dir;
         app.Finalize();
         return 0;
@@ -1436,7 +1436,7 @@ int RunCaptureOceanLab(const std::string& out_dir, bool show_ui, float wave_time
             app.view_.theta = s.theta;
             app.view_.R = s.R;
             const std::string path = out_dir + "/oceanlab_" + p.name + "_" + s.suffix + ".png";
-            app.RunOnce(input, winfo, path.c_str());
+            app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, path.c_str());
         }
         const jpov::water::WaterReadout& r = app.lab_readout_;
         LOG(INFO) << p.name << ": Hs_wind=" << r.hs_wind_m << " Hs_swell=" << r.hs_swell_m
@@ -1547,9 +1547,9 @@ int RunCaptureWaterSsr(const std::string& out_dir, const WaterSsrCaptureOpts& op
         app.view_.theta = s.theta_deg * kPi / 180.0f;
         app.view_.R = s.R;
         app.SetWaterSsr(true);
-        app.RunOnce(input, winfo, (out_dir + "/" + s.name + "_ssr_on.png").c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/" + s.name + "_ssr_on.png").c_str());
         app.SetWaterSsr(false);
-        app.RunOnce(input, winfo, (out_dir + "/" + s.name + "_ssr_off.png").c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/" + s.name + "_ssr_off.png").c_str());
         LOG(INFO) << "capture: " << out_dir << "/" << s.name << "_{ssr_on,ssr_off}.png";
     }
     app.SetWaterSsr(true);
@@ -1634,7 +1634,7 @@ int RunCaptureOceanReport(const std::string& out_dir, const std::string& config_
         app.view_.phi   = shot.phi;
         app.view_.theta = shot.theta;
         app.view_.R     = shot.radius;
-        app.RunOnce(input, winfo, (out_dir + "/" + shot.name).c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/" + shot.name).c_str());
     }
 
     LOG(INFO) << "ocean report captured to " << out_dir;
@@ -1689,9 +1689,9 @@ int RunCaptureWaterTricolor(const std::string& out_dir) {
     app.SetWaterMedium(true);
 
     app.SetTricolorAmbient(false);
-    app.RunOnce(input, winfo, (out_dir + "/tricolor_off.png").c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/tricolor_off.png").c_str());
     app.SetTricolorAmbient(true);
-    app.RunOnce(input, winfo, (out_dir + "/tricolor_on.png").c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/tricolor_on.png").c_str());
 
     LOG(INFO) << "water tricolor A/B captured to " << out_dir
               << " (tricolor_off / tricolor_on)";
@@ -1751,7 +1751,7 @@ int RunCaptureWaterSun(const std::string& out_dir) {
         app.deg_.sun_azim_deg = azim;
         char name[64];
         std::snprintf(name, sizeof(name), "/sun_azim%03d.png", static_cast<int>(azim));
-        app.RunOnce(input, winfo, (out_dir + name).c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + name).c_str());
     }
 
     // 诊断用：关掉**水体介质**（保留水皮与太阳）—— 用来分清亮点是「水皮的镜面项」
@@ -1759,7 +1759,7 @@ int RunCaptureWaterSun(const std::string& out_dir) {
     {
         app.deg_.sun_azim_deg = 214.0f;
         app.SetWaterMedium(false);
-        app.RunOnce(input, winfo, (out_dir + "/sun_medium_off.png").c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/sun_medium_off.png").c_str());
         app.SetWaterMedium(true);
     }
 
@@ -1772,7 +1772,7 @@ int RunCaptureWaterSun(const std::string& out_dir) {
         no_sun.intensity = 0.0f;
         app.SetSunOverride(no_sun);
         app.deg_.sun_azim_deg = 214.0f;
-        app.RunOnce(input, winfo, (out_dir + "/sun_off.png").c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/sun_off.png").c_str());
         app.ClearSunOverride();
     }
 
@@ -1827,7 +1827,7 @@ int RunCaptureMirrorSpecular(const std::string& out_dir) {
 
     auto shoot = [&](const char* name) {
         const std::string path = out_dir + "/" + name + ".png";
-        app.RunOnce(input, winfo, path.c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, path.c_str());
         LOG(INFO) << "capture: " << path;
     };
 
@@ -1914,7 +1914,7 @@ int RunCapturePointSpecular(const std::string& out_dir) {
 
     auto shoot = [&](const char* name) {
         const std::string path = out_dir + "/" + name + ".png";
-        app.RunOnce(input, winfo, path.c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, path.c_str());
         LOG(INFO) << "capture: " << path;
     };
 
@@ -1988,7 +1988,7 @@ int RunCaptureWaterLight(const std::string& out_dir) {
     app.SetSlabDepth(jpov_skylight::kSlabTopDepthDefM);
     app.SetWaterMedium(true);
 
-    app.RunOnce(input, winfo, (out_dir + "/light_sky.png").c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/light_sky.png").c_str());
 
     // 只关太阳强度（sky 不动、ambient 不动）：用来分辨「水面上的亮点」到底来自
     // 太阳的解析项，还是天空里绘出的日盘透过水面（透射）。
@@ -1998,7 +1998,7 @@ int RunCaptureWaterLight(const std::string& out_dir) {
         no_sun.direction = {-0.5f, -0.7f, -0.5f};
         no_sun.intensity = 0.0f;
         app.SetSunOverride(no_sun);
-        app.RunOnce(input, winfo, (out_dir + "/light_sunoff.png").c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/light_sunoff.png").c_str());
         app.ClearSunOverride();
     }
 
@@ -2007,7 +2007,7 @@ int RunCaptureWaterLight(const std::string& out_dir) {
     warm.color = {0.90f, 0.35f, 0.12f, 1.0f};
     warm.intensity = 1.6f;
     app.SetAmbientOverride(warm);
-    app.RunOnce(input, winfo, (out_dir + "/light_warm.png").c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/light_warm.png").c_str());
     app.ClearAmbientOverride();
 
     // 完全无光：ambient = 0、sun 强度 = 0。水只剩吸收，注入应为零。
@@ -2018,7 +2018,7 @@ int RunCaptureWaterLight(const std::string& out_dir) {
     jpov::DirectionalLight none_sun{};
     none_sun.intensity = 0.0f;
     app.SetSunOverride(none_sun);
-    app.RunOnce(input, winfo, (out_dir + "/light_dark.png").c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/light_dark.png").c_str());
 
     LOG(INFO) << "water lighting A/B captured to " << out_dir
               << " (light_sky / light_sunoff / light_warm / light_dark)";
@@ -2076,7 +2076,7 @@ int RunCaptureWaterSweep(const std::string& out_dir) {
         char name[64];
         std::snprintf(name, sizeof(name), "%s/sweep_d%03d.png", out_dir.c_str(),
                       static_cast<int>(depth * 100.0f + 0.5f));
-        app.RunOnce(input, winfo, name);
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, name);
     }
 
     LOG(INFO) << "water continuity sweep captured to " << out_dir
@@ -2131,7 +2131,7 @@ int RunCaptureCameraCross(const std::string& out_dir) {
         app.view_.phi = 0.01f * static_cast<float>(i);
         char name[64];
         std::snprintf(name, sizeof(name), "%s/cross_p%+03d.png", out_dir.c_str(), i);
-        app.RunOnce(input, winfo, name);
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, name);
     }
 
     LOG(INFO) << "camera-cross captured to " << out_dir
@@ -2185,9 +2185,9 @@ int RunCaptureSkyRefract(const std::string& out_dir) {
     // 没有独立开关：折射由「有水面 + 相机在水下」自动开，折射率取水配置。
     // ior = 1.0 ⇒ 折射恒等、n² = 1 ⇒ 等价于“不折射”，作为 A/B 的基线。
     app.SetWaterIor(1.0f);
-    app.RunOnce(input, winfo, (out_dir + "/refract_off.png").c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/refract_off.png").c_str());
     app.SetWaterIor(jpov_skylight::kWaterIor);
-    app.RunOnce(input, winfo, (out_dir + "/refract_on.png").c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/refract_on.png").c_str());
 
     LOG(INFO) << "sky refraction A/B captured to " << out_dir;
     app.Finalize();
@@ -2254,7 +2254,7 @@ int RunCaptureMaterials(const std::string& out_dir) {
     const char* names[4] = {"floor0_mirror", "floor1_metal", "floor2_stone", "floor3_rock"};
     for (int i = 0; i < 4; ++i) {
         app.floor_preset_ = i;
-        app.RunOnce(input, winfo, (out_dir + "/" + names[i] + ".png").c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/" + names[i] + ".png").c_str());
         LOG(INFO) << "capture: " << out_dir << "/" << names[i] << ".png";
     }
 
@@ -2263,14 +2263,14 @@ int RunCaptureMaterials(const std::string& out_dir) {
     app.floor_preset_ = 1;
     const float saved_lod_slope = app.ssr_rough_to_lod_;
     app.ssr_rough_to_lod_ = 0.0f;
-    app.RunOnce(input, winfo, (out_dir + "/metal_lod0_sharp.png").c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/metal_lod0_sharp.png").c_str());
     app.ssr_rough_to_lod_ = saved_lod_slope;
 
     // 镜面 + SMAA：回答"最终帧的 SMAA 能不能救倒影的锯齿"（因为倒影是在 1:2 分辨率上
     // 追踪、再双边升采样回全分辨率，锯齿的步长是 2 屏幕像素）。
     app.floor_preset_ = 0;
     app.SetSmaa(true, 0.1f);
-    app.RunOnce(input, winfo, (out_dir + "/mirror_smaa_on.png").c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/mirror_smaa_on.png").c_str());
     app.SetSmaa(false, 0.1f);
 
     // 四段拼接：开 / 关 SSR 两张（关 SSR = 纯 env 基线）。
@@ -2280,13 +2280,13 @@ int RunCaptureMaterials(const std::string& out_dir) {
     app.view_.R     = 52.0;
     app.floor_preset_ = jpov_skylight::kFloorLadder;
     app.SetSsr(true);
-    app.RunOnce(input, winfo, (out_dir + "/ladder_ssr_on.png").c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/ladder_ssr_on.png").c_str());
     app.SetSsr(false);
-    app.RunOnce(input, winfo, (out_dir + "/ladder_ssr_off.png").c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/ladder_ssr_off.png").c_str());
     // 覆盖率（调试档 1）：看哪些像素真的发了射线并命中（粗糙段应当整段为黑 = 已截止）。
     app.SetSsr(true);
     app.ssr_debug_ = 1;
-    app.RunOnce(input, winfo, (out_dir + "/ladder_coverage.png").c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/ladder_coverage.png").c_str());
     app.ssr_debug_ = 0;
 
     LOG(INFO) << "SSR 材质阶梯 captured to " << out_dir;
@@ -2343,13 +2343,13 @@ int RunCaptureSsr(const std::string& out_dir) {
 
     // (a) 关 SSR
     app.SetSsr(false);
-    app.RunOnce(input, winfo, (out_dir + "/ssr_off.png").c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/ssr_off.png").c_str());
 
     // (b) 1:1（质量基准）
     app.SetSsr(true);
     app.ssr_scale_ = 1.0f;
     app.ssr_debug_ = 0;
-    app.RunOnce(input, winfo, (out_dir + "/ssr_on_1x.png").c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/ssr_on_1x.png").c_str());
 
     // (b3) 掠射淡出 A/B（2026-11-13）
     if (std::getenv("SSR_GRAZING") != nullptr) {
@@ -2359,10 +2359,10 @@ int RunCaptureSsr(const std::string& out_dir) {
         if (const char* v = std::getenv("SSR_GRAZING_END")) {
             app.ssr_grazing_end_ = std::strtof(v, nullptr);
         }
-        app.RunOnce(input, winfo, (out_dir + "/ssr_grazing_on_1x.png").c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/ssr_grazing_on_1x.png").c_str());
         app.ssr_grazing_start_ = 1.0e9f;   // 关闭 = end <= start
         app.ssr_grazing_end_ = 1.0e9f;
-        app.RunOnce(input, winfo, (out_dir + "/ssr_grazing_off_1x.png").c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/ssr_grazing_off_1x.png").c_str());
     }
 
     // (b7) A 的三个淡出（2026-11-13）：SSR_FADE=1 ⇒ 五张图。
@@ -2384,24 +2384,24 @@ int RunCaptureSsr(const std::string& out_dir) {
         app.ssr_fade_budget_px_ = 0.0f;
         app.ssr_fade_edge_px_ = 0.0f;
         app.ssr_fade_hit_edge_px_ = 0.0f;
-        app.RunOnce(input, winfo, (out_dir + "/ssr_fade_off_1x.png").c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/ssr_fade_off_1x.png").c_str());
 
         app.ssr_fade_budget_px_ = budget;
         app.ssr_fade_edge_px_ = edge_p;
         app.ssr_fade_hit_edge_px_ = edge_q;
-        app.RunOnce(input, winfo, (out_dir + "/ssr_fade_on_1x.png").c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/ssr_fade_on_1x.png").c_str());
 
         app.ssr_fade_edge_px_ = 0.0f;
         app.ssr_fade_hit_edge_px_ = 0.0f;
-        app.RunOnce(input, winfo, (out_dir + "/ssr_fade_budget_1x.png").c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/ssr_fade_budget_1x.png").c_str());
 
         app.ssr_fade_budget_px_ = 0.0f;
         app.ssr_fade_edge_px_ = edge_p;
-        app.RunOnce(input, winfo, (out_dir + "/ssr_fade_edgep_1x.png").c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/ssr_fade_edgep_1x.png").c_str());
 
         app.ssr_fade_edge_px_ = 0.0f;
         app.ssr_fade_hit_edge_px_ = edge_q;
-        app.RunOnce(input, winfo, (out_dir + "/ssr_fade_edgeq_1x.png").c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/ssr_fade_edgeq_1x.png").c_str());
 
         app.ssr_fade_budget_px_ = 0.0f;
         app.ssr_fade_edge_px_ = 0.0f;
@@ -2421,22 +2421,22 @@ int RunCaptureSsr(const std::string& out_dir) {
         app.ssr_filter_hole_ = false;
         app.ssr_filter_clamp_ = false;
         app.ssr_filter_atrous_ = false;
-        app.RunOnce(input, winfo, (out_dir + "/ssr_filter_off_1x.png").c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/ssr_filter_off_1x.png").c_str());
 
         app.ssr_filter_hole_ = true;
-        app.RunOnce(input, winfo, (out_dir + "/ssr_filter_hole_1x.png").c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/ssr_filter_hole_1x.png").c_str());
         app.ssr_filter_hole_ = false;
 
         app.ssr_filter_clamp_ = true;
-        app.RunOnce(input, winfo, (out_dir + "/ssr_filter_clamp_1x.png").c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/ssr_filter_clamp_1x.png").c_str());
         app.ssr_filter_clamp_ = false;
 
         app.ssr_filter_atrous_ = true;
-        app.RunOnce(input, winfo, (out_dir + "/ssr_filter_atrous_1x.png").c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/ssr_filter_atrous_1x.png").c_str());
 
         app.ssr_filter_hole_ = true;
         app.ssr_filter_clamp_ = true;
-        app.RunOnce(input, winfo, (out_dir + "/ssr_filter_all_1x.png").c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/ssr_filter_all_1x.png").c_str());
 
         app.ssr_filter_hole_ = false;
         app.ssr_filter_clamp_ = false;
@@ -2456,19 +2456,19 @@ int RunCaptureSsr(const std::string& out_dir) {
         app.ssr_backface_use_ssr_ = false;
         app.ssr_backface_dim_ = 1.0f;
         app.ssr_debug_ = 5;   // 背面命中掩码（先看范围）
-        app.RunOnce(input, winfo, (out_dir + "/ssr_backface_mask.png").c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/ssr_backface_mask.png").c_str());
         app.ssr_debug_ = 0;
-        app.RunOnce(input, winfo, (out_dir + "/ssr_backface_off.png").c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/ssr_backface_off.png").c_str());
 
         app.ssr_backface_use_ssr_ = false;      // 用 env，且把 env 压到 dim
         app.ssr_backface_dim_ = dim;
-        app.RunOnce(input, winfo, (out_dir + "/ssr_backface_envdim.png").c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/ssr_backface_envdim.png").c_str());
 
         app.ssr_backface_use_ssr_ = true;       // 用 SSR 颜色 × dim
-        app.RunOnce(input, winfo, (out_dir + "/ssr_backface_ssr.png").c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/ssr_backface_ssr.png").c_str());
 
         app.ssr_backface_dim_ = 1.0f;           // 用 SSR 颜色但不压暗
-        app.RunOnce(input, winfo, (out_dir + "/ssr_backface_ssr_full.png").c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/ssr_backface_ssr_full.png").c_str());
 
         app.ssr_backface_use_ssr_ = false;      // 回默认
         app.ssr_backface_dim_ = 1.0f;
@@ -2476,7 +2476,7 @@ int RunCaptureSsr(const std::string& out_dir) {
 
     // (c) 1:2 + 升采样
     app.ssr_scale_ = 0.5f;
-    app.RunOnce(input, winfo, (out_dir + "/ssr_on_half.png").c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/ssr_on_half.png").c_str());
 
     // (c2) hint 细化（"喷雾"，2026-12-01）：SSR_HINT=1 ⇒ 同机位 A/B。
     //   off 必须与 ssr_on_half.png **逐字节相同**（默认关 ⇒ 旧行为）。参数已固定
@@ -2484,9 +2484,11 @@ int RunCaptureSsr(const std::string& out_dir) {
     //   N=1 的质量参考已由 ssr_on_1x.png 提供。
     if (std::getenv("SSR_HINT") != nullptr) {
         app.ssr_hint_on_ = false;
-        app.RunOnce(input, winfo, (out_dir + "/ssr_hint_off.png").c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                    (out_dir + "/ssr_hint_off.png").c_str());
         app.ssr_hint_on_ = true;
-        app.RunOnce(input, winfo, (out_dir + "/ssr_hint_r2.png").c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                    (out_dir + "/ssr_hint_r2.png").c_str());
         app.ssr_hint_on_ = false;
     }
 
@@ -2496,35 +2498,36 @@ int RunCaptureSsr(const std::string& out_dir) {
     if (const char* s = std::getenv("SSR_HINT_SAMPLE")) {
         app.ssr_hint_debug_sel_ = 3;                    // 面板第 3 档 = 橙色抽样
         app.ssr_hint_debug_ratio_ = std::max(2, std::atoi(s));
-        app.RunOnce(input, winfo, (out_dir + "/ssr_hint_sample.png").c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                    (out_dir + "/ssr_hint_sample.png").c_str());
         app.ssr_hint_debug_sel_ = 0;
         app.ssr_hint_debug_ratio_ = 50;
     }
 
     // (d) A 覆盖率（1:2）
     app.ssr_debug_ = 1;
-    app.RunOnce(input, winfo, (out_dir + "/ssr_coverage.png").c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/ssr_coverage.png").c_str());
 
     // (d2) ray_ratio 视图（预算占用率）：验证新输出通道的口径
     app.ssr_debug_ = 4;
-    app.RunOnce(input, winfo, (out_dir + "/ssr_ratio.png").c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/ssr_ratio.png").c_str());
     app.ssr_debug_ = 0;
 
     // (d3) 1:3（N=3 不是 2 的幂，验证这条通路也成立）
     app.ssr_debug_ = 0;
     app.ssr_scale_ = 1.0f / 3.0f;
-    app.RunOnce(input, winfo, (out_dir + "/ssr_on_third.png").c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/ssr_on_third.png").c_str());
     app.ssr_scale_ = 0.5f;
 
     // (e) 升采样的深度判据只有一套（联合软权，2026-11-02 删掉 Unity 对照档）。
     app.ssr_debug_ = 0;
-    app.RunOnce(input, winfo, (out_dir + "/ssr_half.png").c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/ssr_half.png").c_str());
 
     // (f) **掠射**机位（R=45 m、离地 0.042 m）：横向条纹就是在这里暴露的。
     app.view_.R = 45.0;
     app.view_.phi = std::asin(0.042 / 45.0);
     app.view_.theta = 0.0;
-    app.RunOnce(input, winfo, (out_dir + "/ssr_graze.png").c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/ssr_graze.png").c_str());
 
 
     LOG(INFO) << "SSR A/B captured to " << out_dir;
@@ -2578,13 +2581,13 @@ int RunCaptureUnderwater(const std::string& out_dir) {
     };
     for (const Shot& shot : shots) {
         app.SetWaterAttenuation(shot.ambient, shot.sun);
-        app.RunOnce(input, winfo, (out_dir + "/" + shot.name + ".png").c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/" + shot.name + ".png").c_str());
     }
 
     // 第五张：medium 关闭（Danis 2026-11-27 的调试组合）—— 水皮不能把 TIR 环盖成黑环。
     app.SetWaterMedium(false);
     app.SetWaterAttenuation(false, false);
-    app.RunOnce(input, winfo, (out_dir + "/underwater_medium_off.png").c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/underwater_medium_off.png").c_str());
     app.SetWaterMedium(true);
 
     LOG(INFO) << "underwater attenuation A/B captured to " << out_dir;
@@ -2637,20 +2640,20 @@ int RunCaptureOutlierLutPhoto(const std::string& out_dir, float mad_k, float lum
 
     app.photo_density_step_ = 0.0f;
     app.SetOutlierLut(false);
-    app.RunOnce(input, winfo, (out_dir + "/photo_clean.png").c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/photo_clean.png").c_str());
 
     app.photo_density_step_ = kNoisyStep;
-    app.RunOnce(input, winfo, (out_dir + "/photo_noisy_off.png").c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/photo_noisy_off.png").c_str());
 
     app.SetOutlierLut(true, mad_k, luma_floor, strength);
-    app.RunOnce(input, winfo, (out_dir + "/photo_noisy_on.png").c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/photo_noisy_on.png").c_str());
 
     app.SetOutlierLut(true, 1.5f, luma_floor, strength);
-    app.RunOnce(input, winfo, (out_dir + "/photo_noisy_on_aggressive.png").c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/photo_noisy_on_aggressive.png").c_str());
 
     app.photo_density_step_ = 3.0f;   // 3% 压力档
     app.SetOutlierLut(true, mad_k, luma_floor, strength);
-    app.RunOnce(input, winfo, (out_dir + "/photo_dense_on.png").c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/photo_dense_on.png").c_str());
 
     LOG(INFO) << "贴图坏点 A/B captured to " << out_dir
               << " (k=" << mad_k << ", floor=" << luma_floor

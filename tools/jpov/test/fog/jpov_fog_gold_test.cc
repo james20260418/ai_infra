@@ -60,7 +60,7 @@ int main() {
     winfo.width  = static_cast<float>(jpov_fog_gold::kResW);
     winfo.height = static_cast<float>(jpov_fog_gold::kResH);
     jpov::InputSnapshot input{};
-    app.RunOnce(input, winfo, outpath.c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, outpath.c_str());
     app.Finalize();
 
     // 2. smoke：渲染非空。

@@ -80,7 +80,7 @@ int main() {
         const std::string gold = GoldPath(c);
         const std::string rendered = outdir + "rendered_" + c.name + ".png";
         jpov_water_gold::ApplyCase(app, c);
-        app.RunOnce(input, winfo, rendered.c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, rendered.c_str());
 
         const double roi_diff = jpov::CompareLightMeanRoiPng(gold, rendered, /*nrow=*/8,
                                                              /*ncol=*/8);
@@ -106,10 +106,10 @@ int main() {
         jpov_water_gold::ApplyCase(app, c);
         app.water_ssr_streak_ = true;
         const std::string on = outdir + "streak_on.png";
-        app.RunOnce(input, winfo, on.c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, on.c_str());
         app.water_ssr_streak_ = false;
         const std::string off = outdir + "streak_off.png";
-        app.RunOnce(input, winfo, off.c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, off.c_str());
         const jpov::PixelChangeReport rep =
             jpov::ComparePixelChangePng(on, off, kStreakDiffThreshold);
         LOG(INFO) << "[streak self-check] on/off 差异像素 = " << rep.changed;

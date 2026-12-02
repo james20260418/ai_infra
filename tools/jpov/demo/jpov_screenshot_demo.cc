@@ -68,7 +68,7 @@ int main() {
     cfg.headless = true;
     ScreenshotDemo app(cfg);
     app.Init();
-    app.RunOnce(input, winfo, outpath.c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, outpath.c_str());
     app.Finalize();
 
     LOG(INFO) << "Done: " << outpath;

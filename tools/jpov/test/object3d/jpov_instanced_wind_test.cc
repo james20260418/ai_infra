@@ -266,7 +266,7 @@ int main() {
     auto render = [&](Pass p, const char* name) {
         app.pass = p;
         const std::string path = outdir + name + ".png";
-        app.RunOnce(input, winfo, path.c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, path.c_str());
         return LoadRgb(path);
     };
 

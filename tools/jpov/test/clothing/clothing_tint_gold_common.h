@@ -171,7 +171,7 @@ inline bool RenderTintGold(Mode mode, bool tint_on, const std::string& out_png) 
     jpov::WindowInfo winfo;
     winfo.width = static_cast<float>(kW);
     winfo.height = static_cast<float>(kH);
-    app.RunOnce(jpov::InputSnapshot(), winfo, out_png.c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), jpov::InputSnapshot(), winfo, out_png.c_str());
     app.Finalize();
     LOG(INFO) << "tint gold 渲图: " << out_png << "（mode=" << ModeName(mode)
               << ", tint=" << (tint_on ? "on" : "off") << "）";

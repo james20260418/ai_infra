@@ -89,7 +89,7 @@ int RunCapture(const std::string& out_dir, const std::string& texture_path) {
 
     auto shoot = [&](const char* name) {
         const std::string path = out_dir + "/" + name + ".png";
-        app.RunOnce(input, winfo, path.c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, path.c_str());
         LOG(INFO) << "capture: " << path;
     };
 

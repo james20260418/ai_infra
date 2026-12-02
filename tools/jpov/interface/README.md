@@ -16,6 +16,7 @@ JPOV 的纯头文件接口定义，每个接口对应一个独立的 cc_library�
 | `input_snapshot` | `input_snapshot.h` | 帧级输入抽象 InputSnapshot |
 | `camera` | `camera.h` | 透视相机配置 Camera（含浮点视口矩形） |
 | `window_info` | `window_info.h` | 帧级窗口信息 WindowInfo（宽/高/宽高比） |
+| `frame_time` | `frame_time.h` | 帧时间快照 FrameTime + FrameClock（宿主单调时钟；绝对时间只有 TSN 一个口径） |
 | `render_command` | `render_command.h` | 渲染指令输出 RenderCommandList（含各类图元命令） |
 | `jpov_interface` | 全部 | 聚合所有接口，方便一次性引用 |
 
@@ -42,6 +43,7 @@ Click 的数值 = 本帧单击次数。上限 8（1fps × 250ms CLICK_DELTA ≈ 
 jpov_interface
 ├── camera        → geom/common:vec
 ├── input_snapshot                  → glog_static
+├── frame_time                      → glog_static
 ├── render_command → geom/common:vec, glog_static
 └── window_info                      → glog_static
 ```
