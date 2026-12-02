@@ -16,6 +16,7 @@
 #include "jpov.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -674,6 +675,10 @@ void JPOV::RunOnceInternal(int64_t frame_count,
                             const jpov::InputSnapshot& input,
                             const jpov::WindowInfo& winfo) {
     CHECK(initialized_);
+    // 本帧总耗时 = 从进来到 Render() 返回（含 OneIteration 用户逻辑 + 渲染，
+    // **不含 HUD**：HUD 的内容依赖下面这张耗时表，只能画在快照之后）。
+    // 与各 pass 的 CPU 时间不是简单求和（异步交错），只是给一个「这一帧卡了多少 ms」的锚点。
+    const auto frame_start = std::chrono::steady_clock::now();
 
     jpov::RenderCommandList cmds;
     OneIteration(frame_count, input, winfo, &cmds);
@@ -697,6 +702,12 @@ void JPOV::RunOnceInternal(int64_t frame_count,
         static_cast<int>(winfo.width),
         static_cast<int>(winfo.height));
     renderer_->Render(cmds, winfo);
+
+    // ---- per-pass 耗时快照 + 本帧总耗时（供 DebugString 画表）----
+    debug_.timing = renderer_->frame_timing();
+    debug_.timing.total_ms = std::chrono::duration<double, std::milli>(
+                                 std::chrono::steady_clock::now() - frame_start)
+                                 .count();
 
     // ---- debug HUD：必须在 Render() 之后画（落在主 FBO 最上层，
     //      Present 与 SaveScreenshot 都会带上它）----

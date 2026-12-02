@@ -626,6 +626,10 @@ Renderer::~Renderer() {
     smaa_renderer_.Finalize();
     outlier_lut_renderer_.Finalize();
     debug_overlay_renderer_.Finalize();
+    // per-pass 耗时统计的 GPU query 池
+    for (GpuTimerPool& pool : gpu_timer_) {
+        glDeleteQueries(3, pool.query);
+    }
     if (tile_index_tex_) { glDeleteTextures(1, &tile_index_tex_); tile_index_tex_ = 0; }
     if (light_data_tex_) { glDeleteTextures(1, &light_data_tex_); light_data_tex_ = 0; }
     if (pick_fbo_) {
@@ -1341,12 +1345,74 @@ void Renderer::Init(
     CreateStreamVBO();
     font_renderer_.Init(font_entries, default_fonts);
     debug_overlay_renderer_.Init();
+    // per-pass 耗时统计的 GPU query 池（每 pass 3 槽，读回落后写 2 帧）
+    for (GpuTimerPool& pool : gpu_timer_) {
+        glGenQueries(3, pool.query);
+    }
 }
 
 void Renderer::DrawDebugOverlay(std::string_view text, int glyph_scale) {
     CHECK_GT(fbo_w_, 0) << "DrawDebugOverlay: 主 FBO 未建立（Render() 未调用？）";
     debug_overlay_renderer_.Draw(text, stream_vbo_, TextProg(), fbo_w_, fbo_h_,
                                  glyph_scale);
+}
+
+// ---- per-pass 耗时统计（见 interface/frame_timing.h + docs/jpov_pass_timing_design.md）----
+namespace {
+// EMA 平滑系数：α=0.1 → 约 10 帧收敛，既稳定又跟得上变化。
+constexpr double kTimingEmaAlpha = 0.1;
+}  // namespace
+
+void Renderer::TimePassBegin(PassId id) {
+    const int idx = static_cast<int>(id);
+    GpuTimerPool& pool = gpu_timer_[idx];
+    const int slot = timing_frame_ % 3;
+    glBeginQuery(GL_TIME_ELAPSED, pool.query[slot]);
+    pool.issued[slot] = true;
+    frame_timing_.pass[idx].active = true;
+    pass_cpu_start_ = std::chrono::steady_clock::now();
+}
+
+void Renderer::TimePassEnd(PassId id) {
+    glEndQuery(GL_TIME_ELAPSED);
+    const int idx = static_cast<int>(id);
+    const double cpu_ms = std::chrono::duration<double, std::milli>(
+                              std::chrono::steady_clock::now() - pass_cpu_start_)
+                              .count();
+    PassTiming& p = frame_timing_.pass[idx];
+    if (p.cpu_ms == 0.0) {
+        p.cpu_ms = cpu_ms;  // 首个样本直接取，避免 EMA 从 0 爬升前几帧偏低
+    } else {
+        p.cpu_ms += kTimingEmaAlpha * (cpu_ms - p.cpu_ms);
+    }
+}
+
+void Renderer::TimingReadback() {
+    // 读回 2 帧前的 query 结果（slot = (F-2) mod 3 = (F+1) mod 3）。
+    // 未读到（GPU 还没执行到）就跳过，下帧再试 —— 不阻塞、不强制同步。
+    const int read_slot = (timing_frame_ + 1) % 3;
+    for (int i = 0; i < kNumPasses; ++i) {
+        GpuTimerPool& pool = gpu_timer_[i];
+        if (!pool.issued[read_slot]) {
+            continue;
+        }
+        unsigned int available = 0;
+        glGetQueryObjectuiv(pool.query[read_slot], GL_QUERY_RESULT_AVAILABLE, &available);
+        if (!available) {
+            continue;
+        }
+        unsigned int ns = 0;
+        glGetQueryObjectuiv(pool.query[read_slot], GL_QUERY_RESULT, &ns);
+        pool.issued[read_slot] = false;
+        const double gpu_ms = static_cast<double>(ns) / 1e6;
+        PassTiming& p = frame_timing_.pass[i];
+        if (!p.has_gpu) {
+            p.gpu_ms = gpu_ms;
+            p.has_gpu = true;
+        } else {
+            p.gpu_ms += kTimingEmaAlpha * (gpu_ms - p.gpu_ms);
+        }
+    }
 }
 
 
@@ -1359,6 +1425,20 @@ void Renderer::BeginFrame(int render_w, int render_h) {
 }
 
 namespace {
+
+// RAII 守卫：TimePassBegin/End 配对，保证每 pass 的 CPU 计时 + GPU query 一定成对收尾。
+// 放在 Render() 每个 pass 块的块首（`ScopedPass t(this, PassId::kXxx);`），退出作用域自动 End。
+class ScopedPass {
+public:
+    ScopedPass(Renderer* r, PassId id) : r_(r), id_(id) { r_->TimePassBegin(id_); }
+    ~ScopedPass() { r_->TimePassEnd(id_); }
+    ScopedPass(const ScopedPass&) = delete;
+    ScopedPass& operator=(const ScopedPass&) = delete;
+
+private:
+    Renderer* r_;
+    PassId id_;
+};
 
 // 四档条带批（4/8/16/32）共用同一套批级字段（StripBatchStyle），但类型不同 ⇒ 没法塞进
 // 同一个容器。这里把「本帧有没有需要加法集 / 需要 CSM 的批」的四次扫描收成两个函数，
@@ -1418,6 +1498,10 @@ void Renderer::Render(const RenderCommandList& cmds,
                        const WindowInfo& winfo) {
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+
+    // ---- per-pass 耗时统计：读回 2 帧前的 GPU 结果 + 重置本帧 active 标志 ----
+    frame_timing_.ClearFlags();
+    TimingReadback();
 
     // ---- 补全 viewport 和 3D FBO 尺寸 ----
     // 如果 viewport 全 0，用窗口尺寸补全为全屏
@@ -1495,6 +1579,7 @@ void Renderer::Render(const RenderCommandList& cmds,
         // EnsureHDRFBO 之前：后续 Ensure+FBO + bind + clear 会恢复正常 3D 状态。
         if (eff_sun.has_value()) {
             EnsureShadowFBO(shadow_cfg_);
+            ScopedPass shadow_timer(this, PassId::kShadow);
             DrawShadowPass(cmds, *eff_sun);
         }
 
@@ -1641,6 +1726,7 @@ void Renderer::Render(const RenderCommandList& cmds,
         // 独立 shader program（sky），一帧一次 draw，与 object3d PBR 完全分开。
         // 纯 Preetham 程序化天空 + 日月圆盘，不依赖 HDRI/纹理。
         if (cmds.sky.has_value()) {
+            ScopedPass sky_timer(this, PassId::kSky);
             // 天空垫底：关深度测试（背景永远最远），关面剔除（全屏三角形）
             glDisable(GL_DEPTH_TEST);
             glDisable(GL_CULL_FACE);
@@ -1898,7 +1984,8 @@ void Renderer::Render(const RenderCommandList& cmds,
             glEnable(GL_BLEND);
         }
 
-        // 用 3D FBO 尺寸计算 MVP
+        // 用 3D FBO 尺寸计算 MVP（per-pass 计时在 Draw3DCommands 内部按
+        // renderer 分三个桶：instanced / object3d / skeleton，见 frame_timing.h）
         Draw3DCommands(cmds, fbo_3d_w, fbo_3d_h);
 
         // 本帧属性纹理（视空间法线）是否已经是**本帧**的：实心 SSR 与水皮 SSR 共用它
@@ -1908,6 +1995,7 @@ void Renderer::Render(const RenderCommandList& cmds,
         // SSR：**不透明 3D 画完、半透明之前**，用屏幕数据替换环境镜面项。
         // 放这里而不是更后面，是因为它要"没有雾、没有半透明"的颜色（见 SsrConfig 注释）。
         if (cmds.ssr.has_value() && cmds.ssr->enabled) {
+            ScopedPass ssr_opaque_timer(this, PassId::kSsrOpaque);
             if (!env_on) {
                 LOG(FATAL) << "开启 SSR 时必须同时开 env_specular：SSR 是替换那一项的估计器，"
                               "没有 env 就没有可替换的对象（也会让金属直接发黑）";
@@ -1985,6 +2073,7 @@ void Renderer::Render(const RenderCommandList& cmds,
             //    只画进 1/2 WBO FBO（accum/reveal/additive/depth），把结果作为一个透明层
             //    交给下面的合成趟 —— 由它按粒子的代表深度与雾/介质交替积分。
             if (!cmds.particles.empty()) {
+                ScopedPass particle_timer(this, PassId::kParticle);
                 CHECK(use_hdr) << "粒子需要 tone_mapping=true（HDR/MRT 场景深度）";
                 particle_renderer_.Begin(fbo_3d_w, fbo_3d_h);
                 for (const ParticleRenderCommand& pc : cmds.particles) {
@@ -1997,6 +2086,7 @@ void Renderer::Render(const RenderCommandList& cmds,
             // ── 半透明条带（1× WBO 覆盖集 + 可选加法集）—— 同样只解算、交给合成趟。
             //    与体积火不共 FBO：火权重恒 1、条带用 WeightWbo，混一个 accum 会被权重尺度偏置。
             if (has_strip_batches) {
+                ScopedPass strip_timer(this, PassId::kStrip);
                 CHECK(use_hdr) << "半透明条带需要 tone_mapping=true（HDR/MRT 场景深度）";
                 // 加法集附件按需申请：本帧有 kEmissive 批才建 att2。
                 const bool strips_need_additive = StripBatchesNeedAdditive(cmds);
@@ -2052,6 +2142,7 @@ void Renderer::Render(const RenderCommandList& cmds,
             // 约定「水皮一定包住水体」只在水上成立（水下时水皮在相机头顶，前缀不是空的）。
             int water_layer_index = -1;
             if (water_skin_on) {
+                ScopedPass water_skin_timer(this, PassId::kWaterSkin);
                 CHECK(use_hdr) << "水皮需要 tone_mapping=true（HDR + MRT#1 场景深度）";
                 CHECK(cmds.sky.has_value())
                     << "水皮需要 sky：窗内内容由天空 pass 的折射天球提供";
@@ -2262,14 +2353,18 @@ void Renderer::Render(const RenderCommandList& cmds,
                     //（本帧已在上面的「点光源数据纹理」处统一上传一次）。
                     // 烘场（inject/reduce/scatter）与合成（场 + 透明层交替积分）是两个类：
                     // 前者产出 FogField，后者按场把所有层一次合成进当前 HDR FBO。
+                    ScopedPass fog_build_timer(this, PassId::kFogBuild);
                     fog_renderer_.Build(cmds.point_fogs, cmds.point_lights,
                                         light_data_tex_, cam, mvp_, fbo_3d_w, fbo_3d_h,
                                         ff_params, ff_light, &fog_field);
                 }
 
-                fog_composite_.Draw(fog_field, hdr_scene_depth_tex, cam, mvp_,
-                                    ff_params, layers, water_medium_ptr,
-                                    water_layer_index);
+                {
+                    ScopedPass composite_timer(this, PassId::kComposite);
+                    fog_composite_.Draw(fog_field, hdr_scene_depth_tex, cam, mvp_,
+                                        ff_params, layers, water_medium_ptr,
+                                        water_layer_index);
+                }
                 glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1,
                                        GL_TEXTURE_2D, scene_depth_tex_hdr_, 0);
                 const GLenum mrt_bufs_ff[2] = {GL_COLOR_ATTACHMENT0,
@@ -2284,6 +2379,7 @@ void Renderer::Render(const RenderCommandList& cmds,
             //（见 DrawHighlightPass），输出叠加了高亮的颜色纹理，作为 tone map 的唯一输入。
             // 有高亮 → 用 hl_color_tex_；无高亮 → 用 color 原始纹理（零开销）。
             if (cmds.highlight_style.has_value()) {
+                ScopedPass highlight_timer(this, PassId::kHighlight);
                 hdr_input_tex = DrawHighlightPass(cmds,
                                                   fbo_3d_w, fbo_3d_h);
             }
@@ -2291,12 +2387,14 @@ void Renderer::Render(const RenderCommandList& cmds,
             // ── Bloom pass —— 在 tone map **之前**把 HDR 高亮提取、模糊、加回。
             // 确定性后处理；无 bloom（默认）时返回原 hdr_input_tex（零开销零回归）。
             if (cmds.bloom.has_value() && cmds.bloom->enabled) {
+                ScopedPass bloom_timer(this, PassId::kBloom);
                 hdr_input_tex = DrawBloomPass(cmds, *cmds.bloom,
                                               hdr_input_tex,
                                               fbo_3d_w, fbo_3d_h);
             }
 
             // ---- 统一 tone map pass：ACES filmic 把 HDR 压缩到 LDR 主 FBO ----
+            ScopedPass tonemap_timer(this, PassId::kToneMap);
             unsigned int prog = TonemapProg();
             glUseProgram(prog);
 
@@ -2406,8 +2504,10 @@ void Renderer::Render(const RenderCommandList& cmds,
     glBindFramebuffer(GL_FRAMEBUFFER, fbo_);
     glViewport(0, 0, fbo_w_, fbo_h_);
 
-    for (const auto& [type, idx] : cmds.order) {
-        switch (type) {
+    {
+        ScopedPass two_d_timer(this, PassId::k2d);
+        for (const auto& [type, idx] : cmds.order) {
+            switch (type) {
             case DrawCommandType::kRect2D: {
                 CHECK_GE(idx, 0);
                 CHECK_LT(idx, static_cast<int>(cmds.rect2d.size()));
@@ -2475,94 +2575,115 @@ void Renderer::Render(const RenderCommandList& cmds,
             default:
                 break;
         }
+        }
     }
+
+    // ---- 帧计数推进（供 GPU query 环形下标下帧换槽）----
+    ++timing_frame_;
 }
 
 void Renderer::Draw3DCommands(const RenderCommandList& cmds, int fbo_w, int fbo_h) {
     // 先用当前 Camera 计算 MVP（View * Proj，不含 Model）
     Primitives3DRenderer::BuildMVP(cmds.camera, fbo_w, fbo_h, mvp_);
 
-    // 遍历 order，绘制 3D 指令
-    for (const auto& [type, idx] : cmds.order) {
-        switch (type) {
-            case DrawCommandType::kTriangle3D: {
-                CHECK_GE(idx, 0);
-                CHECK_LT(idx, static_cast<int>(cmds.triangle3d.size()));
-                Primitives3DRenderer::DrawTriangle3D(
-                    cmds.triangle3d[idx], stream_vbo_, Solid3DProg(), mvp_);
-                break;
-            }
-            case DrawCommandType::kStrip3D: {
-                CHECK_GE(idx, 0);
-                CHECK_LT(idx, static_cast<int>(cmds.strip3d.size()));
-                Primitives3DRenderer::DrawStrip3D(
-                    cmds.strip3d[idx], strip_vbo_, Solid3DProg(), mvp_);
-                break;
-            }
-            case DrawCommandType::kLine3D: {
-                CHECK_GE(idx, 0);
-                CHECK_LT(idx, static_cast<int>(cmds.line3d.size()));
-                Primitives3DRenderer::DrawLine3D(
-                    cmds.line3d[idx], stream_vbo_, Solid3DProg(), mvp_);
-                break;
-            }
-            case DrawCommandType::kText3D: {
-                CHECK_GE(idx, 0);
-                CHECK_LT(idx, static_cast<int>(cmds.text3d.size()));
-                // 3D 文本：世界空间 quad + 字形 atlas（无光照纯色，参与深度测试）。
-                //
-                // 像素/米 换算：用 anchor 处的换算比（与用户用 PixelsPerMeterAt()
-                // 自行换算时同一个公式），用于**选字形光栅化精度**——字在屏上
-                // 该多大，就按多大的像素高质量光栅化。
-                // 注意：若 anchor 在相机前方不成立（在相机平面/后方），
-                // PixelsPerMeterAt 会 crash；但那种位置根本不可见，crash 是
-                // 正向的信号（不静默猜一个值）。
-                const Text3DCommand& t3 = cmds.text3d[idx];
-                const float ppm = jpov::PixelsPerMeterAt(
-                    t3.anchor, cmds.camera, fbo_h);
-                font_renderer_.DrawText3D(t3, ppm, stream_vbo_,
-                                          Text3DProg(), mvp_);
-                break;
-            }
-            case DrawCommandType::kObject3D: {
-                CHECK_GE(idx, 0);
-                CHECK_LT(idx, static_cast<int>(cmds.object3d.size()));
-                const Object3DCommand& obj = cmds.object3d[idx];
+    // per-pass 计时按 renderer 分三个桶（instanced / object3d / skeleton），各自一段
+    // 循环遍历 order、只画自己的类型。3D 全是不透明 + 深度测试，相对顺序无关
+    //（见 RenderCommandList::order 注释「由深度测试自动处理遮挡」），所以可按类型
+    // 分组重排。primitives3d（triangle3d/strip3d/line3d/text3d）归入 object3d 桶：
+    // 同属「常规不透明 3D」且是 debug 图元、极少用，不单列。
 
-                // 3D 内容绘制保持纯净：高亮由独立的 DrawHighlightPass 在 3D 内容全部
-                // 画完后统一叠加（见 Render()）。此处不掺任何 stencil 状态，DrawObject3D
-                // 只负责本体着色。
-                Object3DRenderer::DrawObject3D(obj, cmds,
-                    mesh_mgr_, texture_mgr_, shader_mgr_, mvp_,
-                    DrawObject3DProg(), DrawObject3DProgFull(),
-                    DrawObject3DProgCutout(), DrawObject3DProgFullCutout(),
-                    tile_index_tex_);
-                break;
+    if (!cmds.instanced_object.empty()) {
+        ScopedPass instanced_timer(this, PassId::kInstanced);
+        for (const auto& [type, idx] : cmds.order) {
+            if (type != DrawCommandType::kInstancedObject) continue;
+            CHECK_GE(idx, 0);
+            CHECK_LT(idx, static_cast<int>(cmds.instanced_object.size()));
+            const InstancedObjectCommand& io = cmds.instanced_object[idx];
+            // 摆放走 per-instance attribute，原 mvp_（= proj*view，不含 model）即 uViewProj。
+            InstancedObjectRenderer::DrawInstancedObject(io, cmds,
+                mesh_mgr_, texture_mgr_, shader_mgr_, mvp_,
+                DrawInstancedObjectProg(), DrawInstancedObjectProgFull(),
+                DrawInstancedObjectProgCutout(), DrawInstancedObjectProgFullCutout(),
+                tile_index_tex_, instanced_object_model_buf_,
+                instanced_object_wind_dir_blow_buf_,
+                instanced_object_wind_params_buf_, instanced_object_tint0_buf_,
+                instanced_object_tint1_buf_, instanced_object_tint_enabled_buf_);
+        }
+    }
+
+    if (!cmds.object3d.empty() || !cmds.triangle3d.empty() || !cmds.strip3d.empty() ||
+        !cmds.line3d.empty() || !cmds.text3d.empty()) {
+        ScopedPass object3d_timer(this, PassId::kObject3d);
+        for (const auto& [type, idx] : cmds.order) {
+            switch (type) {
+                case DrawCommandType::kTriangle3D: {
+                    CHECK_GE(idx, 0);
+                    CHECK_LT(idx, static_cast<int>(cmds.triangle3d.size()));
+                    Primitives3DRenderer::DrawTriangle3D(
+                        cmds.triangle3d[idx], stream_vbo_, Solid3DProg(), mvp_);
+                    break;
+                }
+                case DrawCommandType::kStrip3D: {
+                    CHECK_GE(idx, 0);
+                    CHECK_LT(idx, static_cast<int>(cmds.strip3d.size()));
+                    Primitives3DRenderer::DrawStrip3D(
+                        cmds.strip3d[idx], strip_vbo_, Solid3DProg(), mvp_);
+                    break;
+                }
+                case DrawCommandType::kLine3D: {
+                    CHECK_GE(idx, 0);
+                    CHECK_LT(idx, static_cast<int>(cmds.line3d.size()));
+                    Primitives3DRenderer::DrawLine3D(
+                        cmds.line3d[idx], stream_vbo_, Solid3DProg(), mvp_);
+                    break;
+                }
+                case DrawCommandType::kText3D: {
+                    CHECK_GE(idx, 0);
+                    CHECK_LT(idx, static_cast<int>(cmds.text3d.size()));
+                    // 3D 文本：世界空间 quad + 字形 atlas（无光照纯色，参与深度测试）。
+                    //
+                    // 像素/米 换算：用 anchor 处的换算比（与用户用 PixelsPerMeterAt()
+                    // 自行换算时同一个公式），用于**选字形光栅化精度**——字在屏上
+                    // 该多大，就按多大的像素高质量光栅化。
+                    // 注意：若 anchor 在相机前方不成立（在相机平面/后方），
+                    // PixelsPerMeterAt 会 crash；但那种位置根本不可见，crash 是
+                    // 正向的信号（不静默猜一个值）。
+                    const Text3DCommand& t3 = cmds.text3d[idx];
+                    const float ppm = jpov::PixelsPerMeterAt(
+                        t3.anchor, cmds.camera, fbo_h);
+                    font_renderer_.DrawText3D(t3, ppm, stream_vbo_,
+                                              Text3DProg(), mvp_);
+                    break;
+                }
+                case DrawCommandType::kObject3D: {
+                    CHECK_GE(idx, 0);
+                    CHECK_LT(idx, static_cast<int>(cmds.object3d.size()));
+                    const Object3DCommand& obj = cmds.object3d[idx];
+
+                    // 3D 内容绘制保持纯净：高亮由独立的 DrawHighlightPass 在 3D 内容全部
+                    // 画完后统一叠加（见 Render()）。此处不掺任何 stencil 状态，DrawObject3D
+                    // 只负责本体着色。
+                    Object3DRenderer::DrawObject3D(obj, cmds,
+                        mesh_mgr_, texture_mgr_, shader_mgr_, mvp_,
+                        DrawObject3DProg(), DrawObject3DProgFull(),
+                        DrawObject3DProgCutout(), DrawObject3DProgFullCutout(),
+                        tile_index_tex_);
+                    break;
+                }
+                default:
+                    break;
             }
-            case DrawCommandType::kInstancedObject: {
-                CHECK_GE(idx, 0);
-                CHECK_LT(idx, static_cast<int>(cmds.instanced_object.size()));
-                const InstancedObjectCommand& io = cmds.instanced_object[idx];
-                // 摆放走 per-instance attribute，原 mvp_（= proj*view，不含 model）即 uViewProj。
-                InstancedObjectRenderer::DrawInstancedObject(io, cmds,
-                    mesh_mgr_, texture_mgr_, shader_mgr_, mvp_,
-                    DrawInstancedObjectProg(), DrawInstancedObjectProgFull(),
-                    DrawInstancedObjectProgCutout(), DrawInstancedObjectProgFullCutout(),
-                    tile_index_tex_, instanced_object_model_buf_,
-                    instanced_object_wind_dir_blow_buf_,
-                    instanced_object_wind_params_buf_, instanced_object_tint0_buf_,
-                    instanced_object_tint1_buf_, instanced_object_tint_enabled_buf_);
-                break;
-            }
-            case DrawCommandType::kSkinnedMesh: {
-                CHECK_GE(idx, 0);
-                CHECK_LT(idx, static_cast<int>(cmds.skinned_mesh.size()));
-                const SkinnedMeshCommand& sm = cmds.skinned_mesh[idx];
-                DrawSkinnedMeshCommand(sm, cmds, fbo_w, fbo_h);
-                break;
-            }
-            default:
-                break;
+        }
+    }
+
+    if (!cmds.skinned_mesh.empty()) {
+        ScopedPass skeleton_timer(this, PassId::kSkeleton);
+        for (const auto& [type, idx] : cmds.order) {
+            if (type != DrawCommandType::kSkinnedMesh) continue;
+            CHECK_GE(idx, 0);
+            CHECK_LT(idx, static_cast<int>(cmds.skinned_mesh.size()));
+            const SkinnedMeshCommand& sm = cmds.skinned_mesh[idx];
+            DrawSkinnedMeshCommand(sm, cmds, fbo_w, fbo_h);
         }
     }
 }

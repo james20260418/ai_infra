@@ -25,6 +25,7 @@
 #include <string>
 
 #include "tools/jpov/interface/camera.h"
+#include "tools/jpov/interface/frame_timing.h"
 #include "tools/jpov/interface/gpu_info.h"
 
 namespace jpov {
@@ -55,6 +56,10 @@ struct DebugInfo {
     // 最近一帧的瞬时帧率。首帧（还没有上一帧）为 0。
     float fps = 0.0f;
 
+    // 本帧 per-pass 的 CPU/GPU 耗时快照（Renderer::Render 产出，RunOnceInternal 拷入）。
+    // 只在 debug_overlay 打开时才有意义，但数据每帧都更新（成本可忽略）。
+    FrameTiming timing;
+
     // 转成可直接绘制/打印的多行 ASCII 文本（行间用 '\n'，结尾不带换行）。
     //
     // 格式（示例）：
@@ -67,6 +72,9 @@ struct DebugInfo {
     //        max_tex 32768 max_attribs 16 max_color_attach 8
     //   CAM  pos (1.20, 2.30, 3.40) -> (0.00, 0.00, 0.00)
     //        up (0.00, 1.00, 0.00) fov 60.0 near 0.10 far 1000.00
+    //
+    // 末尾另附一张 per-pass CPU/GPU 耗时表（见 frame_timing.h +
+    // docs/jpov_pass_timing_design.md）。
     //
     // 一个 GL 字段一行；某一行超过 kMaxLineChars 时折行，例如：
     //        GL 4.5 (Compatibility Profile) Mesa

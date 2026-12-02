@@ -110,6 +110,12 @@ int gl_loader_init(void) {
     LOAD_FUNC(gl_PopAttrib,             "glPopAttrib");
     LOAD_FUNC(gl_BlendEquation,         "glBlendEquation");
     LOAD_FUNC(gl_BlendFunci,            "glBlendFunci");
+    // GL timer query（GL 3.3 核心 / ARB_timer_query）
+    LOAD_FUNC(gl_GenQueries,            "glGenQueries");
+    LOAD_FUNC(gl_DeleteQueries,         "glDeleteQueries");
+    LOAD_FUNC(gl_BeginQuery,            "glBeginQuery");
+    LOAD_FUNC(gl_EndQuery,              "glEndQuery");
+    LOAD_FUNC(gl_GetQueryObjectuiv,     "glGetQueryObjectuiv");
     return 0;
 }
 
@@ -183,3 +189,8 @@ DEFINE_PTR(GL_PushAttrib,            gl_PushAttrib);
 DEFINE_PTR(GL_PopAttrib,             gl_PopAttrib);
 DEFINE_PTR(GL_BlendEquation,         gl_BlendEquation);
 DEFINE_PTR(GL_BlendFunci,            gl_BlendFunci);
+DEFINE_PTR(GL_GenQueries,            gl_GenQueries);
+DEFINE_PTR(GL_DeleteQueries,         gl_DeleteQueries);
+DEFINE_PTR(GL_BeginQuery,            gl_BeginQuery);
+DEFINE_PTR(GL_EndQuery,              gl_EndQuery);
+DEFINE_PTR(GL_GetQueryObjectuiv,     gl_GetQueryObjectuiv);
