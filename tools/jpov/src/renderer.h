@@ -3,6 +3,7 @@
 #define JPOV_RENDERER_H_
 
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -13,6 +14,7 @@
 
 #include "tools/jpov/interface/render_command.h"
 #include "tools/jpov/interface/camera.h"
+#include "tools/jpov/interface/frame_timing.h"
 #include "tools/jpov/interface/gltf_object.h"
 #include "tools/jpov/interface/window_info.h"
 #include "tools/jpov/src/fog/fog_composite_renderer.h"
@@ -77,6 +79,15 @@ struct Renderer {
     void SaveScreenshot(int win_w, int win_h, const char* path);
     void SaveScreenshotToBuffer(int win_w, int win_h, std::vector<uint8_t>* out_pixels);
 
+    // ---- per-pass 耗时统计（见 interface/frame_timing.h + docs/jpov_pass_timing_design.md）----
+    // Render() 里每个 pass 前后打点（CPU steady_clock + GPU timer query），每帧更新
+    // frame_timing_。RunOnceInternal 读走快照填 DebugInfo。
+    // TimePassBegin/End 公开是为了让 renderer.cc 里（匿名命名空间的）RAII 守卫能调用；
+    // 用户不应直接调它们。
+    const FrameTiming& frame_timing() const { return frame_timing_; }
+    void TimePassBegin(PassId id);
+    void TimePassEnd(PassId id);
+
     TextureManager& GetTextureManager() { return texture_mgr_; }
 
     MeshManager& GetMeshManager() { return mesh_mgr_; }
@@ -133,6 +144,21 @@ private:
     // 点光源数据纹理（RGBA32F，255 列 × 3 行；见 src/lights_texture.h）。
     // 首次用到时建（EnsureLightDataTexture），析构时销毁。
     unsigned int light_data_tex_ = 0;
+
+    // ---- per-pass 耗时累计器（见 interface/frame_timing.h）----
+    // frame_timing_：EMA 后的耗时快照 + active/has_gpu 标志（每帧 Render 更新）。
+    // gpu_timer_：每 pass 3 槽的 GL timer query 环形池（读回落后写 2 帧）。
+    // timing_frame_：Render() 调用计数（query 环形下标）。pass_cpu_start_：当前 pass 的 CPU 起点。
+    FrameTiming frame_timing_;
+    struct GpuTimerPool {
+        unsigned int query[3] = {0, 0, 0};
+        bool issued[3] = {false, false, false};
+    };
+    std::array<GpuTimerPool, kNumPasses> gpu_timer_;
+    int timing_frame_ = 0;
+    std::chrono::steady_clock::time_point pass_cpu_start_;
+    // 每帧开始读回 2 帧前的 GPU query 结果（不阻塞）。
+    void TimingReadback();
 
     unsigned int out_fbo_ = 0, out_color_tex_ = 0;
     int out_w_ = 0, out_h_ = 0;

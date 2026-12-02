@@ -457,6 +457,13 @@ cc_library(
     ],
 )
 
+# FrameTiming — per-pass CPU/GPU 耗时快照（GL-free，纯数据 + 枚举 + 名字表）。
+cc_library(
+    name = "frame_timing",
+    hdrs = ["frame_timing.h"],
+    visibility = ["//visibility:public"],
+)
+
 # GpuInfo — 当前渲染所用硬件/驱动的只读快照（纯数据，不 include 任何 GL 头）。
 # GL 侧的采样在 //tools/jpov/src:gpu_info_query。
 cc_library(
@@ -529,6 +536,7 @@ cc_library(
     visibility = ["//visibility:public"],
     deps = [
         ":camera",
+        ":frame_timing",
         ":gpu_info",
     ],
     copts = ["-std=c++20"],

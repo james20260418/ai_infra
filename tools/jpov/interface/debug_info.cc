@@ -124,6 +124,34 @@ std::string DebugInfo::DebugString() const {
                   camera.near, camera.far);
     lines.emplace_back(buf);
 
+    // ---- per-pass CPU/GPU 耗时表（见 docs/jpov_pass_timing_design.md）----
+    // 列宽：pass 名 11 字符左对齐，CPU/GPU 各 7 字符右对齐。没跑的 pass 显示 '-'。
+    // 表头用同一套 %-11s / %7s 格式，保证与数据行对齐。
+    {
+        char header[64];
+        std::snprintf(header, sizeof(header), "%-11s %7s %7s", "PASS", "CPU", "GPU");
+        lines.emplace_back(header);
+    }
+    for (int i = 0; i < kNumPasses; ++i) {
+        const PassTiming& p = timing.pass[i];
+        const char* name = PassName(static_cast<PassId>(i));
+        char row[64];
+        if (!p.active) {
+            std::snprintf(row, sizeof(row), "%-11s %7s %7s", name, "-", "-");
+        } else if (!p.has_gpu) {
+            // GPU 端还没读到（前 2 帧），GPU 列显示 '-'（0 会误导成“零耗时”）。
+            std::snprintf(row, sizeof(row), "%-11s %7.2f %7s", name, p.cpu_ms, "-");
+        } else {
+            std::snprintf(row, sizeof(row), "%-11s %7.2f %7.2f", name, p.cpu_ms, p.gpu_ms);
+        }
+        lines.emplace_back(row);
+    }
+    {
+        char row[64];
+        std::snprintf(row, sizeof(row), "TOTAL %.2fms", timing.total_ms);
+        lines.emplace_back(row);
+    }
+
     std::string out;
     bool first = true;
     for (const std::string& logical : lines) {
