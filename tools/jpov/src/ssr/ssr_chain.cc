@@ -124,6 +124,10 @@ const SsrChainResult& SsrChain::Render(const SsrSource& source, const SsrQuery& 
     CHECK_GT(params.upsample_hard_cut, 0.0f) << "SsrParams::upsample_hard_cut 未设置";
     CHECK_GE(params.upsample_weight_floor, 0.0f) << "SsrParams::upsample_weight_floor 必须 ≥ 0";
     CHECK_GE(params.roughness_to_lod, 0.0f) << "SsrParams::roughness_to_lod 必须 ≥ 0";
+    CHECK_GE(params.hint_radius_texels, 0.0f) << "SsrParams::hint_radius_texels 必须 ≥ 0";
+    CHECK(!params.hint_enabled || params.hint_radius_texels > 0.0f)
+        << "hint 打开时 hint_radius_texels 必须 > 0（单位 = SSR texel）";
+    CHECK_GE(params.hint_spread_fade, 0.0f) << "SsrParams::hint_spread_fade 必须 ≥ 0";
     CHECK_GT(params.filter_clamp_sigma, 0.0f) << "SsrParams::filter_clamp_sigma 必须 > 0";
     CHECK_GE(params.filter_atrous_iterations, 1);
     CHECK_LE(params.filter_atrous_iterations, 3);
@@ -280,6 +284,21 @@ const SsrChainResult& SsrChain::Render(const SsrSource& source, const SsrQuery& 
     ui.depth_tolerance = params.upsample_depth_tolerance;
     ui.hard_cut = params.upsample_hard_cut;
     ui.weight_floor = params.upsample_weight_floor;
+    // hint 细化（喷雾）：打开时才把全分辨率源与 Q 图接进去（关闭时全 0、不绑定）。
+    ui.hint_enabled = params.hint_enabled;
+    if (params.hint_enabled) {
+        ui.hit_uv_tex = outs.hit_uv_tex;
+        ui.source_color_tex = source.color_tex;
+        ui.source_depth_tex = source.depth_tex;
+        ui.source_normal_tex = source.normal_tex;
+        ui.hint_radius_texels = params.hint_radius_texels;
+        ui.hint_spread_fade = params.hint_spread_fade;
+        ui.tan_half_fov_y = params.tan_half_fov_y;
+        ui.aspect = params.aspect;
+        ui.max_distance_m = params.max_distance_m;
+        ui.thickness_pixels = params.thickness_pixels;
+        ui.min_thickness_m = params.min_thickness_m;
+    }
     const SsrUpsample::Outputs& uo = upsample_.Run(ui);
 
     result_.reflection_tex = uo.reflection_tex;

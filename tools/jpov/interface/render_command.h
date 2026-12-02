@@ -867,6 +867,16 @@ struct SsrConfig {
     // 权重下限（相对空间权）：保证 Σw > 0，永不出现"整片黑"的孔洞。
     float upsample_weight_floor = 1.0e-3f;
 
+    // ── hint 细化（"喷雾"，2026-12-01）──
+    // 设计：`docs/jpov_ssr_hint_design.md`。用低分辨率 SSR 的命中位置当提示，在升采样那一趟
+    // 里做全分辨率重求交，命中的格子用它的颜色**覆盖 L**。
+    //   · 只改 L：A 与 backface 不变（消费端无感）；
+    //   · 关掉（默认）⇒ 逐字节等于旧行为，gold 不动；
+    //   · r 的物理含义是"我最多愿意在 Q 周围多宽的窗口里找"（单位 = SSR texel）。
+    bool hint_enabled = false;        // 总闸
+    float hint_radius_texels = 2.0f;  // > 0：Q 盘半径 r（全分辨率半径 = r · N）
+    float hint_spread_fade = 3.0f;    // ≥ 0：0 = 关闭软掩码（硬覆盖，相运动时可能跳变）
+
     // 全局 AO（本管线没有 SSAO；逐物体的材质 ao 常量对场景无意义，故只留一个旋钮）。
     float ao = 1.0f;
 

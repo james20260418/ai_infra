@@ -48,6 +48,26 @@ public:
         float near_plane = 0.0f;            // > 0
         float far_plane = 0.0f;             // > near
         float roughness_to_lod = 0.0f;      // ≥ 0：roughness → LOD 的斜率
+
+        // ---- hint 细化（"喷雾"，2026-12-01）----
+        // 语义：用低分辨率 SSR 的命中位置（Q）当提示，在本像素自己的候选窗口里重新做
+        // 全分辨率求交，命中的格子用它的颜色**覆盖** L。**只改 L** —— A 与 backface 由
+        // 本趟原样输出（调用方不需要做任何事）。
+        // `hint_enabled == false` 时下面四个纹理可以不设（0），也不参与校验。
+        unsigned int hit_uv_tex = 0;        // SSR 分辨率 RG32F：xy = Q 的 uv；x < 0 = 无命中
+        unsigned int source_color_tex = 0;  // 全分辨率 RGBA16F（纯辐亮度）
+        unsigned int source_depth_tex = 0;  // 全分辨率 R32F 窗口深度（1 = 无数据）
+        unsigned int source_normal_tex = 0; // 全分辨率 RGBA16F（rgb = 法线，a = 掩码）
+        bool hint_enabled = false;          // 总闸（默认关 ⇒ 逐字节等于旧行为）
+        float hint_radius_texels = 0.0f;    // > 0：Q 盘半径 r，**单位 = SSR texel**
+        float hint_spread_fade = 0.0f;      // ≥ 0：0 = 关闭软掩码（硬覆盖）
+        float tan_half_fov_y = 0.0f;        // > 0（hint 打开时必填）
+        float aspect = 0.0f;                // > 0（hint 打开时必填）
+        float max_distance_m = 0.0f;        // > 0（hint 打开时必填）
+        // 厚度：喷雾必须与 march 用**同一个世界厚度** ⇒ 系数按 **SSR 分辨率**的 θ_px 算
+        //（θ_px_ssr = fov_y / ssr_height = N·θ_px_full）。用全分辨率高度会让柱子薄 N 倍。
+        float thickness_pixels = 0.0f;      // > 0（hint 打开时必填），单位 = SSR 像素
+        float min_thickness_m = 0.0f;       // > 0（hint 打开时必填）
         float depth_tolerance = 0.0f;       // > 0：值域软权尺度（相对残差）
         float hard_cut = 0.0f;              // > 0：残差超过它 ⇒ 硬拒（跨剪影）
         float weight_floor = 0.0f;          // ≥ 0：非硬拒像素的权重下限（相对空间权）

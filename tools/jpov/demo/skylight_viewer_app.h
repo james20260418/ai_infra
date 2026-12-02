@@ -851,6 +851,10 @@ public:
     bool  ssr_filter_atrous_ = false;      // ③ 边缘保持 à-trous（多尺度）
     float ssr_filter_atrous_iters_ = 1.0f; // ③ 趟数 1..3（步长 1/2/4）
     float ssr_filter_clamp_k_ = 2.0f;      // ② 允许偏离几倍标准差（面板暂未暴露，拍摄用 env）
+    // SSR hint 细化（"喷雾"，2026-12-01）：升采样那一趟里的全分辨率重求交。
+    // 只改 L，不动 A / backface；r 的单位是 SSR texel（全分辨率半径 = r·N）。
+    bool  ssr_hint_on_ = false;
+    float ssr_hint_radius_ = 2.0f;
     // 背面命中的两个正交 flag（2026-11-13）：模块照常给颜色，处置在这里。
     // 默认 (false, 1.0) = 交回 env = 与旧行为逐字节相同（gold 不动）；交互时再打开。
     bool  ssr_backface_use_ssr_ = true;    // true = 用 SSR 颜色（2026-11-27 默认开）
@@ -1339,6 +1343,8 @@ public:
             sc.filter_clamp_sigma = ssr_filter_clamp_k_;
             sc.backface_use_ssr = ssr_backface_use_ssr_;
             sc.backface_dim = ssr_backface_dim_;
+            sc.hint_enabled = ssr_hint_on_;
+            sc.hint_radius_texels = ssr_hint_radius_;
             cmds->ssr = sc;
         }
 
@@ -1876,6 +1882,12 @@ private:
             // 发射线门槛：超过它的粗糙度直接用 env（省射线，且本来也糊得看不出形状）。
             ui_.SliderFloat("SSR 发射线门槛 roughness", &ssr_rough_cutoff_, row(1, 14),
                             0.2f, 1.0f, 2);
+            // SSR hint 细化（"喷雾"，2026-12-01）：把低分辨率 SSR 的命中位置当提示，
+            // 在升采样趟里做全分辨率重求交并覆盖 L。关掉 = 旧行为（逐字节）。
+            // r 的物理含义："我最多愿意在 Q 周围多宽的窗口里找"（单位 = SSR texel）。
+            ui_.Checkbox("SSR hint 喷雾 (清晰化)", &ssr_hint_on_, row(1, 10));
+            ui_.SliderFloat("SSR hint 半径 (SSR texel)", &ssr_hint_radius_, row(1, 15),
+                            0.5f, 4.0f, 1);
         }
     }
 
