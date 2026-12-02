@@ -10,8 +10,8 @@ cc_library(
     linkstatic = 1,
 )
 
-# SSR hint 细化（"喷雾"）的纯数学（GL-free，header-only）：P 核索引 / 圆盘∩射线 / 区间并 /
-# spread→alpha。单测落在这里；着色器侧逐字同式（src/ssr/ssr_hint_glsl.h）。
+# SSR hint 细化（"喷雾"）的纯数学（GL-free，header-only）：P 核索引 / 圆盘∩射线 / 区间并。
+# 单测落在这里；着色器的 HintDiskSpan 与本文件逐字同式（src/ssr/ssr_hint_glsl.h）。
 cc_library(
     name = "ssr_hint_math",
     hdrs = ["ssr_hint_math.h"],
@@ -118,6 +118,7 @@ cc_library(
     name = "ssr_upsample",
     srcs = ["ssr_upsample.cc"],
     hdrs = [
+        "ssr_hint_debug_glsl.h",
         "ssr_hint_glsl.h",
         "ssr_upsample.h",
     ],

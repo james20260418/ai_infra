@@ -1,6 +1,6 @@
 // SSR hint 细化（"喷雾"）纯数学单测（GL-free）。
 //
-// 钉住四件事：P 核索引与硬件双线性**同一组选点**、圆盘∩射线的闭式、区间并集、spread→alpha。
+// 钉住三件事：P 核索引与硬件双线性**同一组选点**、圆盘∩射线的闭式、区间并集。
 // 每条都带负向对照 —— 去掉那个 +1 px 容差 / 把半径设 0，测试必须变红。
 
 #include "tools/jpov/src/ssr/ssr_hint_math.h"
@@ -147,34 +147,6 @@ TEST(SsrHintMath, MergeNested) {
     HintSpan out[kHintMaxKernels];
     ASSERT_EQ(HintMergeSpans(in, 2, 1.0f, out), 1);
     EXPECT_FLOAT_EQ(out[0].hi, 10.0f);
-}
-
-// ── ⑤ spread → alpha ─────────────────────────────────────────────────────
-
-TEST(SsrHintMath, SpreadAlphaCurve) {
-    const float rho = 4.0f;
-    EXPECT_FLOAT_EQ(HintSpreadAlpha(0.0f, rho, 3.0f), 1.0f);
-    EXPECT_FLOAT_EQ(HintSpreadAlpha(rho, rho, 3.0f), 1.0f);
-    EXPECT_NEAR(HintSpreadAlpha(2.0f * rho, rho, 3.0f), 0.5f, 1.0e-6f);
-    EXPECT_FLOAT_EQ(HintSpreadAlpha(3.0f * rho, rho, 3.0f), 0.0f);
-    EXPECT_FLOAT_EQ(HintSpreadAlpha(100.0f, rho, 3.0f), 0.0f);
-}
-
-// 0 = 关闭（硬覆盖）⇒ 恒 1；退化半径也恒 1（不做除零）。
-TEST(SsrHintMath, SpreadAlphaDisabled) {
-    EXPECT_FLOAT_EQ(HintSpreadAlpha(1000.0f, 4.0f, 0.0f), 1.0f);
-    EXPECT_FLOAT_EQ(HintSpreadAlpha(1000.0f, 0.0f, 3.0f), 1.0f);
-}
-
-// 单调不增：这条能挡住"把 smoothstep 的上下界写反"。
-TEST(SsrHintMath, SpreadAlphaMonotone) {
-    float prev = 1.0f;
-    for (int i = 0; i <= 40; ++i) {
-        const float spread = static_cast<float>(i) * 0.5f;
-        const float a = HintSpreadAlpha(spread, 4.0f, 3.0f);
-        EXPECT_LE(a, prev + 1.0e-6f) << "spread=" << spread;
-        prev = a;
-    }
 }
 
 }  // namespace

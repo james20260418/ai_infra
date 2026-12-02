@@ -11,6 +11,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <string>
 
 #include <GL/gl.h>
@@ -26,6 +29,7 @@
 #include <glog/logging.h>
 
 #include "tools/jpov/src/shader_manager.h"
+#include "tools/jpov/src/ssr/ssr_hint_debug_glsl.h"
 #include "tools/jpov/src/ssr/ssr_hint_glsl.h"
 #include "tools/jpov/src/ssr/ssr_shader.h"
 
@@ -44,7 +48,8 @@ constexpr int kTexUnitHintUv = 7;
 constexpr int kTexUnitSrcColor = 8;
 constexpr int kTexUnitSrcDepth = 9;
 constexpr int kTexUnitSrcNormal = 10;
-constexpr int kTexUnitCount = 11;
+constexpr int kTexUnitSlabBack = 11;
+constexpr int kTexUnitCount = 12;
 
 // 升采样 FS = **head（uniform + 辅助）** + **hint 块** + **main**。
 // 拆成两串的唯一理由：hint 块要用 head 里的 uniform 与 ZView，必须先于它声明。
@@ -230,12 +235,32 @@ void main() {
 
     // ── hint 细化（"喷雾"）：只覆盖 L；A 与 backface 保持 base 的值 ──
     // `A == 0` 直接跳过：喷雾不增加覆盖（A 为 0 的像素它天然看不见）。
-    if (uHintEnabled != 0 && A > 0.0) {
+    // 调试三色时即使 hint 关着也跑一遍求交，只为拿到状态（不改颜色）。
+    if ((uHintEnabled != 0 || uHintDebug == 1) && A > 0.0) {
         vec3 hint_color;
         float hint_alpha;
-        if (SsrHintSample(gl_FragCoord.xy, q0, hint_color, hint_alpha)) {
-            ssr_L = mix(ssr_L, hint_color, hint_alpha);
+        if (SsrHintSample(gl_FragCoord.xy, is_backface, hint_color, hint_alpha)) {
+            if (uHintEnabled != 0) {
+                ssr_L = mix(ssr_L, hint_color, hint_alpha);
+            }
         }
+    }
+    // 调试层（只影响显示）
+    if (uHintDebug == 1 && A > 0.0) {
+        ssr_L = SsrHintStateColor();
+    }
+    if (uHintDebug == 2) {
+        vec4 ov = SsrHintDebugOverlay(gl_FragCoord.xy);
+        if (ov.a > 0.0) {
+            ssr_L = ov.rgb;
+        }
+    }
+    if (uHintDebug == 3) {
+        ssr_L = vec3(A);   // 覆盖率 A 灰度（主 SSR 的）
+    }
+    if (uHintDebug == 4) {
+        // hint 自己的置信度 alpha（只对命中像素有意义；未命中画黑）
+        ssr_L = (gHintState == 3) ? vec3(gHintAlpha) : vec3(0.0);
     }
 
     FragReflection = vec4(ssr_L, A);
@@ -257,7 +282,7 @@ void SsrUpsample::Init(ShaderManager* shader_mgr) {
     // 值域项的三个函数（RelResidual / RangeWeight / NormalWeight）来自共享块，
     // 与柱体 pass、融合层同一份 —— 阈值形式漂移是这一族算法最常见的事故。
     const std::string src = std::string(kSsrGlslVersion) + kSsrSameSurfaceGlsl + kSsrUpsampleFsHead +
-                            kSsrHintGlsl + kSsrUpsampleFsMain;
+                            kSsrHintGlsl + kSsrHintDebugGlsl + kSsrUpsampleFsMain;
     prog_ = shader_mgr_->GetOrCreate("ssr_upsample", {kSsrFullscreenVs, src.c_str(), {}});
     CHECK_NE(prog_, 0u);
 }
@@ -364,8 +389,8 @@ const SsrUpsample::Outputs& SsrUpsample::Run(const Inputs& in) {
         CHECK_NE(in.source_color_tex, 0u) << "hint 打开但 source_color_tex 未设置";
         CHECK_NE(in.source_depth_tex, 0u) << "hint 打开但 source_depth_tex 未设置";
         CHECK_NE(in.source_normal_tex, 0u) << "hint 打开但 source_normal_tex 未设置";
+        CHECK_NE(in.slab_back_tex, 0u) << "hint 打开但 slab_back_tex 未设置";
         CHECK_GT(in.hint_radius_texels, 0.0f) << "hint_radius_texels 必须 > 0";
-        CHECK_GE(in.hint_spread_fade, 0.0f) << "hint_spread_fade 必须 ≥ 0";
         CHECK_GT(in.tan_half_fov_y, 0.0f) << "hint 打开但 tan_half_fov_y 未设置";
         CHECK_GT(in.aspect, 0.0f) << "hint 打开但 aspect 未设置";
         CHECK_GT(in.max_distance_m, 0.0f) << "hint 打开但 max_distance_m 未设置";
@@ -383,7 +408,7 @@ const SsrUpsample::Outputs& SsrUpsample::Run(const Inputs& in) {
     GLint prev_depth = 0;
     GLint prev_cull = 0;
     GLint prev_scissor = 0;
-    GLint prev_bind[kTexUnitCount] = {0, 0, 0, 0, 0, 0, 0};
+    GLint prev_bind[kTexUnitCount] = {};
     glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prev_fbo);
     glGetIntegerv(GL_VIEWPORT, prev_viewport);
     glGetIntegerv(GL_CURRENT_PROGRAM, &prev_prog);
@@ -428,18 +453,49 @@ const SsrUpsample::Outputs& SsrUpsample::Run(const Inputs& in) {
     glBindTexture(GL_TEXTURE_2D, in.source_depth_tex);
     glActiveTexture(GL_TEXTURE0 + kTexUnitSrcNormal);
     glBindTexture(GL_TEXTURE_2D, in.source_normal_tex);
+    glActiveTexture(GL_TEXTURE0 + kTexUnitSlabBack);
+    glBindTexture(GL_TEXTURE_2D, in.slab_back_tex);
 
     glUniform1i(shader_mgr_->GetUniform(prog_, "uHitUv"), kTexUnitHintUv);
     glUniform1i(shader_mgr_->GetUniform(prog_, "uSrcColor"), kTexUnitSrcColor);
     glUniform1i(shader_mgr_->GetUniform(prog_, "uSrcDepth"), kTexUnitSrcDepth);
     glUniform1i(shader_mgr_->GetUniform(prog_, "uSrcNormal"), kTexUnitSrcNormal);
+    glUniform1i(shader_mgr_->GetUniform(prog_, "uSlabBack"), kTexUnitSlabBack);
     glUniform1i(shader_mgr_->GetUniform(prog_, "uHintEnabled"), in.hint_enabled ? 1 : 0);
     glUniform1f(shader_mgr_->GetUniform(prog_, "uHintRadius"), in.hint_radius_texels);
-    glUniform1f(shader_mgr_->GetUniform(prog_, "uHintSpreadFade"), in.hint_spread_fade);
     glUniform1f(shader_mgr_->GetUniform(prog_, "uTanHalfFovY"), in.tan_half_fov_y);
     glUniform1f(shader_mgr_->GetUniform(prog_, "uAspect"), in.aspect);
     glUniform1f(shader_mgr_->GetUniform(prog_, "uMaxDistance"), in.max_distance_m);
     glUniform1f(shader_mgr_->GetUniform(prog_, "uMinThickness"), in.min_thickness_m);
+    glUniform1f(shader_mgr_->GetUniform(prog_, "uGrazingStart"), in.grazing_start);
+    glUniform1f(shader_mgr_->GetUniform(prog_, "uGrazingEnd"), in.grazing_end);
+    // 临时调试：SSR_HINT_DEBUG=status ⇒ 状态图；=px:X,Y ⇒ 叠加图（GL 坐标）。
+    {
+        int dbg_mode = in.hint_debug;
+        int dbg_x = 0;
+        int dbg_y = 0;
+        // 环境变量仍然作为拍摄/调试的覆盖入口（headless 没有面板）。
+        const char* dbg = std::getenv("SSR_HINT_DEBUG");
+        if (dbg != nullptr) {
+            if (std::sscanf(dbg, "px:%d,%d", &dbg_x, &dbg_y) == 2) {
+                dbg_mode = 2;
+            } else if (std::strcmp(dbg, "alpha") == 0) {
+                dbg_mode = 3;
+            } else if (std::strcmp(dbg, "conf") == 0) {
+                dbg_mode = 4;
+            } else {
+                dbg_mode = 1;
+            }
+        }
+        int nsrc = in.hint_normal_source;
+        const char* nenv = std::getenv("SSR_HINT_NORMAL");
+        if (nenv != nullptr) {
+            nsrc = (std::strcmp(nenv, "high") == 0 || std::strcmp(nenv, "full") == 0) ? 0 : 1;
+        }
+        glUniform1i(shader_mgr_->GetUniform(prog_, "uHintNormalSource"), nsrc);
+        glUniform1i(shader_mgr_->GetUniform(prog_, "uHintDebug"), dbg_mode);
+        glUniform2i(shader_mgr_->GetUniform(prog_, "uHintDebugPx"), dbg_x, dbg_y);
+    }
     // 世界厚度：θ_px 必须用 **SSR 分辨率**的高度（= N·θ_px_full）—— 与 march 同口径。
     {
         const float fov_y = 2.0f * std::atan(in.tan_half_fov_y);

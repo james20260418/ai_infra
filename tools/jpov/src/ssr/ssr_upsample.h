@@ -58,9 +58,14 @@ public:
         unsigned int source_color_tex = 0;  // 全分辨率 RGBA16F（纯辐亮度）
         unsigned int source_depth_tex = 0;  // 全分辨率 R32F 窗口深度（1 = 无数据）
         unsigned int source_normal_tex = 0; // 全分辨率 RGBA16F（rgb = 法线，a = 掩码）
+        unsigned int slab_back_tex = 0;     // SSR 分辨率 R32F：同面并集柱体的 back（w 阈值）
         bool hint_enabled = false;          // 总闸（默认关 ⇒ 逐字节等于旧行为）
         float hint_radius_texels = 0.0f;    // > 0：Q 盘半径 r，**单位 = SSR texel**
-        float hint_spread_fade = 0.0f;      // ≥ 0：0 = 关闭软掩码（硬覆盖）
+        // 替换率的掠射项（与主 pass 的 A 掠射淡出同一套 kappa 公式）。
+        float grazing_start = 2.0f;         // kappa ≥ 它开始降低替换率
+        float grazing_end = 10.0f;          // kappa ≥ 它替换率为 0
+        int hint_debug = 0;                 // 0=关 1=三色状态 2=叠加 3=alpha（只影响显示）
+        int hint_normal_source = 1;         // 1=双线性低分法线；0=全分辨率法线
         float tan_half_fov_y = 0.0f;        // > 0（hint 打开时必填）
         float aspect = 0.0f;                // > 0（hint 打开时必填）
         float max_distance_m = 0.0f;        // > 0（hint 打开时必填）

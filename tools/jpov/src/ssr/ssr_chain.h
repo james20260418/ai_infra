@@ -190,7 +190,8 @@ struct SsrParams {
     // 关掉（默认）⇒ 全链路逐字节等于旧行为。
     bool hint_enabled = false;             // 总闸
     float hint_radius_texels = 2.0f;       // > 0（打开时）：Q 盘半径 r，单位 = SSR texel
-    float hint_spread_fade = 3.0f;         // ≥ 0：spread ≥ 它×ρ ⇒ alpha 0；0 = 关闭软掩码
+    int hint_debug = 0;                    // 0=关 1=命中四色 2=叠加 3=覆盖率A 4=替换率（只影响显示）
+    int hint_normal_source = 1;            // 1=双线性低分法线；0=全分辨率法线
 };
 
 // ==================== 输出 ====================

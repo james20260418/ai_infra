@@ -291,49 +291,56 @@ if (hit) {
 
 ---
 
-## 6. 置信度与软掩码（`alpha`）
+## 6. 替换率（`alpha`）：掠射信息放大项 kappa
 
-硬"喷/不喷"在相机运动时会在深度边界上整块换面 ⇒ **跳变/闪烁**（无 TAA 无人补）。
-所以 alpha 必须连续。用**已经免费拿到的数据**算：
+`alpha` 的语义是**替换率**：这个像素的高分辨率结果能替换低分辨率颜色的比例。
+它只影响 L，不影响 A；**无命中时替换率 = 0**（调用方直接不改原图）。
+
+命中时照搬主 pass 的掠射信息放大项（与 `SsrHitConfidence` 里的 kappa 同一式）：
 
 ```
-valid = 有效 Q 的集合
-if (|valid| < 2)                 alpha = 1
-else:
-    spread = max over pairs |Q_i − Q_j|           // 全分辨率像素
-    alpha  = 1 − smoothstep(ρ, hint_spread_fade·ρ, spread)
+kappa = cosθ_m / cosθ_p
+      = |dot(nq, Vm)| / max(|dot(nq, Vp)|, 1e-3)
+
+  nq = 命中面的视空间法线（uSrcNormal @ hit cell）
+  np = 查询面的视空间法线（uQueryNormal @ pixel）
+  Pv = 本像素的视空间位置；Qv = 命中点的视空间位置
+  Vp = normalize(Qv)
+  Vm = normalize(Qv − eye_m),  eye_m = 2·dot(np, Pv)·np（眼睛对反射平面的镜像）
+
+alpha = 1 − smoothstep(grazing_start, grazing_end, kappa)
 ```
 
-- `spread` 是**局部反射映射雅可比 `dQ/dp` 的实测值**：4 条邻居射线打到了越远的地方，
-  说明这里的反射场越陡，任何固定半径越不可信。
-- `hint_spread_fade = 3.0`（默认）：`spread ≤ ρ` 全喷、`≥ 3ρ` 不喷。
-- `hint_spread_fade = 0` ⇒ **关闭**（alpha 恒 1，硬覆盖）。
+- `kappa = 1`：镜像视图与主视图前缩相同，满替换；
+- `kappa` 大：镜像视图需要的分辨率是屏幕实际拥有的 kappa 倍（信息被压缩）⇒ 少替换、
+  退回低分辨率颜色；
+- 阈值默认 `2.0 / 10.0`，与主 pass 的 A 掠射淡出共用同一组参数（面板上那两根 kappa 滑条）。
 
-**这是一个启发式，不是保证**：它会让"反射场很陡"的区域（恰好也是高频内容最多的地方）
-退回 base。这是刻意的取舍：宁可那里保持今天的糊，也不要它整块跳。
+早期版本用"4 个 Q 的最大两两距离"当 alpha；实测它把**合法的屏幕梯度**误判成不可信
+（平面镜掠射时相邻 Q 差 12 px，整片 alpha=0），已废弃（见 §14）。
 
 ---
 
 ## 7. 参数、接口、面板、CLI
 
-### 7.1 `SsrParams` 新增三个字段
+### 7.1 `SsrParams` 新增字段
 
 ```cpp
 // ── SSR hint 细化（"喷雾"，2026-12-01）──
 // 在升采样趟里，用低分辨率 SSR 的命中位置当提示，在全分辨率重新求交并覆盖 L。
 // 只改 L：A / backface 完全不动。关掉 ⇒ 逐字节等于旧行为。
-bool  hint_enabled = false;      // 总闸
-float hint_radius_texels = 2.0f; // > 0：Q 盘半径，**单位 = SSR texel**（全分辨率半径 = 它 × N）
-float hint_spread_fade = 3.0f;   // ≥ 0：spread ≥ 它×ρ ⇒ alpha 0；0 = 关闭（硬覆盖）
+bool  hint_enabled = false;       // 总闸
+float hint_radius_texels = 2.0f;  // > 0：Q 盘半径，**单位 = SSR texel**（全分辨率半径 = 它 × N）
+int   hint_normal_source = 1;     // 1 = 双线性低分法线（默认）；0 = 全分辨率法线（A/B）
+int   hint_debug = 0;             // 调试层：0 关 / 1 命中三色 / 2 叠加 / 3 A / 4 替换率
 ```
 
-校验（`SsrChain::Render` 的 Pre-condition 段，与其它字段同款）：
+校验（`SsrChain::Render` 的 Pre-condition 段）：
 
 ```cpp
 CHECK_GE(params.hint_radius_texels, 0.0f);
 CHECK(!params.hint_enabled || params.hint_radius_texels > 0.0f)
     << "hint 打开时 hint_radius_texels 必须 > 0";
-CHECK_GE(params.hint_spread_fade, 0.0f);
 ```
 
 ### 7.2 `SsrUpsample::Inputs` 新增
@@ -343,13 +350,16 @@ unsigned int hit_uv_tex = 0;        // SSR 分辨率 RG32F：xy = Q 的 uv，<0 
 unsigned int source_color_tex = 0;  // 全分辨率 RGBA16F（纯辐亮度）
 unsigned int source_depth_tex = 0;  // 全分辨率 R32F 窗口深度
 unsigned int source_normal_tex = 0; // 全分辨率 RGBA16F（rgb = 视空间法线，a = 掩码）
+unsigned int slab_back_tex = 0;     // SSR 分辨率 R32F：同面并集柱体的 back（w 阈值）
 // 相机两端已有 near/far；补 tan_half_fov_y / aspect / max_distance_m / 厚度三件套：
 float tan_half_fov_y; float aspect; float max_distance_m;
 float thickness_pixels; float min_thickness_m;
-bool  hint_enabled; float hint_radius_texels; float hint_spread_fade;
+bool  hint_enabled; float hint_radius_texels;
+int   hint_normal_source; int hint_debug;
+float grazing_start; float grazing_end;   // 替换率的 kappa 阈值（与主 pass A 共用）
 ```
 
-规则：`hint_enabled == false` 时四个 `*_tex` **允许为 0**（不绑定、不校验）；
+规则：`hint_enabled == false` 时五个 `*_tex` **允许为 0**（不绑定、不校验）；
 为 true 时全部必填（0 ⇒ FATAL），与装置"0 = 未设置 ⇒ 炸"的既有约定一致。
 
 ### 7.3 `SsrConfig` 新增（`interface/render_command.h`）
@@ -359,11 +369,13 @@ bool  hint_enabled; float hint_radius_texels; float hint_spread_fade;
 ### 7.4 面板（`demo/skylight_viewer_app.h` 右列）
 
 ```cpp
-ui_.Checkbox("SSR hint 喷雾 (清晰化)", &ssr_hint_on_, row(1, 15));
-ui_.SliderFloat("SSR hint 半径 (SSR texel)", &ssr_hint_radius_, row(?, ?), 0.5f, 4.0f, 1);
+ui_.Checkbox("SSR hint 喷雾 (清晰化)", &ssr_hint_on_, row(1, 10));
+ui_.SliderFloat("SSR hint 半径 (SSR texel)", &ssr_hint_radius_, row(1, 16), 0.5f, 4.0f, 1);
+ui_.Checkbox("SSR hint 用高分法线（A/B）", &ssr_hint_highres_normal_, row(1, 18));
+// row(1,17)：调试下拉（关 / 命中三色 / 替换率 alpha）
 ```
 
-r 的滑条范围 `0.5 ~ 4.0`，步长 0.1。**r = 0.5 是"几乎不喷"的对照档**（窗口 < 1 texel）。
+r 的滑条范围 `0.5 ~ 4.0`。**r = 0.5 是"几乎不喷"的对照档**（窗口 < 1 texel）。
 
 ### 7.5 CLI / 拍摄
 
@@ -372,7 +384,11 @@ r 的滑条范围 `0.5 ~ 4.0`，步长 0.1。**r = 0.5 是"几乎不喷"的对�
 ```
 ssr_hint_off.png    // = base（当前效果）
 ssr_hint_r2.png     // hint 开、r = 2
+ssr_hint_r3.png     // hint 开、r = 3
 ```
+
+环境变量（headless 验收）：`SSR_HINT_DEBUG=status|conf|alpha|px:X,Y`、
+`SSR_HINT_NORMAL=low|high`。
 
 **不新增 gold**：hint 默认关 ⇒ 现有 gold 逐字节不动；hint 的观感验收靠 `--capture-ssr`
 出图 A/B（含与 `N=1` 全分辨率 march 的对比，见 §10.3）。
@@ -414,7 +430,7 @@ disp_px ≈ f_px · Δz · sinφ / D
 
 固定 r 等于"在 ρ 像素内必须交出一个答案"：深度沿射线近似线性 ⇒ 窗口里**几乎总能**
 找到一次交叉 ⇒ 命中率接近 100% ⇒ **回退路径形同虚设**。错的形态不是噪点，而是
-"窗口里最近的那次交叉"，可能是另一个表面。用 §6 的 spread 软掩码压住其中一部分。
+"窗口里最近的那次交叉"，可能是另一个表面。用 §6 的 kappa 替换率压住一部分。
 
 ---
 
@@ -442,9 +458,10 @@ disp_px ≈ f_px · Δz · sinφ / D
 - 圆-线求交：相离 ⇒ 空；相切 ⇒ 单点；相交 ⇒ 长度 `2h`；完全包含射线 ⇒ 整段。
 - 区间并集：空、单条、相邻（间隙 = 0 / = 0.5 / = 2）、嵌套、4 条乱序。
 - P 核索引：N = 1 / 2 / 3 / 4 × 边界像素（0 与 W−1），索引必须落在 `[0, ssr_w−1]`。
-- alpha 曲线：`spread = 0 ⇒ 1`；`spread = ρ ⇒ 1`；`spread ≥ fade·ρ ⇒ 0`；`fade = 0 ⇒ 恒 1`。
 - **负向对照（必须失败）**：把 ρ 改成 0 ⇒ 所有求交返回空；把 `+1 px` 的合并容差去掉 ⇒
   "间隙 0.5" 的用例必须从 1 段变 2 段。**没有这两条，测试测的是空气。**
+- （替换率的 kappa 公式在着色器里，由 GPU 测试的"命中取色"间接覆盖；纯 CPU 侧不再有
+  spread→alpha 的曲线。）
 
 ### 10.2 GPU 测试（`ssr_hint_gpu_test.cc`）
 
@@ -474,11 +491,11 @@ disp_px ≈ f_px · Δz · sinφ / D
 | # | 边界 | 说明 |
 |---|---|---|
 | ① | **只 refine，不发现** | 4 个 P 核都没命中 ⇒ 不喷。粗 pass 漏掉的细物，这里依然看不见。 |
-| ② | **深度跳变处必错或必退** | 轮廓/台阶/桌沿：`Δz` 大 ⇒ `φ≈90°` 时喷错表面 ⇒ 靠 spread 软掩码淡出。 |
+| ② | **深度跳变处必错或必退** | 轮廓/台阶/桌沿：`Δz` 大 ⇒ `φ≈90°` 时喷错表面 ⇒ 靠 kappa 替换率淡出。 |
 | ③ | **高频反射内容有 1~4 px 位移** | 同面但位置偏：砖缝/窗框/文字会"歪一点"。性质是细节错位，不是物体错认。 |
 | ④ | **正对入射时深度判据失灵** | 射线垂直命中面 ⇒ 4 px 内深度几乎不变 ⇒ 任何交叉都通过 ⇒ 窗口退化成"任意取值"。 |
 | ⑤ | **遮丑补不了喷雾的缝** | 结构性的（§2.2 / §5.8）。 |
-| ⑥ | **运动时仍可能有轻微跳变** | 无 TAA；spread 软掩码只能压住"整块换面"，压不住逐像素的窗口内容变化。 |
+| ⑥ | **运动时仍可能有轻微跳变** | 无 TAA；kappa 替换率只能压住"整块换面"，压不住逐像素的窗口内容变化。 |
 | ⑦ | **N=3 时 4 个核不等距** | 索引定义仍然自洽（`floor(q−0.5)`），只是 4 个盘到像素的距离不对称。 |
 | ⑧ | **镜面更"平"** | 低分辨率法线丢弃了亚 texel 的法线扰动（水面波纹、法线贴图细节）。 |
 
@@ -522,3 +539,27 @@ disp_px ≈ f_px · Δz · sinφ / D
 4. GPU 测试落在 `test/ssr/ssr_hint_gpu_test.cc`（直接驱动 `SsrUpsample`、伪造 `hit_uv`）：
    ① 关掉时忽略 Q 图；② 命中取到命中格颜色；③ A 与 backface 逐字节不变；④ 偏离窗口不命中。
    负向验证做过三条：uniform 拼错 ⇒ ②红；rho=0 ⇒ ②红；rho 放大 50× ⇒ ④红；命中时写 A ⇒ ③红。
+
+---
+
+## 15. 落地后的最终形态（2026-12-02，与 §6/§7 的差异以此为准）
+
+1. **命中判据补齐了同面并集柱体**：`SsrUpsample` 新增 `slab_back_tex`（SSR 分辨率 R32F），
+   hint 的格子用 `cell / N` 取 `back`，与主 pass 的第三条判据同式。
+2. **起点卫生**：`P += N·z·1e-3`（与 march 的 `SsrBuildRay` 同一条）。
+3. **射线方向**默认用**双线性插值的低分辨率法线**；`hint_normal_source = 0` 可切全分辨率
+   法线（交互 A/B，面板勾选）。实测该机位：双线性低分法线的窗口命中率略高；
+   全分辨率法线把"红"降了约 17%，但大部分转成了"橙"。
+4. **取色改最近邻**：命中格自己的 texel（`texelFetch`），不再用双线性。双线性会在剪影处
+   把相邻天空像素混进来，喷出 1 px 蓝色细缝（实测 1543 px → 25 px）。
+5. **替换率改为 kappa**（§6），不再用 spread。spread 把合法的屏幕梯度误判成不可信：
+   平面镜掠射时相邻 Q 差 12 px、整片 alpha=0（伪红）。`hint_spread_fade` 字段已删除。
+6. **状态四色**（调试）：绿=窗口内命中、蓝=有 s_range 但没命中、红=没有 s_range（且整条
+   射线也没命中）、橙=窗口外命中（Q 核力所不能及）、亮灰=没有有效 Q（健康）。
+   无窗口时的整条射线搜索**只用于分类**，不写回颜色。
+7. **已知的 112 px 行为差**：给 kappa 的法线加了 `.a ≥ 0.25` 守卫（与 `SsrHintFacing`
+   同一份掩码语义），在"命中格没有法线数据"的像素上从"NaN→按 0 替换"变成"满替换"。
+   属修复，记录在此。
+8. 调试层拆成 `ssr_hint_debug_glsl.h`（叠加图 / 状态色），核心在 `ssr_hint_glsl.h`；
+   `SsrHintRay` 统一构建射线，`SsrHintDdaSegment` 只做区间内 DDA，便于后续加"沿射线
+   特殊 Q 核"（只在候选生成阶段追加区间）。

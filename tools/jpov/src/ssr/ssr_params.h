@@ -58,7 +58,8 @@ inline SsrParams BuildSsrParams(const SsrConfig& cfg, const SsrCamera& cam) {
     p.roughness_to_lod = cfg.roughness_to_lod;
     p.hint_enabled = cfg.hint_enabled;
     p.hint_radius_texels = cfg.hint_radius_texels;
-    p.hint_spread_fade = cfg.hint_spread_fade;
+    p.hint_debug = cfg.hint_debug;
+    p.hint_normal_source = cfg.hint_normal_source;
     return p;
 }
 

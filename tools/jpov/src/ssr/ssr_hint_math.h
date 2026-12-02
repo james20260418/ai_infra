@@ -1,14 +1,14 @@
 // JPOV SSR hint 细化（"喷雾"）—— 纯数学部分（GL-free，可单测）。
 //
 // 设计：docs/jpov_ssr_hint_design.md（术语、算法、已知边界都在那）。
-// GLSL 侧：src/ssr/ssr_hint_glsl.h —— 与本文件**逐字同式**，改一处必须改两处。
+// GLSL 侧：src/ssr/ssr_hint_glsl.h —— HintDiskSpan 与本文件**逐字同式**，改一处必须改两处。
 //
-// 这里只有四件与 GL 无关的事：
+// 这里只有三件与 GL 无关的事：
 //   ① P 核索引（4 个 SSR texel 的下标，与硬件双线性**同一组选点**）
 //   ② 圆盘 ∩ 射线 ⇒ s 区间（闭式）
 //   ③ ≤4 条 s 区间的排序 + 合并
-//   ④ spread → alpha 的置信度曲线
-// 这四件恰好是"最容易算错、又最容易单测"的部分；DDA 与取色留在着色器里。
+// 替换率（kappa）只在着色器里算：它需要命中点的深度/法线，属于 GPU 侧。
+// 这三件恰好是"最容易算错、又最容易单测"的部分；DDA、取色与 kappa 留在着色器里。
 
 #ifndef JPOV_SRC_SSR_SSR_HINT_MATH_H_
 #define JPOV_SRC_SSR_SSR_HINT_MATH_H_
@@ -114,28 +114,6 @@ inline int HintMergeSpans(const HintSpan* in, int n, float gap, HintSpan* out /*
         }
     }
     return m;
-}
-
-// ── ④ spread → alpha ─────────────────────────────────────────────────────
-//
-// spread = 4 个 Q 的最大两两距离（**全分辨率像素**），它是局部 dQ/dp 的实测值：
-// 越陡 ⇒ 任何固定半径越不可信 ⇒ 淡出（软掩码，压住相机运动时的整块跳变）。
-// fade_ratio ≤ 0 ⇒ 关闭（alpha 恒 1）。radius 是 Q 盘半径 ρ。
-inline float HintSpreadAlpha(float spread_px, float radius_px, float fade_ratio) {
-    if (!(fade_ratio > 0.0f) || !(radius_px > 0.0f)) {
-        return 1.0f;
-    }
-    const float lo = radius_px;
-    const float hi = fade_ratio * radius_px;
-    if (spread_px <= lo) {
-        return 1.0f;
-    }
-    if (spread_px >= hi) {
-        return 0.0f;
-    }
-    // smoothstep(lo, hi, x)
-    const float t = (spread_px - lo) / (hi - lo);
-    return 1.0f - t * t * (3.0f - 2.0f * t);
 }
 
 }  // namespace jpov

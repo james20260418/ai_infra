@@ -230,6 +230,7 @@ struct Fixture {
     unsigned int query_normal = 0;
     unsigned int query_rough = 0;
     unsigned int backface = 0;
+    unsigned int slab_back = 0;   // R32F、SSR 分辨率；全 0 = 无同面并集信息
     // 源侧：一张"只在命中格有一层薄面、其余是天空"的深度图 + 梯度色卡 + 反向法线。
     unsigned int src_color = 0;
     unsigned int src_depth = 0;
@@ -278,6 +279,8 @@ Fixture MakeFixture() {
 
     std::vector<unsigned char> bf(static_cast<size_t>(kSsrW) * kSsrH, 0);
     f.backface = MakeTexture(kSsrW, kSsrH, GL_R8UI, GL_RED_INTEGER, GL_UNSIGNED_BYTE, bf.data());
+    std::vector<float> slab(static_cast<size_t>(kSsrW) * kSsrH, 0.0f);
+    f.slab_back = UploadFloat(kSsrW, kSsrH, GL_R32F, GL_RED, slab);
 
     // 源色卡：R = x/W、G = y/H、B = 0.25（可反查"取到了哪个格子"）。
     std::vector<float> src_color(static_cast<size_t>(kFullW) * kFullH * 4);
@@ -318,6 +321,7 @@ void DeleteFixture(Fixture* f) {
     glDeleteTextures(1, &f->query_normal);
     glDeleteTextures(1, &f->query_rough);
     glDeleteTextures(1, &f->backface);
+    glDeleteTextures(1, &f->slab_back);
     glDeleteTextures(1, &f->src_color);
     glDeleteTextures(1, &f->src_depth);
     glDeleteTextures(1, &f->src_normal);
@@ -349,8 +353,10 @@ SsrUpsample::Inputs MakeUpsampleInputs(const Fixture& f, unsigned int hit_uv, bo
     ui.source_color_tex = f.src_color;
     ui.source_depth_tex = f.src_depth;
     ui.source_normal_tex = f.src_normal;
+    ui.slab_back_tex = f.slab_back;
     ui.hint_radius_texels = kRadiusTexels;
-    ui.hint_spread_fade = 0.0f;   // 关软掩码：本测试只测窗口与写回
+    ui.grazing_start = 3.0f;      // end <= start ⇒ 关闭掠射替换率衰减（本测试要 100% 替换）
+    ui.grazing_end = 0.0f;
     ui.tan_half_fov_y = kTanHalf;
     ui.aspect = kAspect;
     ui.max_distance_m = kMaxDistance;
