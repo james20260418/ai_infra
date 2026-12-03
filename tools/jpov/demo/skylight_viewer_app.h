@@ -858,7 +858,7 @@ public:
     int   ssr_hint_debug_sel_ = 0;      // 0=关 1=命中率四色 2=替换率 alpha 3=橙色像素抽样
     int   ssr_hint_debug_ratio_ = 50;   // 抽样比例 1/N（只影响显示：调试档 3）
     int   ssr_hint_kernel_ = 2;         // Q 核邻域边长 K：2=4 邻 / 3=9 核 / 4=16 核（实验）
-    bool  ssr_hint_kernel_union_ = false;  // true = 每核一盘并集（实验）；false = 加权平均单盘（现役）
+    bool  ssr_hint_kernel_union_ = true;   // 默认并集（设计原方案）；false = 加权平均单盘（A/B）
     bool  ssr_hint_highres_normal_ = false;  // hint 射线方向用全分辨率法线（A/B）
     // 背面命中的两个正交 flag（2026-11-13）：模块照常给颜色，处置在这里。
     // 默认 (false, 1.0) = 交回 env = 与旧行为逐字节相同（gold 不动）；交互时再打开。

@@ -75,8 +75,8 @@ public:
         // Q 核邻域边长 K：2 = 4 邻（2×2，默认/旧行为）；3 = 9 核；4 = 16 核。
         // 只影响 q_pred 的插值（生产与四色图都会变），是"加大核能否缓解类型 1 miss"的开关。
         int hint_kernel = 2;
-        // 核的用法：0 = 加权平均成一个 q_pred + 单盘（默认）；1 = 每核一盘（并集）。
-        int hint_kernel_mode = 0;
+        // 核的用法：1 = 每核一盘并集（设计原方案，默认）；0 = 加权平均单盘（A/B 用）。
+        int hint_kernel_mode = 1;
         float tan_half_fov_y = 0.0f;        // > 0（hint 打开时必填）
         float aspect = 0.0f;                // > 0（hint 打开时必填）
         float max_distance_m = 0.0f;        // > 0（hint 打开时必填）

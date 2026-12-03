@@ -368,8 +368,12 @@ bool SsrHintSample(vec2 frag, bool want_backface, out vec3 out_color, out float 
             found = SsrHintDdaSegment(ray, want_backface, vec2(lo, hi), steps, color, hit_s);
         }
     } else {
-        // 逐核一盘：预算共享（kHintMaxSteps），取沿射线**最近**的命中（反射颜色应该是
-        // 第一个交点）。`trace.q` 与生成它的循环同序（klo..khi）。
+        // ── 文档 §5.4–5.6 的并集：每核 1 条区间 → 按左端点插入排序 → 合并（+1 px 容差）
+        //    → 逐段 1 px DDA，取**最早的正面命中**（段已按 s 升序 ⇒ 第一段命中即最早）。
+        //    预算共享（kHintMaxSteps）。K=2 时最多 4 段、去重后通常 ≤ 2 段。
+        float seg_lo[16];
+        float seg_hi[16];
+        int seg_n = 0;
         int qi2 = 0;
         for (int j = klo; j <= khi; ++j) {
             for (int i = klo; i <= khi; ++i) {
@@ -378,28 +382,45 @@ bool SsrHintSample(vec2 frag, bool want_backface, out vec3 out_color, out float 
                 if (c.x < 0.0) {
                     continue;
                 }
-                float lo2 = 0.0;
-                float hi2 = 0.0;
-                if (!SsrHintDiskSpan(frag, ray.dir, ray.s_stop, c, ray.rho, lo2, hi2)) {
+                float a = 0.0;
+                float b = 0.0;
+                if (!SsrHintDiskSpan(frag, ray.dir, ray.s_stop, c, ray.rho, a, b)) {
                     continue;
                 }
-                have_window = true;
-                vec3 col2 = vec3(0.0);
-                float s2 = -1.0;
-                if (SsrHintDdaSegment(ray, want_backface, vec2(lo2, hi2), steps, col2, s2)) {
-                    if (!found || s2 < hit_s) {
-                        found = true;
-                        hit_s = s2;
-                        color = col2;
-                    }
+                // 插入排序（≤16 条，无动态分配）。
+                int pos = seg_n;
+                while (pos > 0 && seg_lo[pos - 1] > a) {
+                    seg_lo[pos] = seg_lo[pos - 1];
+                    seg_hi[pos] = seg_hi[pos - 1];
+                    --pos;
                 }
-                if (steps >= kHintMaxSteps) {
-                    break;
-                }
+                seg_lo[pos] = a;
+                seg_hi[pos] = b;
+                ++seg_n;
             }
-            if (steps >= kHintMaxSteps) {
+        }
+        have_window = seg_n > 0;
+        float cur_lo = -1.0;
+        float cur_hi = -1.0;
+        for (int t = 0; t < seg_n; ++t) {
+            if (cur_lo < 0.0) {
+                cur_lo = seg_lo[t];
+                cur_hi = seg_hi[t];
+                continue;
+            }
+            if (seg_lo[t] <= cur_hi + 1.0) {          // 合并（doc §5.5 的 +1 px 容差）
+                cur_hi = max(cur_hi, seg_hi[t]);
+                continue;
+            }
+            found = SsrHintDdaSegment(ray, want_backface, vec2(cur_lo, cur_hi), steps, color, hit_s);
+            if (found || steps >= kHintMaxSteps) {
                 break;
             }
+            cur_lo = seg_lo[t];
+            cur_hi = seg_hi[t];
+        }
+        if (!found && cur_lo >= 0.0 && steps < kHintMaxSteps) {
+            found = SsrHintDdaSegment(ray, want_backface, vec2(cur_lo, cur_hi), steps, color, hit_s);
         }
     }
 

@@ -198,7 +198,7 @@ struct SsrParams {
     int hint_debug_state = 5;              // 要抽的状态（5 = 橙 / 窗口外命中）
     // Q 核邻域边长 K：2=4 邻（默认）/3=9 核/4=16 核。影响 q_pred 插值（生产与四色图都变）。
     int hint_kernel = 2;
-    int hint_kernel_mode = 0;   // 0 = 加权平均单盘（默认）；1 = 每核一盘（并集）
+    int hint_kernel_mode = 1;   // 1 = 每核一盘并集（设计原方案，默认）；0 = 平均单盘（A/B 用）
 };
 
 // ==================== 输出 ====================
