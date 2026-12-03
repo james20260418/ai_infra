@@ -874,16 +874,20 @@ struct SsrConfig {
     //   · 关掉（默认）⇒ 逐字节等于旧行为，gold 不动；
     //   · r 的物理含义是"我最多愿意在 Q 周围多宽的窗口里找"（单位 = SSR texel）。
     bool hint_enabled = false;        // 总闸
-    float hint_radius_texels = 2.0f;  // > 0：Q 盘半径 r（全分辨率半径 = r · N）
+    // 算法参数**无旋钮**（2026-12-03 定案）：r 固定 2.0 SSR texel、4 邻并集、
+    // 射线方向用低分最近邻法线。
     // 调试视图（只影响画面显示，不影响任何算法参数）：
     //   0 = 关；1 = 命中三色/四色（绿=窗口内命中，蓝=有窗口未命中，红=无窗口，
     //       橙=窗口外命中，亮灰=没有有效 Q）；2 = P + 射线 + 4 个 Q 的叠加图
     //       （环境变量 SSR_HINT_DEBUG=px:X,Y 指定 P）；3 = 主 pass 覆盖率 A 灰度；
     //   4 = hint 替换率 alpha 灰度。
+    //   5 = 橙色像素抽样：按 hint_debug_ratio 抽样状态 5 的像素，把每条射线的
+    //       [起点 → 实际命中点]、命中点、4 个 Q 核画到一张独立叠加图（tone map 后混合）；
+    //       同一对象共用一种紫色系颜色，便于对上号。
     int hint_debug = 0;
-    // 射线方向用哪份法线：1 = 双线性插值的低分辨率法线（默认，和粗 pass 同源）；
-    // 0 = 全分辨率法线（uQueryNormal）。交互 A/B 用。
-    int hint_normal_source = 1;
+    // 抽样叠加（hint_debug == 5）：抽样比例 1/N 与要抽的状态（5 = 橙 / 窗口外命中）。
+    int hint_debug_ratio = 50;
+    int hint_debug_state = 5;
 
     // 全局 AO（本管线没有 SSAO；逐物体的材质 ao 常量对场景无意义，故只留一个旋钮）。
     float ao = 1.0f;

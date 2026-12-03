@@ -189,9 +189,14 @@ struct SsrParams {
     // **只改 L**：A（覆盖率）与 backface 由升采样原样输出，消费端完全无感。
     // 关掉（默认）⇒ 全链路逐字节等于旧行为。
     bool hint_enabled = false;             // 总闸
-    float hint_radius_texels = 2.0f;       // > 0（打开时）：Q 盘半径 r，单位 = SSR texel
-    int hint_debug = 0;                    // 0=关 1=命中四色 2=叠加 3=覆盖率A 4=替换率（只影响显示）
-    int hint_normal_source = 1;            // 1=双线性低分法线；0=全分辨率法线
+    // 调试视图（只影响显示）：0=关 1=命中四色 2=叠加 3=覆盖率A 4=替换率 5=抽样叠加
+    int hint_debug = 0;
+    // 抽样叠加（hint_debug == 5）：在状态 == hint_debug_state 的像素里按 1/N 抽样，
+    // 把射线/实际命中点/4 个 Q 核画到 hint_debug_tex（同一对象一种紫色系颜色）。
+    int hint_debug_ratio = 50;             // > 1：抽样比例 1/N
+    int hint_debug_state = 5;              // 要抽的状态（5 = 橙 / 窗口外命中）
+    // 算法参数**没有旋钮**（2026-12-03 定案）：r 固定 2.0 SSR texel、4 邻并集、
+    // 射线方向用低分最近邻法线。调到 hint 的代码里看常量的注释。
 };
 
 // ==================== 输出 ====================
@@ -208,6 +213,9 @@ struct SsrChainResult {
     // SSR 分辨率 RGBA16F：rgb = 命中颜色，a = A。**仅供调试/统计**（正确消费方式是
     // reflection_tex）；尺寸见 ssr_width/ssr_height。
     unsigned int raw_tex = 0;
+    // 全分辨率 RGBA8：hint 抽样叠加图（a = 0 表示这里没有叠加）。**只有**
+    // params.hint_debug == 5 时非 0；A/B 与其它档位恒 0（消费端据此决定是否混合）。
+    unsigned int hint_debug_tex = 0;
     int width = 0;       // = Source/Query 的全分辨率宽度
     int height = 0;
     int ssr_width = 0;   // 内部 SSR 分辨率（= ceil(width/N)）

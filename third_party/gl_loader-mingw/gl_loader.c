@@ -55,6 +55,8 @@ int gl_loader_init(void) {
     LOAD_FUNC(gl_GetUniformLocation,     "glGetUniformLocation");
     LOAD_FUNC(gl_Uniform2f,              "glUniform2f");
     LOAD_FUNC(gl_Uniform2i,              "glUniform2i");
+    LOAD_FUNC(gl_Uniform1iv,             "glUniform1iv");
+    LOAD_FUNC(gl_Uniform2iv,             "glUniform2iv");
     LOAD_FUNC(gl_Uniform1f,              "glUniform1f");
     LOAD_FUNC(gl_Uniform1fv,             "glUniform1fv");
     LOAD_FUNC(gl_Uniform3f,              "glUniform3f");
@@ -141,6 +143,8 @@ DEFINE_PTR(GL_UseProgram,             gl_UseProgram);
 DEFINE_PTR(GL_GetUniformLocation,     gl_GetUniformLocation);
 DEFINE_PTR(GL_Uniform2f,              gl_Uniform2f);
 DEFINE_PTR(GL_Uniform2i,              gl_Uniform2i);
+DEFINE_PTR(GL_Uniform1iv,             gl_Uniform1iv);
+DEFINE_PTR(GL_Uniform2iv,             gl_Uniform2iv);
 DEFINE_PTR(GL_Uniform1f,              gl_Uniform1f);
 DEFINE_PTR(GL_Uniform1fv,             gl_Uniform1fv);
 DEFINE_PTR(GL_Uniform3f,              gl_Uniform3f);

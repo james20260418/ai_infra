@@ -17,7 +17,7 @@
 // 负向验证（改坏必须红，2026-12-01 实测）：
 //   · 把 `uHitUv` 的 uniform 名字写成 `uHintUv`（拼错 ⇒ sampler 落到 0 号单元）
 //     ⇒ ② 立刻红。这两个名字真的拼错过一次，症状是"hint 永远不生效"。
-//   · 把 `rho = uHintRadius * uScale` 写成 `uHintRadius`（漏乘 N）⇒ ④ 红。
+//   · 把 `rho = kHintRadiusTexels * uScale` 写成 `kHintRadiusTexels`（漏乘 N）⇒ ④ 红。
 //   · 命中时顺手写 `FragReflection.a` ⇒ ③ 红。
 
 #define GL_GLEXT_PROTOTYPES
@@ -55,6 +55,7 @@ constexpr float kSurfaceZ = 10.0f;        // 查询面：z = −10 的正面平�
 constexpr float kThicknessPx = 6.0f;      // SSR 像素
 constexpr float kMinThickness = 1.0e-4f;  // 米
 constexpr float kMaxDistance = 1000.0f;   // 米
+// r 在着色器里已固定为 2.0（kHintRadiusTexels）；这个常量只用于 CPU 端的期望值。
 constexpr float kRadiusTexels = 2.0f;     // r ⇒ 全分辨率盘半径 r·N = 4 px
 
 // ───────────────────────── GL context（headless，与 ssr_gpu_test 同款）─────────────────────────
@@ -115,6 +116,20 @@ std::vector<float> ReadRgba(unsigned int tex, int w, int h) {
     glDrawBuffers(1, &buf);
     std::vector<float> out(static_cast<size_t>(w) * h * 4, -12345.0f);
     glReadPixels(0, 0, w, h, GL_RGBA, GL_FLOAT, out.data());
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glDeleteFramebuffers(1, &fbo);
+    return out;
+}
+
+std::vector<unsigned char> ReadRgba8(unsigned int tex, int w, int h) {
+    unsigned int fbo = 0;
+    glGenFramebuffers(1, &fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+    const GLenum buf = GL_COLOR_ATTACHMENT0;
+    glDrawBuffers(1, &buf);
+    std::vector<unsigned char> out(static_cast<size_t>(w) * h * 4, 0);
+    glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, out.data());
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glDeleteFramebuffers(1, &fbo);
     return out;
@@ -354,7 +369,6 @@ SsrUpsample::Inputs MakeUpsampleInputs(const Fixture& f, unsigned int hit_uv, bo
     ui.source_depth_tex = f.src_depth;
     ui.source_normal_tex = f.src_normal;
     ui.slab_back_tex = f.slab_back;
-    ui.hint_radius_texels = kRadiusTexels;
     ui.grazing_start = 3.0f;      // end <= start ⇒ 关闭掠射替换率衰减（本测试要 100% 替换）
     ui.grazing_end = 0.0f;
     ui.tan_half_fov_y = kTanHalf;
@@ -482,6 +496,112 @@ TEST(SsrHintGpu, OffRayWindowDoesNothing) {
         }
     }
 
+    glDeleteTextures(1, &hit_uv);
+    DeleteFixture(&f);
+    up.Finalize();
+}
+
+
+// ⑤ 抽样叠加（调试档 5）：只产出一张独立叠加图，**不改**反射图/backface。
+//   状态选 3（窗口内命中）⇒ fixture 里探针像素一定会被抽到（ratio = 2 ⇒ 约一半像素）。
+//     · overlay 非 0，且确实有像素 alpha = 1（真的画了东西）；
+//     · reflection / backface 与 debug = 0 逐字节相同（"只影响显示"的可执行断言）。
+//   负向验证：把 FragDebugState 或叠加绘制误写进 FragReflection ⇒ 第二条会红；
+//   把 uDbgCount 置 0 ⇒ 第一条会红。
+TEST(SsrHintGpu, DebugSampleOverlayDoesNotChangeImage) {
+    GlEnv::Get().Ensure();
+    ShaderManager mgr;
+    Fixture f = MakeFixture();
+    SsrUpsample up;
+    up.Init(&mgr);
+
+    const unsigned int hit_uv =
+        UploadUniformHitUv((f.hit_cx + 0.5f) / kFullW, (f.hit_cy + 0.5f) / kFullH);
+
+    SsrUpsample::Inputs ui = MakeUpsampleInputs(f, hit_uv, /*hint_on=*/false);
+    const SsrUpsample::Outputs& base = up.Run(ui);
+    const std::vector<float> base_rgba = ReadRgba(base.reflection_tex, kFullW, kFullH);
+    const std::vector<unsigned char> base_bf = ReadR8(base.backface_tex, kFullW, kFullH);
+    EXPECT_EQ(0u, base.debug_overlay_tex) << "非调试档不应该产出叠加图";
+
+    ui.hint_debug = 5;
+    ui.hint_debug_ratio = 2;
+    ui.hint_debug_state = 3;
+    const SsrUpsample::Outputs& dbg = up.Run(ui);
+    ASSERT_NE(0u, dbg.debug_overlay_tex) << "有绿色像素却没有叠加图";
+    const std::vector<float> dbg_rgba = ReadRgba(dbg.reflection_tex, kFullW, kFullH);
+    const std::vector<unsigned char> dbg_bf = ReadR8(dbg.backface_tex, kFullW, kFullH);
+    EXPECT_EQ(0, std::memcmp(base_rgba.data(), dbg_rgba.data(), base_rgba.size() * sizeof(float)))
+        << "调试叠加不许改反射图";
+    EXPECT_EQ(0, std::memcmp(base_bf.data(), dbg_bf.data(), base_bf.size()))
+        << "调试叠加不许改 backface";
+
+    const std::vector<unsigned char> ov = ReadRgba8(dbg.debug_overlay_tex, kFullW, kFullH);
+    int painted = 0;
+    for (size_t i = 3; i < ov.size(); i += 4) {
+        if (ov[i] != 0) {
+            ++painted;
+        }
+    }
+    EXPECT_GT(painted, 0) << "叠加图上一个像素都没画（对象列表为空或绘制没跑）";
+
+    // 没有候选对象时（Q 全无效 ⇒ 状态 4，没有状态 5 的像素）⇒ 不产出叠加图，
+    // 且消费端看到的是 0（tone map 不混合），而不是一张全 0 的叠加图。
+    const unsigned int no_hit_uv = UploadUniformHitUv(-1.0f, -1.0f);
+    SsrUpsample::Inputs no_hit = MakeUpsampleInputs(f, no_hit_uv, /*hint_on=*/false);
+    no_hit.hint_debug = 5;
+    no_hit.hint_debug_ratio = 2;
+    no_hit.hint_debug_state = 5;
+    const SsrUpsample::Outputs& none = up.Run(no_hit);
+    EXPECT_EQ(0u, none.debug_overlay_tex) << "没有候选对象时不该产出叠加图";
+
+    glDeleteTextures(1, &hit_uv);
+    glDeleteTextures(1, &no_hit_uv);
+    DeleteFixture(&f);
+    up.Finalize();
+}
+
+
+// ⑥ 邻居法线为 0（属性 pass 没覆盖到的几何，例如 instanced 物体）：
+//    降采样法线在那些 texel 上是 (0,0,0) ⇒ `normalize(0)` = NaN。
+//    ⚠️ 这是**跨驱动的可移植性守卫**，不是本地回归网：Mesa 的 fmax 会把 NaN 吃掉
+//    （max(NaN, floor) 返回 floor），所以 llvmpipe 上"有没有守卫"都过；但 GLSL 规范
+//    允许 max/min 传播 NaN，在别的驱动上就会变成"整像素丢倒影"（A=NaN→0）。
+//    期望：A 有限且 > 0（该 tap 退化成 weight floor）。
+TEST(SsrHintGpu, ZeroNeighbourNormalKeepsCoverageFinite) {
+    GlEnv::Get().Ensure();
+    ShaderManager mgr;
+    Fixture f = MakeFixture();
+    SsrUpsample up;
+    up.Init(&mgr);
+
+    // 复制 fixture 的法线图，把探针所在 2×2 网格里的一个 texel 置 0。
+    std::vector<float> dn(static_cast<size_t>(kSsrW) * kSsrH * 4, 0.0f);
+    for (size_t i = 0; i < dn.size(); i += 4) {
+        dn[i + 1] = 1.0f;
+        dn[i + 3] = 1.0f;
+    }
+    const int tx = kProbeX / kScale;
+    const int ty = kProbeY / kScale;
+    const size_t idx0 = (static_cast<size_t>(ty) * kSsrW + tx) * 4;
+    for (int c = 0; c < 4; ++c) {
+        dn[idx0 + c] = 0.0f;
+    }
+    const unsigned int zero_normal = UploadFloat(kSsrW, kSsrH, GL_RGBA16F, GL_RGBA, dn);
+    const unsigned int hit_uv = UploadUniformHitUv(-1.0f, -1.0f);
+
+    SsrUpsample::Inputs ui = MakeUpsampleInputs(f, hit_uv, /*hint_on=*/false);
+    ui.down_normal_tex = zero_normal;
+    const SsrUpsample::Outputs& o = up.Run(ui);
+    const std::vector<float> rgba = ReadRgba(o.reflection_tex, kFullW, kFullH);
+    const size_t p = (static_cast<size_t>(kProbeY) * kFullW + kProbeX) * 4;
+    EXPECT_TRUE(std::isfinite(rgba[p + 3])) << "A 被 NaN 污染（normalize(0)）";
+    EXPECT_GT(rgba[p + 3], 0.0f) << "整像素丢了覆盖（法线为 0 的邻居把权重打成 NaN）";
+    for (size_t i = 0; i < rgba.size(); ++i) {
+        ASSERT_TRUE(std::isfinite(rgba[i])) << "反射图出现 NaN/Inf（第 " << i << " 个分量）";
+    }
+
+    glDeleteTextures(1, &zero_normal);
     glDeleteTextures(1, &hit_uv);
     DeleteFixture(&f);
     up.Finalize();

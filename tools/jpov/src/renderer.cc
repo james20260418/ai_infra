@@ -196,6 +196,10 @@ uniform vec3 uGradePower;
 // 再对数归一化后作灰度输出，跳过 tone map。用于目视验收 MRT 深度写入。
 uniform sampler2D uSceneDepthTexture;
 uniform int uVisualizeSceneDepth;
+// hint 调试抽样叠加图（RGBA8，全分辨率；a = 0 = 无叠加）。**在 tonemap/sRGB 之后混合**：
+// 这是调试色板的最终显示色，不能被曝光/ACES 改变色相。
+uniform sampler2D uOverlayTexture;
+uniform bool uOverlayEnabled;
 uniform float uCameraNear;   // 深度可视化用：相机近平面（米）
 uniform float uCameraFar;    // 深度可视化用：相机远平面（米）
 
@@ -267,6 +271,10 @@ void main() {
     // 最终亮度/对比度微调：围绕中灰 0.5 缩放对比 + 整体亮度偏移。
     // 对 [0,1] 的最终值操作，输出再 clamp 回 [0,1]（RGBA8 会截断）。
     vec3 tuned = (out_color - 0.5) * uFinalContrast + 0.5 + uFinalBrightness;
+    if (uOverlayEnabled) {
+        vec4 ov = texture(uOverlayTexture, vTexCoord);
+        tuned = mix(tuned, ov.rgb, ov.a);
+    }
     FragColor = vec4(clamp(tuned, 0.0, 1.0), 1.0);
 }
 )glsl";
@@ -1991,6 +1999,8 @@ void Renderer::Render(const RenderCommandList& cmds,
         // 本帧属性纹理（视空间法线）是否已经是**本帧**的：实心 SSR 与水皮 SSR 共用它
         // （实心用它当查询+源法线；水皮只用它当**源法线** —— 射线会不会扎进某张面）。
         bool ssr_attr_ready = false;
+        // hint 抽样叠加图（调试档 5）。0 = 本帧没有 ⇒ tone map 不做混合（零回归）。
+        unsigned int ssr_hint_debug_tex = 0;
 
         // SSR：**不透明 3D 画完、半透明之前**，用屏幕数据替换环境镜面项。
         // 放这里而不是更后面，是因为它要"没有雾、没有半透明"的颜色（见 SsrConfig 注释）。
@@ -2031,6 +2041,7 @@ void Renderer::Render(const RenderCommandList& cmds,
                 ssi.env_enabled = env_on;
                 ssi.cfg = *cmds.ssr;
                 ssr_opaque_reflection_.Render(ssi, fbo_hdr_);
+                ssr_hint_debug_tex = ssr_opaque_reflection_.hint_debug_tex();
                 // Render 内恢复了调用前的 FBO/viewport，但主 pass 后续假设"3D FBO 已绑"，
                 // 这里重新绑定一次（draw buffer 也恢复成 MRT 两附件）。
                 glBindFramebuffer(GL_FRAMEBUFFER, fbo_hdr_);
@@ -2410,6 +2421,12 @@ void Renderer::Render(const RenderCommandList& cmds,
                         cmds.visualize_scene_depth ? 1 : 0);
             glUniform1f(shader_mgr_.GetUniform(prog, "uCameraNear"), cam.near);
             glUniform1f(shader_mgr_.GetUniform(prog, "uCameraFar"), cam.far);
+            // hint 抽样叠加图（调试档 5）：tonemap/sRGB 之后混合，色板不被曝光改变。
+            glActiveTexture(GL_TEXTURE2);
+            glBindTexture(GL_TEXTURE_2D, ssr_hint_debug_tex);
+            glUniform1i(shader_mgr_.GetUniform(prog, "uOverlayTexture"), 2);
+            glUniform1i(shader_mgr_.GetUniform(prog, "uOverlayEnabled"),
+                        ssr_hint_debug_tex != 0u ? 1 : 0);
             glActiveTexture(GL_TEXTURE0);
             // 输出 sRGB 编码开关：默认开（true），false 时直写线性值供对比。
             glUniform1i(shader_mgr_.GetUniform(prog, "uSrgbEncode"),

@@ -29,6 +29,10 @@ typedef int (*GL_GetUniformLocation)(unsigned int, const char*);
 typedef void (*GL_Uniform2f)(int, float, float);
 // glUniform2i：ivec2 uniform（SSR 的 uFullRes / uSsrRes）用；MinGW 的 GL 1.1 没有
 typedef void (*GL_Uniform2i)(int, int, int);
+// glUniform1iv / glUniform2iv：数组 uniform（SSR hint 调试：uDbgBf / uDbgPx）。
+// 同样不是 GL 1.1 导出，必须走加载器。**加类型时别忘了 gl_loader.c 的 LOAD_FUNC。**
+typedef void (*GL_Uniform1iv)(int, int, const int*);
+typedef void (*GL_Uniform2iv)(int, int, const int*);
 typedef void (*GL_Uniform4f)(int, float, float, float, float);
 typedef void (*GL_GenFramebuffers)(int, unsigned int*);
 typedef void (*GL_DeleteFramebuffers)(int, const unsigned int*);
@@ -112,6 +116,8 @@ extern GL_UseProgram             gl_UseProgram;
 extern GL_GetUniformLocation     gl_GetUniformLocation;
 extern GL_Uniform2f              gl_Uniform2f;
 extern GL_Uniform2i              gl_Uniform2i;
+extern GL_Uniform1iv             gl_Uniform1iv;
+extern GL_Uniform2iv             gl_Uniform2iv;
 extern GL_Uniform4f              gl_Uniform4f;
 extern GL_GenFramebuffers        gl_GenFramebuffers;
 extern GL_DeleteFramebuffers     gl_DeleteFramebuffers;
@@ -250,6 +256,8 @@ int gl_loader_init(void);
 #define glGenerateMipmap         gl_GenerateMipmap
 #define glUniform1i              gl_Uniform1i
 #define glUniform2i              gl_Uniform2i
+#define glUniform1iv             gl_Uniform1iv
+#define glUniform2iv             gl_Uniform2iv
 #define glUniform1f              gl_Uniform1f
 #define glUniform1fv             gl_Uniform1fv
 #define glUniform3f              gl_Uniform3f

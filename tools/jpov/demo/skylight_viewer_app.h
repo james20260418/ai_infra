@@ -854,9 +854,8 @@ public:
     // SSR hint 细化（"喷雾"，2026-12-01）：升采样那一趟里的全分辨率重求交。
     // 只改 L，不动 A / backface；r 的单位是 SSR texel（全分辨率半径 = r·N）。
     bool  ssr_hint_on_ = false;
-    float ssr_hint_radius_ = 2.0f;
-    int   ssr_hint_debug_sel_ = 0;      // 0=关 1=命中率四色 2=替换率 alpha（只影响显示）
-    bool  ssr_hint_highres_normal_ = false;  // hint 射线方向用全分辨率法线（A/B）
+    int   ssr_hint_debug_sel_ = 0;      // 0=关 1=命中率四色 2=替换率 alpha 3=橙色像素抽样
+    int   ssr_hint_debug_ratio_ = 50;   // 抽样比例 1/N（只影响显示：调试档 3）
     // 背面命中的两个正交 flag（2026-11-13）：模块照常给颜色，处置在这里。
     // 默认 (false, 1.0) = 交回 env = 与旧行为逐字节相同（gold 不动）；交互时再打开。
     bool  ssr_backface_use_ssr_ = true;    // true = 用 SSR 颜色（2026-11-27 默认开）
@@ -1346,9 +1345,12 @@ public:
             sc.backface_use_ssr = ssr_backface_use_ssr_;
             sc.backface_dim = ssr_backface_dim_;
             sc.hint_enabled = ssr_hint_on_;
-            sc.hint_radius_texels = ssr_hint_radius_;
-            sc.hint_debug = (ssr_hint_debug_sel_ == 2) ? 4 : ssr_hint_debug_sel_;
-            sc.hint_normal_source = ssr_hint_highres_normal_ ? 0 : 1;
+            // 面板选择 → hint_debug：2（替换率 alpha）= 着色器档 4；3（抽样叠加）= 5。
+            sc.hint_debug = (ssr_hint_debug_sel_ == 2) ? 4
+                          : (ssr_hint_debug_sel_ == 3) ? 5
+                                                       : ssr_hint_debug_sel_;
+            sc.hint_debug_ratio = ssr_hint_debug_ratio_;
+            sc.hint_debug_state = 5;   // 只抽"橙"（窗口外命中）：Q 核力所不能及的那些像素
             cmds->ssr = sc;
         }
 
@@ -1888,10 +1890,8 @@ private:
                             0.2f, 1.0f, 2);
             // SSR hint 细化（"喷雾"，2026-12-01）：把低分辨率 SSR 的命中位置当提示，
             // 在升采样趟里做全分辨率重求交并覆盖 L。关掉 = 旧行为（逐字节）。
-            // r 的物理含义："我最多愿意在 Q 周围多宽的窗口里找"（单位 = SSR texel）。
+            // 算法参数已固定（r=2.0 SSR texel、4 邻并集、低分最近邻法线），面板只留总闸。
             ui_.Checkbox("SSR hint 喷雾 (清晰化)", &ssr_hint_on_, row(1, 10));
-            ui_.SliderFloat("SSR hint 半径 (SSR texel)", &ssr_hint_radius_, row(1, 16),
-                            0.5f, 4.0f, 1);
             // 调试层（只影响显示）：
             //   命中四色：绿=窗口内命中 / 蓝=有窗口未命中 / 红=无窗口 / 橙=窗口外命中；
             //   替换率：  hint 自己的 alpha 灰度（未命中=黑）
@@ -1899,14 +1899,19 @@ private:
             {
                 std::vector<const char*> hdbg = {"SSR hint 调试：关",
                                                  "SSR hint 调试：命中率四色",
-                                                 "SSR hint 调试：替换率 alpha"};
+                                                 "SSR hint 调试：替换率 alpha",
+                                                 "SSR hint 调试：橙色抽样（射线/命中/Q核）"};
                 int hd = ssr_hint_debug_sel_;
                 if (ui_.Combo("SSR hint 调试", &hd, hdbg, row(1, 17))) {
                     ssr_hint_debug_sel_ = hd;
                 }
             }
-            // 法线源 A/B：关 = 双线性低分法线（默认）；开 = 全分辨率法线。
-            ui_.Checkbox("SSR hint 用高分法线（A/B）", &ssr_hint_highres_normal_, row(1, 18));
+            // 抽样比例：只对"橙色抽样"档有意义。同一对象共用一种紫色系颜色（5 色循环）。
+            float hratio = static_cast<float>(ssr_hint_debug_ratio_);
+            if (ui_.SliderFloat("SSR hint 抽样 1/N", &hratio, row(1, 19), 5.0f, 200.0f, 0)) {
+                ssr_hint_debug_ratio_ = static_cast<int>(std::lround(hratio));
+            }
+            // 算法参数已固定（r=2.0 / 4 邻并集 / 低分最近邻），不再暴露这些旋钮。
         }
     }
 
