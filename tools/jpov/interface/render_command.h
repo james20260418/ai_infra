@@ -887,6 +887,10 @@ struct SsrConfig {
     // 抽样叠加（hint_debug == 5）：抽样比例 1/N 与要抽的状态（5 = 橙 / 窗口外命中）。
     int hint_debug_ratio = 50;
     int hint_debug_state = 5;
+    // Q 核邻域边长 K：2 = 4 邻（2×2，默认）；3 = 9 核；4 = 16 核。
+    // 只改 q_pred 的插值方式（生产与四色图都会变），用于验证"更大核能否缓解类型 1 miss"。
+    int hint_kernel = 2;
+    int hint_kernel_mode = 0;   // 0 = 加权平均单盘（默认）；1 = 每核一盘（并集）
     // 射线方向用哪份法线：1 = 双线性插值的低分辨率法线（默认，和粗 pass 同源）；
     // 0 = 全分辨率法线（uQueryNormal）。交互 A/B 用。
     int hint_normal_source = 1;

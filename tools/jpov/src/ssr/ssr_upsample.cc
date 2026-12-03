@@ -319,6 +319,13 @@ void SsrUpsample::Init(ShaderManager* shader_mgr) {
     const std::string src = std::string(kSsrGlslVersion) + kSsrSameSurfaceGlsl +
                             kSsrUpsampleCommonHead + kSsrUpsampleFsOut + kSsrHintGlsl +
                             kSsrHintDebugGlsl + kSsrUpsampleFsMain;
+    if (std::getenv("SSR_DUMP_SHADER") != nullptr) {
+        FILE* f = std::fopen("/tmp/ssr_upsample.fs", "wb");
+        if (f != nullptr) {
+            std::fwrite(src.data(), 1, src.size(), f);
+            std::fclose(f);
+        }
+    }
     prog_ = shader_mgr_->GetOrCreate("ssr_upsample", {kSsrFullscreenVs, src.c_str(), {}});
     CHECK_NE(prog_, 0u);
     // 抽样叠加的顶点着色器复用同一份 common head + hint 核心（保证画出来的射线/命中/Q
@@ -469,7 +476,8 @@ void SsrUpsample::DestroyOverlayTarget() {
     overlay_h_ = 0;
 }
 
-void SsrUpsample::SetHintUniforms(unsigned int prog, const Inputs& in, int normal_source) {
+void SsrUpsample::SetHintUniforms(unsigned int prog, const Inputs& in, int normal_source,
+                                  int kernel, int kernel_mode) {
     // hint 核心用到的**全部** sampler（sampler 是 per-program 状态：抽样叠加 program
     // 如果不重设，会默认停在 0 号单元，读到完全错误的纹理 ⇒ 个别射线"看起来对"）。
     glUniform1i(shader_mgr_->GetUniform(prog, "uDownW"), kTexUnitDownW);
@@ -490,6 +498,8 @@ void SsrUpsample::SetHintUniforms(unsigned int prog, const Inputs& in, int norma
     glUniform1f(shader_mgr_->GetUniform(prog, "uGrazingStart"), in.grazing_start);
     glUniform1f(shader_mgr_->GetUniform(prog, "uGrazingEnd"), in.grazing_end);
     glUniform1i(shader_mgr_->GetUniform(prog, "uHintNormalSource"), normal_source);
+    glUniform1i(shader_mgr_->GetUniform(prog, "uHintKernel"), kernel);
+    glUniform1i(shader_mgr_->GetUniform(prog, "uHintKernelMode"), kernel_mode);
     // 屏幕参数化（hint 核心 + 抽样顶点着色器共用）。
     glUniform2i(shader_mgr_->GetUniform(prog, "uFullRes"), in.full_w, in.full_h);
     glUniform2f(shader_mgr_->GetUniform(prog, "uSsrRes"), static_cast<float>(in.ssr_w),
@@ -503,7 +513,8 @@ void SsrUpsample::SetHintUniforms(unsigned int prog, const Inputs& in, int norma
     glUniform1f(shader_mgr_->GetUniform(prog, "uThicknessC"), in.thickness_pixels * theta_px_ssr);
 }
 
-void SsrUpsample::BuildDebugOverlay(const Inputs& in, int ratio, int state, int normal_source) {
+void SsrUpsample::BuildDebugOverlay(const Inputs& in, int ratio, int state, int normal_source,
+                                    int kernel, int kernel_mode) {
     EnsureOverlayTarget(in.full_w, in.full_h);
     const int w = in.full_w;
     const int h = in.full_h;
@@ -581,10 +592,11 @@ void SsrUpsample::BuildDebugOverlay(const Inputs& in, int ratio, int state, int 
     glClear(GL_COLOR_BUFFER_BIT);
     glUseProgram(prog_debug_draw_);
     // 抽样顶点着色器要读同一批 hint 纹理（主 pass 刚用完，仍绑在同一组单元上）。
-    SetHintUniforms(prog_debug_draw_, in, normal_source);
+    SetHintUniforms(prog_debug_draw_, in, normal_source, kernel, kernel_mode);
     glUniform2iv(shader_mgr_->GetUniform(prog_debug_draw_, "uDbgPx"), n, px.data());
     glUniform1iv(shader_mgr_->GetUniform(prog_debug_draw_, "uDbgBf"), n, bf.data());
     glUniform1i(shader_mgr_->GetUniform(prog_debug_draw_, "uDbgCount"), n);
+    glUniform1i(shader_mgr_->GetUniform(prog_debug_draw_, "uDbgKernel"), kernel);
     glEnable(GL_PROGRAM_POINT_SIZE);
     glUniform1i(shader_mgr_->GetUniform(prog_debug_draw_, "uDbgKind"), 0);
     glUniform1i(shader_mgr_->GetUniform(prog_debug_draw_, "uDbgRound"), 0);
@@ -596,7 +608,7 @@ void SsrUpsample::BuildDebugOverlay(const Inputs& in, int ratio, int state, int 
     glDrawArraysInstanced(GL_POINTS, 0, 1, n);
     glUniform1i(shader_mgr_->GetUniform(prog_debug_draw_, "uDbgKind"), 2);
     glUniform1f(shader_mgr_->GetUniform(prog_debug_draw_, "uDbgPointPx"), 5.0f);
-    glDrawArraysInstanced(GL_POINTS, 0, 1, n * 4);
+    glDrawArraysInstanced(GL_POINTS, 0, 1, n * kernel * kernel);
     // 起点 P（= 抽样到的橙色像素本身）：小点，让"两端"都有标记。
     glUniform1i(shader_mgr_->GetUniform(prog_debug_draw_, "uDbgKind"), 3);
     glUniform1f(shader_mgr_->GetUniform(prog_debug_draw_, "uDbgPointPx"), 7.0f);
@@ -652,6 +664,8 @@ const SsrUpsample::Outputs& SsrUpsample::Run(const Inputs& in) {
     int dbg_y = 0;
     int dbg_ratio = std::max(2, in.hint_debug_ratio);
     int dbg_state = in.hint_debug_state;
+    int hint_kernel = in.hint_kernel;
+    int hint_kernel_mode = in.hint_kernel_mode;
     if (const char* dbg = std::getenv("SSR_HINT_DEBUG")) {
         if (std::sscanf(dbg, "px:%d,%d", &dbg_x, &dbg_y) == 2) {
             dbg_mode = 2;
@@ -672,6 +686,16 @@ const SsrUpsample::Outputs& SsrUpsample::Run(const Inputs& in) {
     if (const char* senv = std::getenv("SSR_HINT_SAMPLE_STATE")) {
         dbg_state = std::atoi(senv);
     }
+    if (const char* kenv = std::getenv("SSR_HINT_KERNEL")) {
+        hint_kernel = std::atoi(kenv);
+    }
+    if (const char* menv = std::getenv("SSR_HINT_KERNEL_MODE")) {
+        hint_kernel_mode = std::atoi(menv);
+    }
+    CHECK_GE(hint_kernel_mode, 0) << "hint_kernel_mode 必须是 0（平均单盘）或 1（每核一盘）";
+    CHECK_LE(hint_kernel_mode, 1) << "hint_kernel_mode 必须是 0（平均单盘）或 1（每核一盘）";
+    CHECK_GE(hint_kernel, 2) << "hint_kernel 必须是 2/3/4（4/9/16 核）";
+    CHECK_LE(hint_kernel, 4) << "hint_kernel 必须是 2/3/4（4/9/16 核）";
     CHECK_GE(dbg_state, 1) << "SSR_HINT_SAMPLE_STATE 必须在 1..5";
     CHECK_LE(dbg_state, 5) << "SSR_HINT_SAMPLE_STATE 必须在 1..5";
     int nsrc = in.hint_normal_source;
@@ -737,7 +761,7 @@ const SsrUpsample::Outputs& SsrUpsample::Run(const Inputs& in) {
     glActiveTexture(GL_TEXTURE0 + kTexUnitSlabBack);
     glBindTexture(GL_TEXTURE_2D, in.slab_back_tex);
 
-    SetHintUniforms(prog_, in, nsrc);
+    SetHintUniforms(prog_, in, nsrc, hint_kernel, hint_kernel_mode);
     glUniform1i(shader_mgr_->GetUniform(prog_, "uHintDebug"), dbg_mode);
     glUniform2i(shader_mgr_->GetUniform(prog_, "uHintDebugPx"), dbg_x, dbg_y);
 
@@ -765,7 +789,7 @@ const SsrUpsample::Outputs& SsrUpsample::Run(const Inputs& in) {
 
     // 抽样叠加（调试档 5）：状态图刚画完，读回来挑对象再画一遍。
     if (dbg_mode == 5) {
-        BuildDebugOverlay(in, dbg_ratio, dbg_state, nsrc);
+        BuildDebugOverlay(in, dbg_ratio, dbg_state, nsrc, hint_kernel, hint_kernel_mode);
     }
 
     glUseProgram(static_cast<GLuint>(prev_prog));

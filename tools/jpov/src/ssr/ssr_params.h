@@ -62,6 +62,8 @@ inline SsrParams BuildSsrParams(const SsrConfig& cfg, const SsrCamera& cam) {
     p.hint_normal_source = cfg.hint_normal_source;
     p.hint_debug_ratio = cfg.hint_debug_ratio;
     p.hint_debug_state = cfg.hint_debug_state;
+    p.hint_kernel = cfg.hint_kernel;
+    p.hint_kernel_mode = cfg.hint_kernel_mode;
     return p;
 }
 

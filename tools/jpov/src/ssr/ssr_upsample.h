@@ -72,6 +72,11 @@ public:
         // 把射线/实际命中点/4 个 Q 核画到 debug_overlay_tex（同一对象一种紫色系颜色）。
         int hint_debug_ratio = 50;           // > 1：抽样比例 1/N
         int hint_debug_state = 5;            // 要抽的状态（5 = 橙 / 窗口外命中）；调试用
+        // Q 核邻域边长 K：2 = 4 邻（2×2，默认/旧行为）；3 = 9 核；4 = 16 核。
+        // 只影响 q_pred 的插值（生产与四色图都会变），是"加大核能否缓解类型 1 miss"的开关。
+        int hint_kernel = 2;
+        // 核的用法：0 = 加权平均成一个 q_pred + 单盘（默认）；1 = 每核一盘（并集）。
+        int hint_kernel_mode = 0;
         float tan_half_fov_y = 0.0f;        // > 0（hint 打开时必填）
         float aspect = 0.0f;                // > 0（hint 打开时必填）
         float max_distance_m = 0.0f;        // > 0（hint 打开时必填）
@@ -114,9 +119,11 @@ private:
     void DestroyOverlayTarget();
     // 抽样叠加：读回状态 → 选对象 → 用线段/点画进 overlay。
     // Pre-condition: 主 pass 已经画完（状态纹理里有本帧结果）。
-    void BuildDebugOverlay(const Inputs& in, int ratio, int state, int normal_source);
+    void BuildDebugOverlay(const Inputs& in, int ratio, int state, int normal_source,
+                           int kernel, int kernel_mode);
     // hint 相关的 uniform（核心块 + 抽样绘制 program 共用；调用前先 glUseProgram）。
-    void SetHintUniforms(unsigned int prog, const Inputs& in, int normal_source);
+    void SetHintUniforms(unsigned int prog, const Inputs& in, int normal_source, int kernel,
+                         int kernel_mode);
 
     ShaderManager* shader_mgr_ = nullptr;
     unsigned int prog_ = 0;

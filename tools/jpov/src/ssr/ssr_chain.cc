@@ -288,6 +288,8 @@ const SsrChainResult& SsrChain::Render(const SsrSource& source, const SsrQuery& 
     ui.hint_normal_source = params.hint_normal_source;
     ui.hint_debug_ratio = params.hint_debug_ratio;
     ui.hint_debug_state = params.hint_debug_state;
+    ui.hint_kernel = params.hint_kernel;
+    ui.hint_kernel_mode = params.hint_kernel_mode;
     // 调试层会在 hint 总闸关着时也读这些纹理（状态/叠加图）⇒ 一并接上。
     if (params.hint_enabled || params.hint_debug != 0) {
         ui.hit_uv_tex = outs.hit_uv_tex;

@@ -857,6 +857,8 @@ public:
     float ssr_hint_radius_ = 2.0f;
     int   ssr_hint_debug_sel_ = 0;      // 0=关 1=命中率四色 2=替换率 alpha 3=橙色像素抽样
     int   ssr_hint_debug_ratio_ = 50;   // 抽样比例 1/N（只影响显示：调试档 3）
+    int   ssr_hint_kernel_ = 2;         // Q 核邻域边长 K：2=4 邻 / 3=9 核 / 4=16 核（实验）
+    int   ssr_hint_kernel_mode_ = 0;    // 0=加权平均单盘（现役）/ 1=每核一盘（并集，实验）
     bool  ssr_hint_highres_normal_ = false;  // hint 射线方向用全分辨率法线（A/B）
     // 背面命中的两个正交 flag（2026-11-13）：模块照常给颜色，处置在这里。
     // 默认 (false, 1.0) = 交回 env = 与旧行为逐字节相同（gold 不动）；交互时再打开。
@@ -1354,6 +1356,8 @@ public:
                                                        : ssr_hint_debug_sel_;
             sc.hint_debug_ratio = ssr_hint_debug_ratio_;
             sc.hint_debug_state = 5;   // 只抽"橙"（窗口外命中）：Q 核力所不能及的那些像素
+            sc.hint_kernel = ssr_hint_kernel_;
+            sc.hint_kernel_mode = ssr_hint_kernel_mode_;
             sc.hint_normal_source = ssr_hint_highres_normal_ ? 0 : 1;
             cmds->ssr = sc;
         }
@@ -1916,6 +1920,17 @@ private:
             float hratio = static_cast<float>(ssr_hint_debug_ratio_);
             if (ui_.SliderFloat("SSR hint 抽样 1/N", &hratio, row(1, 19), 5.0f, 200.0f, 0)) {
                 ssr_hint_debug_ratio_ = static_cast<int>(std::lround(hratio));
+            }
+            // Q 核数（实验）：4 邻（2×2，默认）/ 9 邻（3×3）/ 16 邻（4×4）。
+            // 只改 q_pred 的插值；三档都跑一遍可以看橙色（窗口外命中）是否减少。
+            {
+                std::vector<const char*> hk = {"SSR hint Q 核：4 邻 (2×2)",
+                                               "SSR hint Q 核：9 邻 (3×3)",
+                                               "SSR hint Q 核：16 邻 (4×4)"};
+                int ki = ssr_hint_kernel_ - 2;
+                if (ui_.Combo("SSR hint Q 核数", &ki, hk, row(1, 20))) {
+                    ssr_hint_kernel_ = ki + 2;
+                }
             }
             // 法线源 A/B：关 = 双线性低分法线（默认）；开 = 全分辨率法线。
             ui_.Checkbox("SSR hint 用高分法线（A/B）", &ssr_hint_highres_normal_, row(1, 18));

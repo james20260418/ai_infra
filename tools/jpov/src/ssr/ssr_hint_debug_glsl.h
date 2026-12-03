@@ -93,6 +93,7 @@ uniform ivec2 uDbgPx[kDbgMaxObjects];   // 抽样对象的像素下标（GL 坐�
 uniform int   uDbgBf[kDbgMaxObjects];   // bit0 = 该像素的 base 命中是背面
 uniform int   uDbgCount;                // 有效对象数（< kDbgMaxObjects）
 uniform int   uDbgKind;                 // 0=射线（线段）1=实际命中点 2=Q 核 3=起点 P
+uniform int   uDbgKernel;               // Q 核邻域边长 K（2/3/4 ⇒ 4/9/16 个点）
 uniform float uDbgPointPx;              // 点的直径（全分辨率像素）
 
 vec3 SsrHintPalette(int i) {
@@ -123,8 +124,9 @@ void main() {
     int obj = gl_InstanceID;
     int qk = 0;
     if (uDbgKind == 2) {
-        obj = gl_InstanceID / 4;
-        qk = gl_InstanceID - obj * 4;
+        int kk = uDbgKernel * uDbgKernel;
+        obj = gl_InstanceID / kk;
+        qk = gl_InstanceID - obj * kk;
     }
     vec2 pos = vec2(-1.0e4);
     vColor = vec3(0.0);
