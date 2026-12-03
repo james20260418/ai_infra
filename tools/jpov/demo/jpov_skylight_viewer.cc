@@ -2493,6 +2493,17 @@ int RunCaptureSsr(const std::string& out_dir) {
         app.ssr_hint_radius_ = 2.0f;
     }
 
+    // (c3) hint 抽样叠加（调试档 5）：SSR_HINT_SAMPLE=<N> ⇒ 在状态 5（橙 / 窗口外命中）
+    //   的像素里按 1/N 抽样，把每条射线的 [起点 → 实际命中点]、命中点、4 个 Q 核
+    //   画到叠加图上（同一对象一种紫色系颜色）。判据图：Q 核为什么够不到真实命中点。
+    if (const char* s = std::getenv("SSR_HINT_SAMPLE")) {
+        app.ssr_hint_debug_sel_ = 3;                    // 面板第 3 档 = 橙色抽样
+        app.ssr_hint_debug_ratio_ = std::max(2, std::atoi(s));
+        app.RunOnce(input, winfo, (out_dir + "/ssr_hint_sample.png").c_str());
+        app.ssr_hint_debug_sel_ = 0;
+        app.ssr_hint_debug_ratio_ = 50;
+    }
+
     // (d) A 覆盖率（1:2）
     app.ssr_debug_ = 1;
     app.RunOnce(input, winfo, (out_dir + "/ssr_coverage.png").c_str());

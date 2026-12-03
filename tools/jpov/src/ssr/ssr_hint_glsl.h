@@ -65,6 +65,19 @@ struct SsrHintRay {
     vec2  t;          // 本像素在 q0 网格内的双线性权重
 };
 
+// ── 调试：一条 hint 射线可画的三个元素（屏幕像素坐标；x < 0 = 无效）──
+// 只有调试抽样趟（uHintDebug == 5）消费它；生产路径每条射线多写 7 个 vec2，无分支。
+//   p       本像素中心（射线的起点）
+//   ray_end 射线终点：有命中 = 命中点；没命中 = 屏幕裁剪端（"射线到哪停"）
+//   hit     实际命中点（窗口内或整条射线兜底，取决于状态）
+//   q[4]    4 个 P 核给出的 Q（低分辨率命中位置）；x < 0 = 该 texel 没有命中
+struct SsrHintTrace {
+    vec2 p;
+    vec2 ray_end;
+    vec2 hit;
+    vec2 q[4];
+};
+
 // 圆盘 ∩ 射线 ⇒ s 区间。与 ssr_hint_math.h::HintDiskSpan 同式。
 bool SsrHintDiskSpan(vec2 s0, vec2 dir, float span, vec2 center, float radius,
                      out float lo, out float hi) {
@@ -255,10 +268,17 @@ bool SsrHintDdaSegment(SsrHintRay ray, bool want_backface, vec2 seg,
 
 // 本像素的 hint 细化。命中 ⇒ true + (颜色, 替换率)。
 // want_backface = base 那次命中的类型（true = 背面），保证"只改 L、不改 hit 类型"。
-bool SsrHintSample(vec2 frag, bool want_backface, out vec3 out_color, out float out_alpha) {
+bool SsrHintSample(vec2 frag, bool want_backface, out vec3 out_color, out float out_alpha,
+                   out SsrHintTrace trace) {
     out_color = vec3(0.0);
     out_alpha = 0.0;
     gHintAlpha = 0.0;
+    trace.p = frag;
+    trace.ray_end = frag;
+    trace.hit = vec2(-1.0);
+    for (int k = 0; k < 4; ++k) {
+        trace.q[k] = vec2(-1.0);
+    }
 
     SsrHintRay ray;
     if (!SsrHintBuildRay(frag, ray)) {
@@ -272,21 +292,26 @@ bool SsrHintSample(vec2 frag, bool want_backface, out vec3 out_color, out float 
     ivec2 ssr_max = ivec2(uSsrRes) - 1;
     vec2 q_pred = vec2(0.0);
     float wq = 0.0;
+    int qi = 0;
     for (int j = 0; j < 2; ++j) {
         for (int i = 0; i < 2; ++i) {
             ivec2 q = clamp(ray.q0 + ivec2(i, j), ivec2(0), ssr_max);
+            // 用 ssr_w·N 还原（不要用 full_w：ssr_w = ceil(full_w/N) 时两者不等）。
+            // 调试层要画这 4 个 Q，所以先记下来（与 w 无关：没有 Q 的 texel 也记）。
+            vec2 uv = texelFetch(uHitUv, q, 0).xy;
+            if (uv.x >= 0.0) {
+                trace.q[qi] = uv * uSsrRes * float(uScale);
+            }
+            ++qi;
             if (!(texelFetch(uDownW, q, 0).r > 0.0)) {
                 continue;                       // 该 texel 不是查询像素
             }
-            vec2 uv = texelFetch(uHitUv, q, 0).xy;
             if (uv.x < 0.0) {
                 continue;                       // 该 texel 没有命中
             }
-            // 用 ssr_w·N 还原（不要用 full_w：ssr_w = ceil(full_w/N) 时两者不等）。
-            vec2 c = uv * uSsrRes * float(uScale);
             float ws = (i == 0 ? 1.0 - ray.t.x : ray.t.x)
                      * (j == 0 ? 1.0 - ray.t.y : ray.t.y);
-            q_pred += ws * c;
+            q_pred += ws * trace.q[qi - 1];
             wq += ws;
         }
     }
@@ -316,9 +341,15 @@ bool SsrHintSample(vec2 frag, bool want_backface, out vec3 out_color, out float 
         bool elsewhere = SsrHintDdaSegment(ray, want_backface, vec2(0.0, ray.s_stop),
                                            fallback_steps, color, dummy_s);
         gHintState = elsewhere ? 5 : (have_window ? 2 : 1);
+        trace.ray_end = frag + ray.dir * (elsewhere ? dummy_s : ray.s_stop);
+        if (elsewhere) {
+            trace.hit = trace.ray_end;
+        }
         return false;
     }
     gHintState = 3;
+    trace.hit = frag + ray.dir * hit_s;
+    trace.ray_end = trace.hit;
 
     // ── ④ 替换率：照搬主 pass 的掠射信息放大项 kappa ──
     //   kappa = cosθ_m / cosθ_p（镜像视图前缩 / 主视图前缩）

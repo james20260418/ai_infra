@@ -11,10 +11,12 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <vector>
 
 #include <GL/gl.h>
 #include <GL/glext.h>
@@ -51,9 +53,24 @@ constexpr int kTexUnitSrcNormal = 10;
 constexpr int kTexUnitSlabBack = 11;
 constexpr int kTexUnitCount = 12;
 
-// 升采样 FS = **head（uniform + 辅助）** + **hint 块** + **main**。
-// 拆成两串的唯一理由：hint 块要用 head 里的 uniform 与 ZView，必须先于它声明。
-constexpr const char* kSsrUpsampleFsHead = R"glsl(
+// 抽样叠加：每帧最多画多少个对象（颜色只有 5 种，循环使用；上限 = 着色器数组长度）。
+constexpr int kDebugMaxObjects = kSsrHintDebugMaxObjects;
+
+// 抽样用的像素哈希（CPU 端独占：着色器不参与抽样，只负责算状态）。
+// 取模不是均匀性最好的做法，但对"1/N 抽样"足够，且**完全确定**（同机位同对象，
+// 不闪烁、不随帧漂移）。
+uint32_t HashPixel(int x, int y) {
+    uint32_t h = static_cast<uint32_t>(x) * 0x8da6b343u ^ static_cast<uint32_t>(y) * 0xd8163841u;
+    h ^= h >> 13;
+    h *= 0x5bd1e995u;
+    h ^= h >> 15;
+    return h;
+}
+
+// 升采样 = **common head（uniform + 辅助）** + **FS 输出声明** + **hint 块** + **main**。
+// common head 同时被抽样叠加的顶点着色器复用（它也要 SsrHintSample / ZView / uFullRes），
+// 所以这里不能出现任何 fragment 专属的声明。
+constexpr const char* kSsrUpsampleCommonHead = R"glsl(
 uniform sampler2D uSsrMip;      // 覆盖率预乘 mip 链：rgb = A 加权平均辐亮度，a = 该级覆盖率
 uniform float uMipMaxLod;       // 最大可用 LOD（= 级数 − 1）
 uniform float uRoughToLod;      // roughness → LOD 的斜率（面板可调）
@@ -71,9 +88,6 @@ uniform float uFar;
 uniform float uRangeDepthRatio;    // **软权尺度**：rel 等于它时权重约减半
 uniform float uHardCut;            // rel 超过它 ⇒ 硬拒（数量级不同 = 真跨表面/剪影）
 uniform float uWeightFloor;        // 权重下限（相对空间权）⇒ Σw 永不为 0，不出孔洞
-
-layout(location = 0) out vec4 FragReflection;  // rgb = 平均辐亮度, a = 覆盖率 A
-layout(location = 1) out uint FragBackface;    // bit0 = 背面命中
 
 // 窗口深度 → 视距（米）。与 ssr_math.h::DepthFromWindowDepth 同一份公式（含 NaN 守卫）。
 float ZView(float depth) {
@@ -138,6 +152,14 @@ vec2 WScreenGrad(ivec2 ip, float w_hi) {
     }
     return vec2(wx, wy);
 }
+)glsl";
+
+constexpr const char* kSsrUpsampleFsOut = R"glsl(
+layout(location = 0) out vec4 FragReflection;  // rgb = 平均辐亮度, a = 覆盖率 A
+layout(location = 1) out uint FragBackface;    // bit0 = 背面命中
+// 抽样叠加（调试档 5）要按像素状态挑对象：bit0-3 = gHintState，bit4 = 背面命中。
+// 不是调试档时写 0（一次 R8 写入，成本可忽略）。
+layout(location = 2) out uint FragDebugState;
 )glsl";
 
 constexpr const char* kSsrUpsampleFsMain = R"glsl(
@@ -235,11 +257,12 @@ void main() {
 
     // ── hint 细化（"喷雾"）：只覆盖 L；A 与 backface 保持 base 的值 ──
     // `A == 0` 直接跳过：喷雾不增加覆盖（A 为 0 的像素它天然看不见）。
-    // 调试三色时即使 hint 关着也跑一遍求交，只为拿到状态（不改颜色）。
-    if ((uHintEnabled != 0 || uHintDebug == 1) && A > 0.0) {
+    // 调试档（1 三色 / 5 抽样叠加）时即使 hint 关着也跑一遍求交，只为拿到状态。
+    SsrHintTrace dbg_trace;
+    if ((uHintEnabled != 0 || uHintDebug == 1 || uHintDebug == 5) && A > 0.0) {
         vec3 hint_color;
         float hint_alpha;
-        if (SsrHintSample(gl_FragCoord.xy, is_backface, hint_color, hint_alpha)) {
+        if (SsrHintSample(gl_FragCoord.xy, is_backface, hint_color, hint_alpha, dbg_trace)) {
             if (uHintEnabled != 0) {
                 ssr_L = mix(ssr_L, hint_color, hint_alpha);
             }
@@ -265,6 +288,8 @@ void main() {
 
     FragReflection = vec4(ssr_L, A);
     FragBackface = is_backface ? 1u : 0u;
+    // 抽样叠加用：状态（bit0-3）+ 背面（bit4）。hint 没跑时 gHintState == 0。
+    FragDebugState = uint(gHintState) | (is_backface ? 16u : 0u);
 }
 )glsl";
 
@@ -281,15 +306,25 @@ void SsrUpsample::Init(ShaderManager* shader_mgr) {
     shader_mgr_ = shader_mgr;
     // 值域项的三个函数（RelResidual / RangeWeight / NormalWeight）来自共享块，
     // 与柱体 pass、融合层同一份 —— 阈值形式漂移是这一族算法最常见的事故。
-    const std::string src = std::string(kSsrGlslVersion) + kSsrSameSurfaceGlsl + kSsrUpsampleFsHead +
-                            kSsrHintGlsl + kSsrHintDebugGlsl + kSsrUpsampleFsMain;
+    const std::string src = std::string(kSsrGlslVersion) + kSsrSameSurfaceGlsl +
+                            kSsrUpsampleCommonHead + kSsrUpsampleFsOut + kSsrHintGlsl +
+                            kSsrHintDebugGlsl + kSsrUpsampleFsMain;
     prog_ = shader_mgr_->GetOrCreate("ssr_upsample", {kSsrFullscreenVs, src.c_str(), {}});
     CHECK_NE(prog_, 0u);
+    // 抽样叠加的顶点着色器复用同一份 common head + hint 核心（保证画出来的射线/命中/Q
+    // 就是算法实际用的那一份），只换 main。
+    const std::string draw_vs = std::string(kSsrGlslVersion) + kSsrUpsampleCommonHead +
+                                kSsrHintGlsl + kSsrHintDebugDrawCommon + kSsrHintDebugDrawVs;
+    const std::string draw_fs = std::string(kSsrGlslVersion) + kSsrHintDebugDrawFs;
+    prog_debug_draw_ = shader_mgr_->GetOrCreate("ssr_hint_debug_draw",
+                                               {draw_vs.c_str(), draw_fs.c_str(), {}});
+    CHECK_NE(prog_debug_draw_, 0u);
 }
 
 void SsrUpsample::Finalize() {
     DestroyTargets();
     prog_ = 0;
+    prog_debug_draw_ = 0;
     shader_mgr_ = nullptr;
 }
 
@@ -306,6 +341,12 @@ void SsrUpsample::DestroyTargets() {
         glDeleteTextures(1, &outputs_.backface_tex);
         outputs_.backface_tex = 0;
     }
+    if (debug_state_tex_ != 0) {
+        glDeleteTextures(1, &debug_state_tex_);
+        debug_state_tex_ = 0;
+    }
+    DestroyOverlayTarget();
+    outputs_.debug_overlay_tex = 0;
     outputs_.width = 0;
     outputs_.height = 0;
     width_ = 0;
@@ -344,20 +385,191 @@ void SsrUpsample::EnsureTargets(int w, int h) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     glBindTexture(GL_TEXTURE_2D, 0);
 
+    // 抽样叠加的状态图：R8UI，bit0-3 状态 / bit4 背面。只给调试档 5 读回用。
+    glGenTextures(1, &debug_state_tex_);
+    glBindTexture(GL_TEXTURE_2D, debug_state_tex_);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_R8UI, w, h, 0, GL_RED_INTEGER, GL_UNSIGNED_BYTE, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glBindTexture(GL_TEXTURE_2D, 0);
+
     glGenFramebuffers(1, &fbo_);
     glBindFramebuffer(GL_FRAMEBUFFER, fbo_);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
                            outputs_.reflection_tex, 0);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, GL_TEXTURE_2D,
                            outputs_.backface_tex, 0);
-    const GLenum bufs[2] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1};
-    glDrawBuffers(2, bufs);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT2, GL_TEXTURE_2D,
+                           debug_state_tex_, 0);
+    const GLenum bufs[3] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1, GL_COLOR_ATTACHMENT2};
+    glDrawBuffers(3, bufs);
     CHECK_EQ(glCheckFramebufferStatus(GL_FRAMEBUFFER), static_cast<GLenum>(GL_FRAMEBUFFER_COMPLETE))
         << "SSR 升采样 FBO 不完整（" << w << "×" << h << "）";
     glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(prev_fbo));
 
     outputs_.width = w;
     outputs_.height = h;
+}
+
+
+void SsrUpsample::EnsureOverlayTarget(int w, int h) {
+    if (w == overlay_w_ && h == overlay_h_ && overlay_fbo_ != 0) {
+        return;
+    }
+    DestroyOverlayTarget();
+    overlay_w_ = w;
+    overlay_h_ = h;
+
+    GLint prev_fbo = 0;
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prev_fbo);
+    glGenTextures(1, &overlay_tex_);
+    glBindTexture(GL_TEXTURE_2D, overlay_tex_);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glGenFramebuffers(1, &overlay_fbo_);
+    glBindFramebuffer(GL_FRAMEBUFFER, overlay_fbo_);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, overlay_tex_, 0);
+    const GLenum buf = GL_COLOR_ATTACHMENT0;
+    glDrawBuffers(1, &buf);
+    CHECK_EQ(glCheckFramebufferStatus(GL_FRAMEBUFFER), static_cast<GLenum>(GL_FRAMEBUFFER_COMPLETE))
+        << "SSR hint 调试叠加 FBO 不完整（" << w << "×" << h << "）";
+    glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(prev_fbo));
+}
+
+void SsrUpsample::DestroyOverlayTarget() {
+    if (overlay_fbo_ != 0) {
+        glDeleteFramebuffers(1, &overlay_fbo_);
+        overlay_fbo_ = 0;
+    }
+    if (overlay_tex_ != 0) {
+        glDeleteTextures(1, &overlay_tex_);
+        overlay_tex_ = 0;
+    }
+    overlay_w_ = 0;
+    overlay_h_ = 0;
+}
+
+void SsrUpsample::SetHintUniforms(unsigned int prog, const Inputs& in, int normal_source) {
+    // hint 核心用到的**全部** sampler（sampler 是 per-program 状态：抽样叠加 program
+    // 如果不重设，会默认停在 0 号单元，读到完全错误的纹理 ⇒ 个别射线"看起来对"）。
+    glUniform1i(shader_mgr_->GetUniform(prog, "uDownW"), kTexUnitDownW);
+    glUniform1i(shader_mgr_->GetUniform(prog, "uDownNormal"), kTexUnitDownNormal);
+    glUniform1i(shader_mgr_->GetUniform(prog, "uQueryDepth"), kTexUnitQueryDepth);
+    glUniform1i(shader_mgr_->GetUniform(prog, "uQueryNormal"), kTexUnitQueryNormal);
+    glUniform1i(shader_mgr_->GetUniform(prog, "uHitUv"), kTexUnitHintUv);
+    glUniform1i(shader_mgr_->GetUniform(prog, "uSrcColor"), kTexUnitSrcColor);
+    glUniform1i(shader_mgr_->GetUniform(prog, "uSrcDepth"), kTexUnitSrcDepth);
+    glUniform1i(shader_mgr_->GetUniform(prog, "uSrcNormal"), kTexUnitSrcNormal);
+    glUniform1i(shader_mgr_->GetUniform(prog, "uSlabBack"), kTexUnitSlabBack);
+    glUniform1i(shader_mgr_->GetUniform(prog, "uHintEnabled"), in.hint_enabled ? 1 : 0);
+    glUniform1f(shader_mgr_->GetUniform(prog, "uHintRadius"), in.hint_radius_texels);
+    glUniform1f(shader_mgr_->GetUniform(prog, "uTanHalfFovY"), in.tan_half_fov_y);
+    glUniform1f(shader_mgr_->GetUniform(prog, "uAspect"), in.aspect);
+    glUniform1f(shader_mgr_->GetUniform(prog, "uMaxDistance"), in.max_distance_m);
+    glUniform1f(shader_mgr_->GetUniform(prog, "uMinThickness"), in.min_thickness_m);
+    glUniform1f(shader_mgr_->GetUniform(prog, "uGrazingStart"), in.grazing_start);
+    glUniform1f(shader_mgr_->GetUniform(prog, "uGrazingEnd"), in.grazing_end);
+    glUniform1i(shader_mgr_->GetUniform(prog, "uHintNormalSource"), normal_source);
+    // 屏幕参数化（hint 核心 + 抽样顶点着色器共用）。
+    glUniform2i(shader_mgr_->GetUniform(prog, "uFullRes"), in.full_w, in.full_h);
+    glUniform2f(shader_mgr_->GetUniform(prog, "uSsrRes"), static_cast<float>(in.ssr_w),
+                static_cast<float>(in.ssr_h));
+    glUniform1i(shader_mgr_->GetUniform(prog, "uScale"), in.scale);
+    glUniform1f(shader_mgr_->GetUniform(prog, "uNear"), in.near_plane);
+    glUniform1f(shader_mgr_->GetUniform(prog, "uFar"), in.far_plane);
+    // 世界厚度：θ_px 必须用 **SSR 分辨率**的高度（= N·θ_px_full）—— 与 march 同口径。
+    const float fov_y = 2.0f * std::atan(in.tan_half_fov_y);
+    const float theta_px_ssr = fov_y / static_cast<float>(std::max(1, in.ssr_h));
+    glUniform1f(shader_mgr_->GetUniform(prog, "uThicknessC"), in.thickness_pixels * theta_px_ssr);
+}
+
+void SsrUpsample::BuildDebugOverlay(const Inputs& in, int ratio, int state, int normal_source) {
+    EnsureOverlayTarget(in.full_w, in.full_h);
+    const int w = in.full_w;
+    const int h = in.full_h;
+
+    // ① 读回状态图（R8UI，1 字节/像素）。这是本档唯一的 CPU⇄GPU 往返，
+    //    只在调试档发生；读回的是**本帧**刚画完的结果。
+    state_readback_.assign(static_cast<size_t>(w) * h, 0);
+    glBindTexture(GL_TEXTURE_2D, debug_state_tex_);
+    glGetTexImage(GL_TEXTURE_2D, 0, GL_RED_INTEGER, GL_UNSIGNED_BYTE, state_readback_.data());
+    glBindTexture(GL_TEXTURE_2D, 0);
+
+    // ② 抽样：状态匹配 + hash % ratio == 0；按 hash 排序取前 N 个（确定性、不闪烁）。
+    struct Cand {
+        uint32_t hash;
+        int x;
+        int y;
+        int backface;
+    };
+    std::vector<Cand> cand;
+    cand.reserve(256);
+    for (int y = 0; y < h; ++y) {
+        for (int x = 0; x < w; ++x) {
+            const unsigned char bits = state_readback_[static_cast<size_t>(y) * w + x];
+            if (static_cast<int>(bits & 0x0fu) != state) {
+                continue;
+            }
+            const uint32_t hv = HashPixel(x, y);
+            if (hv % static_cast<uint32_t>(ratio) != 0u) {
+                continue;
+            }
+            cand.push_back({hv, x, y, ((bits & 0x10u) != 0u) ? 1 : 0});
+        }
+    }
+    std::sort(cand.begin(), cand.end(),
+              [](const Cand& a, const Cand& b) { return a.hash < b.hash; });
+    if (static_cast<int>(cand.size()) > kDebugMaxObjects) {
+        cand.resize(kDebugMaxObjects);
+    }
+    const int n = static_cast<int>(cand.size());
+    if (n == 0) {
+        return;   // 没有对象：outputs_.debug_overlay_tex 保持 0（消费端不混合）
+    }
+
+    std::vector<GLint> px(static_cast<size_t>(n) * 2);
+    std::vector<GLint> bf(static_cast<size_t>(n));
+    for (int i = 0; i < n; ++i) {
+        px[static_cast<size_t>(i) * 2] = cand[i].x;
+        px[static_cast<size_t>(i) * 2 + 1] = cand[i].y;
+        bf[i] = cand[i].backface;
+    }
+
+    // ③ 画：射线（线段）+ 实际命中点 + 4 个 Q 核。颜色 = 对象序号的紫色系循环。
+    glBindFramebuffer(GL_FRAMEBUFFER, overlay_fbo_);
+    glViewport(0, 0, w, h);
+    glDisable(GL_BLEND);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_CULL_FACE);
+    glDisable(GL_SCISSOR_TEST);
+    glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glUseProgram(prog_debug_draw_);
+    // 抽样顶点着色器要读同一批 hint 纹理（主 pass 刚用完，仍绑在同一组单元上）。
+    SetHintUniforms(prog_debug_draw_, in, normal_source);
+    glUniform2iv(shader_mgr_->GetUniform(prog_debug_draw_, "uDbgPx"), n, px.data());
+    glUniform1iv(shader_mgr_->GetUniform(prog_debug_draw_, "uDbgBf"), n, bf.data());
+    glUniform1i(shader_mgr_->GetUniform(prog_debug_draw_, "uDbgCount"), n);
+    glEnable(GL_PROGRAM_POINT_SIZE);
+    glUniform1i(shader_mgr_->GetUniform(prog_debug_draw_, "uDbgKind"), 0);
+    glUniform1i(shader_mgr_->GetUniform(prog_debug_draw_, "uDbgRound"), 0);
+    glLineWidth(1.0f);
+    glDrawArraysInstanced(GL_LINES, 0, 2, n);
+    glUniform1i(shader_mgr_->GetUniform(prog_debug_draw_, "uDbgKind"), 1);
+    glUniform1i(shader_mgr_->GetUniform(prog_debug_draw_, "uDbgRound"), 1);
+    glUniform1f(shader_mgr_->GetUniform(prog_debug_draw_, "uDbgPointPx"), 9.0f);
+    glDrawArraysInstanced(GL_POINTS, 0, 1, n);
+    glUniform1i(shader_mgr_->GetUniform(prog_debug_draw_, "uDbgKind"), 2);
+    glUniform1f(shader_mgr_->GetUniform(prog_debug_draw_, "uDbgPointPx"), 5.0f);
+    glDrawArraysInstanced(GL_POINTS, 0, 1, n * 4);
+    glDisable(GL_PROGRAM_POINT_SIZE);
+    outputs_.debug_overlay_tex = overlay_tex_;
 }
 
 const SsrUpsample::Outputs& SsrUpsample::Run(const Inputs& in) {
@@ -399,6 +611,40 @@ const SsrUpsample::Outputs& SsrUpsample::Run(const Inputs& in) {
     }
 
     EnsureTargets(in.full_w, in.full_h);
+    outputs_.debug_overlay_tex = 0;
+
+    // 调试档 / 抽样参数的唯一解析点（环境变量是 headless 的覆盖入口）。
+    int dbg_mode = in.hint_debug;
+    int dbg_x = 0;
+    int dbg_y = 0;
+    int dbg_ratio = std::max(2, in.hint_debug_ratio);
+    int dbg_state = in.hint_debug_state;
+    if (const char* dbg = std::getenv("SSR_HINT_DEBUG")) {
+        if (std::sscanf(dbg, "px:%d,%d", &dbg_x, &dbg_y) == 2) {
+            dbg_mode = 2;
+        } else if (std::strcmp(dbg, "alpha") == 0) {
+            dbg_mode = 3;
+        } else if (std::strcmp(dbg, "conf") == 0) {
+            dbg_mode = 4;
+        } else if (std::strncmp(dbg, "sample", 6) == 0) {
+            dbg_mode = 5;
+            int r = 0;
+            if (std::sscanf(dbg, "sample:%d", &r) == 1 && r > 1) {
+                dbg_ratio = r;
+            }
+        } else {
+            dbg_mode = 1;
+        }
+    }
+    if (const char* senv = std::getenv("SSR_HINT_SAMPLE_STATE")) {
+        dbg_state = std::atoi(senv);
+    }
+    CHECK_GE(dbg_state, 1) << "SSR_HINT_SAMPLE_STATE 必须在 1..5";
+    CHECK_LE(dbg_state, 5) << "SSR_HINT_SAMPLE_STATE 必须在 1..5";
+    int nsrc = in.hint_normal_source;
+    if (const char* nenv = std::getenv("SSR_HINT_NORMAL")) {
+        nsrc = (std::strcmp(nenv, "high") == 0 || std::strcmp(nenv, "full") == 0) ? 0 : 1;
+    }
 
     GLint prev_fbo = 0;
     GLint prev_viewport[4] = {0, 0, 0, 0};
@@ -408,6 +654,7 @@ const SsrUpsample::Outputs& SsrUpsample::Run(const Inputs& in) {
     GLint prev_depth = 0;
     GLint prev_cull = 0;
     GLint prev_scissor = 0;
+    GLint prev_point_size = 0;
     GLint prev_bind[kTexUnitCount] = {};
     glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prev_fbo);
     glGetIntegerv(GL_VIEWPORT, prev_viewport);
@@ -417,6 +664,7 @@ const SsrUpsample::Outputs& SsrUpsample::Run(const Inputs& in) {
     prev_depth = glIsEnabled(GL_DEPTH_TEST);
     prev_cull = glIsEnabled(GL_CULL_FACE);
     prev_scissor = glIsEnabled(GL_SCISSOR_TEST);
+    prev_point_size = glIsEnabled(GL_PROGRAM_POINT_SIZE);
     for (int u = 0; u < kTexUnitCount; ++u) {
         glActiveTexture(GL_TEXTURE0 + u);
         glGetIntegerv(GL_TEXTURE_BINDING_2D, &prev_bind[u]);
@@ -456,53 +704,9 @@ const SsrUpsample::Outputs& SsrUpsample::Run(const Inputs& in) {
     glActiveTexture(GL_TEXTURE0 + kTexUnitSlabBack);
     glBindTexture(GL_TEXTURE_2D, in.slab_back_tex);
 
-    glUniform1i(shader_mgr_->GetUniform(prog_, "uHitUv"), kTexUnitHintUv);
-    glUniform1i(shader_mgr_->GetUniform(prog_, "uSrcColor"), kTexUnitSrcColor);
-    glUniform1i(shader_mgr_->GetUniform(prog_, "uSrcDepth"), kTexUnitSrcDepth);
-    glUniform1i(shader_mgr_->GetUniform(prog_, "uSrcNormal"), kTexUnitSrcNormal);
-    glUniform1i(shader_mgr_->GetUniform(prog_, "uSlabBack"), kTexUnitSlabBack);
-    glUniform1i(shader_mgr_->GetUniform(prog_, "uHintEnabled"), in.hint_enabled ? 1 : 0);
-    glUniform1f(shader_mgr_->GetUniform(prog_, "uHintRadius"), in.hint_radius_texels);
-    glUniform1f(shader_mgr_->GetUniform(prog_, "uTanHalfFovY"), in.tan_half_fov_y);
-    glUniform1f(shader_mgr_->GetUniform(prog_, "uAspect"), in.aspect);
-    glUniform1f(shader_mgr_->GetUniform(prog_, "uMaxDistance"), in.max_distance_m);
-    glUniform1f(shader_mgr_->GetUniform(prog_, "uMinThickness"), in.min_thickness_m);
-    glUniform1f(shader_mgr_->GetUniform(prog_, "uGrazingStart"), in.grazing_start);
-    glUniform1f(shader_mgr_->GetUniform(prog_, "uGrazingEnd"), in.grazing_end);
-    // 临时调试：SSR_HINT_DEBUG=status ⇒ 状态图；=px:X,Y ⇒ 叠加图（GL 坐标）。
-    {
-        int dbg_mode = in.hint_debug;
-        int dbg_x = 0;
-        int dbg_y = 0;
-        // 环境变量仍然作为拍摄/调试的覆盖入口（headless 没有面板）。
-        const char* dbg = std::getenv("SSR_HINT_DEBUG");
-        if (dbg != nullptr) {
-            if (std::sscanf(dbg, "px:%d,%d", &dbg_x, &dbg_y) == 2) {
-                dbg_mode = 2;
-            } else if (std::strcmp(dbg, "alpha") == 0) {
-                dbg_mode = 3;
-            } else if (std::strcmp(dbg, "conf") == 0) {
-                dbg_mode = 4;
-            } else {
-                dbg_mode = 1;
-            }
-        }
-        int nsrc = in.hint_normal_source;
-        const char* nenv = std::getenv("SSR_HINT_NORMAL");
-        if (nenv != nullptr) {
-            nsrc = (std::strcmp(nenv, "high") == 0 || std::strcmp(nenv, "full") == 0) ? 0 : 1;
-        }
-        glUniform1i(shader_mgr_->GetUniform(prog_, "uHintNormalSource"), nsrc);
-        glUniform1i(shader_mgr_->GetUniform(prog_, "uHintDebug"), dbg_mode);
-        glUniform2i(shader_mgr_->GetUniform(prog_, "uHintDebugPx"), dbg_x, dbg_y);
-    }
-    // 世界厚度：θ_px 必须用 **SSR 分辨率**的高度（= N·θ_px_full）—— 与 march 同口径。
-    {
-        const float fov_y = 2.0f * std::atan(in.tan_half_fov_y);
-        const float theta_px_ssr = fov_y / static_cast<float>(std::max(1, in.ssr_h));
-        glUniform1f(shader_mgr_->GetUniform(prog_, "uThicknessC"),
-                    in.thickness_pixels * theta_px_ssr);
-    }
+    SetHintUniforms(prog_, in, nsrc);
+    glUniform1i(shader_mgr_->GetUniform(prog_, "uHintDebug"), dbg_mode);
+    glUniform2i(shader_mgr_->GetUniform(prog_, "uHintDebugPx"), dbg_x, dbg_y);
 
     glUniform1i(shader_mgr_->GetUniform(prog_, "uSsrMip"), kTexUnitMip);
     glUniform1i(shader_mgr_->GetUniform(prog_, "uDownW"), kTexUnitDownW);
@@ -526,6 +730,11 @@ const SsrUpsample::Outputs& SsrUpsample::Run(const Inputs& in) {
 
     glDrawArrays(GL_TRIANGLES, 0, 3);
 
+    // 抽样叠加（调试档 5）：状态图刚画完，读回来挑对象再画一遍。
+    if (dbg_mode == 5) {
+        BuildDebugOverlay(in, dbg_ratio, dbg_state, nsrc);
+    }
+
     glUseProgram(static_cast<GLuint>(prev_prog));
     for (int u = 0; u < kTexUnitCount; ++u) {
         glActiveTexture(GL_TEXTURE0 + u);
@@ -538,6 +747,7 @@ const SsrUpsample::Outputs& SsrUpsample::Run(const Inputs& in) {
     if (prev_depth) glEnable(GL_DEPTH_TEST); else glDisable(GL_DEPTH_TEST);
     if (prev_cull) glEnable(GL_CULL_FACE); else glDisable(GL_CULL_FACE);
     if (prev_scissor) glEnable(GL_SCISSOR_TEST); else glDisable(GL_SCISSOR_TEST);
+    if (prev_point_size) glEnable(GL_PROGRAM_POINT_SIZE); else glDisable(GL_PROGRAM_POINT_SIZE);
 
     return outputs_;
 }

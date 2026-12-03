@@ -109,6 +109,7 @@ void SsrOpaqueReflection::Render(const SsrPassInputs& in, unsigned int dst_fbo) 
     qry.rough_tex = in.attr_mat_tex;   // 只读 .a = roughness
 
     const SsrChainResult& result = chain_.Render(src, qry, p);
+    hint_debug_tex_ = result.hint_debug_tex;
 
     // ── 合成：用 SSR 结果替换 3D pass 已加的环境镜面项（写回 3D FBO 的颜色）──
     SsrCompositeInputs ci;

@@ -76,6 +76,10 @@ public:
     SsrOpaqueReflection(const SsrOpaqueReflection&) = delete;
     SsrOpaqueReflection& operator=(const SsrOpaqueReflection&) = delete;
 
+    // 本帧的 hint 抽样叠加图（RGBA8，全分辨率；a = 0 = 无叠加）。
+    // 只有 hint 调试档 5 且**本帧真的跑了 SSR** 时非 0；Renderer 在 tone map 之后混合。
+    unsigned int hint_debug_tex() const { return hint_debug_tex_; }
+
     // 编译属性 pass 的 program，并初始化装置与合成。
     // Pre-condition: GL context 已激活。可重复调用（先内部 Finalize 再重建）。
     void Init(ShaderManager* shader_mgr);
@@ -98,7 +102,8 @@ private:
 
     unsigned int prog_attr_ = 0;          // 属性 pass（Renderer 用；这里只管编译）
     unsigned int prog_attr_cutout_ = 0;   // 属性 pass 的镂空变体
-    unsigned int prog_attr_skinned_ = 0;  // 蒙皮变体（VS 复用 kSkinnedVs）
+    unsigned int prog_attr_skinned_ = 0;
+    unsigned int hint_debug_tex_ = 0;   // 每帧从 SsrChainResult 刷新  // 蒙皮变体（VS 复用 kSkinnedVs）
 
     SsrChain chain_;          // 装置（位置无关）
     SsrComposite composite_;  // 消费端（替换环境镜面项）

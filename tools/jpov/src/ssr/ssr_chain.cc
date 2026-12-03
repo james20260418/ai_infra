@@ -286,6 +286,8 @@ const SsrChainResult& SsrChain::Render(const SsrSource& source, const SsrQuery& 
     ui.hint_enabled = params.hint_enabled;
     ui.hint_debug = params.hint_debug;
     ui.hint_normal_source = params.hint_normal_source;
+    ui.hint_debug_ratio = params.hint_debug_ratio;
+    ui.hint_debug_state = params.hint_debug_state;
     // 调试层会在 hint 总闸关着时也读这些纹理（状态/叠加图）⇒ 一并接上。
     if (params.hint_enabled || params.hint_debug != 0) {
         ui.hit_uv_tex = outs.hit_uv_tex;
@@ -305,6 +307,7 @@ const SsrChainResult& SsrChain::Render(const SsrSource& source, const SsrQuery& 
     const SsrUpsample::Outputs& uo = upsample_.Run(ui);
     result_.reflection_tex = uo.reflection_tex;
     result_.backface_tex = uo.backface_tex;
+    result_.hint_debug_tex = uo.debug_overlay_tex;
     result_.raw_tex = outs.radiance_tex;
     result_.width = uo.width;
     result_.height = uo.height;

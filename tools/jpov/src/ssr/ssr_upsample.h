@@ -24,6 +24,8 @@
 #ifndef JPOV_SRC_SSR_SSR_UPSAMPLE_H_
 #define JPOV_SRC_SSR_SSR_UPSAMPLE_H_
 
+#include <vector>
+
 namespace jpov {
 
 class ShaderManager;
@@ -64,8 +66,12 @@ public:
         // 替换率的掠射项（与主 pass 的 A 掠射淡出同一套 kappa 公式）。
         float grazing_start = 2.0f;         // kappa ≥ 它开始降低替换率
         float grazing_end = 10.0f;          // kappa ≥ 它替换率为 0
-        int hint_debug = 0;                 // 0=关 1=三色状态 2=叠加 3=alpha（只影响显示）
+        int hint_debug = 0;                 // 0=关 1=三色状态 2=叠加 3=alpha 4=置信度 5=抽样叠加
         int hint_normal_source = 1;         // 1=双线性低分法线；0=全分辨率法线
+        // 抽样叠加（hint_debug == 5）：在状态 == hint_debug_state 的像素里按 1/N 抽样，
+        // 把射线/实际命中点/4 个 Q 核画到 debug_overlay_tex（同一对象一种紫色系颜色）。
+        int hint_debug_ratio = 50;           // > 1：抽样比例 1/N
+        int hint_debug_state = 5;            // 要抽的状态（5 = 橙 / 窗口外命中）；调试用
         float tan_half_fov_y = 0.0f;        // > 0（hint 打开时必填）
         float aspect = 0.0f;                // > 0（hint 打开时必填）
         float max_distance_m = 0.0f;        // > 0（hint 打开时必填）
@@ -82,6 +88,9 @@ public:
     struct Outputs {
         unsigned int reflection_tex = 0;  // RGBA32F：rgb = 辐亮度，a = 覆盖率
         unsigned int backface_tex = 0;    // R8UI：bit0
+        // 抽样叠加图（RGBA8，全分辨率）：a = 0 表示这里没有叠加。
+        // **只有** hint_debug == 5 时非 0；其余档位恒 0（消费端据此决定是否混合）。
+        unsigned int debug_overlay_tex = 0;
         int width = 0;
         int height = 0;
     };
@@ -101,10 +110,24 @@ public:
 private:
     void EnsureTargets(int w, int h);
     void DestroyTargets();
+    void EnsureOverlayTarget(int w, int h);
+    void DestroyOverlayTarget();
+    // 抽样叠加：读回状态 → 选对象 → 用线段/点画进 overlay。
+    // Pre-condition: 主 pass 已经画完（状态纹理里有本帧结果）。
+    void BuildDebugOverlay(const Inputs& in, int ratio, int state, int normal_source);
+    // hint 相关的 uniform（核心块 + 抽样绘制 program 共用；调用前先 glUseProgram）。
+    void SetHintUniforms(unsigned int prog, const Inputs& in, int normal_source);
 
     ShaderManager* shader_mgr_ = nullptr;
     unsigned int prog_ = 0;
     unsigned int fbo_ = 0;
+    unsigned int debug_state_tex_ = 0;   // R8UI：bit0-3 = gHintState，bit4 = 背面命中
+    unsigned int overlay_fbo_ = 0;
+    unsigned int overlay_tex_ = 0;       // RGBA8 全分辨率叠加图
+    unsigned int prog_debug_draw_ = 0;   // 抽样叠加（GL_LINES/GL_POINTS）
+    int overlay_w_ = 0;
+    int overlay_h_ = 0;
+    std::vector<unsigned char> state_readback_;
     Outputs outputs_;
     int width_ = 0;
     int height_ = 0;

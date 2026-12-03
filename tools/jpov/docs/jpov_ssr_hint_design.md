@@ -563,3 +563,63 @@ disp_px ≈ f_px · Δz · sinφ / D
 8. 调试层拆成 `ssr_hint_debug_glsl.h`（叠加图 / 状态色），核心在 `ssr_hint_glsl.h`；
    `SsrHintRay` 统一构建射线，`SsrHintDdaSegment` 只做区间内 DDA，便于后续加"沿射线
    特殊 Q 核"（只在候选生成阶段追加区间）。
+
+---
+
+## 16. 调试档 5：橙色像素抽样叠加（2026-12-03）
+
+目的：**亲眼看"Q 核为什么够不到真实命中"**。状态 5（橙）= 窗口内没中、整条射线在别处
+命中 —— 它正是 Q 核力所不能及的那批像素。逐个看不可能，于是按 1/N 抽样，把每个样本的
+三个元素画在同一张叠加图上，**同一对象用同一种紫色系颜色**（5 色循环），便于对上号。
+
+### 16.1 画什么
+
+| 元素 | 画法 | 语义 |
+|---|---|---|
+| 高分辨率射线 | 细线段 `P → 实际命中点`（无命中时画到屏幕裁剪端） | 本像素自己的射线 |
+| 实际命中点 | 大圆点（直径 9 px） | 整条射线 DDA 命中的格子 |
+| Q 核（4 个） | 小圆点（直径 5 px） | 4 个 P 核各自的低分辨率命中位置 |
+
+三个元素都由 `SsrHintSample(..., out SsrHintTrace)` 在同一次调用里产出（新增 trace 出参），
+抽样叠加的顶点着色器直接调**同一个函数** —— 画出来的就是算法实际用的射线/命中/Q，
+不是另写一遍的近似。
+
+### 16.2 实现（四段，全部只在调试档运行）
+
+1. **状态附件**：升采样 FBO 加第三个 MRT `debug_state_tex`（R8UI，bit0-3 = `gHintState`，
+   bit4 = 背面命中）。生产档只多一次 R8 写入；不是调试档时值为 0。
+2. **抽样（CPU）**：`glGetTexImage` 读回状态图（1 字节/像素），挑 `state == 5` 且
+   `HashPixel(x,y) % N == 0` 的像素；按 hash 升序取前 32 个（**确定性**：同机位同对象，
+   不随帧闪烁）。抽样比例滑条 = 1/N（默认 50）。
+3. **画（GPU，实例化）**：`ssr_hint_debug_draw` program，`glDrawArraysInstanced`
+   三趟（GL_LINES / GL_POINTS / GL_POINTS），顶点着色器里算 trace、输出 NDC；
+   点用 `gl_PointCoord` 裁成圆。
+4. **混合位置**：叠加图画进独立的 RGBA8 纹理，**在 tone map / sRGB 之后**按 alpha 混合
+   （`Renderer` 的 tonemap pass 多一个 `uOverlayTexture`）。这样色板不会被曝光/ACES
+   改变色相；同时**完全不碰反射图**（测试断言逐字节相同）。
+
+### 16.3 旋钮与入口
+
+- 面板：`SSR hint 调试` 第 4 项「橙色抽样（射线/命中/Q核）」+ `SSR hint 抽样 1/N` 滑条。
+- 环境变量（headless 拍摄）：`SSR_HINT_SAMPLE=<N>`（配合 `SSR_HINT=1` 出
+  `ssr_hint_sample.png`）；`SSR_HINT_SAMPLE_STATE=<1..5>` 换抽样状态（默认 5 = 橙）。
+- 上限 32 个对象（`kSsrHintDebugMaxObjects`）：超出时取 hash 最小的 32 个。
+
+### 16.4 验证
+
+- GPU 测试 `SsrHintGpu.DebugSampleOverlayDoesNotChangeImage`：
+  ① 非调试档不产出叠加图；② 调试档 overlay 非 0 且真的画了像素；
+  ③ 反射图与 backface 与调试档 0 **逐字节相同**（"只影响显示"的可执行断言）；
+  ④ 没有候选对象时 overlay 纹理句柄 = 0（消费端不混合）。
+- 场景 1（1280×720，N=2，1/50 抽样）：32 个对象、5 种颜色全部出现；
+  每个样本像素处都有自己颜色的像素（用调色板精确值反查）。
+- 关掉调试档（默认）⇒ `--capture-ssr` 8 张与 main **逐字节相同**。
+
+### 16.5 踩到的坑
+
+1. **sampler 是 per-program 状态**：抽样 VS 复用了 hint 核心，但只重设了 hint 的 5 个
+   sampler，漏了 `uDownW/uDownNormal/uQueryDepth/uQueryNormal` ⇒ 它们默认停在 0 号单元，
+   读到 mip 纹理当深度，**只有一部分射线"看起来对"**（随机命中），非常难从画面上认出来。
+   已把 hint 核心用到的全部 sampler 收进 `SetHintUniforms`。
+2. **`glUniform1iv/2iv` 不在 GL 1.1 导出表里**（MinGW 交叉编译链接失败）⇒ 已补进
+   `third_party/gl_loader-mingw`（类型 + extern + 别名 + `LOAD_FUNC` + `DEFINE_PTR` 五处）。

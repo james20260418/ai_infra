@@ -120,6 +120,20 @@ std::vector<float> ReadRgba(unsigned int tex, int w, int h) {
     return out;
 }
 
+std::vector<unsigned char> ReadRgba8(unsigned int tex, int w, int h) {
+    unsigned int fbo = 0;
+    glGenFramebuffers(1, &fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+    const GLenum buf = GL_COLOR_ATTACHMENT0;
+    glDrawBuffers(1, &buf);
+    std::vector<unsigned char> out(static_cast<size_t>(w) * h * 4, 0);
+    glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, out.data());
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glDeleteFramebuffers(1, &fbo);
+    return out;
+}
+
 std::vector<unsigned char> ReadR8(unsigned int tex, int w, int h) {
     unsigned int fbo = 0;
     glGenFramebuffers(1, &fbo);
@@ -483,6 +497,66 @@ TEST(SsrHintGpu, OffRayWindowDoesNothing) {
     }
 
     glDeleteTextures(1, &hit_uv);
+    DeleteFixture(&f);
+    up.Finalize();
+}
+
+
+// ⑤ 抽样叠加（调试档 5）：只产出一张独立叠加图，**不改**反射图/backface。
+//   状态选 3（窗口内命中）⇒ fixture 里探针像素一定会被抽到（ratio = 2 ⇒ 约一半像素）。
+//     · overlay 非 0，且确实有像素 alpha = 1（真的画了东西）；
+//     · reflection / backface 与 debug = 0 逐字节相同（"只影响显示"的可执行断言）。
+//   负向验证：把 FragDebugState 或叠加绘制误写进 FragReflection ⇒ 第二条会红；
+//   把 uDbgCount 置 0 ⇒ 第一条会红。
+TEST(SsrHintGpu, DebugSampleOverlayDoesNotChangeImage) {
+    GlEnv::Get().Ensure();
+    ShaderManager mgr;
+    Fixture f = MakeFixture();
+    SsrUpsample up;
+    up.Init(&mgr);
+
+    const unsigned int hit_uv =
+        UploadUniformHitUv((f.hit_cx + 0.5f) / kFullW, (f.hit_cy + 0.5f) / kFullH);
+
+    SsrUpsample::Inputs ui = MakeUpsampleInputs(f, hit_uv, /*hint_on=*/false);
+    const SsrUpsample::Outputs& base = up.Run(ui);
+    const std::vector<float> base_rgba = ReadRgba(base.reflection_tex, kFullW, kFullH);
+    const std::vector<unsigned char> base_bf = ReadR8(base.backface_tex, kFullW, kFullH);
+    EXPECT_EQ(0u, base.debug_overlay_tex) << "非调试档不应该产出叠加图";
+
+    ui.hint_debug = 5;
+    ui.hint_debug_ratio = 2;
+    ui.hint_debug_state = 3;
+    const SsrUpsample::Outputs& dbg = up.Run(ui);
+    ASSERT_NE(0u, dbg.debug_overlay_tex) << "有绿色像素却没有叠加图";
+    const std::vector<float> dbg_rgba = ReadRgba(dbg.reflection_tex, kFullW, kFullH);
+    const std::vector<unsigned char> dbg_bf = ReadR8(dbg.backface_tex, kFullW, kFullH);
+    EXPECT_EQ(0, std::memcmp(base_rgba.data(), dbg_rgba.data(), base_rgba.size() * sizeof(float)))
+        << "调试叠加不许改反射图";
+    EXPECT_EQ(0, std::memcmp(base_bf.data(), dbg_bf.data(), base_bf.size()))
+        << "调试叠加不许改 backface";
+
+    const std::vector<unsigned char> ov = ReadRgba8(dbg.debug_overlay_tex, kFullW, kFullH);
+    int painted = 0;
+    for (size_t i = 3; i < ov.size(); i += 4) {
+        if (ov[i] != 0) {
+            ++painted;
+        }
+    }
+    EXPECT_GT(painted, 0) << "叠加图上一个像素都没画（对象列表为空或绘制没跑）";
+
+    // 没有候选对象时（Q 全无效 ⇒ 状态 4，没有状态 5 的像素）⇒ 不产出叠加图，
+    // 且消费端看到的是 0（tone map 不混合），而不是一张全 0 的叠加图。
+    const unsigned int no_hit_uv = UploadUniformHitUv(-1.0f, -1.0f);
+    SsrUpsample::Inputs no_hit = MakeUpsampleInputs(f, no_hit_uv, /*hint_on=*/false);
+    no_hit.hint_debug = 5;
+    no_hit.hint_debug_ratio = 2;
+    no_hit.hint_debug_state = 5;
+    const SsrUpsample::Outputs& none = up.Run(no_hit);
+    EXPECT_EQ(0u, none.debug_overlay_tex) << "没有候选对象时不该产出叠加图";
+
+    glDeleteTextures(1, &hit_uv);
+    glDeleteTextures(1, &no_hit_uv);
     DeleteFixture(&f);
     up.Finalize();
 }
