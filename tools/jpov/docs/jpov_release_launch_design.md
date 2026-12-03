@@ -133,6 +133,33 @@ Release 附件清单：`win64.zip` / `linux-x64.tar.gz` / `src.tar.gz` / `SHA256
 
 ### T4 · 版本与兼容契约
 
+**先澄清「冻结」是什么**：它不是「每个大版本存一份头文件快照」，而是**一个承诺 + 一组规则**。分为三层：
+
+| 层级 | 承诺 | 用户升级时要做 | 我们付出的代价 |
+|---|---|---|---|
+| **L0 不冻结** | 没有 | 每次都可能改代码 | 0，但“库”就没意义 |
+| **L1 源码级（API）** | 1.x 内 `#include` 照旧能编过；只增不删 | **重新编译** | 低：头文件可以随便加新东西 |
+| **L2 二进制级（ABI）** | 1.x 内**不用重编**，直接换 `.so` | 什么都不用做 | 高：已有 struct 一个字节都不能动 |
+
+**关键洞察：一旦发 `.so`，用户默认就期待 L2。** 拿动态库的心理契约就是「换库不用重编」；只做 L1 的话，每次升级都要重编，那不如直接发源码。而且——**soname 本身就是 L2 的物理表示**：`libjpov.so.1` 里的 `1` 就是「major 1 的 ABI」。所以你说「每个大版本号一个固定配置」，**直觉完全正确**，只是它叫 ABI 而不是「头文件配置」。
+
+**但 1.0 应该只承诺 L1，不承诺 L2。理由（2026-12-03 推论）**：
+
+> License 定为「只有 Danis 能用」⇒ 消费者只有你自己 ⇒ 库和程序始终**一起重编** ⇒ 根本不需要「换 `.so` 不重编」这个能力。
+
+L1 下，`render_command.h` 加字段是**完全安全**的（重编就好）—— N1 那个「3174 行冻结」的难题**直接消失**。代价只是手册里必须写一句：**升级 JPOV 必须重新编译你的程序**。
+
+**1.x 内的规则（L1 语义）：**
+
+| 允许 | 不允许 |
+|---|---|
+| 新增函数 / 类 / struct | 删或改已有函数签名 |
+| 枚举末尾追加新值 | 改已有 struct 的字段顺序 / 类型 / 语义 |
+| 任意加字段（因为要重编） | 改枚举已有值的含义 |
+| 改实现、加 pass、改渲染结果 | 改已有类的继承关系 / 虚函数表 |
+
+**将来真要发给第三方时，再升到 L2**（那时才需要 struct 版本化 / `SetOption` 拆旋钮，即 N1 的两个方案）。
+
 - **版本号单点化**：`include/jpov/version.h` 里 `JPOV_VERSION_MAJOR/MINOR/PATCH` 宏 + 运行时 `jpov::VersionString()`。`VERSION` 文件和 git tag 必须一致（由 `release.sh` 校验）。
 - **语义化版本**，但 1.0 只冻结**最小面**：
 
@@ -406,6 +433,8 @@ libstdc++（GCC 11 ABI）/ glibc ≥ 2.35
 | Q8 | 手册要不要内嵌进 launcher（F1 打开）？ | 要，`ShellExecute`/`xdg-open` 打开 html |
 | Q9 | 1.0 冻结哪几个头？ | 4 个（见 T4 表），其余标 experimental |
 | Q10 | 环境契约做到哪一步？ | ①`INSTALL-library.md` + `INSTALL-tools.md` + ②`--env-check` 进 1.0；③CI 跑 Dockerfile 放 1.0 后（已定） |
+| Q11 | 兼容层级承诺到哪一级？ | **L1（源码级）**；L2（ABI）等真要发给第三方时再谈 |
+| Q12 | 许可证选型？ | **专有 / All rights reserved**（只有 Danis 可用）；第三方 notice 单独保留（已定） |
 
 ---
 
@@ -417,17 +446,26 @@ libstdc++（GCC 11 ABI）/ glibc ≥ 2.35
 |---|---|
 | T1 | **A 应用型 + D 库型（Ubuntu-only）**；撤销 C 源码型（救不了 Windows 开发者） |
 | T3 | 不发 `.dll`/`.so` 给 MSVC 工程；C ABI 门面列 2.0；平台契约只锁 Ubuntu 22.04 + GCC 11 + CXX11 ABI |
+| T4 | **只承诺 L1（源码级 / API）**，不承诺 L2（ABI）；`soname` 仍用 `.1`，手册写明「升级必须重编」 |
 | T8 | **A/C 两份 `INSTALL-*` + `jpov.pc` + `sbom.spdx.json`**；B（维护者环境）留在 Docker，不写给用户 |
+| N2 | **专有（Proprietary）**：`LICENSE` 写「All rights reserved / 仅授权使用」；**第三方 notice 仍必须随二进制发**（两件事） |
+| N1 | **因 T4 降为 L1 而自动降级**：1.0 不需要 struct 版本化 / `SetOption`；只剩头文件封闭化（P1b） |
 
 ### 8.2 第二批 · 待讨论（按对 1.0 的影响排序）
 
 | # | 话题 | 为什么必须现在谈 | 需要产出 |
 |---|---|---|---|
-| **N1** | **API 面与冻结策略** | `render_command.h` 3174 行整份进 ABI，加字段即破坏；这一条直接决定 P1b 是 1 个 PR 还是 3 个 | 三选一：整份冻结 / struct 版本化 / `SetOption` 拆旋钮 |
-| **N2** | **许可证与合规** | 发库给别人用，License 和第三方 notice 是硬要求（glog BSD-3 / glfw zlib / protobuf BSD-3 / opencv Apache-2.0 / ufbx MIT…）；Blender GPL 只能待在离线资产链 | 我方 License 选型 + `LICENSES/` + SBOM 生成 |
 | **N3** | **质量门的阀值与预算** | G4 跑多久、G5 阈值多少、gold 基线谁批准更新 —— 没有数字就没有门 | 三个数字 + 基线变更流程 |
 | **N4** | **Demo 门面与 examples** | launcher 形态、Core/Lab 划分、`examples/` 三个样例的内容 —— 这直接决定“库好不好上手” | 一版原型 |
 | **N5** | **发布流程与事故处理** | `release.sh` 细节 + hotfix 路径 + tag 打错/包有 bug 怎么回滚 | 脚本 + 一页回滚预案 |
+
+### 8.2.1 许可证的现实补充（N2 定稿细节）
+
+- 当前 `james20260418/ai_infra` 是 **public repo**，且**仓库里没有 LICENSE 文件**。GitHub 对「无 LICENSE」的默认解释是「保留所有权利」（别人可以看、可以 fork，但不能用于自己的产品、不能再分发）。
+- **这个默认靠不住**：它是隐式约定，别人不会去看。**必须显式加 `LICENSE`**，一句话就够：`Copyright (c) 2026 Danis. All rights reserved. 未经书面授权，不得使用、复制、修改或分发。`
+- **但技术上是挡不住的**：public 仓库的源码始终可见。真要「只有你能用」，只能转 private（代价：CI 分钟数计入配额、外部协作者要加会员）。
+- **两条边界别混**：我方 License（专有） vs 第三方 notice（BSD/zlib/Apache 要求**保留版权声明与免责声明**）。后者即使我们专有也**必须**随二进制散发，否则就是许可违约。
+- Blender 是 GPL，**只能待在离线资产链**，不进运行时 —— 这条已写在 `jpov_environment.md`，发版时保持。
 
 ### 8.3 可后置（1.0 不做，但要记着）
 
