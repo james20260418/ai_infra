@@ -1,0 +1,303 @@
+# JPOV 发版（Release / Launch）设计 — 1.0 的必要条件与执行细节
+
+> **状态**：讨论稿 · 2026-12-03 · 未拍板
+> **用途**：定义「JPOV 满足什么条件才可以对外发一个版本」，以及发版要执行的具体步骤。
+> §2 是七个需要逐条拍板的话题，每条我给了选项 + 推荐 + 代价；§7 是收敛后的 9 个问题。
+> 拍板后 §4 直接转成执行清单。
+
+**一句话判断**：
+**「发 exe」今天就能做到，剩下的只是流程；「被别人当库链接」今天做不到 —— 而且不是因为难，是因为没有出口。**
+
+---
+
+## 0. 这篇文档的读法
+
+| 章节 | 内容 | 谁看 |
+|------|------|------|
+| §1 | 现状盘点（带证据，先对齐认知） | 都看 |
+| §2 | 七个待定话题：问题 / 选项 / 推荐 / 代价 | **Danis 拍板** |
+| §3 | 1.0 范围提案（做什么 / 不做什么） | 都看 |
+| §4 | 发版必要条件 R1~R11（可判定） | 都看 |
+| §5 | 执行清单（按序） | 我执行 |
+| §6 | 明确不做（防 scope creep） | 都看 |
+| §7 | 9 个问题 + 我的默认答案 | **Danis 回复** |
+
+---
+
+## 1. 现状盘点（事实，全部有出处）
+
+| # | 维度 | 现状 | 证据 |
+|---|------|------|------|
+| 1 | 构建系统 | Bazel 单仓，**离线可复现**（WORKSPACE 里没有任何 `http_archive`，第三方全在 `third_party/`） | `WORKSPACE` 注释 |
+| 2 | Linux 产物 | ELF，需要 DISPLAY（WSL 里用 `xvfb-run`） | `tools/jpov/build_jpov_demo.sh` |
+| 3 | Windows 产物 | **MinGW 交叉编译 + 全静态**（`--copt=-static --linkopt=-static`），单个 `.exe` 可双击 | `.bazelrc` `build:windows` 段 |
+| 4 | 可执行体 | **25 个 `cc_binary`**（含 10 个 `.exe` 变体）+ 12 个 `build_*.sh` | `grep -c 'cc_binary(' tools/jpov/BUILD` |
+| 5 | 测试 | **168 个 test target** | `bazel query 'tests(//tools/jpov/...)'` |
+| 6 | 资源体积 | `tools/jpov/assets` **149 MB** | `du -sh` |
+| 7 | 库化程度 | **零出口**：全仓没有 `cc_shared_library` / `pkg_tar` / `install` / `exports_files`（jpov 侧） | `grep` 全仓 |
+| 8 | 公共头封闭性 | `include/jpov/jpov.h` **直接 include `tools/jpov/src/renderer.h`、`src/gltf_loader.h`**，还 include `<GLFW/glfw3.h>` | 读文件 |
+| 9 | include 路径风格 | 仓库根相对（`#include "tools/jpov/interface/..."`）⇒ 消费者必须复制整个仓库目录布局 | 读文件 |
+| 10 | 依赖形态先例 | glog / GLFW 用**预编译静态库**放 `third_party/`；protobuf 源码构建；gtest 随身 | `WORKSPACE` |
+
+**由此得到三条结论：**
+
+1. **双平台产物已解决** —— Windows 包在 Linux 构建机上交叉编译产出，**不需要 Windows 构建机**。这是很大的优势，别丢。
+2. **「发布库」的真正障碍不是编译，是接口边界**：公共头伸进 `src/`、依赖 GLFW 头、include 路径绑定仓库布局。这三条任意一条存在，别人就拿不走。
+3. **可执行体太多、没有门面**：25 个 binary 平铺给用户 = 没有产品。
+
+---
+
+## 2. 七个待定话题
+
+### T1 · 发布定位：1.0 到底发布什么？
+
+| 选项 | 含义 | 代价 |
+|------|------|------|
+| **A 应用型** | dist 里只有 `exe + assets + 手册`，库不对外 | 低。今天就能做 |
+| **B 库型** | 头文件 + `libjpov.a` / `.so` / `.dll`，第三方工程 link 进来 | 高：要洗公共头 + 定 ABI（见 T3），工作量 ≥ 2~3 个 PR |
+| **C 源码型** | 给源码 + Bazel，别人自己编进自己工程 | 中：要保证外部机器能复现（已基本满足，见 §1-1） |
+
+**推荐：1.0 = A（完整）+ C（附带说明）；B 只做「接口承诺」，不产二进制。**
+
+理由：B 的坎全在 ABI 和公共头，把它和 1.0 绑死会拖到明年。而 A/C 已经能覆盖真实需求 —— 现在唯一的用户是 agent 和 Danis 本人，他们要的是「能跑出图」。
+
+> **判据**：用户拿到 dist 能双击跑起来；引擎侧拿源码能在自己工程里编出一份。
+
+---
+
+### T2 · 分发形态：release 到底长什么样
+
+先纠一个常见误解：**「固定的 git 分支」不是发布物**。分支会动，发布物必须不可变。
+
+| 标识 | 作用 | 可变性 |
+|------|------|--------|
+| `v1.0.0` **tag** | **发布的唯一真身** | 不可变 |
+| `release/1.x` 分支 | 可选，只收 hotfix | 可变 |
+| GitHub Release 附件 | 实际交付给用户的二进制 | 不可变（附件不可改，只能重发） |
+
+**推荐：只打 tag，不开长期 release 分支。** hotfix 走 `fix/xxx` → PR → main → 打 `v1.0.1`。理由：双分支必然漂移，等真有人在 1.0 上等 bugfix 了再开分支也不迟（那时才有人需要）。
+
+**dist 目录结构（提案）：**
+
+```
+jpov-1.0.0-win64/
+├── jpov.exe                  # 门面启动器（T6）
+├── bin/                      # 13 个 viewer exe
+├── assets-core/              # demo 必需的最小资源
+├── docs/
+│   ├── jpov_reference.html   # 用户手册（单文件，双击即开）
+│   └── THIRD_PARTY_LICENSES.md
+├── VERSION
+└── SHA256SUMS
+```
+
+Release 附件清单：`win64.zip` / `linux-x64.tar.gz` / `src.tar.gz` / `SHA256SUMS` / `jpov_reference.html`（单独一份，方便只想要手册的人）。
+
+**依赖策略（沿用现状，写进文档）**：全静态 ⇒ dist 里**不会出现任何第三方 dll**，只有 Windows 自带的 `opengl32.dll` / `msvcrt.dll`。这是「双击就能跑」的根本原因，也是 1.0 不该改成动态链接的理由。
+
+**体积问题**：assets 149 MB。推荐拆成 `assets-core`（默认包，只放 demo 必需，目标 < 30 MB）+ `assets-full.zip`（可选下载）。理由：150 MB 的 zip 在微信/邮件里传不动，而大部分场景用不到全部模型。
+
+---
+
+### T3 · 跨平台与 ABI（最硬的一题）
+
+**你的问题**：「JPOV 是个 Linux 环境的库，它是否可以被某个 Windows 工程使用并编译出双平台可运行的产物？」
+
+**答案分三层，必须分开说，否则一定会踩坑：**
+
+1. **源码级复用：可以，而且已经很顺。** 同一个仓库在同一台 Linux 机器上编出 Linux ELF 和 Windows PE，两边行为一致。这是 JPOV 现在最强的地方。
+2. **Windows 工程 link 我们的 Windows 产物：取决于编译器。**
+   - 用 **MinGW** 的工程 → 可以（同一套 GCC ABI）。
+   - 用 **MSVC** 的工程 → **不行**，链接期就失败。原因：C++ ABI 不兼容 —— 名字修饰（name mangling）、异常/RTTI 实现、`std::string`/`std::vector` 内存布局、`new`/`delete` 归属全都不一样。不是"可能出问题"，是**符号名根本对不上**。
+3. **Linux 工程 link 我们的 Linux 产物：可以，但要同编译器同 libstdc++ 大版本**（跨版本 `std::string` 的 ABI 有历史坑）。全静态链接能规避大半。
+
+**如果想"任意工程都能用"，唯一稳定解是 C ABI 门面**：`extern "C"` 导出 + opaque handle + POD 结构体（对标 Vulkan / SDL 的做法）。代价：要重新设计一整套跨边界 API，且跨边界**不能传 STL 容器、不能共享所有权**，等于在现有 C++ 接口外再造一层。
+
+**推荐：1.0 明说不承诺 MSVC / 不承诺二进制兼容，只承诺「同编译器、源码级」；C ABI 门面列 2.0 候选。**
+
+理由：C ABI 门面的工作量约等于重写接口层，而现在的消费者（agent、自己的 viewer）都在同一个仓库里用源码编译，收益为零。但**文档必须写清楚**，否则这就是未来最大的技术债 —— 有人拿 `.dll` 塞进 MSVC 工程，折腾两天，最后骂 JPOV 不好用。
+
+> 附带结论：**1.0 不发 `.so` / `.dll` 供外部链接，只随源码发 `.a`（或干脆不发库，让人自己编）。** 发了就等于承诺了一个我们维护不了的 ABI。
+
+---
+
+### T4 · 版本与兼容契约
+
+- **版本号单点化**：`include/jpov/version.h` 里 `JPOV_VERSION_MAJOR/MINOR/PATCH` 宏 + 运行时 `jpov::VersionString()`。`VERSION` 文件和 git tag 必须一致（由 `release.sh` 校验）。
+- **语义化版本**，但 1.0 只冻结**最小面**：
+
+| 稳定面（1.x 只增不删） | 其余 |
+|---|---|
+| `jpov.h`（umbrella） | 所有 `src/` 下的东西：**明确 private** |
+| `interface/render_command.h` | `interface/*` 其余头文件：**experimental**（可随时改） |
+| `interface/input_snapshot.h` | `tools/` 下的工具 |
+| `interface/window_info.h` | |
+
+- **experimental 的表示法**：头文件首行写 `// EXPERIMENTAL — 1.x 内可能破坏性变更`，并在手册的 API 表里用一列标注。不搞命名空间隔离（成本高、收益低）。
+- **废弃策略**：先标 `[[deprecated("use X")]]` 至少一个 minor 版本，下个 major 删。
+- **已知债务**：`DESIGN.md` 自己写明「早期 API 描述与代码不一致，以代码为准」⇒ 契约的唯一出处必须是新建的 `docs/reference/api.md`，`DESIGN.md` 降级为历史设计文档。
+
+---
+
+### T5 · 质量门（含你说的「更大规模集成测试」）
+
+现在有 168 个 test target + 一批 gold 图。发版需要在这之上加，**但不要加错方向**：
+
+| 门 | 内容 | 现状 | 缺口 |
+|----|------|------|------|
+| G1 编译 | Linux 全量 + Windows 交叉全量 | ✅ | 无 |
+| G2 单测 | 168 targets | ✅ | 无 |
+| G3 黄金图 | 现有 gold 全过 | ✅ | 无 |
+| G4 **场景矩阵 e2e** | 所有 `--capture-*` 跑一遍，产出 gallery + diff | ❌ | **新增** |
+| G5 **跨平台一致性** | Linux 产物 vs Windows 产物 同场景对比 | ❌ | **新增** |
+| G6 **干净机 smoke** | 无开发环境的 Windows 上双击能开、能截 | ❌ | **新增（人工）** |
+| G7 soak / 泄漏 | 30 min 不崩、内存不涨；ASAN 跑一轮 | ❌ | **新增（可只记录不断言）** |
+
+**两个关键判断，避免 G5 变成假门禁：**
+
+1. **跨平台不能比 gold 像素。** Linux 侧跑的是 llvmpipe（软件 Mesa），Windows 侧是真 GPU，光照/浮点/纹理过滤必然有差。G5 只能做**结构性 smoke**：同一场景出图成功 + 关键区域颜色均值差在阈值内 + 分辨率/Alpha 通道一致。**别承诺跨平台像素级一致，那是做不到的。**
+2. **gold 只在"同平台同工具链"内有效。** 现有 gold 是 Linux/llvmpipe 基线，Windows 跑同一批 test 必须允许 diff（或者 Windows 侧不跑 gold，只跑 smoke）—— 这条要写进文档，否则 CI 一开 Windows 就红。
+
+G4 的场景矩阵：把 13 个 viewer 的 capture 开关列成一张表（`--capture-*` × 场景号 × 输出张数），release 前全跑，输出 `gallery/index.html`（缩略图墙）+ `report.json`（每张的路径/尺寸/哈希）。**这张表本身就是手册的一部分**，一举两得。
+
+---
+
+### T6 · Demo 怎么给用户（把 25 个 viewer 包装成"产品"）
+
+**先说不要做的**：不要合并二进制。25 个 exe 的代码路径差异很大（各自的 App 类、各自 main），合并成一个多模式 exe 是重构级工作量 + 回归风险，收益只是"少几个文件"。
+
+**推荐：一个 native launcher + 分层目录。**
+
+- `jpov.exe` = 启动器：一个窗口列出场景卡片（名称 / 一句话 / 缩略图），点一下 `CreateProcess` / `fork+exec` 启动 `bin/` 下对应 exe。JPOV 自己有 `ui.h` + 字体渲染，做一个列表页约 200 行，无新依赖。
+- **反面教材：用 HTML 索引页启动 exe。** 浏览器对 `file://` 指向可执行文件会拦截/弹下载提示，Edge/Chrome 行为不一致，体验不可控。HTML 只用来**看文档和截图**，不用来启动程序。
+- **分层**（解决"淹没感"）：
+  - `Core`：`jpov_demo`（最小 render command 示例）、`jpov_skylight_viewer`（综合验收）、`jpov_model_viewer`（模型查看）
+  - `Lab`：其余 10 个（fog / particle / strip / soft_mesh / sp_ui / polyline / text / pick_highlight / fbx …），在 launcher 里折叠到第二个页签
+- 手册 = `docs/reference/*.md`（源）+ `jpov_reference.html`（单文件产物，pandoc `--embed-resources`），随 dist 发；launcher 里放一个「打开手册」按钮（`ShellExecute` / `xdg-open`）。
+
+---
+
+### T7 · 发版流程自动化
+
+一个脚本 `tools/jpov/release.sh <version>`，把"人肉记忆"变成"机器检查"：
+
+```
+ 1. 前置校验     git 干净 / 在 main / tag 不存在 / version 一致
+ 2. 构建        bazel build //tools/jpov/...            (Linux)
+                bazel build //tools/jpov/... --config=windows
+ 3. 测试        bazel test  tests(//tools/jpov/...)      (168 targets)
+                gold 全过
+ 4. 场景矩阵    跑 G4 表 → gallery/ + report.json
+ 5. 打包        收集 exe/assets/docs → dist/
+ 6. 自检        解压到干净目录，校验无绝对路径依赖、手册可开、exe 能 --version
+ 7. 校验和      SHA256SUMS
+ 8. 打 tag      git tag -a v<version>（本地，不推）
+ 9. 人工闸门    Danis 确认后：git push --tags + 建 GitHub Release + 上传附件
+```
+
+第 9 步必须人工 —— 和 PR merge 一样，发布权在 Danis 手上。
+
+---
+
+## 3. 1.0 范围提案
+
+**做：**
+
+- [x] 单文件手册 `jpov_reference.html` + Markdown 源（三层地图：L0 一页纸 / L1 每子系统一页 / L2 链到 design doc）
+- [x] `start` 启动器 + Core/Lab 分层
+- [x] `release.sh` 全流程 + `VERSION` + `SHA256SUMS`
+- [x] G4 场景矩阵 + gallery
+- [x] G6 干净机 smoke（一次人工验收，记录在 `docs/release/1.0.0-smoke.md`）
+- [x] 版本宏 + `jpov::VersionString()`
+- [x] `THIRD_PARTY_LICENSES.md`
+- [x] 公共头现状的**如实说明**（"库形态需要源码编译，不支持 MSVC 二进制链接"）
+
+**不做（见 §6）：** 库二进制分发、C ABI、MSVC、包管理器、跨平台像素级一致、多语言绑定。
+
+---
+
+## 4. 发版必要条件（Definition of Release-Ready）
+
+> 全部满足才算「可以发」。每条都可判定，不可判定的一律降级为"记录"。
+
+- **R1** `VERSION` / `version.h` / git tag 三者一致（脚本校验）
+- **R2** Linux 全量构建通过
+- **R3** Windows 交叉全量构建通过
+- **R4** 168 个 test target 全绿
+- **R5** 现有 gold 全过（同平台基线）
+- **R6** G4 场景矩阵全过，`gallery/` + `report.json` 产出
+- **R7** G5 跨平台结构一致性通过（阈值见 §2-T5）
+- **R8** G6 干净机 smoke 通过（人工签字，附截图）
+- **R9** dist 自检：解压即用、手册可开、`jpov.exe --version` 正确
+- **R10** 手册与代码一致性：`include/jpov/*.h` 清单与 `docs/reference/api.md` 的表格 diff 为空
+- **R11** `SHA256SUMS` 与全部附件对应
+- **R12** 发布由 Danis 点「发」（同 PR merge 规则）
+
+---
+
+## 5. 执行清单（拍板后按序，粗估）
+
+| 阶段 | 事项 | 产出 | 粗估 |
+|------|------|------|------|
+| P0 | 拍板 §7 的 9 个问题 | 本文档更新为「定稿」 | 1 轮对话 |
+| P1 | 手册骨架（`docs/reference/` + pandoc 构建） | `jpov_reference.html` | 1 PR |
+| P2 | 版本号单点化 + `--version` + `-h` 统一 | 版本可查询 | 1 PR（小） |
+| P3 | `release.sh` + dist 打包 + 自检 | 能产出 zip | 1 PR |
+| P4 | G4 场景矩阵 + gallery | 矩阵表 + 出图脚本 | 1 PR |
+| P5 | launcher | `jpov.exe` 列表页 | 1 PR |
+| P6 | G6 干净机验收 + R 清单逐条勾 | `docs/release/1.0.0.md` | 人工 |
+
+顺序理由：**P1 先做**，因为手册会逼迫我们把 CLI/API 口径定下来，后面的 P3/P4 都依赖它。
+
+---
+
+## 6. 明确不做（防 scope creep）
+
+| 不做 | 理由 |
+|------|------|
+| `.so` / `.dll` 对外链接 | 等于承诺一个维护不了的 ABI（T3） |
+| MSVC 支持 | 需要 C ABI 门面，工作量 ≥ 重写接口层 |
+| vcpkg / conan / apt 包 | 1.0 用户只有一个，收益为零 |
+| 合并 25 个 exe 为单二进制 | 重构风险 >> 收益 |
+| 跨平台像素级 gold 一致 | 物理上做不到（llvmpipe vs 真 GPU） |
+| 符号版本（symbol versioning） | 只在动态库场景有意义，我们不发动态库 |
+| install 到系统路径（`/usr/local`） | 引入环境污染，与"绿色解压即用"冲突 |
+| Python / Rust 绑定 | 没有消费者 |
+
+---
+
+## 7. 待拍板的问题（每条附我的默认答案，回「按默认」即可）
+
+| # | 问题 | 我的默认 |
+|---|------|---------|
+| Q1 | 1.0 定位是「应用型」还是「库型」？ | A 应用型 + C 源码型；库二进制不进 1.0 |
+| Q2 | 发布标识用 tag 还是长期 `release/1.x` 分支？ | 只打 tag；hotfix 走 PR 回 main |
+| Q3 | dist 里带不带全部 assets（149 MB）？ | 拆 `assets-core`（<30 MB）+ `assets-full` 可选 |
+| Q4 | G4 场景矩阵跑多少？时间预算？ | 13 个 viewer 全跑，目标 < 30 min；超时再砍 Lab |
+| Q5 | G5 跨平台门禁强度？ | 结构性 smoke（出图 + 区域均值），不比像素 |
+| Q6 | demo 门面用 native launcher 还是目录 + README？ | native launcher（`jpov.exe`），Core/Lab 两页 |
+| Q7 | Windows 上跑不跑 gold test？ | 不跑 gold，只跑 smoke（gold 是 Linux 基线） |
+| Q8 | 手册要不要内嵌进 launcher（F1 打开）？ | 要，`ShellExecute`/`xdg-open` 打开 html |
+| Q9 | 1.0 冻结哪几个头？ | 4 个（见 T4 表），其余标 experimental |
+
+---
+
+## 附录 A · 证据命令（可复跑）
+
+```bash
+# 可执行体数量 / Windows 变体
+grep -c 'cc_binary(' tools/jpov/BUILD
+grep -c 'name = ".*\.exe"' tools/jpov/BUILD
+
+# 测试规模
+bazel query 'tests(//tools/jpov/...)' | wc -l
+
+# 库化出口：应当无输出
+grep -rn "cc_shared_library\|pkg_tar\|install\b" --include=BUILD tools/jpov
+
+# 公共头泄漏实现目录（3 处）
+grep -n 'src/' tools/jpov/include/jpov/jpov.h
+
+# Windows 全静态
+grep -n 'static' .bazelrc | sed -n '/windows/p'
+```
