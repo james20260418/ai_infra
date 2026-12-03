@@ -693,14 +693,20 @@ const SsrUpsample::Outputs& SsrUpsample::Run(const Inputs& in) {
         hint_kernel_mode = std::atoi(menv);
     }
     CHECK_GE(hint_kernel_mode, 0) << "hint_kernel_mode 必须是 0（平均单盘）或 1（每核一盘）";
-    CHECK_LE(hint_kernel_mode, 1) << "hint_kernel_mode 必须是 0（平均单盘）或 1（每核一盘）";
+    CHECK_LE(hint_kernel_mode, 2) << "hint_kernel_mode 必须是 0（平均单盘）/1（并集）/2（并集+加权点）";
     CHECK_GE(hint_kernel, 2) << "hint_kernel 必须是 2/3/4（4/9/16 核）";
     CHECK_LE(hint_kernel, 4) << "hint_kernel 必须是 2/3/4（4/9/16 核）";
     CHECK_GE(dbg_state, 1) << "SSR_HINT_SAMPLE_STATE 必须在 1..5";
     CHECK_LE(dbg_state, 5) << "SSR_HINT_SAMPLE_STATE 必须在 1..5";
     int nsrc = in.hint_normal_source;
     if (const char* nenv = std::getenv("SSR_HINT_NORMAL")) {
-        nsrc = (std::strcmp(nenv, "high") == 0 || std::strcmp(nenv, "full") == 0) ? 0 : 1;
+        if (std::strcmp(nenv, "high") == 0 || std::strcmp(nenv, "full") == 0) {
+            nsrc = 0;
+        } else if (std::strcmp(nenv, "nearest") == 0) {
+            nsrc = 2;
+        } else {
+            nsrc = 1;
+        }
     }
 
     GLint prev_fbo = 0;

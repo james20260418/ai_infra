@@ -858,8 +858,8 @@ public:
     int   ssr_hint_debug_sel_ = 0;      // 0=关 1=命中率四色 2=替换率 alpha 3=橙色像素抽样
     int   ssr_hint_debug_ratio_ = 50;   // 抽样比例 1/N（只影响显示：调试档 3）
     int   ssr_hint_kernel_ = 2;         // Q 核邻域边长 K：2=4 邻 / 3=9 核 / 4=16 核（实验）
-    bool  ssr_hint_kernel_union_ = true;   // 默认并集（设计原方案）；false = 加权平均单盘（A/B）
-    bool  ssr_hint_highres_normal_ = false;  // hint 射线方向用全分辨率法线（A/B）
+    int   ssr_hint_kernel_mode_ = 1;       // 0=平均单盘(A/B) / 1=并集(默认) / 2=并集+加权点(5点)
+    int   ssr_hint_normal_src_ = 1;         // 1=低分双线性（默认）/2=低分最近邻/0=全分辨率
     // 背面命中的两个正交 flag（2026-11-13）：模块照常给颜色，处置在这里。
     // 默认 (false, 1.0) = 交回 env = 与旧行为逐字节相同（gold 不动）；交互时再打开。
     bool  ssr_backface_use_ssr_ = true;    // true = 用 SSR 颜色（2026-11-27 默认开）
@@ -1357,8 +1357,8 @@ public:
             sc.hint_debug_ratio = ssr_hint_debug_ratio_;
             sc.hint_debug_state = 5;   // 只抽"橙"（窗口外命中）：Q 核力所不能及的那些像素
             sc.hint_kernel = ssr_hint_kernel_;
-            sc.hint_kernel_mode = ssr_hint_kernel_union_ ? 1 : 0;
-            sc.hint_normal_source = ssr_hint_highres_normal_ ? 0 : 1;
+            sc.hint_kernel_mode = ssr_hint_kernel_mode_;
+            sc.hint_normal_source = ssr_hint_normal_src_;
             cmds->ssr = sc;
         }
 
@@ -1932,11 +1932,26 @@ private:
                     ssr_hint_kernel_ = ki + 2;
                 }
             }
-            // 每核一盘（实验）：关 = K² 个 Q 加权平均成一个 q_pred、只开一个盘（现役）；
-            // 开 = 每个 Q 各开一个盘、并集搜索（取沿射线最近命中，成本 ∝ K²）。
-            ui_.Checkbox("SSR hint 每核一盘（并集）", &ssr_hint_kernel_union_, row(1, 21));
-            // 法线源 A/B：关 = 双线性低分法线（默认）；开 = 全分辨率法线。
-            ui_.Checkbox("SSR hint 用高分法线（A/B）", &ssr_hint_highres_normal_, row(1, 18));
+            // 窗口用法：并集（默认）/ 并集+加权点（5 点）/ 平均单盘（A/B）。
+            {
+                std::vector<const char*> hm = {"SSR hint 窗口：平均单盘 (A/B)",
+                                               "SSR hint 窗口：并集 4 点",
+                                               "SSR hint 窗口：并集 + 加权点 (5 点)"};
+                int mi = ssr_hint_kernel_mode_;
+                if (ui_.Combo("SSR hint 窗口用法", &mi, hm, row(1, 21))) {
+                    ssr_hint_kernel_mode_ = mi;
+                }
+            }
+            // 法线来源：低分双线性（默认）/ 低分最近邻（高分曲面跟着低分走）/ 全分辨率。
+            {
+                std::vector<const char*> hn = {"SSR hint 法线：低分双线性",
+                                               "SSR hint 法线：低分最近邻",
+                                               "SSR hint 法线：全分辨率"};
+                int ni = (ssr_hint_normal_src_ == 1) ? 0 : (ssr_hint_normal_src_ == 2) ? 1 : 2;
+                if (ui_.Combo("SSR hint 法线来源", &ni, hn, row(1, 18))) {
+                    ssr_hint_normal_src_ = (ni == 0) ? 1 : (ni == 1) ? 2 : 0;
+                }
+            }
         }
     }
 

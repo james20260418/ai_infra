@@ -21,7 +21,9 @@ namespace jpov {
 inline constexpr const char* kSsrHintGlsl = R"glsl(
 uniform int   uHintEnabled;      // 0 = 整块跳过（uniform 分支）
 uniform float uHintRadius;       // r，单位 = SSR texel（全分辨率半径 = r·N）
-uniform int   uHintNormalSource; // 1 = 双线性低分法线（默认）；0 = 全分辨率法线
+// 法线来源：1 = 低分双线性（默认）；2 = 低分最近邻（彻底让高分曲面跟着低分走）；
+//            0 = 全分辨率法线（A/B）。
+uniform int   uHintNormalSource;
 uniform sampler2D uHitUv;        // SSR 分辨率 RG32F：xy = Q 的 uv；x < 0 = 无命中
 uniform sampler2D uSrcColor;     // 全分辨率 RGBA16F（纯辐亮度）
 uniform sampler2D uSrcDepth;     // 全分辨率 R32F 窗口深度（1 = 无数据）
@@ -185,6 +187,11 @@ bool SsrHintBuildRay(vec2 frag, out SsrHintRay ray) {
                            ray.t.x * ray.t.y * n11);
     if (uHintNormalSource == 0) {
         n_low = normalize(texelFetch(uQueryNormal, ray.ip, 0).xyz);
+    } else if (uHintNormalSource == 2) {
+        // 最近邻：直接取"本像素所属的那一个"低分 texel，不做插值 —— 高分曲面完全
+        // 跟着低分走，用于对照"双线性把两个法线混成一个中间方向"的影响。
+        ivec2 owner = clamp(ivec2(floor(f_ssr + 0.5)), ivec2(0), qmax);
+        n_low = normalize(texelFetch(uDownNormal, owner, 0).xyz);
     }
     // 起点卫生：沿法线抬 d_surf·1e-3，避免起点自交（与 march 的 SsrBuildRay 同一条）。
     P += n_low * (d_surf * 1.0e-3);
@@ -396,6 +403,23 @@ bool SsrHintSample(vec2 frag, bool want_backface, out vec3 out_color, out float 
                 }
                 seg_lo[pos] = a;
                 seg_hi[pos] = b;
+                ++seg_n;
+            }
+        }
+        // 5 点法（uHintKernelMode == 2）：并集之外，再把**加权平均预测点** q_pred 也当成
+        // 一个候选盘（它是 4 个 Q 的双线性预测，可能落在一个独立的盘够不到的缝隙里）。
+        if (uHintKernelMode == 2) {
+            float a5 = 0.0;
+            float b5 = 0.0;
+            if (SsrHintDiskSpan(frag, ray.dir, ray.s_stop, q_pred, ray.rho, a5, b5)) {
+                int pos5 = seg_n;
+                while (pos5 > 0 && seg_lo[pos5 - 1] > a5) {
+                    seg_lo[pos5] = seg_lo[pos5 - 1];
+                    seg_hi[pos5] = seg_hi[pos5 - 1];
+                    --pos5;
+                }
+                seg_lo[pos5] = a5;
+                seg_hi[pos5] = b5;
                 ++seg_n;
             }
         }
