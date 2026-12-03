@@ -105,8 +105,14 @@ float ZView(float depth) {
 
 // 属性纹理语义（2026-10-31 起）：rgb = **完整三维视空间法线**，a = 掩码编码。
 // 不再用 sqrt(1−x²−y²) 重建 z —— 该式在极点（法线≈视轴）附近病态。
+//
+// ⚠️ 数值安全：属性 pass 没覆盖到的几何（instanced 物体等）在降采样图里是 (0,0,0,0)。
+// `normalize(0)` = NaN；NaN 进软权后行为依赖驱动的 max/min 对 NaN 的处理
+//（Mesa 的 fmax 会返回非 NaN，但 GLSL 规范允许传播）。这里显式返回 0 向量 ⇒
+// `SsrNormalWeight` = 0（该 tap 退化成 weight floor），不依赖驱动行为。
 vec3 NormalOf(vec4 attr) {
-    return normalize(attr.xyz);
+    float n2 = dot(attr.xyz, attr.xyz);
+    return (n2 > 1e-12) ? attr.xyz * inversesqrt(n2) : vec3(0.0);
 }
 
 // 一次取值同时给出「有没有数据」和 w。

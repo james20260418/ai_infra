@@ -561,4 +561,50 @@ TEST(SsrHintGpu, DebugSampleOverlayDoesNotChangeImage) {
     up.Finalize();
 }
 
+
+// ⑥ 邻居法线为 0（属性 pass 没覆盖到的几何，例如 instanced 物体）：
+//    降采样法线在那些 texel 上是 (0,0,0) ⇒ `normalize(0)` = NaN。
+//    ⚠️ 这是**跨驱动的可移植性守卫**，不是本地回归网：Mesa 的 fmax 会把 NaN 吃掉
+//    （max(NaN, floor) 返回 floor），所以 llvmpipe 上"有没有守卫"都过；但 GLSL 规范
+//    允许 max/min 传播 NaN，在别的驱动上就会变成"整像素丢倒影"（A=NaN→0）。
+//    期望：A 有限且 > 0（该 tap 退化成 weight floor）。
+TEST(SsrHintGpu, ZeroNeighbourNormalKeepsCoverageFinite) {
+    GlEnv::Get().Ensure();
+    ShaderManager mgr;
+    Fixture f = MakeFixture();
+    SsrUpsample up;
+    up.Init(&mgr);
+
+    // 复制 fixture 的法线图，把探针所在 2×2 网格里的一个 texel 置 0。
+    std::vector<float> dn(static_cast<size_t>(kSsrW) * kSsrH * 4, 0.0f);
+    for (size_t i = 0; i < dn.size(); i += 4) {
+        dn[i + 1] = 1.0f;
+        dn[i + 3] = 1.0f;
+    }
+    const int tx = kProbeX / kScale;
+    const int ty = kProbeY / kScale;
+    const size_t idx0 = (static_cast<size_t>(ty) * kSsrW + tx) * 4;
+    for (int c = 0; c < 4; ++c) {
+        dn[idx0 + c] = 0.0f;
+    }
+    const unsigned int zero_normal = UploadFloat(kSsrW, kSsrH, GL_RGBA16F, GL_RGBA, dn);
+    const unsigned int hit_uv = UploadUniformHitUv(-1.0f, -1.0f);
+
+    SsrUpsample::Inputs ui = MakeUpsampleInputs(f, hit_uv, /*hint_on=*/false);
+    ui.down_normal_tex = zero_normal;
+    const SsrUpsample::Outputs& o = up.Run(ui);
+    const std::vector<float> rgba = ReadRgba(o.reflection_tex, kFullW, kFullH);
+    const size_t p = (static_cast<size_t>(kProbeY) * kFullW + kProbeX) * 4;
+    EXPECT_TRUE(std::isfinite(rgba[p + 3])) << "A 被 NaN 污染（normalize(0)）";
+    EXPECT_GT(rgba[p + 3], 0.0f) << "整像素丢了覆盖（法线为 0 的邻居把权重打成 NaN）";
+    for (size_t i = 0; i < rgba.size(); ++i) {
+        ASSERT_TRUE(std::isfinite(rgba[i])) << "反射图出现 NaN/Inf（第 " << i << " 个分量）";
+    }
+
+    glDeleteTextures(1, &zero_normal);
+    glDeleteTextures(1, &hit_uv);
+    DeleteFixture(&f);
+    up.Finalize();
+}
+
 }  // namespace

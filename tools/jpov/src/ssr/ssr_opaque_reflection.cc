@@ -57,6 +57,7 @@ void SsrOpaqueReflection::Finalize() {
     prog_attr_ = 0;
     prog_attr_cutout_ = 0;
     prog_attr_skinned_ = 0;
+    hint_debug_tex_ = 0;   // 借用语义：Finalize 后不再指向任何纹理
     shader_mgr_ = nullptr;
     initialized_ = false;
 }
