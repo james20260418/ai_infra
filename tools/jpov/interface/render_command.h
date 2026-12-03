@@ -867,6 +867,24 @@ struct SsrConfig {
     // 权重下限（相对空间权）：保证 Σw > 0，永不出现"整片黑"的孔洞。
     float upsample_weight_floor = 1.0e-3f;
 
+    // ── hint 细化（"喷雾"，2026-12-01）──
+    // 设计：`docs/jpov_ssr_hint_design.md`。用低分辨率 SSR 的命中位置当提示，在升采样那一趟
+    // 里做全分辨率重求交，命中的格子用它的颜色**覆盖 L**。
+    //   · 只改 L：A 与 backface 不变（消费端无感）；
+    //   · 关掉（默认）⇒ 逐字节等于旧行为，gold 不动；
+    //   · r 的物理含义是"我最多愿意在 Q 周围多宽的窗口里找"（单位 = SSR texel）。
+    bool hint_enabled = false;        // 总闸
+    float hint_radius_texels = 2.0f;  // > 0：Q 盘半径 r（全分辨率半径 = r · N）
+    // 调试视图（只影响画面显示，不影响任何算法参数）：
+    //   0 = 关；1 = 命中三色/四色（绿=窗口内命中，蓝=有窗口未命中，红=无窗口，
+    //       橙=窗口外命中，亮灰=没有有效 Q）；2 = P + 射线 + 4 个 Q 的叠加图
+    //       （环境变量 SSR_HINT_DEBUG=px:X,Y 指定 P）；3 = 主 pass 覆盖率 A 灰度；
+    //   4 = hint 替换率 alpha 灰度。
+    int hint_debug = 0;
+    // 射线方向用哪份法线：1 = 双线性插值的低分辨率法线（默认，和粗 pass 同源）；
+    // 0 = 全分辨率法线（uQueryNormal）。交互 A/B 用。
+    int hint_normal_source = 1;
+
     // 全局 AO（本管线没有 SSAO；逐物体的材质 ao 常量对场景无意义，故只留一个旋钮）。
     float ao = 1.0f;
 

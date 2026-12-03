@@ -124,6 +124,9 @@ const SsrChainResult& SsrChain::Render(const SsrSource& source, const SsrQuery& 
     CHECK_GT(params.upsample_hard_cut, 0.0f) << "SsrParams::upsample_hard_cut 未设置";
     CHECK_GE(params.upsample_weight_floor, 0.0f) << "SsrParams::upsample_weight_floor 必须 ≥ 0";
     CHECK_GE(params.roughness_to_lod, 0.0f) << "SsrParams::roughness_to_lod 必须 ≥ 0";
+    CHECK_GE(params.hint_radius_texels, 0.0f) << "SsrParams::hint_radius_texels 必须 ≥ 0";
+    CHECK(!params.hint_enabled || params.hint_radius_texels > 0.0f)
+        << "hint 打开时 hint_radius_texels 必须 > 0（单位 = SSR texel）";
     CHECK_GT(params.filter_clamp_sigma, 0.0f) << "SsrParams::filter_clamp_sigma 必须 > 0";
     CHECK_GE(params.filter_atrous_iterations, 1);
     CHECK_LE(params.filter_atrous_iterations, 3);
@@ -244,7 +247,6 @@ const SsrChainResult& SsrChain::Render(const SsrSource& source, const SsrQuery& 
     si.slab_back_tex = slab_back_tex;
     si.debug_reason = false;
     const SsrOutputs& outs = renderer_.Render(si);
-
     // ── ④ 粗糙度预滤波：A 预乘 mip 链（决定"磨砂"的模糊量）──
     // 引导纹理用**查询**那一侧的 w/法线：结果图长在查询像素的网格上，
     // 跨剪影串色的判据必须是"查询表面"的几何（实心→实心时与源同一份）。
@@ -280,8 +282,27 @@ const SsrChainResult& SsrChain::Render(const SsrSource& source, const SsrQuery& 
     ui.depth_tolerance = params.upsample_depth_tolerance;
     ui.hard_cut = params.upsample_hard_cut;
     ui.weight_floor = params.upsample_weight_floor;
+    // hint 细化（喷雾）：打开时才把全分辨率源与 Q 图接进去（关闭时全 0、不绑定）。
+    ui.hint_enabled = params.hint_enabled;
+    ui.hint_debug = params.hint_debug;
+    ui.hint_normal_source = params.hint_normal_source;
+    // 调试层会在 hint 总闸关着时也读这些纹理（状态/叠加图）⇒ 一并接上。
+    if (params.hint_enabled || params.hint_debug != 0) {
+        ui.hit_uv_tex = outs.hit_uv_tex;
+        ui.source_color_tex = source.color_tex;
+        ui.source_depth_tex = source.depth_tex;
+        ui.source_normal_tex = source.normal_tex;
+        ui.slab_back_tex = slab_back_tex;
+        ui.hint_radius_texels = params.hint_radius_texels;
+        ui.grazing_start = params.grazing_fade_start;
+        ui.grazing_end = params.grazing_fade_end;
+        ui.tan_half_fov_y = params.tan_half_fov_y;
+        ui.aspect = params.aspect;
+        ui.max_distance_m = params.max_distance_m;
+        ui.thickness_pixels = params.thickness_pixels;
+        ui.min_thickness_m = params.min_thickness_m;
+    }
     const SsrUpsample::Outputs& uo = upsample_.Run(ui);
-
     result_.reflection_tex = uo.reflection_tex;
     result_.backface_tex = uo.backface_tex;
     result_.raw_tex = outs.radiance_tex;

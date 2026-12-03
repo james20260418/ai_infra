@@ -165,6 +165,10 @@ void SsrRenderer::DestroyTargets() {
         glDeleteTextures(1, &outputs_.backface_tex);
         outputs_.backface_tex = 0;
     }
+    if (outputs_.hit_uv_tex != 0) {
+        glDeleteTextures(1, &outputs_.hit_uv_tex);
+        outputs_.hit_uv_tex = 0;
+    }
     width_ = 0;
     height_ = 0;
     tile_ = 0;
@@ -213,6 +217,11 @@ void SsrRenderer::EnsureTargets(int w, int h, int tile, bool debug) {
     MakeTexture(&outputs_.backface_tex, w, h, GL_R8UI, GL_RED_INTEGER, GL_UNSIGNED_BYTE);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT3, GL_TEXTURE_2D,
                            outputs_.backface_tex, 0);
+    // RG32F，**总是**输出：命中点 Q 的屏幕 uv（2026-12-01，SSR hint 细化用）。
+    // 尺寸只有 SSR 分辨率（N=2 时 640×360×8B ≈ 1.8 MB），代价可以忽略。
+    MakeTexture(&outputs_.hit_uv_tex, w, h, GL_RG32F, GL_RG, GL_FLOAT);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT4, GL_TEXTURE_2D,
+                           outputs_.hit_uv_tex, 0);
     std::vector<GLenum> bufs{GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1};
     if (debug) {
         MakeTexture(&outputs_.hit_s_tex, w, h, GL_R32F, GL_RED, GL_FLOAT);
@@ -223,6 +232,7 @@ void SsrRenderer::EnsureTargets(int w, int h, int tile, bool debug) {
         bufs.push_back(GL_NONE);   // 占位：attachment 2 在非调试档不存在
     }
     bufs.push_back(GL_COLOR_ATTACHMENT3);
+    bufs.push_back(GL_COLOR_ATTACHMENT4);
     glDrawBuffers(static_cast<GLsizei>(bufs.size()), bufs.data());
     CHECK_EQ(glCheckFramebufferStatus(GL_FRAMEBUFFER), static_cast<GLenum>(GL_FRAMEBUFFER_COMPLETE))
         << "SSR 输出 FBO 不完整（" << w << "×" << h << "，debug=" << debug << "）";

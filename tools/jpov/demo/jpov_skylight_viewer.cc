@@ -2478,6 +2478,21 @@ int RunCaptureSsr(const std::string& out_dir) {
     app.ssr_scale_ = 0.5f;
     app.RunOnce(input, winfo, (out_dir + "/ssr_on_half.png").c_str());
 
+    // (c2) hint 细化（"喷雾"，2026-12-01）：SSR_HINT=1 ⇒ 三张同机位 A/B。
+    //   off 必须与 ssr_on_half.png **逐字节相同**（默认关 ⇒ 旧行为）；r=2 / r=3 看细节锐度。
+    //   N=1 的质量参考已由 ssr_on_1x.png 提供。
+    if (std::getenv("SSR_HINT") != nullptr) {
+        app.ssr_hint_on_ = false;
+        app.RunOnce(input, winfo, (out_dir + "/ssr_hint_off.png").c_str());
+        app.ssr_hint_on_ = true;
+        app.ssr_hint_radius_ = 2.0f;
+        app.RunOnce(input, winfo, (out_dir + "/ssr_hint_r2.png").c_str());
+        app.ssr_hint_radius_ = 3.0f;
+        app.RunOnce(input, winfo, (out_dir + "/ssr_hint_r3.png").c_str());
+        app.ssr_hint_on_ = false;
+        app.ssr_hint_radius_ = 2.0f;
+    }
+
     // (d) A 覆盖率（1:2）
     app.ssr_debug_ = 1;
     app.RunOnce(input, winfo, (out_dir + "/ssr_coverage.png").c_str());

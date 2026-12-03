@@ -10,6 +10,16 @@ cc_library(
     linkstatic = 1,
 )
 
+# SSR hint 细化（"喷雾"）的纯数学（GL-free，header-only）：P 核索引 / 圆盘∩射线 / 区间并。
+# 单测落在这里；着色器的 HintDiskSpan 与本文件逐字同式（src/ssr/ssr_hint_glsl.h）。
+cc_library(
+    name = "ssr_hint_math",
+    hdrs = ["ssr_hint_math.h"],
+    visibility = ["//visibility:public"],
+    copts = ["-std=c++20"],
+    linkstatic = 1,
+)
+
 # SSR 的 GLSL（common / march / resolve / 属性 pass）。单独成 target：
 # 三个使用方（模块 / 降采样 / 融合）都要 include 它，但都不该因此链接整份实现。
 cc_library(
@@ -107,7 +117,11 @@ cc_library(
 cc_library(
     name = "ssr_upsample",
     srcs = ["ssr_upsample.cc"],
-    hdrs = ["ssr_upsample.h"],
+    hdrs = [
+        "ssr_hint_debug_glsl.h",
+        "ssr_hint_glsl.h",
+        "ssr_upsample.h",
+    ],
     visibility = ["//visibility:public"],
     deps = [
         ":ssr_shader",

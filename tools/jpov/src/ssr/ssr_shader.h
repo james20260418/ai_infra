@@ -529,6 +529,9 @@ layout(location = 1) out uint FragType;
 // R8UI，位置 3（位置 2 留给 SSR_DEBUG 的 hit_s）：bit0 = 本次命中是**背面命中**。
 // 模块只报事实；"用 env 还是用这个颜色 / 要不要压暗"由融合层的两个正交 flag 决定。
 layout(location = 3) out uint FragBackface;
+// RG32F，位置 4（2026-12-01）：命中点 Q 的连续屏幕 uv；无命中写 (-1,-1)。
+// 只有 SSR hint 细化（"喷雾"）读它：拿 2×2 邻域的 Q 当候选窗口的中心。
+layout(location = 4) out vec2 FragHitUV;
 #ifdef SSR_DEBUG
 layout(location = 2) out float FragHitS;    // 像素弧长；无命中 = uSentinel
 #endif
@@ -550,6 +553,7 @@ void main() {
     // 输出给滤波层的 **A**（覆盖率/置信度）：命中=1，掠射淡出时 <1，非命中=0。
     float a_out = 0.0;
     float hit_s = uSentinel;
+    vec2 hit_uv_out = vec2(-1.0);
 
     bool have_hit = best < uSentinel * 0.5;
     // 背面命中（2026-11-13）：march 把 s 编成 s + kSsrBackfaceBias 写出来（见 kSsrMarchFs）。
@@ -572,6 +576,7 @@ void main() {
             // 正好落在正确的双线性位置。最近邻会让倒影边缘逐像素跳一格 —— 这正是"反射
             // 锯齿"的主要内容（斜面/球面上尤其明显），改成线性后免费好一大截。
             rgb = texture(uColor, pos / uRes).rgb;
+            hit_uv_out = pos / uRes;   // 只给 hint 细化用（连续坐标）
             hit_s = s;
             type = 1u;                     // kHit
             // A 的三个淡出（预算 / P 贴边 / Q 贴边）在这一行定稿：s 就是 P→Q 的像素距离。
@@ -628,6 +633,7 @@ void main() {
     FragType = type;
     // flag 与 type 同源（只有 kHit 才可能有背面语义）：不做任何"先写后改"的隐式约定。
     FragBackface = (type == 1u && is_backface) ? 1u : 0u;
+    FragHitUV = hit_uv_out;
 #ifdef SSR_DEBUG
     FragHitS = hit_s;
 #endif

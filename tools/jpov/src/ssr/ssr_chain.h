@@ -12,6 +12,10 @@
 // 内部依次跑：降采样 → 同面并集柱体 → march/resolve → 粗糙度预滤波（mip 链）→ 升采样。
 // 五步全封装，调用方看不到中间任何一张缓冲。
 //
+// 2026-12-01 起升采样那一趟里多一段**可选的** hint 细化（"喷雾"，见
+// docs/jpov_ssr_hint_design.md）：用低分辨率 SSR 的命中位置当提示，在全分辨率重新求交
+// 并覆盖 L。开关默认关；它只改 L，A 与 backface 不变。
+//
 // ── 位置无关（这是这次重构的全部理由）──
 // 本类**不知道**自己在渲染链路的哪个位置，代码里也不该看出位置：
 //   · 它不读环境探针、不乘 Fresnel/AO、不写任何 HDR 目标 —— "怎么用这份结果"是消费端的事；
@@ -178,6 +182,16 @@ struct SsrParams {
     float upsample_hard_cut = 0.0f;         // > 0，超过 ⇒ 硬拒
     float upsample_weight_floor = 0.0f;     // ≥ 0，权重下限（防孔洞）
     float roughness_to_lod = 0.0f;          // ≥ 0，0 = 永远锐利
+
+    // ---- hint 细化（"喷雾"，2026-12-01；设计见 docs/jpov_ssr_hint_design.md）----
+    // 在升采样那一趟里，用低分辨率 SSR 的命中位置（Q）当提示，在本像素自己的候选窗口
+    // 里重新做全分辨率求交，命中的格子用它的颜色**覆盖 L**。
+    // **只改 L**：A（覆盖率）与 backface 由升采样原样输出，消费端完全无感。
+    // 关掉（默认）⇒ 全链路逐字节等于旧行为。
+    bool hint_enabled = false;             // 总闸
+    float hint_radius_texels = 2.0f;       // > 0（打开时）：Q 盘半径 r，单位 = SSR texel
+    int hint_debug = 0;                    // 0=关 1=命中四色 2=叠加 3=覆盖率A 4=替换率（只影响显示）
+    int hint_normal_source = 1;            // 1=双线性低分法线；0=全分辨率法线
 };
 
 // ==================== 输出 ====================
@@ -235,7 +249,7 @@ private:
     SsrSlabBack slab_back_;            // SSR 分辨率：同面并集柱体的 back
     SsrRenderer renderer_;             // SSR 分辨率：march + resolve（纯算法）
     SsrFilter filter_;                 // SSR 分辨率：A 预乘 mip 链（+ 可选三个遮丑滤波器）
-    SsrUpsample upsample_;             // SSR 分辨率 → 全分辨率（双边升采样）
+    SsrUpsample upsample_;             // SSR 分辨率 → 全分辨率（双边升采样 + 可选 hint 细化）
 
     SsrChainResult result_;                 // 每帧刷新（只改字段，不重新分配）
     bool initialized_ = false;

@@ -32,6 +32,36 @@ cc_test(
     target_compatible_with = ["@platforms//os:linux", "@platforms//cpu:x86_64"],
 )
 
+# SSR hint 细化（"喷雾"）的纯数学单测（GL-free）：P 核索引 / 圆盘∩射线 / 区间并 / spread→alpha。
+# 每条都带负向对照（半径设 0 / 去掉 +1 px 合并容差 必须变红）。
+cc_test(
+    name = "ssr_hint_math_test",
+    srcs = ["ssr_hint_math_test.cc"],
+    deps = [
+        "//tools/jpov/src/ssr:ssr_hint_math",
+        "@gtest//:gtest_main",
+    ],
+    copts = ["-std=c++20"],
+    linkstatic = 1,
+)
+
+# SSR hint 细化（"喷雾"）的 GPU 测试：直接驱动 SsrUpsample，伪造 hit_uv。
+# 四条不变量：关闭时忽略 Q 图 / 命中取到对格颜色 / A 与 backface 逐字节不变 / 窗口真的在起作用。
+cc_test(
+    name = "ssr_hint_gpu_test",
+    srcs = ["ssr_hint_gpu_test.cc"],
+    deps = [
+        "//tools/jpov/include/jpov:jpov",
+        "//tools/jpov/src:shader_manager",
+        "//tools/jpov/src/ssr:ssr_upsample",
+        "@glog_static//:glog",
+        "@gtest//:gtest_main",
+    ],
+    copts = ["-std=c++20"],
+    linkstatic = 1,
+    target_compatible_with = ["@platforms//os:linux", "@platforms//cpu:x86_64"],
+)
+
 # SSR 输入准备（降采样）的纯数学单测：倍率校验、目标尺寸、N×N 选点规则。
 cc_test(
     name = "ssr_downsample_test",
