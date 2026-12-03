@@ -191,7 +191,7 @@ struct SsrParams {
     bool hint_enabled = false;             // 总闸
     float hint_radius_texels = 2.0f;       // > 0（打开时）：Q 盘半径 r，单位 = SSR texel
     int hint_debug = 0;                    // 0=关 1=命中四色 2=叠加 3=覆盖率A 4=替换率 5=抽样叠加
-    int hint_normal_source = 1;            // 1=双线性低分法线；0=全分辨率法线
+    int hint_normal_source = 2;            // 2=低分最近邻（默认）；1=低分双线性；0=全分辨率
     // 抽样叠加（hint_debug == 5）：在状态 == hint_debug_state 的像素里按 1/N 抽样，
     // 把射线/实际命中点/4 个 Q 核画到 hint_debug_tex（同一对象一种紫色系颜色）。
     int hint_debug_ratio = 50;             // > 1：抽样比例 1/N

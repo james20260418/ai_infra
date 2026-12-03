@@ -858,8 +858,8 @@ public:
     int   ssr_hint_debug_sel_ = 0;      // 0=关 1=命中率四色 2=替换率 alpha 3=橙色像素抽样
     int   ssr_hint_debug_ratio_ = 50;   // 抽样比例 1/N（只影响显示：调试档 3）
     int   ssr_hint_kernel_ = 2;         // Q 核邻域边长 K：2=4 邻 / 3=9 核 / 4=16 核（实验）
-    int   ssr_hint_kernel_mode_ = 1;       // 0=平均单盘(A/B) / 1=并集(默认) / 2=并集+加权点(5点)
-    int   ssr_hint_normal_src_ = 1;         // 1=低分双线性（默认）/2=低分最近邻/0=全分辨率
+    int   ssr_hint_kernel_mode_ = 1;       // 1=并集 4 点（默认）/2=并集+加权点(5点) / 0=平均单盘(A/B)
+    int   ssr_hint_normal_src_ = 2;         // 2=低分最近邻（默认）/1=低分双线性/0=全分辨率
     // 背面命中的两个正交 flag（2026-11-13）：模块照常给颜色，处置在这里。
     // 默认 (false, 1.0) = 交回 env = 与旧行为逐字节相同（gold 不动）；交互时再打开。
     bool  ssr_backface_use_ssr_ = true;    // true = 用 SSR 颜色（2026-11-27 默认开）
