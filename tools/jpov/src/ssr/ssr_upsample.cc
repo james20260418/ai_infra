@@ -157,7 +157,11 @@ vec2 WScreenGrad(ivec2 ip, float w_hi) {
 constexpr const char* kSsrUpsampleFsOut = R"glsl(
 layout(location = 0) out vec4 FragReflection;  // rgb = 平均辐亮度, a = 覆盖率 A
 layout(location = 1) out uint FragBackface;    // bit0 = 背面命中
-// 抽样叠加（调试档 5）要按像素状态挑对象：bit0-3 = gHintState，bit4 = 背面命中。
+// 抽样叠加（调试档 5）要按像素状态挑对象：bit0-3 = gHintState，bit4 = 背面命中，
+// bit5 = 该像素是**真反射体**（attr.a > 0.75，与 SsrComposite 的 mask 同一判据）。
+// ⚠️ bit5 必须参与抽样：`A > 0` 的像素里有一批"有法线但不是反射体"（attr.a = 0.5），
+// 合成端对它们返回原 hdr ⇒ 状态色/SSR 颜色根本不可见，抽到它们就会画出"起点不在
+// 橙色像素上"的射线。
 // 不是调试档时写 0（一次 R8 写入，成本可忽略）。
 layout(location = 2) out uint FragDebugState;
 )glsl";
@@ -288,8 +292,10 @@ void main() {
 
     FragReflection = vec4(ssr_L, A);
     FragBackface = is_backface ? 1u : 0u;
-    // 抽样叠加用：状态（bit0-3）+ 背面（bit4）。hint 没跑时 gHintState == 0。
-    FragDebugState = uint(gHintState) | (is_backface ? 16u : 0u);
+    // 抽样叠加用：状态（bit0-3）+ 背面（bit4）+ 真反射体（bit5）。
+    // 反射体判据与 SsrComposite::MaskFromAttr 逐字一致（attr.a > 0.75）。
+    FragDebugState = uint(gHintState) | (is_backface ? 16u : 0u) |
+                     ((attr.a > 0.75) ? 32u : 0u);
 }
 )glsl";
 
@@ -501,6 +507,17 @@ void SsrUpsample::BuildDebugOverlay(const Inputs& in, int ratio, int state, int 
     glGetTexImage(GL_TEXTURE_2D, 0, GL_RED_INTEGER, GL_UNSIGNED_BYTE, state_readback_.data());
     glBindTexture(GL_TEXTURE_2D, 0);
 
+    if (const char* pgm = std::getenv("SSR_HINT_STATE_PGM")) {
+        FILE* f = std::fopen(pgm, "wb");
+        if (f != nullptr) {
+            std::fprintf(f, "P5\n%d %d\n255\n", w, h);
+            for (int y = h - 1; y >= 0; --y) {
+                std::fwrite(state_readback_.data() + static_cast<size_t>(y) * w, 1, w, f);
+            }
+            std::fclose(f);
+        }
+    }
+
     // ② 抽样：状态匹配 + hash % ratio == 0；按 hash 排序取前 N 个（确定性、不闪烁）。
     struct Cand {
         uint32_t hash;
@@ -514,6 +531,10 @@ void SsrUpsample::BuildDebugOverlay(const Inputs& in, int ratio, int state, int 
         for (int x = 0; x < w; ++x) {
             const unsigned char bits = state_readback_[static_cast<size_t>(y) * w + x];
             if (static_cast<int>(bits & 0x0fu) != state) {
+                continue;
+            }
+            // 只抽**真反射体**：合成端对 attr.a <= 0.75 的像素返回原 hdr，状态色不可见。
+            if ((bits & 0x20u) == 0u) {
                 continue;
             }
             const uint32_t hv = HashPixel(x, y);
@@ -568,6 +589,10 @@ void SsrUpsample::BuildDebugOverlay(const Inputs& in, int ratio, int state, int 
     glUniform1i(shader_mgr_->GetUniform(prog_debug_draw_, "uDbgKind"), 2);
     glUniform1f(shader_mgr_->GetUniform(prog_debug_draw_, "uDbgPointPx"), 5.0f);
     glDrawArraysInstanced(GL_POINTS, 0, 1, n * 4);
+    // 起点 P（= 抽样到的橙色像素本身）：小点，让"两端"都有标记。
+    glUniform1i(shader_mgr_->GetUniform(prog_debug_draw_, "uDbgKind"), 3);
+    glUniform1f(shader_mgr_->GetUniform(prog_debug_draw_, "uDbgPointPx"), 7.0f);
+    glDrawArraysInstanced(GL_POINTS, 0, 1, n);
     glDisable(GL_PROGRAM_POINT_SIZE);
     outputs_.debug_overlay_tex = overlay_tex_;
 }

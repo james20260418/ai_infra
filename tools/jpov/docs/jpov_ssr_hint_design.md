@@ -576,6 +576,7 @@ disp_px ≈ f_px · Δz · sinφ / D
 
 | 元素 | 画法 | 语义 |
 |---|---|---|
+| 起点 P | 小圆点（直径 7 px） | = 抽样像素本身（橙色像素） |
 | 高分辨率射线 | 细线段 `P → 实际命中点`（无命中时画到屏幕裁剪端） | 本像素自己的射线 |
 | 实际命中点 | 大圆点（直径 9 px） | 整条射线 DDA 命中的格子 |
 | Q 核（4 个） | 小圆点（直径 5 px） | 4 个 P 核各自的低分辨率命中位置 |
@@ -588,7 +589,8 @@ disp_px ≈ f_px · Δz · sinφ / D
 
 1. **状态附件**：升采样 FBO 加第三个 MRT `debug_state_tex`（R8UI，bit0-3 = `gHintState`，
    bit4 = 背面命中）。生产档只多一次 R8 写入；不是调试档时值为 0。
-2. **抽样（CPU）**：`glGetTexImage` 读回状态图（1 字节/像素），挑 `state == 5` 且
+2. **抽样（CPU）**：`glGetTexImage` 读回状态图（1 字节/像素），挑 `state == 5`、
+   **真反射体**（bit5 = `attr.a > 0.75`，与 `SsrComposite::MaskFromAttr` 同一判据）且
    `HashPixel(x,y) % N == 0` 的像素；按 hash 升序取前 32 个（**确定性**：同机位同对象，
    不随帧闪烁）。抽样比例滑条 = 1/N（默认 50）。
 3. **画（GPU，实例化）**：`ssr_hint_debug_draw` program，`glDrawArraysInstanced`
@@ -616,6 +618,13 @@ disp_px ≈ f_px · Δz · sinφ / D
 - 关掉调试档（默认）⇒ `--capture-ssr` 8 张与 main **逐字节相同**。
 
 ### 16.5 踩到的坑
+
+0. **必须排除"非反射体"像素（2026-12-03 Danis 实机发现）**：hint 的 `A > 0` 覆盖所有
+   *参与查询* 的像素（`attr.a ≥ 0.25`），其中有一大批 `attr.a = 0.5`（有法线但不是
+   ssr_reflector）；而 `SsrComposite` 对 `attr.a ≤ 0.75` 的像素**原样返回 hdr**。
+   ⇒ 这些像素在"命中率四色"图里根本不是橙色（状态色被合成端丢掉），抽到它们就会画出
+   "起点不在橙色像素上"的射线（实测该机位 4994 个状态 5 像素里只有 728 个是真反射体，
+   85% 是误抽）。修法：状态字节加 bit5 = 真反射体，抽样只接受 bit5 = 1。
 
 1. **sampler 是 per-program 状态**：抽样 VS 复用了 hint 核心，但只重设了 hint 的 5 个
    sampler，漏了 `uDownW/uDownNormal/uQueryDepth/uQueryNormal` ⇒ 它们默认停在 0 号单元，
