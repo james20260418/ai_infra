@@ -571,6 +571,11 @@ void SsrUpsample::BuildDebugOverlay(const Inputs& in, int ratio, int state) {
     }
 
     // ③ 画：射线（线段）+ 实际命中点 + 4 个 Q 核。颜色 = 对象序号的紫色系循环。
+    //    clear 颜色 / 线宽是我们改的全局状态，画完立刻还回去（调用方不该看见）。
+    GLfloat prev_clear[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    GLfloat prev_line_width = 1.0f;
+    glGetFloatv(GL_COLOR_CLEAR_VALUE, prev_clear);
+    glGetFloatv(GL_LINE_WIDTH, &prev_line_width);
     glBindFramebuffer(GL_FRAMEBUFFER, overlay_fbo_);
     glViewport(0, 0, w, h);
     glDisable(GL_BLEND);
@@ -602,6 +607,8 @@ void SsrUpsample::BuildDebugOverlay(const Inputs& in, int ratio, int state) {
     glUniform1f(shader_mgr_->GetUniform(prog_debug_draw_, "uDbgPointPx"), 7.0f);
     glDrawArraysInstanced(GL_POINTS, 0, 1, n);
     glDisable(GL_PROGRAM_POINT_SIZE);
+    glClearColor(prev_clear[0], prev_clear[1], prev_clear[2], prev_clear[3]);
+    glLineWidth(prev_line_width);
     outputs_.debug_overlay_tex = overlay_tex_;
 }
 

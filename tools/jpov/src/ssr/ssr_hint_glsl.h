@@ -365,7 +365,7 @@ bool SsrHintSample(vec2 frag, bool want_backface, out vec3 out_color, out float 
         found = SsrHintDdaSegment(ray, want_backface, vec2(cur_lo, cur_hi), steps, color, hit_s);
     }
 
-    // ── ③ 没命中再搜整条射线（只用于分类，不写回颜色）──
+    // ── ④ 并集没命中：再搜整条射线（只用于分类，不写回颜色）──
     if (!found) {
         // 整条射线的兜底搜索单独给步数预算，避免窗口搜索把预算吃光导致误分类。
         int fallback_steps = 0;
@@ -383,7 +383,7 @@ bool SsrHintSample(vec2 frag, bool want_backface, out vec3 out_color, out float 
     trace.hit = frag + ray.dir * hit_s;
     trace.ray_end = trace.hit;
 
-    // ── ④ 替换率：照搬主 pass 的掠射信息放大项 kappa ──
+    // ── ⑤ 替换率：照搬主 pass 的掠射信息放大项 kappa ──
     //   kappa = cosθ_m / cosθ_p（镜像视图前缩 / 主视图前缩）
     //   ratio = 1 - smoothstep(start, end, kappa)
     // 语义是"高分辨率结果替换低分辨率颜色的比例"；无命中在上面已早退（= 0%）。
