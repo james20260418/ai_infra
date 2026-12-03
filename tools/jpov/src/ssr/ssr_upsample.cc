@@ -51,7 +51,11 @@ constexpr int kTexUnitSrcColor = 8;
 constexpr int kTexUnitSrcDepth = 9;
 constexpr int kTexUnitSrcNormal = 10;
 constexpr int kTexUnitSlabBack = 11;
-constexpr int kTexUnitCount = 12;
+// 调试读回专用单元（状态图）：**不要**借用 0..11 —— hint 核心的 sampler 还绑在上面，
+// 借用会把它们覆盖掉（2026-12-03 的 bug：借用 11 号把 uSlabBack 打成 0，抽样 VS 的
+// 命中判据与 FS 不一致 ⇒ 画出来的射线没有命中点）。
+constexpr int kTexUnitDebugState = 12;
+constexpr int kTexUnitCount = 13;
 
 // 抽样叠加：每帧最多画多少个对象（颜色只有 5 种，循环使用；上限 = 着色器数组长度）。
 constexpr int kDebugMaxObjects = kSsrHintDebugMaxObjects;
@@ -429,7 +433,10 @@ void SsrUpsample::EnsureOverlayTarget(int w, int h) {
     overlay_h_ = h;
 
     GLint prev_fbo = 0;
+    GLint prev_active = 0;
     glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prev_fbo);
+    glGetIntegerv(GL_ACTIVE_TEXTURE, &prev_active);
+    glActiveTexture(GL_TEXTURE0 + kTexUnitDebugState);
     glGenTextures(1, &overlay_tex_);
     glBindTexture(GL_TEXTURE_2D, overlay_tex_);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
@@ -446,6 +453,7 @@ void SsrUpsample::EnsureOverlayTarget(int w, int h) {
     CHECK_EQ(glCheckFramebufferStatus(GL_FRAMEBUFFER), static_cast<GLenum>(GL_FRAMEBUFFER_COMPLETE))
         << "SSR hint 调试叠加 FBO 不完整（" << w << "×" << h << "）";
     glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(prev_fbo));
+    glActiveTexture(static_cast<GLenum>(prev_active));
 }
 
 void SsrUpsample::DestroyOverlayTarget() {
@@ -503,9 +511,9 @@ void SsrUpsample::BuildDebugOverlay(const Inputs& in, int ratio, int state, int 
     // ① 读回状态图（R8UI，1 字节/像素）。这是本档唯一的 CPU⇄GPU 往返，
     //    只在调试档发生；读回的是**本帧**刚画完的结果。
     state_readback_.assign(static_cast<size_t>(w) * h, 0);
+    glActiveTexture(GL_TEXTURE0 + kTexUnitDebugState);
     glBindTexture(GL_TEXTURE_2D, debug_state_tex_);
     glGetTexImage(GL_TEXTURE_2D, 0, GL_RED_INTEGER, GL_UNSIGNED_BYTE, state_readback_.data());
-    glBindTexture(GL_TEXTURE_2D, 0);
 
     if (const char* pgm = std::getenv("SSR_HINT_STATE_PGM")) {
         FILE* f = std::fopen(pgm, "wb");

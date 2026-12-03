@@ -253,7 +253,18 @@ bool SsrHintDdaSegment(SsrHintRay ray, bool want_backface, vec2 seg,
         }
         float w_in = ray.w0 + (ray.w1 - ray.w0) * (s * ray.inv_span);
         float w_out = ray.w0 + (ray.w1 - ray.w0) * (s_out * ray.inv_span);
-        float w_cell = 1.0 / max(ZView(texelFetch(uSrcDepth, cell, 0).r), 1.0e-4);
+        // 空格子（天空 / 无深度数据）没有柱子：穿过去，**不要**当成 far 处的墙。
+        // 与主 march 的 SsrHasDepth 守卫同一语义（那里 w = 0 表示空；这里是窗口深度
+        // 1 = 空）。缺这一条时，指向天空的长射线会在大约 far 处"命中"天空格：
+        //   w_min ≈ 1/far = w_cell ⇒ 第一条判据不成立，而厚度判据
+        //   w_max·(1+c) ≥ w_cell 用的是近端的 w（很大）⇒ 假命中。
+        // 症状：状态 5 的"实际命中点"飞到屏幕边缘/天上（2026-12-03 Danis 实机发现）。
+        float depth_cell = texelFetch(uSrcDepth, cell, 0).r;
+        if (!(depth_cell < 1.0)) {
+            s = s_out;
+            continue;
+        }
+        float w_cell = 1.0 / max(ZView(depth_cell), 1.0e-4);
         bool front = SsrHintFacing(ray.R, cell);
         if (SsrHintCellHit(w_in, w_out, w_cell, cell) && (front != want_backface)) {
             // 取命中格自己的颜色（最近邻）：命中格通常贴剪影，双线性会把天空混进来。
