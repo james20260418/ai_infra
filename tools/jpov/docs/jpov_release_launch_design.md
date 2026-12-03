@@ -54,14 +54,24 @@
 | 选项 | 含义 | 代价 |
 |------|------|------|
 | **A 应用型** | dist 里只有 `exe + assets + 手册`，库不对外 | 低。今天就能做 |
-| **B 库型** | 头文件 + `libjpov.a` / `.so` / `.dll`，第三方工程 link 进来 | 高：要洗公共头 + 定 ABI（见 T3），工作量 ≥ 2~3 个 PR |
-| **C 源码型** | 给源码 + Bazel，别人自己编进自己工程 | 中：要保证外部机器能复现（已基本满足，见 §1-1） |
+| **B 库型（跨实现）** | 头文件 + 二进制库，任意第三方工程 link | 极高：要 C ABI 门面（T3） |
+| **C 源码型** | 给源码 + Bazel，别人自己编进自己工程 | 中，但**救不了 Windows 开发者**（要 MinGW + 整仓 + 149 MB assets） |
+| **D 库型（Ubuntu-only）** | 头文件 + `libjpov.so`，只承诺 Ubuntu + 指定 GCC 工具链 | 中高：要洗公共头 + 定平台契约；但 ABI 矩阵只有一个点 |
 
-**推荐：1.0 = A（完整）+ C（附带说明）；B 只做「接口承诺」，不产二进制。**
+**推荐（2026-12-03 修订）：1.0 = A + D。** 应用型照发（Windows 用户消费 exe），同时把库形态做出来，只承诺一个平台点。
 
-理由：B 的坎全在 ABI 和公共头，把它和 1.0 绑死会拖到明年。而 A/C 已经能覆盖真实需求 —— 现在唯一的用户是 agent 和 Danis 本人，他们要的是「能跑出图」。
+为什么改：`C 源码型` 名义上是「给别人源码」，实际上**没有 Windows 开发者能因此跑起来**——那需要 MinGW 交叉工具链、整个 Bazel 仓库、149 MB assets。它只对「本来就在这个仓库里开发的人」有意义，等于没发布。要么给能用的东西，要么别承诺。
 
-> **判据**：用户拿到 dist 能双击跑起来；引擎侧拿源码能在自己工程里编出一份。
+**更关键的一点（收益来源）**：把 JPOV 包成库的价值，**八成来自「接口边界」，不是「二进制」**。
+
+| 目标 | 需要什么 | 谁受益 |
+|------|---------|--------|
+| (a) 别人不编译就能用 | 稳定 ABI + 平台契约 | 外部工程 |
+| (b) 上下文可压缩 | **封闭的头文件 + 一份手册 + 3 个 examples** | **agent（最直接的受益者）** |
+
+(b) 是 (a) 的前置条件，而且 (b) 本身就值回票价：agent 以后只需要 `#include <jpov/jpov.h>` 读 200 行 + 手册一页，不必每次下钻 `src/`（今天 `jpov.h` 直接 include `src/renderer.h`，不下钻根本编不过）。
+
+> **判据**：用户拿到 dist 能双击跑起来；Ubuntu 开发者 `g++ -ljpov` 能编出东西；**agent 只读 `include/jpov/` 就能正确调用**。
 
 ---
 
@@ -199,6 +209,35 @@ G4 的场景矩阵：把 13 个 viewer 的 capture 开关列成一张表（`--ca
 
 ---
 
+### T1-附录 · 「库型（Ubuntu-only）」可行性核查（2026-12-03 实测）
+
+| 检查项 | 结论 | 证据 |
+|--------|------|------|
+| 静态依赖能否进 `.so` | ✅ 可以 | 用 `glog-static/lib/linux-x86_64/libglog.a` 现场链了个 `libprobe.so`，`g++ -fPIC -shared` 通过；`objdump -r` 无非 PIC 重定位（`R_X86_64_32/32S` 计数 0） |
+| 公共头是否封闭 | ❌ **最大的一笔债** | `jpov.h` include `src/renderer.h`、`src/gltf_loader.h`、`<GLFW/glfw3.h>`；`render_command.h`（3174 行）include `<glog/logging.h>` |
+| include 路径 | ❌ 绑定仓库布局 | 全部是 `#include "tools/jpov/..."`，必须改成 `jpov/...` |
+| API 面大小 | ⚠️ 3 个稳定头合计 **4035 行** | `render_command.h` 单文件 3174 行，且含大量默认参数表 |
+
+**「Ubuntu-only」必须细化成一个可判定的平台契约**，否则等于没锁：
+
+```
+平台契约 v1
+  OS      : Ubuntu 22.04（决定 glibc 下限，GLIBC_2.35）
+  编译器  : GCC 11.x
+  ABI     : libstdc++ CXX11 ABI（_GLIBCXX_USE_CXX11_ABI=1）
+  参考环境: docker/release-ubuntu22.04.Dockerfile —— 产物只能从它里面出
+  承诺    : 不承诺跨 Ubuntu 大版本、不承诺 MSVC、不承诺 Clang
+```
+
+**ABI 面的一个真风险（必须现在决定）**：`render_command.h` 是个 3174 行、字段持续增长的巨型配置结构。**往 struct 里加字段对二进制 ABI 是破坏性的**（偏移变化）。如果整份冻结，1.x 期间配置项就加不动了——而 JPOV 恰恰是配置项天天长。
+
+两个出路（择一）：
+
+1. **结构体版本化**（Vulkan 的 `sType/pNext` 风格）：每个 struct 首字段 `uint32_t struct_size`，新增字段只追加在尾部，读者按 size 判断存在性。改动小、兼容好，但要给所有公开 struct 加首字段。
+2. **把高频旋钮移出 ABI**：`jpov::SetOption(key, value)` / `GetOption` 字符串接口承载「滑条类」参数，结构体只保留几何/拓扑这类稳定数据。**我更推荐这条**——那 3174 行里绝大部分是默认参数表和调参项，本来就不该是 ABI。
+
+---
+
 ## 3. 1.0 范围提案
 
 **做：**
@@ -210,7 +249,9 @@ G4 的场景矩阵：把 13 个 viewer 的 capture 开关列成一张表（`--ca
 - [x] G6 干净机 smoke（一次人工验收，记录在 `docs/release/1.0.0-smoke.md`）
 - [x] 版本宏 + `jpov::VersionString()`
 - [x] `THIRD_PARTY_LICENSES.md`
-- [x] 公共头现状的**如实说明**（"库形态需要源码编译，不支持 MSVC 二进制链接"）
+- [x] **库型（Ubuntu-only）**：`libjpov.so.1` + `include/jpov/` + `jpov.pc` + `jpovConfig.cmake` + `examples/` 三个 30 行样例
+- [x] **公共头封闭化**（T1-附录）——这是库形态的前置条件，也是 agent 上下文收益的来源
+- [x] `examples/consumer_smoke`：**不经过 Bazel**，用干净 Ubuntu 容器 + 纯 `g++` 编一个调用 JPOV 的 30 行程序并截图
 
 **不做（见 §6）：** 库二进制分发、C ABI、MSVC、包管理器、跨平台像素级一致、多语言绑定。
 
@@ -231,7 +272,8 @@ G4 的场景矩阵：把 13 个 viewer 的 capture 开关列成一张表（`--ca
 - **R9** dist 自检：解压即用、手册可开、`jpov.exe --version` 正确
 - **R10** 手册与代码一致性：`include/jpov/*.h` 清单与 `docs/reference/api.md` 的表格 diff 为空
 - **R11** `SHA256SUMS` 与全部附件对应
-- **R12** 发布由 Danis 点「发」（同 PR merge 规则）
+- **R12** **consumer smoke 通过**：干净 Ubuntu 容器里，不用 Bazel、纯 `g++/CMake`，`#include <jpov/jpov.h>` 编出程序并成功截一张图
+- **R13** 发布由 Danis 点「发」（同 PR merge 规则）
 
 ---
 
@@ -241,13 +283,14 @@ G4 的场景矩阵：把 13 个 viewer 的 capture 开关列成一张表（`--ca
 |------|------|------|------|
 | P0 | 拍板 §7 的 9 个问题 | 本文档更新为「定稿」 | 1 轮对话 |
 | P1 | 手册骨架（`docs/reference/` + pandoc 构建） | `jpov_reference.html` | 1 PR |
+| **P1b** | **公共头封闭化 + 库打包**（`include/jpov/` 自洽、去 glog/GLFW/src 泄漏、`cc_shared_library` + `jpov.pc` + `jpovConfig.cmake` + `examples/`） | `libjpov.so.1` 可被 `g++` 直接链接 | **2~3 PR（最大单项）** |
 | P2 | 版本号单点化 + `--version` + `-h` 统一 | 版本可查询 | 1 PR（小） |
 | P3 | `release.sh` + dist 打包 + 自检 | 能产出 zip | 1 PR |
 | P4 | G4 场景矩阵 + gallery | 矩阵表 + 出图脚本 | 1 PR |
 | P5 | launcher | `jpov.exe` 列表页 | 1 PR |
 | P6 | G6 干净机验收 + R 清单逐条勾 | `docs/release/1.0.0.md` | 人工 |
 
-顺序理由：**P1 先做**，因为手册会逼迫我们把 CLI/API 口径定下来，后面的 P3/P4 都依赖它。
+顺序理由：**P1 先做**，因为手册会逼迫我们把 CLI/API 口径定下来；**P1b 是最大单项**，它同时决定「库能不能用」和「agent 能不能只读头文件」两件事，建议手册骨架验收后立刻开。
 
 ---
 
@@ -255,8 +298,9 @@ G4 的场景矩阵：把 13 个 viewer 的 capture 开关列成一张表（`--ca
 
 | 不做 | 理由 |
 |------|------|
-| `.so` / `.dll` 对外链接 | 等于承诺一个维护不了的 ABI（T3） |
-| MSVC 支持 | 需要 C ABI 门面，工作量 ≥ 重写接口层 |
+| `.dll` / Windows 二进制库 | 需要 C ABI 门面，工作量 ≥ 重写接口层（T3） |
+| MSVC / Clang 支持 | 同上；Clang 的 libstdc++ ABI 虽兼容，但没人验证就不承诺 |
+| 跨 Ubuntu 大版本兼容 | 平台契约只锁一个点，扩大矩阵 = 维护成本指数上升 |
 | vcpkg / conan / apt 包 | 1.0 用户只有一个，收益为零 |
 | 合并 25 个 exe 为单二进制 | 重构风险 >> 收益 |
 | 跨平台像素级 gold 一致 | 物理上做不到（llvmpipe vs 真 GPU） |
@@ -270,7 +314,7 @@ G4 的场景矩阵：把 13 个 viewer 的 capture 开关列成一张表（`--ca
 
 | # | 问题 | 我的默认 |
 |---|------|---------|
-| Q1 | 1.0 定位是「应用型」还是「库型」？ | A 应用型 + C 源码型；库二进制不进 1.0 |
+| Q1 | 1.0 定位是「应用型」还是「库型」？ | **A + D**：应用型照发 + 库型（Ubuntu-only）。`C 源码型` 撤销（救不了 Windows 开发者） |
 | Q2 | 发布标识用 tag 还是长期 `release/1.x` 分支？ | 只打 tag；hotfix 走 PR 回 main |
 | Q3 | dist 里带不带全部 assets（149 MB）？ | 拆 `assets-core`（<30 MB）+ `assets-full` 可选 |
 | Q4 | G4 场景矩阵跑多少？时间预算？ | 13 个 viewer 全跑，目标 < 30 min；超时再砍 Lab |
