@@ -266,21 +266,52 @@ G4 的场景矩阵：把 13 个 viewer 的 capture 开关列成一张表（`--ca
 1. **gold 图对 Mesa 版本敏感，但 CI 用的是 runner 自带的 Mesa（未钉死）。** runner 某天升级 → gold 集体飘红，而本地镜像（25.2.8）与 CI 不一致时会出现「本地绿、CI 红」。这条目前是静默的。
 2. **「CI 绿」目前只证明「能构建」，不证明「你的镜像能跑」** —— 两者之间没有共同的事实来源。
 
-**建议（三步，成本递增）：**
+**结论（2026-12-03 定）**：环境文档**按受众拆两份，B 不写**。
 
-| 步 | 动作 | 收益 |
-|---|---|---|
-| ① | **三份 requirements 分开受众**：`requirements-consumer.md`（库用户，≤15 行）/ `requirements-build.md`（改 JPOV 的人，= 现有镜像表 + 版本钉死）/ `tools-requirements.txt`（资产管线） | 用户知道「环境里必须有什么」 |
-| ② | **`jpov --env-check`**：打印 GL vendor/version、DISPLAY、可用字体数、缺失依赖 → 非 0 退出 | 用户自己就能诊断，不用来问我们 |
-| ③ | **CI 改为跑 `docker/release-ubuntu22.04.Dockerfile`**（`container:` 字段），产物与验证用同一个镜像 | 环境规格变成单一真源，彻底消除漂移 |
+> Danis：改 JPOV 只能在维护者那个 Docker 里做 —— 「没有这个 docker 和里面的 agent 几乎维护不了它」。
+> 所以维护者环境（原 §1 镜像表）**不进用户文档**，`jpov_environment.md` 保留并标注「维护者文档」。
 
-**库用户的运行时依赖其实非常短（全静态链接的好处）：**
+**交付物清单（已确认）**：
 
 ```
-libGL（GL 3.3 core）+ X11 六个库（x11 xrandr xinerama xcursor xi xrender）
-+ libstdc++（GCC 11 ABI）/ glibc ≥ 2.35 + 一个字体目录（若用 DrawText）
+tools/jpov/docs/
+  INSTALL-library.md     ← A 库使用者：一屏
+  INSTALL-tools.md       ← C 工具使用者：工具 × 依赖 表
+  jpov_environment.md    ← B 维护者：标题加「维护者文档，非用户文档」
+
+dist/
+  jpov.pc                ← 生成物：pkg-config，A 的机器可读版（行业通行证）
+  sbom.spdx.json         ← 生成物：第三方清单 + 许可（SPDX 标准）
+```
+
+为什么用 `INSTALL-*` 而不是 `requirements-*`：**`requirements.txt` 在 Python 圈专指 pip 依赖，名字一撞就歧义**；`INSTALL` 是老牌约定，语义就是「用之前先读我」。
+
+**A（库使用者）的准确条文**：
+
+```
+OpenGL 3.3 core 或更高，且 GL_MAX_TEXTURE_IMAGE_UNITS ≥ 18
+  · 全部 84 个 shader 都是 #version 330 core（GL 3.3 硬地板）
+  · 纹理槽用到了 17 号，而 GL 3.3 规范只保证 16 个 ⇒ 实际额外要求 ≥ 18
+  · 桌面驱动 / Mesa llvmpipe 均给 32，现实中默认满足
+X11 六个库：x11 xrandr xinerama xcursor xi xrender（GLFW 只编了 X11/GLX，无 Wayland/EGL）
+libstdc++（GCC 11 ABI）/ glibc ≥ 2.35
+一个字体目录（若用 DrawText）
 = apt 一行：libgl1 libx11-6 libxrandr2 libxinerama1 libxcursor1 libxi6 libxrender1 fonts-noto-cjk
 ```
+
+**两个必须写进文档的坑**：
+
+1. **必须有 X11 显示** —— `glfw-static/BUILD` 的 linkopts 只有 X11/GLX，没有 Wayland 也没有 EGL/OSMesa。无头服务器必须 `xvfb-run` 包一层。
+2. **DrawText 需要字体文件真实存在** —— 在不含 `fonts/` 的目录启动会 `CHECK` abort。
+
+**顺带发现（P1b 顺手修）**：`jpov.cc` 没有显式设 context 版本提示（只设了 `GLFW_VISIBLE`），等于靠驱动默认给最高兼容 context；建议补 `glfwWindowHint(3,3 core)` 把隐含假设显式化。
+
+**还剩两件事（后置）**：
+
+| 步 | 动作 | 何时 |
+|---|---|---|
+| ② | **`jpov --env-check`**：打印 GL vendor/version、`MAX_TEXTURE_IMAGE_UNITS`、DISPLAY、字体数、缺失项 → 非 0 退出 | 1.0 内（小） |
+| ③ | **CI 改为跑 `docker/release-ubuntu22.04.Dockerfile`**（`container:` 字段） | 1.0 后 |
 
 没有第三方 .so、没有 Python、没有 ffmpeg —— 这些都在 `.so` 和 exe 里了。**这个「短」是刻意设计出来的，应该守住。**
 
@@ -300,7 +331,7 @@ libGL（GL 3.3 core）+ X11 六个库（x11 xrandr xinerama xcursor xi xrender�
 - [x] **库型（Ubuntu-only）**：`libjpov.so.1` + `include/jpov/` + `jpov.pc` + `jpovConfig.cmake` + `examples/` 三个 30 行样例
 - [x] **公共头封闭化**（T1-附录）——这是库形态的前置条件，也是 agent 上下文收益的来源
 - [x] `examples/consumer_smoke`：**不经过 Bazel**，用干净 Ubuntu 容器 + 纯 `g++` 编一个调用 JPOV 的 30 行程序并截图
-- [x] **三份 requirements**（consumer / build / tools）+ `jpov --env-check`（T8）
+- [x] **`INSTALL-library.md` + `INSTALL-tools.md`** + `jpov --env-check`（T8）
 
 **不做（见 §6）：** 库二进制分发、C ABI、MSVC、包管理器、跨平台像素级一致、多语言绑定。
 
@@ -323,7 +354,7 @@ libGL（GL 3.3 core）+ X11 六个库（x11 xrandr xinerama xcursor xi xrender�
 - **R11** `SHA256SUMS` 与全部附件对应
 - **R12** **consumer smoke 通过**：干净 Ubuntu 容器里，不用 Bazel、纯 `g++/CMake`，`#include <jpov/jpov.h>` 编出程序并成功截一张图
 - **R13** 发布由 Danis 点「发」（同 PR merge 规则）
-- **R14** 三份 requirements 就位，且 `jpov --env-check` 输出与 `requirements-consumer.md` 一致
+- **R14** `INSTALL-library.md` / `INSTALL-tools.md` 就位，且 `jpov --env-check` 输出与 `INSTALL-library.md` 清单一致
 
 ---
 
@@ -335,7 +366,7 @@ libGL（GL 3.3 core）+ X11 六个库（x11 xrandr xinerama xcursor xi xrender�
 | P1 | 手册骨架（`docs/reference/` + pandoc 构建） | `jpov_reference.html` | 1 PR |
 | **P1b** | **公共头封闭化 + 库打包**（`include/jpov/` 自洽、去 glog/GLFW/src 泄漏、`cc_shared_library` + `jpov.pc` + `jpovConfig.cmake` + `examples/`） | `libjpov.so.1` 可被 `g++` 直接链接 | **2~3 PR（最大单项）** |
 | P2 | 版本号单点化 + `--version` + `-h` 统一 | 版本可查询 | 1 PR（小） |
-| **P2b** | **三份 requirements + `jpov --env-check`**（T8） | 用户能自诊断环境 | 1 PR（小） |
+| **P2b** | **`INSTALL-library.md` + `INSTALL-tools.md` + `jpov --env-check`**（T8） | 用户能自诊断环境 | 1 PR（小） |
 | P3 | `release.sh` + dist 打包 + 自检 | 能产出 zip | 1 PR |
 | P4 | G4 场景矩阵 + gallery | 矩阵表 + 出图脚本 | 1 PR |
 | P5 | launcher | `jpov.exe` 列表页 | 1 PR |
@@ -374,7 +405,36 @@ libGL（GL 3.3 core）+ X11 六个库（x11 xrandr xinerama xcursor xi xrender�
 | Q7 | Windows 上跑不跑 gold test？ | 不跑 gold，只跑 smoke（gold 是 Linux 基线） |
 | Q8 | 手册要不要内嵌进 launcher（F1 打开）？ | 要，`ShellExecute`/`xdg-open` 打开 html |
 | Q9 | 1.0 冻结哪几个头？ | 4 个（见 T4 表），其余标 experimental |
-| Q10 | 环境契约做到哪一步？ | ①三份 requirements + ②`--env-check` 进 1.0；③CI 跑 Dockerfile 放 1.0 后 |
+| Q10 | 环境契约做到哪一步？ | ①`INSTALL-library.md` + `INSTALL-tools.md` + ②`--env-check` 进 1.0；③CI 跑 Dockerfile 放 1.0 后（已定） |
+
+---
+
+## 8. 话题批次（2026-12-03 18:11 更新）
+
+### 8.1 第一批 · 已收敛
+
+| 编号 | 结论 |
+|---|---|
+| T1 | **A 应用型 + D 库型（Ubuntu-only）**；撤销 C 源码型（救不了 Windows 开发者） |
+| T3 | 不发 `.dll`/`.so` 给 MSVC 工程；C ABI 门面列 2.0；平台契约只锁 Ubuntu 22.04 + GCC 11 + CXX11 ABI |
+| T8 | **A/C 两份 `INSTALL-*` + `jpov.pc` + `sbom.spdx.json`**；B（维护者环境）留在 Docker，不写给用户 |
+
+### 8.2 第二批 · 待讨论（按对 1.0 的影响排序）
+
+| # | 话题 | 为什么必须现在谈 | 需要产出 |
+|---|---|---|---|
+| **N1** | **API 面与冻结策略** | `render_command.h` 3174 行整份进 ABI，加字段即破坏；这一条直接决定 P1b 是 1 个 PR 还是 3 个 | 三选一：整份冻结 / struct 版本化 / `SetOption` 拆旋钮 |
+| **N2** | **许可证与合规** | 发库给别人用，License 和第三方 notice 是硬要求（glog BSD-3 / glfw zlib / protobuf BSD-3 / opencv Apache-2.0 / ufbx MIT…）；Blender GPL 只能待在离线资产链 | 我方 License 选型 + `LICENSES/` + SBOM 生成 |
+| **N3** | **质量门的阀值与预算** | G4 跑多久、G5 阈值多少、gold 基线谁批准更新 —— 没有数字就没有门 | 三个数字 + 基线变更流程 |
+| **N4** | **Demo 门面与 examples** | launcher 形态、Core/Lab 划分、`examples/` 三个样例的内容 —— 这直接决定“库好不好上手” | 一版原型 |
+| **N5** | **发布流程与事故处理** | `release.sh` 细节 + hotfix 路径 + tag 打错/包有 bug 怎么回滚 | 脚本 + 一页回滚预案 |
+
+### 8.3 可后置（1.0 不做，但要记着）
+
+- **资产分发**：149 MB 怎么拆（`assets-core` / 全量包）
+- **文档防腐**：`--dump-args` 生成 CLI 表 + CI diff 校验（否则 `cli.md` 必腐朽）
+- **支持渠道**：`SUPPORT.md` / issue 模板 —— 现在用户只有一个人，可省
+- **性能基线**：是否承诺帧率/内存（建议不承诺，只记录）
 
 ---
 
