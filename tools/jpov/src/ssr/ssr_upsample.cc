@@ -321,14 +321,6 @@ void SsrUpsample::Init(ShaderManager* shader_mgr) {
                             kSsrHintDebugGlsl + kSsrUpsampleFsMain;
     prog_ = shader_mgr_->GetOrCreate("ssr_upsample", {kSsrFullscreenVs, src.c_str(), {}});
     CHECK_NE(prog_, 0u);
-    // 抽样叠加的顶点着色器复用同一份 common head + hint 核心（保证画出来的射线/命中/Q
-    // 就是算法实际用的那一份），只换 main。
-    const std::string draw_vs = std::string(kSsrGlslVersion) + kSsrUpsampleCommonHead +
-                                kSsrHintGlsl + kSsrHintDebugDrawCommon + kSsrHintDebugDrawVs;
-    const std::string draw_fs = std::string(kSsrGlslVersion) + kSsrHintDebugDrawFs;
-    prog_debug_draw_ = shader_mgr_->GetOrCreate("ssr_hint_debug_draw",
-                                               {draw_vs.c_str(), draw_fs.c_str(), {}});
-    CHECK_NE(prog_debug_draw_, 0u);
 }
 
 void SsrUpsample::Finalize() {
@@ -372,7 +364,15 @@ void SsrUpsample::EnsureTargets(int w, int h) {
     height_ = h;
 
     GLint prev_fbo = 0;
+    GLint prev_active = 0;
+    GLint prev_bind = 0;
     glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prev_fbo);
+    glGetIntegerv(GL_ACTIVE_TEXTURE, &prev_active);
+    // 建纹理必须绑一个单元：用**专用单元**并在退出时把原来的绑定还回去。
+    // （以前直接用"当前活动单元"、最后绑 0 ⇒ 调用方在该单元上的绑定被 0 覆盖，
+    //  而 Run 的保存/恢复是在这之后才做的，坏状态会被当成"原状态"保存。）
+    glActiveTexture(GL_TEXTURE0 + kTexUnitDebugState);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &prev_bind);
 
     // ⚠️ 反射图用 **RGBA32F**，不是 RGBA16F：消费端会拿 (rgb, a) 直接做合成
     //    （hdr − A·env + A·L·weight），16F 的量化会在 8-bit 输出的取整边界上翻像素。
@@ -418,6 +418,8 @@ void SsrUpsample::EnsureTargets(int w, int h) {
     CHECK_EQ(glCheckFramebufferStatus(GL_FRAMEBUFFER), static_cast<GLenum>(GL_FRAMEBUFFER_COMPLETE))
         << "SSR 升采样 FBO 不完整（" << w << "×" << h << "）";
     glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(prev_fbo));
+    glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(prev_bind));
+    glActiveTexture(static_cast<GLenum>(prev_active));
 
     outputs_.width = w;
     outputs_.height = h;
@@ -437,6 +439,8 @@ void SsrUpsample::EnsureOverlayTarget(int w, int h) {
     glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prev_fbo);
     glGetIntegerv(GL_ACTIVE_TEXTURE, &prev_active);
     glActiveTexture(GL_TEXTURE0 + kTexUnitDebugState);
+    GLint prev_bind = 0;
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &prev_bind);
     glGenTextures(1, &overlay_tex_);
     glBindTexture(GL_TEXTURE_2D, overlay_tex_);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
@@ -447,6 +451,7 @@ void SsrUpsample::EnsureOverlayTarget(int w, int h) {
     glBindTexture(GL_TEXTURE_2D, 0);
     glGenFramebuffers(1, &overlay_fbo_);
     glBindFramebuffer(GL_FRAMEBUFFER, overlay_fbo_);
+    glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(prev_bind));
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, overlay_tex_, 0);
     const GLenum buf = GL_COLOR_ATTACHMENT0;
     glDrawBuffers(1, &buf);
@@ -502,6 +507,16 @@ void SsrUpsample::SetHintUniforms(unsigned int prog, const Inputs& in) {
 }
 
 void SsrUpsample::BuildDebugOverlay(const Inputs& in, int ratio, int state) {
+    // 调试绘制 program **懒编译**：只有真的用调试档才链接（也避免某些驱动上
+    // 顶点纹理单元不足导致链接失败时把正常渲染一起拖死）。
+    if (prog_debug_draw_ == 0) {
+        const std::string draw_vs = std::string(kSsrGlslVersion) + kSsrUpsampleCommonHead +
+                                    kSsrHintGlsl + kSsrHintDebugDrawCommon + kSsrHintDebugDrawVs;
+        const std::string draw_fs = std::string(kSsrGlslVersion) + kSsrHintDebugDrawFs;
+        prog_debug_draw_ = shader_mgr_->GetOrCreate("ssr_hint_debug_draw",
+                                                   {draw_vs.c_str(), draw_fs.c_str(), {}});
+        CHECK_NE(prog_debug_draw_, 0u);
+    }
     EnsureOverlayTarget(in.full_w, in.full_h);
     const int w = in.full_w;
     const int h = in.full_h;
@@ -509,9 +524,16 @@ void SsrUpsample::BuildDebugOverlay(const Inputs& in, int ratio, int state) {
     // ① 读回状态图（R8UI，1 字节/像素）。这是本档唯一的 CPU⇄GPU 往返，
     //    只在调试档发生；读回的是**本帧**刚画完的结果。
     state_readback_.assign(static_cast<size_t>(w) * h, 0);
+    // ⚠️ 必须把 PACK_ALIGNMENT 设成 1：glGetTexImage 默认按 4 字节对齐补行。
+    //    宽不是 4 的倍数时（交互窗口常见，如 1294），它会按 ceil(w/4)*4 写行 ⇒
+    //    **写越过我们按 w*h 分配的缓冲区**（堆破坏），而且行数据会错位。
+    GLint prev_pack = 4;
+    glGetIntegerv(GL_PACK_ALIGNMENT, &prev_pack);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
     glActiveTexture(GL_TEXTURE0 + kTexUnitDebugState);
     glBindTexture(GL_TEXTURE_2D, debug_state_tex_);
     glGetTexImage(GL_TEXTURE_2D, 0, GL_RED_INTEGER, GL_UNSIGNED_BYTE, state_readback_.data());
+    glPixelStorei(GL_PACK_ALIGNMENT, prev_pack);
 
     // 状态图导出（调试用，环境变量）：P5 PGM，行序 = 图像行序。
     // 用于离线核对"四色图里看不到的状态"（状态色会被材质权重压暗）。

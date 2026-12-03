@@ -140,10 +140,12 @@ bool SsrHintCellHit(float w_in, float w_out, float w_cell, ivec2 cell) {
 // 正面命中（与 march 的 SsrHitFacing 同一语义：.a < 0.25 = 没有法线数据 ⇒ 不判方向）。
 bool SsrHintFacing(vec3 ray_dir, ivec2 cell) {
     vec4 attr = texelFetch(uSrcNormal, cell, 0);
-    if (attr.a < 0.25) {
+    float n2 = dot(attr.xyz, attr.xyz);
+    // 没有法线数据（.a < 0.25）或无有效方向（长度为 0 ⇒ normalize 会出 NaN）⇒ 不判方向。
+    if (attr.a < 0.25 || !(n2 > 1e-12)) {
         return true;
     }
-    return dot(ray_dir, normalize(attr.xyz)) < 0.0;
+    return dot(ray_dir, attr.xyz * inversesqrt(n2)) < 0.0;
 }
 
 // 反构本像素的 hint 射线。返回 false = 没有深度 / 射线退化（调用方置状态 0）。
@@ -166,7 +168,13 @@ bool SsrHintBuildRay(vec2 frag, out SsrHintRay ray) {
     ray.q0 = ivec2(floor(f_ssr));
     ivec2 qmax = ivec2(uSsrRes) - 1;
     ivec2 owner = clamp(ivec2(floor(f_ssr + 0.5)), ivec2(0), qmax);
-    vec3 n_low = normalize(texelFetch(uDownNormal, owner, 0).xyz);
+    vec3 n_raw = texelFetch(uDownNormal, owner, 0).xyz;
+    // 数值安全：normalize(0) = NaN。降采样法线在"没有数据"的 texel 上是 0
+    //（以及浮点下溢到 0 的极端法线）⇒ 这条射线没有可用的起点/方向，直接判早退。
+    if (!(dot(n_raw, n_raw) > 1e-12)) {
+        return false;
+    }
+    vec3 n_low = normalize(n_raw);
     // 起点卫生：沿法线抬 d_surf·1e-3，避免起点自交（与 march 的 SsrBuildRay 同一条）。
     P += n_low * (d_surf * 1.0e-3);
 
@@ -393,10 +401,13 @@ bool SsrHintSample(vec2 frag, bool want_backface, out vec3 out_color, out float 
     float w_hit = ray.w0 + (ray.w1 - ray.w0) * (hit_s * ray.inv_span);
     vec4 nq_attr = texelFetch(uSrcNormal, hit_cell, 0);
     vec4 np_attr = texelFetch(uQueryNormal, ray.ip, 0);
+    float nq2 = dot(nq_attr.xyz, nq_attr.xyz);
+    float np2 = dot(np_attr.xyz, np_attr.xyz);
     if (uGrazingEnd > uGrazingStart && w_hit > 0.0 &&
-        nq_attr.a >= 0.25 && np_attr.a >= 0.25) {
-        vec3 nq = normalize(nq_attr.xyz);
-        vec3 np = normalize(np_attr.xyz);
+        nq_attr.a >= 0.25 && np_attr.a >= 0.25 &&
+        nq2 > 1e-12 && np2 > 1e-12) {
+        vec3 nq = nq_attr.xyz * inversesqrt(nq2);
+        vec3 np = np_attr.xyz * inversesqrt(np2);
         float d_hit = 1.0 / w_hit;
         vec2 ndc_h = (frag + ray.dir * hit_s) / vec2(uFullRes) * 2.0 - 1.0;
         vec3 Qv = vec3(ndc_h.x * uAspect * uTanHalfFovY, ndc_h.y * uTanHalfFovY, -1.0) * d_hit;
