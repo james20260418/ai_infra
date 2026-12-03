@@ -2,7 +2,7 @@
 
 > **状态**：讨论稿 · 2026-12-03 · 未拍板
 > **用途**：定义「JPOV 满足什么条件才可以对外发一个版本」，以及发版要执行的具体步骤。
-> §2 是七个需要逐条拍板的话题，每条我给了选项 + 推荐 + 代价；§7 是收敛后的 9 个问题。
+> §2 是八个需要逐条拍板的话题，每条我给了选项 + 推荐 + 代价；§7 是收敛后的 10 个问题。
 > 拍板后 §4 直接转成执行清单。
 
 **一句话判断**：
@@ -15,12 +15,12 @@
 | 章节 | 内容 | 谁看 |
 |------|------|------|
 | §1 | 现状盘点（带证据，先对齐认知） | 都看 |
-| §2 | 七个待定话题：问题 / 选项 / 推荐 / 代价 | **Danis 拍板** |
+| §2 | 八个待定话题：问题 / 选项 / 推荐 / 代价 | **Danis 拍板** |
 | §3 | 1.0 范围提案（做什么 / 不做什么） | 都看 |
 | §4 | 发版必要条件 R1~R11（可判定） | 都看 |
 | §5 | 执行清单（按序） | 我执行 |
 | §6 | 明确不做（防 scope creep） | 都看 |
-| §7 | 9 个问题 + 我的默认答案 | **Danis 回复** |
+| §7 | 10 个问题 + 我的默认答案 | **Danis 回复** |
 
 ---
 
@@ -47,7 +47,7 @@
 
 ---
 
-## 2. 七个待定话题
+## 2. 八个待定话题
 
 ### T1 · 发布定位：1.0 到底发布什么？
 
@@ -238,6 +238,54 @@ G4 的场景矩阵：把 13 个 viewer 的 capture 开关列成一张表（`--ca
 
 ---
 
+### T8 · 环境契约：CI 不等于环境规格
+
+**现状一句话：构建与 gold 只需要「镜像 + 本仓库」，但「镜像」没有规格化 —— 它在 CI 里是一串 apt 包，在开发机上是另一套手工环境，两者已经不一样了。**
+
+已有 `tools/jpov/docs/jpov_environment.md`（194 行，2026-11-05），把依赖分成四层：
+
+| 层 | 内容 | 可复现性 |
+|---|---|---|
+| **镜像** | gcc 13.3 / MinGW 13.2 / **Mesa 25.2.8（llvmpipe，出 gold）** / ffmpeg / ImageMagick / osslsigncode / Blender / 字体包 | ❌ 靠人装，无 Dockerfile |
+| **仓库** | third_party 全部（glog/glfw/protobuf/opencv/curl/ufbx/stb/tinygltf/distdir）+ fonts + assets | ✅ 断网可构建（CI 有 `verify.py` 把关） |
+| **venv** | mediapipe 1.2 + opencv 5 + numpy 2.5（与系统 numpy 1.26 **不能共存**） | ⚠️ 按需，版本写在 requirements.txt |
+| **Docker** | mantaflow 0.13 + Blender + pyopenvdb（体纹理重烘） | ✅ `genVolume/env/Dockerfile` |
+
+**CI 实际覆盖的范围（`ci.yml` 三个 job）：**
+
+| job | 装的包 | 干什么 |
+|---|---|---|
+| test | GL 头 6 个 + xvfb | Linux 全量 build + test |
+| windows-build | `g++-mingw-w64-x86-64` | 交叉编 13 个 .exe |
+| genvolume | `python3-numpy python3-openvdb python3-pil` | 两个 Python 工具的单测 |
+
+**未被 CI 覆盖的（差集）**：ffmpeg、ImageMagick、osslsigncode、SciPy、Blender、mantaflow、mediapipe venv、字体包、**Mesa 版本**、30 MB 姿态模型。
+
+**两个真隐患：**
+
+1. **gold 图对 Mesa 版本敏感，但 CI 用的是 runner 自带的 Mesa（未钉死）。** runner 某天升级 → gold 集体飘红，而本地镜像（25.2.8）与 CI 不一致时会出现「本地绿、CI 红」。这条目前是静默的。
+2. **「CI 绿」目前只证明「能构建」，不证明「你的镜像能跑」** —— 两者之间没有共同的事实来源。
+
+**建议（三步，成本递增）：**
+
+| 步 | 动作 | 收益 |
+|---|---|---|
+| ① | **三份 requirements 分开受众**：`requirements-consumer.md`（库用户，≤15 行）/ `requirements-build.md`（改 JPOV 的人，= 现有镜像表 + 版本钉死）/ `tools-requirements.txt`（资产管线） | 用户知道「环境里必须有什么」 |
+| ② | **`jpov --env-check`**：打印 GL vendor/version、DISPLAY、可用字体数、缺失依赖 → 非 0 退出 | 用户自己就能诊断，不用来问我们 |
+| ③ | **CI 改为跑 `docker/release-ubuntu22.04.Dockerfile`**（`container:` 字段），产物与验证用同一个镜像 | 环境规格变成单一真源，彻底消除漂移 |
+
+**库用户的运行时依赖其实非常短（全静态链接的好处）：**
+
+```
+libGL（GL 3.3 core）+ X11 六个库（x11 xrandr xinerama xcursor xi xrender）
++ libstdc++（GCC 11 ABI）/ glibc ≥ 2.35 + 一个字体目录（若用 DrawText）
+= apt 一行：libgl1 libx11-6 libxrandr2 libxinerama1 libxcursor1 libxi6 libxrender1 fonts-noto-cjk
+```
+
+没有第三方 .so、没有 Python、没有 ffmpeg —— 这些都在 `.so` 和 exe 里了。**这个「短」是刻意设计出来的，应该守住。**
+
+---
+
 ## 3. 1.0 范围提案
 
 **做：**
@@ -252,6 +300,7 @@ G4 的场景矩阵：把 13 个 viewer 的 capture 开关列成一张表（`--ca
 - [x] **库型（Ubuntu-only）**：`libjpov.so.1` + `include/jpov/` + `jpov.pc` + `jpovConfig.cmake` + `examples/` 三个 30 行样例
 - [x] **公共头封闭化**（T1-附录）——这是库形态的前置条件，也是 agent 上下文收益的来源
 - [x] `examples/consumer_smoke`：**不经过 Bazel**，用干净 Ubuntu 容器 + 纯 `g++` 编一个调用 JPOV 的 30 行程序并截图
+- [x] **三份 requirements**（consumer / build / tools）+ `jpov --env-check`（T8）
 
 **不做（见 §6）：** 库二进制分发、C ABI、MSVC、包管理器、跨平台像素级一致、多语言绑定。
 
@@ -274,6 +323,7 @@ G4 的场景矩阵：把 13 个 viewer 的 capture 开关列成一张表（`--ca
 - **R11** `SHA256SUMS` 与全部附件对应
 - **R12** **consumer smoke 通过**：干净 Ubuntu 容器里，不用 Bazel、纯 `g++/CMake`，`#include <jpov/jpov.h>` 编出程序并成功截一张图
 - **R13** 发布由 Danis 点「发」（同 PR merge 规则）
+- **R14** 三份 requirements 就位，且 `jpov --env-check` 输出与 `requirements-consumer.md` 一致
 
 ---
 
@@ -281,10 +331,11 @@ G4 的场景矩阵：把 13 个 viewer 的 capture 开关列成一张表（`--ca
 
 | 阶段 | 事项 | 产出 | 粗估 |
 |------|------|------|------|
-| P0 | 拍板 §7 的 9 个问题 | 本文档更新为「定稿」 | 1 轮对话 |
+| P0 | 拍板 §7 的 10 个问题 | 本文档更新为「定稿」 | 1 轮对话 |
 | P1 | 手册骨架（`docs/reference/` + pandoc 构建） | `jpov_reference.html` | 1 PR |
 | **P1b** | **公共头封闭化 + 库打包**（`include/jpov/` 自洽、去 glog/GLFW/src 泄漏、`cc_shared_library` + `jpov.pc` + `jpovConfig.cmake` + `examples/`） | `libjpov.so.1` 可被 `g++` 直接链接 | **2~3 PR（最大单项）** |
 | P2 | 版本号单点化 + `--version` + `-h` 统一 | 版本可查询 | 1 PR（小） |
+| **P2b** | **三份 requirements + `jpov --env-check`**（T8） | 用户能自诊断环境 | 1 PR（小） |
 | P3 | `release.sh` + dist 打包 + 自检 | 能产出 zip | 1 PR |
 | P4 | G4 场景矩阵 + gallery | 矩阵表 + 出图脚本 | 1 PR |
 | P5 | launcher | `jpov.exe` 列表页 | 1 PR |
@@ -323,6 +374,7 @@ G4 的场景矩阵：把 13 个 viewer 的 capture 开关列成一张表（`--ca
 | Q7 | Windows 上跑不跑 gold test？ | 不跑 gold，只跑 smoke（gold 是 Linux 基线） |
 | Q8 | 手册要不要内嵌进 launcher（F1 打开）？ | 要，`ShellExecute`/`xdg-open` 打开 html |
 | Q9 | 1.0 冻结哪几个头？ | 4 个（见 T4 表），其余标 experimental |
+| Q10 | 环境契约做到哪一步？ | ①三份 requirements + ②`--env-check` 进 1.0；③CI 跑 Dockerfile 放 1.0 后 |
 
 ---
 
