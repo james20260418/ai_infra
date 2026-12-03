@@ -2478,19 +2478,16 @@ int RunCaptureSsr(const std::string& out_dir) {
     app.ssr_scale_ = 0.5f;
     app.RunOnce(input, winfo, (out_dir + "/ssr_on_half.png").c_str());
 
-    // (c2) hint 细化（"喷雾"，2026-12-01）：SSR_HINT=1 ⇒ 三张同机位 A/B。
-    //   off 必须与 ssr_on_half.png **逐字节相同**（默认关 ⇒ 旧行为）；r=2 / r=3 看细节锐度。
+    // (c2) hint 细化（"喷雾"，2026-12-01）：SSR_HINT=1 ⇒ 同机位 A/B。
+    //   off 必须与 ssr_on_half.png **逐字节相同**（默认关 ⇒ 旧行为）。参数已固定
+    //   （r=2.0、4 邻并集、低分最近邻），所以只有 on/off 两张。
     //   N=1 的质量参考已由 ssr_on_1x.png 提供。
     if (std::getenv("SSR_HINT") != nullptr) {
         app.ssr_hint_on_ = false;
         app.RunOnce(input, winfo, (out_dir + "/ssr_hint_off.png").c_str());
         app.ssr_hint_on_ = true;
-        app.ssr_hint_radius_ = 2.0f;
         app.RunOnce(input, winfo, (out_dir + "/ssr_hint_r2.png").c_str());
-        app.ssr_hint_radius_ = 3.0f;
-        app.RunOnce(input, winfo, (out_dir + "/ssr_hint_r3.png").c_str());
         app.ssr_hint_on_ = false;
-        app.ssr_hint_radius_ = 2.0f;
     }
 
     // (c3) hint 抽样叠加（调试档 5）：SSR_HINT_SAMPLE=<N> ⇒ 在状态 5（橙 / 窗口外命中）

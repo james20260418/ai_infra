@@ -189,16 +189,14 @@ struct SsrParams {
     // **只改 L**：A（覆盖率）与 backface 由升采样原样输出，消费端完全无感。
     // 关掉（默认）⇒ 全链路逐字节等于旧行为。
     bool hint_enabled = false;             // 总闸
-    float hint_radius_texels = 2.0f;       // > 0（打开时）：Q 盘半径 r，单位 = SSR texel
-    int hint_debug = 0;                    // 0=关 1=命中四色 2=叠加 3=覆盖率A 4=替换率 5=抽样叠加
-    int hint_normal_source = 2;            // 2=低分最近邻（默认）；1=低分双线性；0=全分辨率
+    // 调试视图（只影响显示）：0=关 1=命中四色 2=叠加 3=覆盖率A 4=替换率 5=抽样叠加
+    int hint_debug = 0;
     // 抽样叠加（hint_debug == 5）：在状态 == hint_debug_state 的像素里按 1/N 抽样，
     // 把射线/实际命中点/4 个 Q 核画到 hint_debug_tex（同一对象一种紫色系颜色）。
     int hint_debug_ratio = 50;             // > 1：抽样比例 1/N
     int hint_debug_state = 5;              // 要抽的状态（5 = 橙 / 窗口外命中）
-    // Q 核邻域边长 K：2=4 邻（默认）/3=9 核/4=16 核。影响 q_pred 插值（生产与四色图都变）。
-    int hint_kernel = 2;
-    int hint_kernel_mode = 1;   // 1 = 每核一盘并集（设计原方案，默认）；0 = 平均单盘（A/B 用）
+    // 算法参数**没有旋钮**（2026-12-03 定案）：r 固定 2.0 SSR texel、4 邻并集、
+    // 射线方向用低分最近邻法线。调到 hint 的代码里看常量的注释。
 };
 
 // ==================== 输出 ====================

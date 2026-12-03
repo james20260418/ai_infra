@@ -62,21 +62,15 @@ public:
         unsigned int source_normal_tex = 0; // 全分辨率 RGBA16F（rgb = 法线，a = 掩码）
         unsigned int slab_back_tex = 0;     // SSR 分辨率 R32F：同面并集柱体的 back（w 阈值）
         bool hint_enabled = false;          // 总闸（默认关 ⇒ 逐字节等于旧行为）
-        float hint_radius_texels = 0.0f;    // > 0：Q 盘半径 r，**单位 = SSR texel**
         // 替换率的掠射项（与主 pass 的 A 掠射淡出同一套 kappa 公式）。
         float grazing_start = 2.0f;         // kappa ≥ 它开始降低替换率
         float grazing_end = 10.0f;          // kappa ≥ 它替换率为 0
         int hint_debug = 0;                 // 0=关 1=三色状态 2=叠加 3=alpha 4=置信度 5=抽样叠加
-        int hint_normal_source = 2;         // 2=低分最近邻（默认）；1=低分双线性；0=全分辨率
         // 抽样叠加（hint_debug == 5）：在状态 == hint_debug_state 的像素里按 1/N 抽样，
         // 把射线/实际命中点/4 个 Q 核画到 debug_overlay_tex（同一对象一种紫色系颜色）。
+        // 纯调试功能，不影响算法。
         int hint_debug_ratio = 50;           // > 1：抽样比例 1/N
-        int hint_debug_state = 5;            // 要抽的状态（5 = 橙 / 窗口外命中）；调试用
-        // Q 核邻域边长 K：2 = 4 邻（2×2，默认/旧行为）；3 = 9 核；4 = 16 核。
-        // 只影响 q_pred 的插值（生产与四色图都会变），是"加大核能否缓解类型 1 miss"的开关。
-        int hint_kernel = 2;
-        // 核的用法：1 = 每核一盘并集（设计原方案，默认）；0 = 加权平均单盘（A/B 用）。
-        int hint_kernel_mode = 1;
+        int hint_debug_state = 5;            // 要抽的状态（5 = 橙 / 窗口外命中）
         float tan_half_fov_y = 0.0f;        // > 0（hint 打开时必填）
         float aspect = 0.0f;                // > 0（hint 打开时必填）
         float max_distance_m = 0.0f;        // > 0（hint 打开时必填）
@@ -119,11 +113,9 @@ private:
     void DestroyOverlayTarget();
     // 抽样叠加：读回状态 → 选对象 → 用线段/点画进 overlay。
     // Pre-condition: 主 pass 已经画完（状态纹理里有本帧结果）。
-    void BuildDebugOverlay(const Inputs& in, int ratio, int state, int normal_source,
-                           int kernel, int kernel_mode);
+    void BuildDebugOverlay(const Inputs& in, int ratio, int state);
     // hint 相关的 uniform（核心块 + 抽样绘制 program 共用；调用前先 glUseProgram）。
-    void SetHintUniforms(unsigned int prog, const Inputs& in, int normal_source, int kernel,
-                         int kernel_mode);
+    void SetHintUniforms(unsigned int prog, const Inputs& in);
 
     ShaderManager* shader_mgr_ = nullptr;
     unsigned int prog_ = 0;

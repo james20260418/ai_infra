@@ -17,7 +17,7 @@
 // 负向验证（改坏必须红，2026-12-01 实测）：
 //   · 把 `uHitUv` 的 uniform 名字写成 `uHintUv`（拼错 ⇒ sampler 落到 0 号单元）
 //     ⇒ ② 立刻红。这两个名字真的拼错过一次，症状是"hint 永远不生效"。
-//   · 把 `rho = uHintRadius * uScale` 写成 `uHintRadius`（漏乘 N）⇒ ④ 红。
+//   · 把 `rho = kHintRadiusTexels * uScale` 写成 `kHintRadiusTexels`（漏乘 N）⇒ ④ 红。
 //   · 命中时顺手写 `FragReflection.a` ⇒ ③ 红。
 
 #define GL_GLEXT_PROTOTYPES
@@ -55,6 +55,7 @@ constexpr float kSurfaceZ = 10.0f;        // 查询面：z = −10 的正面平�
 constexpr float kThicknessPx = 6.0f;      // SSR 像素
 constexpr float kMinThickness = 1.0e-4f;  // 米
 constexpr float kMaxDistance = 1000.0f;   // 米
+// r 在着色器里已固定为 2.0（kHintRadiusTexels）；这个常量只用于 CPU 端的期望值。
 constexpr float kRadiusTexels = 2.0f;     // r ⇒ 全分辨率盘半径 r·N = 4 px
 
 // ───────────────────────── GL context（headless，与 ssr_gpu_test 同款）─────────────────────────
@@ -368,7 +369,6 @@ SsrUpsample::Inputs MakeUpsampleInputs(const Fixture& f, unsigned int hit_uv, bo
     ui.source_depth_tex = f.src_depth;
     ui.source_normal_tex = f.src_normal;
     ui.slab_back_tex = f.slab_back;
-    ui.hint_radius_texels = kRadiusTexels;
     ui.grazing_start = 3.0f;      // end <= start ⇒ 关闭掠射替换率衰减（本测试要 100% 替换）
     ui.grazing_end = 0.0f;
     ui.tan_half_fov_y = kTanHalf;

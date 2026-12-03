@@ -124,9 +124,6 @@ const SsrChainResult& SsrChain::Render(const SsrSource& source, const SsrQuery& 
     CHECK_GT(params.upsample_hard_cut, 0.0f) << "SsrParams::upsample_hard_cut 未设置";
     CHECK_GE(params.upsample_weight_floor, 0.0f) << "SsrParams::upsample_weight_floor 必须 ≥ 0";
     CHECK_GE(params.roughness_to_lod, 0.0f) << "SsrParams::roughness_to_lod 必须 ≥ 0";
-    CHECK_GE(params.hint_radius_texels, 0.0f) << "SsrParams::hint_radius_texels 必须 ≥ 0";
-    CHECK(!params.hint_enabled || params.hint_radius_texels > 0.0f)
-        << "hint 打开时 hint_radius_texels 必须 > 0（单位 = SSR texel）";
     CHECK_GT(params.filter_clamp_sigma, 0.0f) << "SsrParams::filter_clamp_sigma 必须 > 0";
     CHECK_GE(params.filter_atrous_iterations, 1);
     CHECK_LE(params.filter_atrous_iterations, 3);
@@ -285,11 +282,8 @@ const SsrChainResult& SsrChain::Render(const SsrSource& source, const SsrQuery& 
     // hint 细化（喷雾）：打开时才把全分辨率源与 Q 图接进去（关闭时全 0、不绑定）。
     ui.hint_enabled = params.hint_enabled;
     ui.hint_debug = params.hint_debug;
-    ui.hint_normal_source = params.hint_normal_source;
     ui.hint_debug_ratio = params.hint_debug_ratio;
     ui.hint_debug_state = params.hint_debug_state;
-    ui.hint_kernel = params.hint_kernel;
-    ui.hint_kernel_mode = params.hint_kernel_mode;
     // 调试层会在 hint 总闸关着时也读这些纹理（状态/叠加图）⇒ 一并接上。
     if (params.hint_enabled || params.hint_debug != 0) {
         ui.hit_uv_tex = outs.hit_uv_tex;
@@ -297,7 +291,6 @@ const SsrChainResult& SsrChain::Render(const SsrSource& source, const SsrQuery& 
         ui.source_depth_tex = source.depth_tex;
         ui.source_normal_tex = source.normal_tex;
         ui.slab_back_tex = slab_back_tex;
-        ui.hint_radius_texels = params.hint_radius_texels;
         ui.grazing_start = params.grazing_fade_start;
         ui.grazing_end = params.grazing_fade_end;
         ui.tan_half_fov_y = params.tan_half_fov_y;

@@ -6,12 +6,13 @@
 //
 // 语义（三句话）：
 //   ① 只覆盖 **L**：A（覆盖率）与 backface 由调用方原样保留；
-//   ② 射线方向默认用**双线性插值的低分辨率法线**（可切全分辨率法线，见 uHintNormalSource）；
-//   ③ 命中判据与主 pass 的 SsrCellHit 同式（含同面并集柱体 slab）。
+//   ② 射线方向用**低分辨率最近邻法线**（2026-12-03 定案，固定；不分叉）；
+//   ③ 命中判据与主 pass 的 SsrCellHit 同式（含同面并集柱体 slab）；
+//   ④ 候选窗口 = 4 个 Q 各一个 r·N 盘（r 固定 2.0）的**并集**（排序合并后逐段 DDA）。
 //
-// 数据结构：一次射线构建（SsrHintRay）→ 4 个 P 核预测 Q（q_pred）→ 一个 r·N 候选窗口
-// → 窗口内 DDA。窗口没命中时再跑一次**整条射线**的 DDA，只用于把"红/蓝/橙"分类清楚
-// （不写回颜色）。将来加"沿射线特殊 Q 核"时，只需要在候选生成阶段追加区间，DDA 不变。
+// 数据结构：一次射线构建（SsrHintRay）→ 2×2 个 P 核的 Q（低分命中位置）→ 每个 Q 一个
+// r·N 盘、区间排序合并成并集 → 逐段 DDA（第一段命中即最早正面命中）。并集没命中时再跑
+// 一次**整条射线**的 DDA，只用于把"红/蓝/橙"分类清楚（不写回颜色）。
 
 #ifndef JPOV_SRC_SSR_SSR_HINT_GLSL_H_
 #define JPOV_SRC_SSR_SSR_HINT_GLSL_H_
@@ -20,10 +21,8 @@ namespace jpov {
 
 inline constexpr const char* kSsrHintGlsl = R"glsl(
 uniform int   uHintEnabled;      // 0 = 整块跳过（uniform 分支）
-uniform float uHintRadius;       // r，单位 = SSR texel（全分辨率半径 = r·N）
-// 法线来源：1 = 低分双线性（默认）；2 = 低分最近邻（彻底让高分曲面跟着低分走）；
-//            0 = 全分辨率法线（A/B）。
-uniform int   uHintNormalSource;
+// 固定的 Q 盘半径（单位 = SSR texel；全分辨率半径 = r·N）。2026-12-03 定案：r 固定 2.0。
+const float kHintRadiusTexels = 2.0;
 uniform sampler2D uHitUv;        // SSR 分辨率 RG32F：xy = Q 的 uv；x < 0 = 无命中
 uniform sampler2D uSrcColor;     // 全分辨率 RGBA16F（纯辐亮度）
 uniform sampler2D uSrcDepth;     // 全分辨率 R32F 窗口深度（1 = 无数据）
@@ -36,14 +35,6 @@ uniform float uAspect;
 uniform float uMaxDistance;      // 米（与 uFar 取 min 后使用）
 uniform float uThicknessC;       // 世界厚度系数：T = max(c·z, uMinThickness)
 uniform float uMinThickness;     // 米
-// Q 核的邻域边长：2 = 今天的 4 邻（2×2，双线性）；3 = 9 核（3×3）；4 = 16 核（4×4）。
-// 预测方式不变：所有有效 Q 按**可分离 tent**加权平均出 q_pred，再在它周围开 r·N 的盘。
-// 权重支持半径 = K/2 ⇒ K=2 时逐字等于旧的双线性（关掉实验 = 旧行为）。
-uniform int   uHintKernel;
-// 核的使用方式：0 = 加权平均成一个 q_pred、开**一个** r·N 盘（现役实现）；
-// 1 = 每个 Q 各自开一个 r·N 盘（**并集**搜索，取沿射线最近的命中）——"增加核数"的
-//     另一层含义，成本 ∝ K²·DDA，正是 16 核算力吃不消的那种。
-uniform int   uHintKernelMode;
 
 // ── 像素状态（调试/分类；生产路径只看"是否命中"）──
 //   0 = 早退（没有深度或射线退化）
@@ -71,8 +62,7 @@ struct SsrHintRay {
     float inv_span;   // 1/span
     float rho;        // 盘半径 = r·N（全分辨率像素）
     ivec2 ip;         // 本像素下标
-    ivec2 q0;         // 4 个 P 核的基准下标（SSR 网格）
-    vec2  t;          // 本像素在 q0 网格内的双线性权重
+    ivec2 q0;         // 2×2 个 P 核的基准下标（SSR 网格）
 };
 
 // ── 调试：一条 hint 射线可画的三个元素（屏幕像素坐标；x < 0 = 无效）──
@@ -80,13 +70,12 @@ struct SsrHintRay {
 //   p       本像素中心（射线的起点）
 //   ray_end 射线终点：有命中 = 命中点；没命中 = 屏幕裁剪端（"射线到哪停"）
 //   hit     实际命中点（窗口内或整条射线兜底，取决于状态）
-//   q[16]   K×K 个 P 核给出的 Q（低分辨率命中位置，K = uHintKernel ≤ 4）；
-//           x < 0 = 该 texel 没有命中
+//   q[4]    2×2 个 P 核给出的 Q（低分辨率命中位置）；x < 0 = 该 texel 没有命中
 struct SsrHintTrace {
     vec2 p;
     vec2 ray_end;
     vec2 hit;
-    vec2 q[16];
+    vec2 q[4];
 };
 
 // 圆盘 ∩ 射线 ⇒ s 区间。与 ssr_hint_math.h::HintDiskSpan 同式。
@@ -170,29 +159,14 @@ bool SsrHintBuildRay(vec2 frag, out SsrHintRay ray) {
     float d_surf = ZView(depth);
     vec3 P = dir3 * d_surf;
 
-    // 低分辨率法线：双线性插值（与升采样同一组权重）。
-    // 弯曲表面上相邻 texel 的法线差很大，用最近邻 owner texel 会让射线的方向等于
-    // "隔壁 texel"的射线，4 个 Q 里就会有一部分落到射线后面/偏离。
+    // 低分辨率法线：**最近邻**（2026-12-03 定案）。高分曲面完全跟着低分走，
+    // 消掉双线性把两个法线混成"谁都不属于"的中间方向所引入的方向偏差
+    //（实测：低分最近邻把类型 1 的橙色 miss 从 1899 降到 846）。
     vec2 f_ssr = frag / float(uScale) - 0.5;
     ray.q0 = ivec2(floor(f_ssr));
-    ray.t = f_ssr - vec2(ray.q0);
     ivec2 qmax = ivec2(uSsrRes) - 1;
-    vec3 n00 = texelFetch(uDownNormal, clamp(ray.q0 + ivec2(0, 0), ivec2(0), qmax), 0).xyz;
-    vec3 n10 = texelFetch(uDownNormal, clamp(ray.q0 + ivec2(1, 0), ivec2(0), qmax), 0).xyz;
-    vec3 n01 = texelFetch(uDownNormal, clamp(ray.q0 + ivec2(0, 1), ivec2(0), qmax), 0).xyz;
-    vec3 n11 = texelFetch(uDownNormal, clamp(ray.q0 + ivec2(1, 1), ivec2(0), qmax), 0).xyz;
-    vec3 n_low = normalize((1.0 - ray.t.x) * (1.0 - ray.t.y) * n00 +
-                           ray.t.x * (1.0 - ray.t.y) * n10 +
-                           (1.0 - ray.t.x) * ray.t.y * n01 +
-                           ray.t.x * ray.t.y * n11);
-    if (uHintNormalSource == 0) {
-        n_low = normalize(texelFetch(uQueryNormal, ray.ip, 0).xyz);
-    } else if (uHintNormalSource == 2) {
-        // 最近邻：直接取"本像素所属的那一个"低分 texel，不做插值 —— 高分曲面完全
-        // 跟着低分走，用于对照"双线性把两个法线混成一个中间方向"的影响。
-        ivec2 owner = clamp(ivec2(floor(f_ssr + 0.5)), ivec2(0), qmax);
-        n_low = normalize(texelFetch(uDownNormal, owner, 0).xyz);
-    }
+    ivec2 owner = clamp(ivec2(floor(f_ssr + 0.5)), ivec2(0), qmax);
+    vec3 n_low = normalize(texelFetch(uDownNormal, owner, 0).xyz);
     // 起点卫生：沿法线抬 d_surf·1e-3，避免起点自交（与 march 的 SsrBuildRay 同一条）。
     P += n_low * (d_surf * 1.0e-3);
 
@@ -243,7 +217,7 @@ bool SsrHintBuildRay(vec2 frag, out SsrHintRay ray) {
     ray.w0 = 1.0 / max(d_surf, 1.0e-4);
     ray.w1 = 1.0 / max(-end3.z, 1.0e-4);
     ray.inv_span = 1.0 / span;
-    ray.rho = uHintRadius * float(uScale);
+    ray.rho = kHintRadiusTexels * float(uScale);
     return true;
 }
 
@@ -303,7 +277,7 @@ bool SsrHintSample(vec2 frag, bool want_backface, out vec3 out_color, out float 
     trace.p = frag;
     trace.ray_end = frag;
     trace.hit = vec2(-1.0);
-    for (int k = 0; k < 16; ++k) {
+    for (int k = 0; k < 4; ++k) {
         trace.q[k] = vec2(-1.0);
     }
 
@@ -313,139 +287,82 @@ bool SsrHintSample(vec2 frag, bool want_backface, out vec3 out_color, out float 
         return false;
     }
 
-    // ── ① K×K 个 P 核 → 预测本像素的 Q（tent 权重；缺失的核跳过并重新归一）──
-    // Q 是"命中位置场"，相邻 texel 之间连续；用同样的权重插值出 q_pred，
-    // 再在它周围开一个 r·N 的窗口。直接把 Q 当独立圆盘会在掠射时留出大段空隙。
+    // ── ① 2×2 个 P 核的 Q（低分辨率命中位置）──
+    // Q 是"命中位置场"；这 4 个 Q 的**并集**（每个 Q 各开一个 r·N 的盘）就是候选窗口。
+    // 2026-12-03 定案：不用加权平均预测点——并集原理简单，且实测更好（橙 1899→846）。
     ivec2 ssr_max = ivec2(uSsrRes) - 1;
-    vec2 f_ssr = frag / float(uScale) - 0.5;   // 与 SsrHintBuildRay 同一坐标
-    vec2 q_pred = vec2(0.0);
-    float wq = 0.0;
-    // K×K 邻域：从 q0 起 K 个 texel（K=2 时正好是 q0..q0+1，与旧行为一致）。
-    // 注意 K=3 时窗口是 q0-1..q0+1（本像素落在窗口偏右），K=4 时 q0-1..q0+2（居中）——
-    // 这是"以 q0 为基准、向两侧各扩 floor((K-1)/2)"的直接结果，不随 t 抖动。
-    int K = clamp(uHintKernel, 2, 4);
-    int klo = -(K - 1) / 2;
-    int khi = klo + K - 1;
-    float half_k = 0.5 * float(K);
-    int qi = 0;
-    for (int j = klo; j <= khi; ++j) {
-        for (int i = klo; i <= khi; ++i) {
-            ivec2 tap = ray.q0 + ivec2(i, j);
-            ivec2 q = clamp(tap, ivec2(0), ssr_max);
+    int q_valid = 0;
+    for (int j = 0; j < 2; ++j) {
+        for (int i = 0; i < 2; ++i) {
+            ivec2 q = clamp(ray.q0 + ivec2(i, j), ivec2(0), ssr_max);
             // 用 ssr_w·N 还原（不要用 full_w：ssr_w = ceil(full_w/N) 时两者不等）。
-            // 调试层要画这些 Q，所以先记下来（与 w 无关：没有 Q 的 texel 也记）。
             vec2 uv = texelFetch(uHitUv, q, 0).xy;
-            if (uv.x >= 0.0) {
-                trace.q[qi] = uv * uSsrRes * float(uScale);
+            if (uv.x < 0.0 || !(texelFetch(uDownW, q, 0).r > 0.0)) {
+                continue;                       // 该 texel 不是查询像素 / 没有命中
             }
-            ++qi;
-            if (!(texelFetch(uDownW, q, 0).r > 0.0)) {
-                continue;                       // 该 texel 不是查询像素
-            }
-            if (uv.x < 0.0) {
-                continue;                       // 该 texel 没有命中
-            }
-            // 可分离 tent：K=2 ⇒ (1-|t|)·(1-|t|)，与旧的双线性权重逐字一致。
-            vec2 df = abs(f_ssr - vec2(tap));
-            vec2 wk = max(vec2(0.0), vec2(half_k) - df);
-            float ws = wk.x * wk.y;
-            q_pred += ws * trace.q[qi - 1];
-            wq += ws;
+            trace.q[j * 2 + i] = uv * uSsrRes * float(uScale);
+            ++q_valid;
         }
     }
-    if (!(wq > 1.0e-6)) {
-        gHintState = 4;                         // 低分辨率本来就没命中：健康
+    if (q_valid == 0) {
+        gHintState = 4;                         // 4 个邻居都没有 Q：低分辨率本来就没命中
         return false;
     }
-    q_pred /= wq;
 
-    // ── ② 候选窗口 ──
-    //   模式 0：把 K² 个 Q 加权平均成 q_pred，开**一个**盘（现役）。
-    //   模式 1：每个有效 Q 各自开一个盘，并集搜索（"9 核/16 核"的另一种含义）。
+    // ── ② 每个 Q 一个 r·N 盘 → 区间按左端点插入排序（文档 §5.4–5.5）──
+    //    最多 4 条；空的盘直接丢弃。
+    float seg_lo[4];
+    float seg_hi[4];
+    int seg_n = 0;
+    for (int k = 0; k < 4; ++k) {
+        vec2 c = trace.q[k];
+        if (c.x < 0.0) {
+            continue;
+        }
+        float a = 0.0;
+        float b = 0.0;
+        if (!SsrHintDiskSpan(frag, ray.dir, ray.s_stop, c, ray.rho, a, b)) {
+            continue;
+        }
+        int pos = seg_n;
+        while (pos > 0 && seg_lo[pos - 1] > a) {
+            seg_lo[pos] = seg_lo[pos - 1];
+            seg_hi[pos] = seg_hi[pos - 1];
+            --pos;
+        }
+        seg_lo[pos] = a;
+        seg_hi[pos] = b;
+        ++seg_n;
+    }
+
+    // ── ③ 并集内 1 px DDA：段已升序 ⇒ 第一段命中就是"最早的正面命中" ──
+    //    预算（kHintMaxSteps）在所有段之间共享，超预算就停。
     vec3 color = vec3(0.0);
     float hit_s = -1.0;
     int steps = 0;
     bool found = false;
-    bool have_window = false;
-    if (uHintKernelMode == 0) {
-        float lo = 0.0;
-        float hi = 0.0;
-        have_window = SsrHintDiskSpan(frag, ray.dir, ray.s_stop, q_pred, ray.rho, lo, hi);
-        if (have_window) {
-            found = SsrHintDdaSegment(ray, want_backface, vec2(lo, hi), steps, color, hit_s);
-        }
-    } else {
-        // ── 文档 §5.4–5.6 的并集：每核 1 条区间 → 按左端点插入排序 → 合并（+1 px 容差）
-        //    → 逐段 1 px DDA，取**最早的正面命中**（段已按 s 升序 ⇒ 第一段命中即最早）。
-        //    预算共享（kHintMaxSteps）。K=2 时最多 4 段、去重后通常 ≤ 2 段。
-        float seg_lo[16];
-        float seg_hi[16];
-        int seg_n = 0;
-        int qi2 = 0;
-        for (int j = klo; j <= khi; ++j) {
-            for (int i = klo; i <= khi; ++i) {
-                vec2 c = trace.q[qi2];
-                ++qi2;
-                if (c.x < 0.0) {
-                    continue;
-                }
-                float a = 0.0;
-                float b = 0.0;
-                if (!SsrHintDiskSpan(frag, ray.dir, ray.s_stop, c, ray.rho, a, b)) {
-                    continue;
-                }
-                // 插入排序（≤16 条，无动态分配）。
-                int pos = seg_n;
-                while (pos > 0 && seg_lo[pos - 1] > a) {
-                    seg_lo[pos] = seg_lo[pos - 1];
-                    seg_hi[pos] = seg_hi[pos - 1];
-                    --pos;
-                }
-                seg_lo[pos] = a;
-                seg_hi[pos] = b;
-                ++seg_n;
-            }
-        }
-        // 5 点法（uHintKernelMode == 2）：并集之外，再把**加权平均预测点** q_pred 也当成
-        // 一个候选盘（它是 4 个 Q 的双线性预测，可能落在一个独立的盘够不到的缝隙里）。
-        if (uHintKernelMode == 2) {
-            float a5 = 0.0;
-            float b5 = 0.0;
-            if (SsrHintDiskSpan(frag, ray.dir, ray.s_stop, q_pred, ray.rho, a5, b5)) {
-                int pos5 = seg_n;
-                while (pos5 > 0 && seg_lo[pos5 - 1] > a5) {
-                    seg_lo[pos5] = seg_lo[pos5 - 1];
-                    seg_hi[pos5] = seg_hi[pos5 - 1];
-                    --pos5;
-                }
-                seg_lo[pos5] = a5;
-                seg_hi[pos5] = b5;
-                ++seg_n;
-            }
-        }
-        have_window = seg_n > 0;
-        float cur_lo = -1.0;
-        float cur_hi = -1.0;
-        for (int t = 0; t < seg_n; ++t) {
-            if (cur_lo < 0.0) {
-                cur_lo = seg_lo[t];
-                cur_hi = seg_hi[t];
-                continue;
-            }
-            if (seg_lo[t] <= cur_hi + 1.0) {          // 合并（doc §5.5 的 +1 px 容差）
-                cur_hi = max(cur_hi, seg_hi[t]);
-                continue;
-            }
-            found = SsrHintDdaSegment(ray, want_backface, vec2(cur_lo, cur_hi), steps, color, hit_s);
-            if (found || steps >= kHintMaxSteps) {
-                break;
-            }
+    bool have_window = seg_n > 0;
+    float cur_lo = -1.0;
+    float cur_hi = -1.0;
+    for (int t = 0; t < seg_n; ++t) {
+        if (cur_lo < 0.0) {
             cur_lo = seg_lo[t];
             cur_hi = seg_hi[t];
+            continue;
         }
-        if (!found && cur_lo >= 0.0 && steps < kHintMaxSteps) {
-            found = SsrHintDdaSegment(ray, want_backface, vec2(cur_lo, cur_hi), steps, color, hit_s);
+        if (seg_lo[t] <= cur_hi + 1.0) {            // 合并（+1 px 容差，避免反复进出）
+            cur_hi = max(cur_hi, seg_hi[t]);
+            continue;
         }
+        found = SsrHintDdaSegment(ray, want_backface, vec2(cur_lo, cur_hi), steps, color, hit_s);
+        if (found || steps >= kHintMaxSteps) {
+            break;
+        }
+        cur_lo = seg_lo[t];
+        cur_hi = seg_hi[t];
+    }
+    if (!found && cur_lo >= 0.0 && steps < kHintMaxSteps) {
+        found = SsrHintDdaSegment(ray, want_backface, vec2(cur_lo, cur_hi), steps, color, hit_s);
     }
 
     // ── ③ 没命中再搜整条射线（只用于分类，不写回颜色）──
