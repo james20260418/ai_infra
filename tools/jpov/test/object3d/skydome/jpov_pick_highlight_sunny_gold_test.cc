@@ -44,7 +44,7 @@ jpov::PickResult Pick(App& app, const jpov::WindowInfo& winfo,
     app.pick_x = x;
     app.pick_y = y;
     const std::string p = GetOutputDir() + tag + ".png";
-    app.RunOnce(input, winfo, p.c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, p.c_str());
     app.pick_enabled = false;
     return app.last_pick();
 }
@@ -106,7 +106,7 @@ int main() {
     {
         app.pick_enabled = false;
         const std::string p = outdir + "highlight.png";
-        app.RunOnce(input, winfo, p.c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, p.c_str());
         LOG(INFO) << "highlight rendered: " << p;
 
         int w = 0, h = 0, c = 0;

@@ -83,7 +83,7 @@ int main() {
         app.pick_y = 360.0f;   // 屏幕（窗口）中心 Y
         app.highlight_id = 0;  // 本帧不高亮
         const std::string p = outdir + "frame_center.png";
-        app.RunOnce(input, winfo, p.c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, p.c_str());
         const jpov::PickResult& r = app.last_pick();
         LOG(INFO) << "pick center → hit=" << r.hit
                   << " picking_id=" << r.picking_id;
@@ -100,7 +100,7 @@ int main() {
         app.pick_y = 8.0f;
         app.highlight_id = 0;
         const std::string p = outdir + "frame_corner.png";
-        app.RunOnce(input, winfo, p.c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, p.c_str());
         const jpov::PickResult& r = app.last_pick();
         LOG(INFO) << "pick corner → hit=" << r.hit
                   << " picking_id=" << r.picking_id;
@@ -112,7 +112,7 @@ int main() {
         app.pick_enabled = false;      // 本帧只做高亮，不拾取
         app.highlight_id = kIdCenter;  // 高亮中心柱
         const std::string p = outdir + "highlight_center.png";
-        app.RunOnce(input, winfo, p.c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, p.c_str());
         LOG(INFO) << "highlight center rendered: " << p;
     }
     app.Finalize();

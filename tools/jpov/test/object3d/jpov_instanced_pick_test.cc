@@ -172,7 +172,7 @@ int main() {
         app.pick_enabled = true;
         app.pick_x = x;
         app.pick_y = y;
-        app.RunOnce(input, winfo, frame_png.c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, frame_png.c_str());
         return app.last_pick();
     };
 

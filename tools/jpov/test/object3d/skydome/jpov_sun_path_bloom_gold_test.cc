@@ -77,7 +77,7 @@ int main() {
     // ---- 渲染 bloom ON，存到输出目录 ----
     const std::string outpath = outdir + "rendered_bloom_on.png";
     app.bloom_enabled = true;
-    app.RunOnce(input, winfo, outpath.c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, outpath.c_str());
     app.Finalize();
 
     // smoke check：效果图非空

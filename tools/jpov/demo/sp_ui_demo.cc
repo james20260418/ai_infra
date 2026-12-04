@@ -661,7 +661,7 @@ int main(int argc, char** argv) {
 
     if (opt.script || opt.script_text) {
         // ---- 伪造输入 + 多帧输出（单帧仿真）----
-        // 每帧：换一份 InputSnapshot → RunOnce(帧号, …) → 一张 PNG。
+        // 每帧：换一份 InputSnapshot → RunOnce(帧时间, …) → 一张 PNG。
         // 帧号显式传下去（OneIteration 能据此自计时）；材质时间这里仍由本文件推进
         // （+1/30 秒/帧），因为材质时间轴允许与帧号脱钩（暂停/慢放）。
         const std::string dir =
@@ -694,8 +694,12 @@ int main(int argc, char** argv) {
             app.SetTimeSeconds(static_cast<float>(i) / 30.0f);
             char path[1024];
             std::snprintf(path, sizeof(path), "%s/script_f%02zu.png", dir.c_str(), i);
-            // 带帧号：OneIteration 里 st_.frame 会真的递增（RunOnce 的便利重载恒传 0）。
-            app.RunOnce(static_cast<int64_t>(i), in, winfo, path);
+            // 带帧号：OneIteration 里 st_.frame 会真的递增（时间由调用方显式给）。
+            jpov::FrameTime time = JPOV::DefaultZeroFrameTime();
+            time.frame_index = static_cast<int64_t>(i);
+            time.dt_seconds = 1.0 / 30.0;
+            time.elapsed_seconds = static_cast<double>(i) / 30.0;
+            app.RunOnce(time, in, winfo, path);
             const int now_log = app.log_count();
             LOG(INFO) << "frame " << i << " mouse=(" << sf.mouse_x << ","
                       << sf.mouse_y << ") left=" << static_cast<int>(sf.left)
@@ -720,7 +724,11 @@ int main(int argc, char** argv) {
             char path[1024];
             std::snprintf(path, sizeof(path), "%s/sp_ui_t%03zu_t%.4fs.png",
                           capture_dir.c_str(), i, times[i]);
-            app.RunOnce(static_cast<int64_t>(i), input, winfo, path);
+            jpov::FrameTime time = JPOV::DefaultZeroFrameTime();
+            time.frame_index = static_cast<int64_t>(i);
+            time.dt_seconds = 1.0 / 30.0;
+            time.elapsed_seconds = static_cast<double>(i) / 30.0;
+            app.RunOnce(time, input, winfo, path);
             LOG(INFO) << "capture: " << path;
         }
     } else {

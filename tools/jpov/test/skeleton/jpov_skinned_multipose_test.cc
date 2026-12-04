@@ -221,14 +221,14 @@ int main() {
         // GPU 蒙皮路径。
         app.draw_which_ = jpov_skeleton_gold::SkeletonGoldApp::DrawWhich::kSkinned;
         const std::string p_gpu = outdir + "gpu_pose" + std::to_string(k) + ".png";
-        app.RunOnce(input, winfo, p_gpu.c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, p_gpu.c_str());
         // CPU 真值路径：按同一 pose 在 CPU 端蒙皮 → UpdateMesh → 直画。
         app.UpdateMesh(app.cpu_mesh_id_,
                        jpov_skeleton_gold::SkinMeshOnCpuForTest(
                            app.raw_skel_, app.poses_[k], app.rest_mesh_));
         app.draw_which_ = jpov_skeleton_gold::SkeletonGoldApp::DrawWhich::kCpuSkinned;
         const std::string p_cpu = outdir + "cpu_pose" + std::to_string(k) + ".png";
-        app.RunOnce(input, winfo, p_cpu.c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, p_cpu.c_str());
 
         const Img a = Load(p_gpu), b = Load(p_cpu);
         const double d = MeanAbsDiffLeft(a, b, HW);
@@ -261,7 +261,7 @@ int main() {
     for (int k = 0; k < npose; ++k) {
         app.pose_sel_ = k;
         app.draw_which_ = jpov_skeleton_gold::SkeletonGoldApp::DrawWhich::kSkinned;
-        app.RunOnce(input, winfo, (outdir + "fg_pose" + std::to_string(k) + ".png").c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (outdir + "fg_pose" + std::to_string(k) + ".png").c_str());
         fg[k] = ForegroundRatioLeft(
             Load(outdir + "fg_pose" + std::to_string(k) + ".png"), HW);
     }
@@ -287,7 +287,7 @@ int main() {
         app.ratio_sel_ = kRatio;
         app.draw_which_ = jpov_skeleton_gold::SkeletonGoldApp::DrawWhich::kSkinned;
         const std::string p_gpu = outdir + "interp_gpu_" + std::to_string(s) + ".png";
-        app.RunOnce(input, winfo, p_gpu.c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, p_gpu.c_str());
 
         // CPU 真值：按同公式在 CPU 算同 ratio 的蒙皮结果 → 直画。
         app.UpdateMesh(app.cpu_mesh_id_,
@@ -296,7 +296,7 @@ int main() {
                            app.rest_mesh_));
         app.draw_which_ = jpov_skeleton_gold::SkeletonGoldApp::DrawWhich::kCpuSkinned;
         const std::string p_cpu = outdir + "interp_cpu_" + std::to_string(s) + ".png";
-        app.RunOnce(input, winfo, p_cpu.c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, p_cpu.c_str());
 
         const Img ia = Load(p_gpu), ib = Load(p_cpu);
         const double d = MeanAbsDiffLeft(ia, ib, HW);
@@ -339,9 +339,9 @@ int main() {
         app.pose_b_sel_ = b;
         app.draw_which_ = jpov_skeleton_gold::SkeletonGoldApp::DrawWhich::kSkinned;
         app.ratio_sel_ = 0.25f;
-        app.RunOnce(input, winfo, (outdir + "ratio_lo.png").c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (outdir + "ratio_lo.png").c_str());
         app.ratio_sel_ = 0.75f;
-        app.RunOnce(input, winfo, (outdir + "ratio_hi.png").c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (outdir + "ratio_hi.png").c_str());
         const Img lo_i = Load(outdir + "ratio_lo.png"), hi_i = Load(outdir + "ratio_hi.png");
         const double d = MeanAbsDiffLeft(lo_i, hi_i, HW);
         LOG(INFO) << "ratio 生效检查: ratio=0.25 vs 0.75  平均通道差 = " << d;

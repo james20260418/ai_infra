@@ -194,9 +194,13 @@ int main() {
     float slider_after_click = 0.0f;
     float slider_after_drag_start = 0.0f;
     for (size_t i = 0; i < steps.size(); ++i) {
-        // 关键：伪造快照 + 带帧号 RunOnce ⇒ OneIteration 里拿到真实帧号。
+        // 关键：伪造快照 + 带帧号的 FrameTime ⇒ OneIteration 里拿到真实帧号。
         const std::string path = dir + steps[i].name + ".png";
-        app.RunOnce(static_cast<int64_t>(i), steps[i].in, winfo, path.c_str());
+        jpov::FrameTime time = JPOV::DefaultZeroFrameTime();
+        time.frame_index = static_cast<int64_t>(i);
+        time.dt_seconds = 1.0 / 30.0;
+        time.elapsed_seconds = static_cast<double>(i) / 30.0;
+        app.RunOnce(time, steps[i].in, winfo, path.c_str());
         paths.push_back(path);
         if (i == 3) {
             slider_after_click = app.slider();

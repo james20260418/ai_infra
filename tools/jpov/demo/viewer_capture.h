@@ -108,7 +108,7 @@ bool RunCapture(ViewerApp* app, const CaptureSpec& spec) {
             const std::string out_png = dir + "/" + base + "_" + fv.name + ".png";
             SetCaptureView(app, fv.phi_deg * kViewerDegToRad,
                            fv.theta_deg * kViewerDegToRad);
-            app->RunOnce(input, winfo, out_png.c_str());
+            app->RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, out_png.c_str());
             std::printf("%s\n", out_png.c_str());  // 便于脚本/用户直取路径
             LOG(INFO) << "--four_views 已渲染: " << out_png;
         }
@@ -145,7 +145,7 @@ bool RunCapture(ViewerApp* app, const CaptureSpec& spec) {
         std::snprintf(name, sizeof(name), "frame_%04d.png",
                       static_cast<int>(i));
         const std::string out_png = frames_dir + "/" + name;
-        app->RunOnce(input, winfo, out_png.c_str());
+        app->RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, out_png.c_str());
         if ((i % 10) == 0 || i == spec.num_frames - 1) {
             LOG(INFO) << "  [" << (i + 1) << "/" << spec.num_frames
                       << "] theta=" << (t * 180.0) << "°";   // t∈[0,1]→0°~180°

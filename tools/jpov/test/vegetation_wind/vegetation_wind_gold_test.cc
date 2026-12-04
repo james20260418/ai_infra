@@ -93,7 +93,7 @@ int main() {
     for (const vegwind::NamedShot& named : shots) {
         const std::string path = out_dir + named.name + ".png";
         app.SetShot(named.shot);
-        app.RunOnce(input, winfo, path.c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, path.c_str());
 
         const Expectation* exp = nullptr;
         for (const Expectation& cand : kExpectations) {
@@ -137,7 +137,7 @@ int main() {
         CHECK(!instance_wind_png.empty()) << "没有找到 instance 开风 shot";
         const std::string off_png = out_dir + "vegetation_wind_instance_off.png";
         app.SetShot(vegwind::Shot{.instanced = true, .wind_on = false, .blow_ratio = 0.0f});
-        app.RunOnce(input, winfo, off_png.c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, off_png.c_str());
 
         const jpov::PixelChangeReport rep =
             jpov::ComparePixelChangePng(instance_wind_png, off_png, /*threshold*/ 8);

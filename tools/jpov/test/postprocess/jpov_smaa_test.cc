@@ -82,7 +82,7 @@ bool RenderOne(SmaaApp* app, const std::string& outpath, bool smaa_on,
     winfo.width  = 640.0f;
     winfo.height = 360.0f;
     jpov::InputSnapshot input{};
-    app->RunOnce(input, winfo, outpath.c_str());
+    app->RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, outpath.c_str());
 
     int req = 4;
     unsigned char* p = stbi_load(outpath.c_str(), w, h, &req, req);

@@ -25,6 +25,7 @@
 
 #include "tools/jpov/interface/input_snapshot.h"
 #include "tools/jpov/interface/debug_info.h"
+#include "tools/jpov/interface/frame_time.h"
 #include "tools/jpov/interface/gltf_object.h"
 #include "tools/jpov/src/gltf_loader.h"
 #include "tools/jpov/interface/mesh.h"
@@ -195,30 +196,52 @@ public:
     // Pre-condition: Init() 已调用且 window_ 非空
     void Run();
 
-    // RunOnce: 单帧执行 + 截图输出
+    // RunOnce: 单帧执行 + 截图输出。**时间完全由调用方给**（没有默认步长）。
     //
-    // 模拟一帧的完整流程：OneIteration(frame_count) → RunOnceInternal →
+    // 模拟一帧的完整流程：OneIteration(time.frame_index) → RunOnceInternal →
     // SaveScreenshot。输出图片为窗口尺寸（win_w × win_h）。
     //
-    // frame_count  — input: 本帧的**帧号**，原样传给 OneIteration。多帧仿真时由
-    //                调用方递增（0,1,2,…）⇒ OneIteration 可以据此自计时。
-    // input       — input: 模拟的输入快照（可完全伪造，见 input_snapshot.h 的编码）
-    // winfo       — input: 模拟的窗口信息（宽度/高度决定截图尺寸）
+    // time         — input: 本帧的授时快照（帧号 / dt / elapsed / TSN）。
+    //                「不需要时间推进」时传 DefaultZeroFrameTime()；
+    //                需要绝对时间时自己填 tsn（jpov::NowTsn()）——JPOV 不给默认值。
+    // input        — input: 模拟的输入快照（可完全伪造，见 input_snapshot.h 的编码）
+    // winfo        — input: 模拟的窗口信息（宽度/高度决定截图尺寸）
     // out_png_path — output: 截图保存路径
     //
     // Pre-condition: Init() 已调用
-    // Pre-condition: frame_count >= 0
+    // Pre-condition: time.frame_index >= 0
+    // Pre-condition: time.dt_seconds >= 0 && time.elapsed_seconds >= 0
     // Pre-condition: winfo.width > 0 && winfo.height > 0
     // Pre-condition: out_png_path 非空
-    void RunOnce(int64_t frame_count, const jpov::InputSnapshot& input,
+    void RunOnce(const jpov::FrameTime& time,
+                 const jpov::InputSnapshot& input,
                  const jpov::WindowInfo& winfo,
                  const char* out_png_path);
 
-    // 便利重载：等价于 RunOnce(0, …)（单帧快照场景）。
-    // 需要「多帧仿真/自计时」时用带 frame_count 的版本。
-    void RunOnce(const jpov::InputSnapshot& input,
-                 const jpov::WindowInfo& winfo,
-                 const char* out_png_path);
+    // 零时间快照：frame_index / dt / elapsed 全 0，tsn = {0, 0}（PTP 纪元本身）。
+    //
+    // 用来给「不关心时间」的单帧拍摄一个显式、可读的实参：
+    //   app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, path);
+    //
+    // 需要时间推进 / 绝对时间时，**自己捏造**：从本函数拿一份再改字段，
+    // 或直接构造 jpov::FrameTime。JPOV 不提供任何默认步长。
+    static jpov::FrameTime DefaultZeroFrameTime() { return jpov::FrameTime{}; }
+
+    // ---- 授时 ----
+
+    // GetJPOVTime: 本帧的时间快照（JPOV 是宿主，时间由宿主给）。
+    //
+    // 在 OneIteration 内可随时调用；帧外读到的是**最近一帧**的值。
+    // 返回的引用由 JPOV 持有，只保证到下一帧开始（不要跨帧缓存指针）。
+    //
+    // 规则：
+    //   * 逻辑/动画用 dt_seconds / elapsed_seconds；不要用 TSN 差值做帧间计时
+    //     （TSN 来自系统墙钟，会被校时；dt/elapsed 来自单调时钟）。
+    //   * 只在 JPOV 的渲染线程（调用 OneIteration 的那条）上读；其它逻辑线程
+    //     频率不同、时钟也不同，由那条线程自己携带时间。
+    //   * Init() 之前 / 从未渲染过一帧时返回默认构造的快照
+    //     （帧号、dt、elapsed 均为 0，tsn 为 {0, 0}）。
+    const jpov::FrameTime& GetJPOVTime() const { return frame_time_; }
 
     // 测量文本以指定字号的绘制宽度（像素），语义与 DrawText2D 的布局推进
     // 完全一致（pen 水平终点 = 光标 X）。委托 Renderer/FontRenderer，用真实
@@ -442,7 +465,7 @@ private:
     // 3. Render(cmds)  → 绘制到 FBO
     //
     // Pre-condition: renderer_ 已初始化
-    void RunOnceInternal(int64_t frame_count,
+    void RunOnceInternal(const jpov::FrameTime& time,
                          const jpov::InputSnapshot& input,
                          const jpov::WindowInfo& winfo);
 
@@ -487,6 +510,12 @@ private:
     Config config_;
     GLFWwindow* window_ = nullptr;
     std::unique_ptr<jpov::Renderer> renderer_;
+
+    // ---- 授时（宿主时钟）----
+    // Run() 用 FrameClock 按单调时钟推进；RunOnce 由调用方直接给 FrameTime。
+    // frame_time_ 在每帧开头写入，帧内恒定 ⇒ GetJPOVTime() 返回的引用在本帧内稳定。
+    jpov::FrameClock frame_clock_;
+    jpov::FrameTime frame_time_;
 
     // ---- Debug HUD 状态 ----
     // DebugInfo 是**引擎自己的一份状态**（不是渲染指令）：Init 填 gpu，每帧填相机/fps。

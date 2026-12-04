@@ -38,7 +38,7 @@ int main() {
         app.active_index_ = i;
         std::string outpath = jpov::GetTestDataDir()
             + "/object3d/skydome/sun_path_" + std::to_string(i) + ".png";
-        app.RunOnce(input, winfo, outpath.c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, outpath.c_str());
         LOG(INFO) << "sun path gold [" << i << "]: " << outpath;
     }
 

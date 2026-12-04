@@ -46,7 +46,7 @@ int main() {
         }
         jpov_water_gold::ApplyCase(app, c);
         const std::string path = dir + jpov_water_gold::GoldFileName(c);
-        app.RunOnce(input, winfo, path.c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, path.c_str());
         LOG(INFO) << "water gold generated: " << path;
     }
     app.Finalize();

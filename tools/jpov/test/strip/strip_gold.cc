@@ -109,7 +109,7 @@ void RenderTo(const std::string& out_path, const ShotConfig& shot) {
     winfo.width = static_cast<float>(kWidth);
     winfo.height = static_cast<float>(kHeight);
     jpov::InputSnapshot input{};
-    app.RunOnce(input, winfo, out_path.c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, out_path.c_str());
     app.Finalize();
 }
 

@@ -134,7 +134,7 @@ inline void RenderFinalAdjust(FinalAdjustApp* app,
     winfo.width  = 640.0f;
     winfo.height = 360.0f;
     jpov::InputSnapshot input{};
-    app->RunOnce(input, winfo, outpath.c_str());
+    app->RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, outpath.c_str());
 }
 
 // ---- 后处理 test 统计工具：读 PNG 亮度 + 物体 mask 统计（供各 gold test 复用）----

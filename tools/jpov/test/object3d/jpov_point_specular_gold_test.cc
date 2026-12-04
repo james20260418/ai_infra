@@ -113,7 +113,7 @@ int main() {
         const jpov_point_specular::Shot& shot = jpov_point_specular::kShots[i];
         jpov_point_specular::ApplyShot(&app, shot);
         const std::string path = out_dir + jpov_point_specular::ShotFileName(shot);
-        app.RunOnce(input, winfo, path.c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, path.c_str());
 
         int w = 0;
         int h = 0;

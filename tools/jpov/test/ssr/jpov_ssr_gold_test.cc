@@ -82,7 +82,7 @@ int main() {
         const std::string rendered = outdir + "rendered_" + c.name + ".png";
 
         jpov_ssr_gold::ApplyCase(app, c);
-        app.RunOnce(input, winfo, rendered.c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, rendered.c_str());
 
         int w = 0;
         int h = 0;
@@ -151,7 +151,7 @@ int main() {
         if (c.min_ab_ratio > 0.0f) {
             const std::string off_png = outdir + "off_" + c.name + ".png";
             jpov_ssr_gold::DisableAllFeatures(app);
-            app.RunOnce(input, winfo, off_png.c_str());
+            app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, off_png.c_str());
             const jpov::PixelChangeReport ab =
                 jpov::ComparePixelChangePng(rendered, off_png, kAbPixelDiffThreshold);
             LOG(INFO) << "[" << c.name << "] A/B(开 vs 全关) changed="

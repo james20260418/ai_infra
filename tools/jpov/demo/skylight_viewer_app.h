@@ -422,20 +422,13 @@ public:
         view_.R = 25.0;
     }
 
-    // 选型场的动画时钟：真实时间（frame_count/60 掉帧会变慢）。
-    float OceanLabTime() {
-        if (!ocean_clock_started_) {
-            ocean_clock_start_ = std::chrono::steady_clock::now();
-            ocean_clock_started_ = true;
-        }
-        const auto dt = std::chrono::steady_clock::now() - ocean_clock_start_;
-        return std::chrono::duration<float>(dt).count();
+    // 选型场的动画时钟：直接用宿主授时（单调 elapsed，掉帧也不会变慢）。
+    float OceanLabTime() const {
+        return static_cast<float>(GetJPOVTime().elapsed_seconds);
     }
     // 方向键的按住计数（纯状态，语义见 view_config.h::ApplyArrowKeys）。
     jpov_viewer::ArrowKeyState key_turn_;
 
-    std::chrono::steady_clock::time_point ocean_clock_start_{};
-    bool ocean_clock_started_ = false;
     float ocean_time_speed_ = 1.0f;   // 时间倍率（0 = 冻结）
     bool  ocean_swell_on_ = false;    // 涌开关（面板）
     // 两个正交开关（2026-11-19 Danis 要的「拆开看对齐」）：
@@ -548,7 +541,7 @@ public:
     void SetWaterWaveAmplitudeScale(float scale) { water_wave_amp_scale_ = scale; }
     void SetWaterFlowTexture(uint32_t id) { water_waves_.flow_texture_id = id; }
     void SetWaterWaveDisplacement(bool on) { water_waves_.displacement = on; }
-    // 时间控制：开启冻结后 time_s 用它（否则按 frame_count/60 前进）。
+    // 时间控制：开启冻结后 time_s 用它（否则按宿主授时的 elapsed 前进）。
     // 报障复现必须有这个 —— 波浪是时变的，光靠机位对不上。
     float water_wave_time_s_ = 0.0f;
     bool water_wave_time_freeze_ = false;
@@ -1225,7 +1218,8 @@ public:
                                                                     : OceanLabTime())
                                          : (water_wave_time_freeze_
                                                 ? water_wave_time_s_
-                                                : static_cast<float>(frame_count) / 60.0f);
+                                                : static_cast<float>(
+                                                      GetJPOVTime().elapsed_seconds));
                 w.time_s = static_cast<double>(base_t * ocean_time_speed_);
             }
             w.depth_m = lab_water ? water_cfg_.depth_m : jpov::water::kOceanDeepDepthM;

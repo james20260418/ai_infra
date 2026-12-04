@@ -150,7 +150,7 @@ bool RenderOne(OutlierLutApp* app, const std::string& outpath, bool on,
     winfo.width  = static_cast<float>(kWidth);
     winfo.height = static_cast<float>(kHeight);
     jpov::InputSnapshot input{};
-    app->RunOnce(input, winfo, outpath.c_str());
+    app->RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, outpath.c_str());
 
     int req = 3;
     unsigned char* p = stbi_load(outpath.c_str(), w, h, &req, 3);
