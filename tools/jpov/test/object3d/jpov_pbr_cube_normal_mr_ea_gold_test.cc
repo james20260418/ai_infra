@@ -190,7 +190,7 @@ int main() {
     winfo.width  = 640.0f;
     winfo.height = 360.0f;
     jpov::InputSnapshot input{};
-    app.RunOnce(input, winfo, outpath.c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, outpath.c_str());
     app.Finalize();
 
     // 2. 跳过颜色校验（leader #16 决策）：仅做渲染链路 smoke check ——

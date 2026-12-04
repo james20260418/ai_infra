@@ -349,8 +349,11 @@ int main(int argc, char** argv) {
                     std::snprintf(name, sizeof(name), "frame_%04d.png", i);
                     const std::string frame_path =
                         (std::filesystem::path(dir) / name).string();
-                    app.RunOnce(static_cast<int64_t>(i), input, winfo,
-                                frame_path.c_str());
+                    jpov::FrameTime time = JPOV::DefaultZeroFrameTime();
+                    time.frame_index = static_cast<int64_t>(i);
+                    time.dt_seconds = 1.0 / out_fps;
+                    time.elapsed_seconds = static_cast<double>(i) / out_fps;
+                    app.RunOnce(time, input, winfo, frame_path.c_str());
                 }
             };
 
@@ -407,7 +410,7 @@ int main(int argc, char** argv) {
                 app.anim_time_seconds_ = static_cast<double>(p.frame_index) /
                                          app.clip_.frames_per_second;
             }
-            app.RunOnce(input, winfo, p.shot_path.c_str());
+            app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, p.shot_path.c_str());
             LOG(INFO) << "已出图: " << p.shot_path;
         }
     } else {

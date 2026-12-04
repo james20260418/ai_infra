@@ -1,6 +1,8 @@
 // JPOV Polyline Verify — 多帧截图验证
 //
 // 用 RunOnce 对 frame_count = 50, 150, 300 分别截图。
+// 时间统一走宿主授时：调用方显式构造 FrameTime（帧号 + 0.02 s/帧），
+// 画面与帧号的对应关系完全确定（不依赖墙钟、不依赖调用顺序）。
 
 #include <cmath>
 #include <cstdint>
@@ -17,13 +19,15 @@ public:
                       const jpov::InputSnapshot& input,
                       const jpov::WindowInfo& winfo,
                       jpov::RenderCommandList* cmds) override {
+        (void)frame_count;
         (void)input;
         (void)winfo;
 
         cmds->camera.fbo_3d_width_  = 640.0f;
         cmds->camera.fbo_3d_height_ = 360.0f;
 
-        double t = static_cast<double>(frame_count) * 0.02;
+        // 演示：时间从宿主取，而不是自己用 frame_count 算。
+        double t = GetJPOVTime().elapsed_seconds;
         double a = 5.0 + 1.0 * std::sin(t * 0.3);
         double b = 4.0 + 1.0 * std::cos(t * 0.2);
         double delta = t * 0.5;
@@ -66,26 +70,18 @@ int main() {
 
     int64_t frames[] = {50, 150, 300};
     for (int64_t f : frames) {
-        // 用一个匿名子类劫持 frame_count
-        class OverrideDemo : public PolylineDemo {
-        public:
-            int64_t override_frame = 0;
-            using PolylineDemo::PolylineDemo;
-            void OneIteration(int64_t /*fc*/,
-                              const jpov::InputSnapshot& inp,
-                              const jpov::WindowInfo& winfo,
-                              jpov::RenderCommandList* cmds) override {
-                PolylineDemo::OneIteration(override_frame, inp, winfo, cmds);
-            }
-        };
-        OverrideDemo app(cfg);
-        app.override_frame = f;
+        PolylineDemo app(cfg);
         app.Init();
 
         char label[32];
         std::snprintf(label, sizeof(label), "f%03lld", static_cast<long long>(f));
         std::string outpath = jpov::GetOutputDir() + "jpov_polyline_verify/frame_" + label + ".png";
-        app.RunOnce(input, winfo, outpath.c_str());
+        // 显式授时：帧号 + 固定 0.02 s/帧（不再需要劫持 frame_count 的子类）。
+        jpov::FrameTime time = JPOV::DefaultZeroFrameTime();
+        time.frame_index = f;
+        time.dt_seconds = 0.02;
+        time.elapsed_seconds = static_cast<double>(f) * 0.02;
+        app.RunOnce(time, input, winfo, outpath.c_str());
         app.Finalize();
         LOG(INFO) << "Captured frame " << f << " → " << outpath;
     }

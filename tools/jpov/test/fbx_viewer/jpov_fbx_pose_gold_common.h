@@ -133,7 +133,7 @@ inline void RenderFrame(jpov_fbx_viewer::FbxViewerApp* app /*inout*/,
     winfo.width  = kShotWidth;
     winfo.height = kShotHeight;
     const jpov::InputSnapshot input{};
-    app->RunOnce(input, winfo, out_png);
+    app->RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, out_png);
 }
 
 // 组合拳 App 的实现（在 MakeApp 之后定义，故这里可以调它）。

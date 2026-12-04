@@ -36,6 +36,15 @@ namespace {
 constexpr int kWidth = 640;
 constexpr int kHeight = 360;
 
+// HUD 要显示真实帧号 ⇒ RunOnce 需要一份显式的 FrameTime（没有默认步长）。
+jpov::FrameTime FrameAt(int64_t index) {
+    jpov::FrameTime time = JPOV::DefaultZeroFrameTime();
+    time.frame_index = index;
+    time.dt_seconds = 1.0 / 60.0;
+    time.elapsed_seconds = static_cast<double>(index) / 60.0;
+    return time;
+}
+
 // "HUD 关闭时左上角区域零纯白"这条断言用的探针上界。**故意写宽**（150 > 任何
 // 真实的 HUD 高度）：这条与文本无关，只是确认场景里没有白色像素混进来。
 // HUD 打开之后的区域断言一律用 main() 里按文本现算的 band_bottom —— 见那里的注释。
@@ -250,7 +259,7 @@ int main() {
     app.cam.position = {1.25f, -2.5f, 3.0f};
     app.cam.target = {0.0f, 0.0f, 0.0f};
     app.SetDebugOverlayVisible(false);
-    app.RunOnce(/*frame_count=*/0, input, winfo, base_path.c_str());
+    app.RunOnce(FrameAt(0), input, winfo, base_path.c_str());
 
     const Image base = LoadRgba(base_path);
     CHECK_EQ(base.w, kWidth);
@@ -271,7 +280,7 @@ int main() {
 
     // ---- 2. 打开 HUD：出现文字，且位置在左上角 ----
     app.SetDebugOverlayVisible(true);
-    app.RunOnce(/*frame_count=*/1, input, winfo, on1_path.c_str());
+    app.RunOnce(FrameAt(1), input, winfo, on1_path.c_str());
     const Image on1 = LoadRgba(on1_path);
 
     // HUD 的高度**按实际文本现算**，不写死：驱动串长度因机器而异（LLVMpipe 的
@@ -371,7 +380,7 @@ int main() {
 
     // ---- 4. 改相机 ⇒ 文本跟着变 ----
     app.cam.position = {-7.75f, 3.25f, 0.5f};
-    app.RunOnce(/*frame_count=*/2, input, winfo, on2_path.c_str());
+    app.RunOnce(FrameAt(2), input, winfo, on2_path.c_str());
     const Image on2 = LoadRgba(on2_path);
 
     const int diff_cam = CountDiffInBand(on1, on2, 0, band_bottom);
@@ -383,7 +392,7 @@ int main() {
 
     // ---- 5. 再关掉：与最初完全一致（无残留）----
     app.SetDebugOverlayVisible(false);
-    app.RunOnce(/*frame_count=*/3, input, winfo, off2_path.c_str());
+    app.RunOnce(FrameAt(3), input, winfo, off2_path.c_str());
     const Image off2 = LoadRgba(off2_path);
 
     CHECK_EQ(CountDiffInBand(base, off2, 0, kHeight), 0)
@@ -418,7 +427,7 @@ int main() {
         winfo_big.width = 1600.0f;
         winfo_big.height = 900.0f;
         const std::string scaled_path = Shot(outdir, "overlay_scale2.png");
-        app2.RunOnce(/*frame_count=*/0, input, winfo_big, scaled_path.c_str());
+        app2.RunOnce(FrameAt(0), input, winfo_big, scaled_path.c_str());
         const Image scaled = LoadRgba(scaled_path);
 
         const std::string mismatch2 =

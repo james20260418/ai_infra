@@ -208,7 +208,7 @@ int RunCapture(const CaptureOptions& opts) {
 
     auto shoot = [&](const char* name) {
         const std::string path = out_dir + "/" + name + ".png";
-        app.RunOnce(input, winfo, path.c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, path.c_str());
         LOG(INFO) << "capture: " << path;
     };
 
@@ -223,13 +223,13 @@ int RunCapture(const CaptureOptions& opts) {
             app.smoke_needs_reset_ = true;
             app.sub_rng_ = jpov::particles::Rng(20261015u);
             for (int w = 0; w < 180; ++w) {
-                app.RunOnce(input, winfo, "/tmp/_pv_warm.png");
+                app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, "/tmp/_pv_warm.png");
             }
             char name[64];
             std::snprintf(name, sizeof(name), "smoke_%02d", i);
             shoot(name);
             for (int w = 0; w < 6; ++w) {
-                app.RunOnce(input, winfo, "/tmp/_pv_gap.png");
+                app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, "/tmp/_pv_gap.png");
             }
             std::snprintf(name, sizeof(name), "smoke_%02d_b", i);
             shoot(name);
@@ -244,14 +244,14 @@ int RunCapture(const CaptureOptions& opts) {
     // 水花喷泉：拍 4 帧，看形变/喷射是否连贯。
     if (opts.water) {
         for (int w = 0; w < 180; ++w) {
-            app.RunOnce(input, winfo, "/tmp/_pv_warm.png");
+            app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, "/tmp/_pv_warm.png");
         }
         for (int k = 0; k < 4; ++k) {
             char name[64];
             std::snprintf(name, sizeof(name), "water_%02d", k);
             shoot(name);
             for (int w = 0; w < 5; ++w) {
-                app.RunOnce(input, winfo, "/tmp/_pv_gap.png");
+                app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, "/tmp/_pv_gap.png");
             }
         }
         app.SetShowPanel(true);
@@ -269,13 +269,13 @@ int RunCapture(const CaptureOptions& opts) {
         app.fire_needs_reset_ = true;
         app.smoke_needs_reset_ = true;
         for (int w = 0; w < 90; ++w) {
-            app.RunOnce(input, winfo, "/tmp/_pv_warm.png");
+            app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, "/tmp/_pv_warm.png");
         }
         char name[64];
         std::snprintf(name, sizeof(name), "fire_%02d", i);
         shoot(name);
         for (int w = 0; w < 6; ++w) {
-            app.RunOnce(input, winfo, "/tmp/_pv_gap.png");
+            app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, "/tmp/_pv_gap.png");
         }
         std::snprintf(name, sizeof(name), "fire_%02d_b", i);
         shoot(name);

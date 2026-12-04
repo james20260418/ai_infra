@@ -36,7 +36,7 @@ int main() {
     winfo.width  = 1280.0f;
     winfo.height = 720.0f;
     jpov::InputSnapshot input{};
-    app.RunOnce(input, winfo, outpath.c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, outpath.c_str());
     app.Finalize();
 
     LOG(INFO) << "pick+highlight gold image generated: " << outpath;

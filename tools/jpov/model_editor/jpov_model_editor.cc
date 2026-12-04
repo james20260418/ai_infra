@@ -344,7 +344,7 @@ int main(int argc, char** argv) {
         const std::string out_dir =
             opt.output_dir.empty() ? std::string(".") : opt.output_dir;
         const std::string out_path = out_dir + "/model_editor_ui.png";
-        app.RunOnce(jpov::InputSnapshot(), winfo, out_path.c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), jpov::InputSnapshot(), winfo, out_path.c_str());
         LOG(INFO) << "UI 自检图已写入: " << out_path;
     } else {
         app.Run();

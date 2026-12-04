@@ -46,7 +46,7 @@ int main() {
         jpov_specular_bandwidth::ApplyShot(&app, shot);
         const std::string path = out_dir +
             jpov_specular_bandwidth::ShotFileName(shot);
-        app.RunOnce(input, winfo, path.c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, path.c_str());
         LOG(INFO) << shot.file_tag << " → " << path;
     }
 

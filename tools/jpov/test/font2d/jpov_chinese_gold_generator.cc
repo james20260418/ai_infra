@@ -94,7 +94,7 @@ int main() {
     winfo.height = kResH;
 
     jpov::InputSnapshot input{};
-    app.RunOnce(input, winfo, outpath.c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, outpath.c_str());
     app.Finalize();
 
     LOG(INFO) << "Chinese gold image generated: " << outpath;

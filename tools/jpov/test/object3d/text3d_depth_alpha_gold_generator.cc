@@ -45,7 +45,7 @@ int main(int argc, char** argv) {
     winfo.width  = static_cast<float>(kOutW);
     winfo.height = static_cast<float>(kOutH);
     jpov::InputSnapshot input{};
-    app.RunOnce(input, winfo, outpath.c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, outpath.c_str());
     app.Finalize();
 
     LOG(INFO) << "gold 生成完成（须与 test 场景逐字节一致）";

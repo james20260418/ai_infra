@@ -85,7 +85,7 @@ std::string RenderFrame(const std::string& outpath, bool no_text, bool no_floor)
     winfo.width  = static_cast<float>(kOutW);
     winfo.height = static_cast<float>(kOutH);
     jpov::InputSnapshot input{};
-    app.RunOnce(input, winfo, outpath.c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, outpath.c_str());
     app.Finalize();
     return outpath;
 }

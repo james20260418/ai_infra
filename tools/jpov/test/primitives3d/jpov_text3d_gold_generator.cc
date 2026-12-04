@@ -85,7 +85,7 @@ int main(int argc, char** argv) {
     winfo.width  = 640.0f;
     winfo.height = 360.0f;
     jpov::InputSnapshot input{};
-    app.RunOnce(input, winfo, outpath.c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, outpath.c_str());
     app.Finalize();
 
     LOG(INFO) << "gold 生成完成（须与 test 场景逐字节一致）";

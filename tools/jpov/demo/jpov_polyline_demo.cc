@@ -19,6 +19,7 @@ public:
                       const jpov::InputSnapshot& input,
                       const jpov::WindowInfo& winfo,
                       jpov::RenderCommandList* cmds) override {
+        (void)frame_count;
         (void)input;
         (void)winfo;
 
@@ -27,7 +28,8 @@ public:
         cmds->camera.fbo_3d_height_ = 360.0f;
 
         // ---- Lissajous 曲线 ----
-        double t = static_cast<double>(frame_count) * 0.02;
+        // 动画时间由宿主给（单调 elapsed），不再用「帧号 × 常数」。
+        double t = GetJPOVTime().elapsed_seconds;
         double a = 5.0 + 1.0 * std::sin(t * 0.3);
         double b = 4.0 + 1.0 * std::cos(t * 0.2);
         double delta = t * 0.5;

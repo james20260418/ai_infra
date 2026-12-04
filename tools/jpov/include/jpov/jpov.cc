@@ -5,12 +5,13 @@
 //
 // Run() 主循环（每帧）：
 //   1. PollEvents + CaptureInput
-//   2. RunOnceInternal(frame, input, winfo)
-//   3. Present(window)
-//   4. SwapBuffers
+//   2. FrameClock::Tick → 本帧 FrameTime（授时；OneIteration 内可用 GetJPOVTime 读）
+//   3. RunOnceInternal(time, input, winfo)
+//   4. Present(window) + SwapBuffers
+//   5. 帧率控制（vsync / target_fps）
 //
 // RunOnce()：
-//   1. RunOnceInternal(0, input, winfo)
+//   1. RunOnceInternal(调用方给的 FrameTime, input, winfo)
 //   2. SaveScreenshot(path)
 
 #include "jpov.h"
@@ -493,6 +494,10 @@ void JPOV::Init() {
         DrawSplashFrame(win_w, win_h);
     }
 
+    // 授时从零开始：重新 Init 后 GetJPOVTime() 不应残留上一次运行的 elapsed。
+    frame_clock_.Reset();
+    frame_time_ = jpov::FrameTime{};
+
     initialized_ = true;
     LOG(INFO) << "JPOV::Init() — " << (config_.headless ? "headless" : "windowed")
               << " " << win_w << "x" << win_h;
@@ -671,23 +676,27 @@ float JPOV::MeasureTextWidth(const std::string& alias, const std::string& text,
 
 // ========== 核心渲染步骤 ==========
 
-void JPOV::RunOnceInternal(int64_t frame_count,
+void JPOV::RunOnceInternal(const jpov::FrameTime& time,
                             const jpov::InputSnapshot& input,
                             const jpov::WindowInfo& winfo) {
     CHECK(initialized_);
+    CHECK_GE(time.frame_index, 0);
+
+    // 本帧的授时快照：OneIteration 内通过 GetJPOVTime() 读到的就是这一份。
+    frame_time_ = time;
     // 本帧总耗时 = 从进来到 Render() 返回（含 OneIteration 用户逻辑 + 渲染，
     // **不含 HUD**：HUD 的内容依赖下面这张耗时表，只能画在快照之后）。
     // 与各 pass 的 CPU 时间不是简单求和（异步交错），只是给一个「这一帧卡了多少 ms」的锚点。
     const auto frame_start = std::chrono::steady_clock::now();
 
     jpov::RenderCommandList cmds;
-    OneIteration(frame_count, input, winfo, &cmds);
+    OneIteration(time.frame_index, input, winfo, &cmds);
 
     // ---- 更新 debug 状态（引擎自己的状态，不进 RenderCommandList）----
     debug_.camera      = cmds.camera;
     debug_.width       = winfo.width;
     debug_.height      = winfo.height;
-    debug_.frame_count = frame_count;
+    debug_.frame_count = time.frame_index;
     {
         // fps：每 0.5 秒统计一次，结果保持到下一个统计窗口结束（读得出来、可比）。
         // 首个窗口结束前 has_result() 为 false ⇒ 读数保持 0。
@@ -756,6 +765,7 @@ void JPOV::Run() {
 
     double frame_interval = FrameInterval();
     frame_start_time_ = glfwGetTime();
+    frame_clock_.Reset();
     int64_t frame = 0;
 
     while (true) {
@@ -773,16 +783,22 @@ void JPOV::Run() {
         winfo.width  = static_cast<float>(fb_w);
         winfo.height = static_cast<float>(fb_h);
 
-        // 2. 核心渲染（OneIteration + BeginFrame + Render）
-        RunOnceInternal(frame, input, winfo);
+        // 2. 授时：由宿主时钟推进（单调时钟 + 墙钟），帧内恒定。
+        const jpov::FrameTime now_time = frame_clock_.Tick(
+            /*monotonic_now_seconds=*/glfwGetTime(),
+            /*tsn=*/jpov::NowTsn(),
+            /*frame_index=*/frame);
 
-        // 3. Present 到窗口
+        // 3. 核心渲染（OneIteration + BeginFrame + Render）
+        RunOnceInternal(now_time, input, winfo);
+
+        // 4. Present 到窗口
         renderer_->Present(window_, fb_w, fb_h);
 
         glfwSwapBuffers(window_);
         glfwPollEvents();
 
-        // 4. 帧率控制
+        // 5. 帧率控制
         //
         // 睡到「本帧开始 + 目标间隔」这个**绝对时刻**（不是「睡剩余时长」，两者在
         // 有抖动时会越差越多）。
@@ -805,28 +821,25 @@ void JPOV::Run() {
     LOG(INFO) << "JPOV::Run() — exiting (" << frame << " frames)";
 }
 
-void JPOV::RunOnce(int64_t frame_count, const jpov::InputSnapshot& input,
+void JPOV::RunOnce(const jpov::FrameTime& time,
+                    const jpov::InputSnapshot& input,
                     const jpov::WindowInfo& winfo,
                     const char* out_png_path) {
     CHECK(initialized_);
-    CHECK_GE(frame_count, 0);
+    CHECK_GE(time.frame_index, 0);
+    CHECK_GE(time.dt_seconds, 0.0);
+    CHECK_GE(time.elapsed_seconds, 0.0);
     CHECK_GT(winfo.width, 0);
     CHECK_GT(winfo.height, 0);
     CHECK(out_png_path != nullptr);
 
     // 1. 核心渲染（与 Run() 完全一致）
-    RunOnceInternal(frame_count, input, winfo);
+    RunOnceInternal(time, input, winfo);
 
     // 2. 保存窗口尺寸截图
     int win_w = static_cast<int>(winfo.width);
     int win_h = static_cast<int>(winfo.height);
     renderer_->SaveScreenshot(win_w, win_h, out_png_path);
-}
-
-void JPOV::RunOnce(const jpov::InputSnapshot& input,
-                    const jpov::WindowInfo& winfo,
-                    const char* out_png_path) {
-    RunOnce(/*frame_count=*/0, input, winfo, out_png_path);
 }
 
 // ========== 输入采集 ==========

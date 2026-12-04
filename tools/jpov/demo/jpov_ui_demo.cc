@@ -54,6 +54,7 @@ public:
                       const jpov::InputSnapshot& input,
                       const jpov::WindowInfo& winfo,
                       jpov::RenderCommandList* cmds) override {
+        (void)frame_count;
         (void)winfo;
 
         // 渲染分辨率 = 窗口分辨率 1280x720（面板与窗口 1:1，见 ui_demo_panel.h）。
@@ -64,11 +65,12 @@ public:
         jpov::UiTheme theme = jpov::UiTheme::Default(jpov::kUiDemoFontSize);
         theme.font_alias = kDemoFontAlias;
 
-        // 帧时钟（log 时间戳源 + 键盘 hold 150ms 阈值计时）：固定 30fps 帧周期
-        // （与 target_fps 一致）。frame_dt_ms 传给 Ui::Begin 供 hold 重复计时。
-        st_.frame = static_cast<int>(frame_count);
-        st_.time_s = static_cast<double>(frame_count) * (1.0 / 30.0);
-        const float frame_dt_ms = 1000.0f / 30.0f;  // ≈33.33ms/帧
+        // 帧时钟：统一从宿主授时取（log 时间戳源 + 键盘 hold 150ms 阈值计时）。
+        // 交互运行时 dt 是真实帧间隔；RunOnce 离线拍摄时是固定 1/60 s（可复现）。
+        const jpov::FrameTime& time = GetJPOVTime();
+        st_.frame = static_cast<int>(time.frame_index);
+        st_.time_s = time.elapsed_seconds;
+        const float frame_dt_ms = static_cast<float>(time.dt_seconds * 1000.0);
 
         // 即时模式：每帧 Begin → 画整台 → End → Emit。
         ui_.Begin(input, theme, jpov::kUiDemoWidth, jpov::kUiDemoHeight,

@@ -354,7 +354,7 @@ int RunCapture(const std::string& out_dir) {
 
     auto shoot = [&](const char* name) {
         const std::string path = out_dir + "/" + name + ".png";
-        app.RunOnce(input, winfo, path.c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, path.c_str());
         LOG(INFO) << "capture: " << path;
     };
 
@@ -366,7 +366,7 @@ int RunCapture(const std::string& out_dir) {
     app.probe_pick_ = true;
     app.probe_x_ = static_cast<float>(kWidth) * 0.5f;
     app.probe_y_ = static_cast<float>(kHeight) * 0.5f;
-    app.RunOnce(input, winfo, (out_dir + "/probe.png").c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/probe.png").c_str());
     const jpov::PickResult r = app.last_pick();
     LOG(INFO) << "probe pick @center → hit=" << r.hit << " picking_id=" << r.picking_id;
     CHECK(r.hit) << "视图器拾取接线异常：屏幕中心应命中某个物体";

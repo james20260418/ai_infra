@@ -1,7 +1,9 @@
 # JPOV — 面向 AI 的可视化沙盒设计文档
 
-> 日期：2026-04-26
-> 状态：设计敲定，即将进入 MVP 编码阶段
+> 日期：2026-04-26（**早期 MVP 愿景**）
+> 状态：§三「核心 API」已按 2026-12 现状对齐（OneIteration 签名、授时、FrameTime）；
+> 其余章节（ExtraData、`Run(&scene)`、30fps 等）是历史描述，**以代码为准**，
+> 引擎边界见 `docs/jpov_engine_integration.md`。
 
 ## 一、定位
 
@@ -104,24 +106,59 @@ JPOV 是一个**纯函数式渲染步进**：给定输入，产出一帧画面�
 
 ## 三、核心 API
 
-### OneIteration（JPOV 的唯一核心抽象）
+### OneIteration（JPOV 的唯一核心抽象，也是主循环）
 
 ```cpp
-class OneIteration {
+class JPOV {
 public:
-    virtual RenderCommandList Step(
-        const InputSnapshot& input,
-        const ExtraData& user_data,
-        const Camera& camera
-    ) = 0;
+    virtual void OneIteration(int64_t frame_count,
+                              const jpov::InputSnapshot& input,
+                              const jpov::WindowInfo& winfo,
+                              jpov::RenderCommandList* cmds /*output*/) = 0;
 };
 ```
 
 | 参数 | 类型 | 来源 | 说明 |
 |------|------|------|------|
-| `input` | `InputSnapshot` | JPOV 内部（窗口系统） | 当前帧的键鼠状态 |
-| `user_data` | `ExtraData` | 用户注入 | 后端产出的任意数据（double buffer） |
-| `camera` | `Camera` | 用户设置 | 3D 投影参数 |
+| `frame_count` | `int64_t` | JPOV | 帧号，从 0 递增；= `GetJPOVTime().frame_index` |
+| `input` | `InputSnapshot` | JPOV（窗口系统） | 当前帧键鼠状态（互斥事件编码） |
+| `winfo` | `WindowInfo` | JPOV | 窗口像素尺寸 |
+| `cmds` | `RenderCommandList*` | 用户填充 | 本帧要画什么；帧末由 JPOV 消费 |
+
+相机不是单独参数：用户填 `cmds->camera`。
+
+**单频时逻辑就写在这里**（2026-12-02 定）。需要两个频率时另开一条纯 CPU 逻辑线程，
+JPOV 的渲染线程仍跑 `OneIteration`——详见 `docs/jpov_engine_integration.md` §4。
+
+### 帧时间（FrameTime）：授时由宿主负责
+
+JPOV 是宿主，**时间由 JPOV 给**：`GetJPOVTime()` 返回本帧的时间快照（帧内恒定）。
+实现见 `interface/frame_time.h`。
+
+```cpp
+void OneIteration(int64_t /*frame_count*/, const InputSnapshot& input,
+                  const WindowInfo& winfo, RenderCommandList* cmds) override {
+    const jpov::FrameTime& t = GetJPOVTime();
+    const double dt = t.dt_seconds;   // 本帧步长（首帧 0）；t.elapsed_seconds 是累计时间
+    angle_ += speed * dt;             // 用 dt，不要用墙钟差值
+}
+```
+
+| 字段 | 含义 |
+|---|---|
+| `frame_index` | 帧号（= `frame_count`） |
+| `dt_seconds` | 距上一帧的步长；首帧 0；单调时钟倒退时按 0 处理 |
+| `elapsed_seconds` | 累计时间（单调不减）。Run() 下 = Σdt；RunOnce 下由调用方给 |
+| `tsn` | **唯一的绝对时间**：PTP/gPTP 口径（1900 纪元、UTC、不含闰秒修正）。<br>年月日 / 时区 / Unix 由调用方自行换算（`unix_seconds = tsn.seconds - 2208988800`） |
+
+规则：
+
+- **逻辑/动画用 `dt_seconds` / `elapsed_seconds`**；`tsn` 只用于日志、跨系统对时与复现存档。
+- 只在 JPOV 的渲染线程上读；另一条逻辑线程频率不同，时钟由它自己带。
+- `RunOnce` **只接受 `FrameTime`**：帧号 / 步长 / elapsed 全部由调用方显式给，没有默认值；
+  不关心时间时传 `JPOV::DefaultZeroFrameTime()`（全 0 快照）。
+- 帧源（realtime / fixed / step / replay）**不暴露**给 `OneIteration`：仿真/单步是宿主侧策略，
+  回调里不该出现 `if (仿真)` 分支。
 
 ### 数据定义
 

@@ -105,7 +105,7 @@ int main(int argc, char** argv) {
     winfo.width  = kWidth;
     winfo.height = kHeight;
     jpov::InputSnapshot input{};   // 默认视角（无交互输入）
-    app.RunOnce(input, winfo, out_png.c_str());
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, out_png.c_str());
     app.Finalize();
     LOG(INFO) << "smoke 渲染完成: " << out_png << " (" << kWidth << "x" << kHeight << ")";
     return 0;

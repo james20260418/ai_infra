@@ -595,10 +595,10 @@ int main(int argc, char** argv) {
                                 static_cast<float>(opt.lag_warmup_frames);
                 app.body_trans_ui_[0] = tx * f;
                 app.body_trans_ui_[1] = ty * f;
-                app.RunOnce(jpov::InputSnapshot(), winfo, "/tmp/jpov_lag_warmup.png");
+                app.RunOnce(JPOV::DefaultZeroFrameTime(), jpov::InputSnapshot(), winfo, "/tmp/jpov_lag_warmup.png");
             }
         }
-        app.RunOnce(jpov::InputSnapshot(), winfo, out_path.c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), jpov::InputSnapshot(), winfo, out_path.c_str());
         LOG(INFO) << "UI 自检图已写入: " << out_path;
     } else {
         app.Run();  // 交互窗口事件循环（阻塞）

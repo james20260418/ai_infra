@@ -42,7 +42,7 @@ int main() {
     {
         std::string out = jpov::GetTestDataDir()
             + "/object3d/skydome/sun_path_bloom_1.png";
-        app.RunOnce(input, winfo, out.c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, out.c_str());
         LOG(INFO) << "bloom ON  gold: " << out;
     }
 
@@ -51,7 +51,7 @@ int main() {
     {
         std::string out = jpov::GetTestDataDir()
             + "/object3d/skydome/sun_path_nobloom_1.png";
-        app.RunOnce(input, winfo, out.c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, out.c_str());
         LOG(INFO) << "bloom OFF gold: " << out;
     }
 

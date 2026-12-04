@@ -122,7 +122,7 @@ int RunCapture(const std::string& out_dir) {
     auto shoot = [&](const char* name) {
         const std::string path = out_dir + "/" + name + ".png";
         const auto t0 = std::chrono::steady_clock::now();
-        app.RunOnce(input, winfo, path.c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, path.c_str());
         const double ms = std::chrono::duration<double, std::milli>(
                               std::chrono::steady_clock::now() - t0).count();
         LOG(INFO) << "capture: " << path << "  (" << ms << " ms)";

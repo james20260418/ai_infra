@@ -57,7 +57,7 @@ int main() {
     for (const vegwind::NamedShot& named : shots) {
         const std::string path = dir + named.name + ".png";
         app.SetShot(named.shot);
-        app.RunOnce(input, winfo, path.c_str());
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, path.c_str());
         std::printf("gold: %s\n", path.c_str());
     }
 

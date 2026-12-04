@@ -49,6 +49,31 @@ cc_library(
     ],
 )
 
+# FrameTime — 一帧的时间快照（授时）+ FrameClock（单调时钟推进）。
+# 纯 CPU、GL-free、可单测；JPOV 是宿主，时间由宿主给。
+cc_library(
+    name = "frame_time",
+    srcs = ["frame_time.cc"],
+    hdrs = ["frame_time.h"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "@glog_static//:glog",
+    ],
+    copts = ["-std=c++20"],
+    linkstatic = 1,
+)
+
+cc_test(
+    name = "frame_time_test",
+    srcs = ["frame_time_test.cc"],
+    deps = [
+        ":frame_time",
+        "@glog_static//:glog",
+        "@gtest//:gtest_main",
+    ],
+    copts = ["-std=c++20"],
+)
+
 # PBRMaterial — 叶子材质类型（被 render_command / gltf_object 共用）
 cc_library(
     name = "pbr_material",
