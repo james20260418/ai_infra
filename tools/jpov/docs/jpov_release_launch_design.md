@@ -201,6 +201,9 @@ G4 的场景矩阵：把 13 个 viewer 的 capture 开关列成一张表（`--ca
 
 ### T6 · Demo 怎么给用户（把 25 个 viewer 包装成"产品"）
 
+> ⚠️ **2026-12-04 讨论后推翻「launcher」方案**：改为**一个 demo 一个 exe、一个场景一个文件夹**，不做启动器。
+> 新方案见 §8.5；本节保留为历史讨论。
+
 **先说不要做的**：不要合并二进制。25 个 exe 的代码路径差异很大（各自的 App 类、各自 main），合并成一个多模式 exe 是重构级工作量 + 回归风险，收益只是"少几个文件"。
 
 **推荐：一个 native launcher + 分层目录。**
@@ -428,9 +431,9 @@ libstdc++（GCC 11 ABI）/ glibc ≥ 2.35
 | Q3 | dist 里带不带全部 assets（149 MB）？ | 拆 `assets-core`（<30 MB）+ `assets-full` 可选 |
 | Q4 | G4 场景矩阵跑多少？时间预算？ | 13 个 viewer 全跑，目标 < 30 min；超时再砍 Lab |
 | Q5 | G5 跨平台门禁强度？ | 结构性 smoke（出图 + 区域均值），不比像素 |
-| Q6 | demo 门面用 native launcher 还是目录 + README？ | native launcher（`jpov.exe`），Core/Lab 两页 |
+| Q6 | demo 门面用 native launcher 还是目录 + README？ | **一个 demo 一个 exe**，不做 launcher；见 §8.5 |
 | Q7 | Windows 上跑不跑 gold test？ | 不跑 gold，只跑 smoke（gold 是 Linux 基线） |
-| Q8 | 手册要不要内嵌进 launcher（F1 打开）？ | 要，`ShellExecute`/`xdg-open` 打开 html |
+| Q8 | 手册要不要内嵌进 launcher（F1 打开）？ | 不做 launcher；每个 demo 自己用 F1/`--help` 打开手册，dist 根目录也放一份 |
 | Q9 | 1.0 冻结哪几个头？ | 4 个（见 T4 表），其余标 experimental |
 | Q10 | 环境契约做到哪一步？ | ①`INSTALL-library.md` + `INSTALL-tools.md` + ②`--env-check` 进 1.0；③CI 跑 Dockerfile 放 1.0 后（已定） |
 | Q11 | 兼容层级承诺到哪一级？ | **L1（源码级）**；L2（ABI）等真要发给第三方时再谈 |
@@ -456,7 +459,7 @@ libstdc++（GCC 11 ABI）/ glibc ≥ 2.35
 | # | 话题 | 为什么必须现在谈 | 需要产出 |
 |---|---|---|---|
 | **N3** | **发版验收流程** | 已重定义为「自动门 + 人工验收包」（见 8.3） | `--selfcheck` + testkit 打包脚本 + 机器矩阵 |
-| **N4** | **Demo 门面与 examples** | launcher 形态、Core/Lab 划分、`examples/` 三个样例的内容 —— 这直接决定“库好不好上手” | 一版原型 |
+| **N4** | **Demo 门面与 examples** | 已定方向：**一场景一 demo、一 demo 一 example、不做 launcher**（见 §8.5，待拍板细节） | 三个标准 demo 模板 + 目录布局 |
 | **N5** | **发布流程与事故处理** | `release.sh` 细节 + hotfix 路径 + tag 打错/包有 bug 怎么回滚 | 脚本 + 一页回滚预案 |
 
 ### 8.2.1 许可证的现实补充（N2 定稿细节）
@@ -615,6 +618,118 @@ Step 3/12
 - **文档防腐**：`--dump-args` 生成 CLI 表 + CI diff 校验（否则 `cli.md` 必腐朽）
 - **支持渠道**：`SUPPORT.md` / issue 模板 —— 现在用户只有一个人，可省
 - **性能基线**：是否承诺帧率/内存（建议不承诺，只记录）
+
+---
+
+### 8.5 N4 · Demo / Example 结构（2026-12-04 讨论稿，待拍板）
+
+**先回答三个问题：**
+
+| 问题 | 结论 |
+|---|---|
+| Tool 怎么发？ | 一个工具 = 一个可执行体；Linux + Windows 各一版；无安装器、无 launcher |
+| Demo 怎么发？ | 一个场景 = 一个 demo = 一个 example = 一个文件夹；每个文件夹自包含 |
+| 资源怎么配？ | 相对路径 + **exe 旁解析**；demo 只带自己用到的 assets；tool 的资源由用户 CLI 传入 |
+
+#### 8.5.1 Tool：单 exe，资源是用户输入
+
+- `jpov_clothing_tool` 已经是这个形态：一个 exe，`--cloth_path` 必填，缺参直接报错；
+  只有字体随 exe（`fonts/`），由 `clothing_tool.sh` 拷到产物目录。
+- **现状缺口**：`clothing/BUILD` 目前只有 Linux target（`target_compatible_with` 限 linux/x86_64），
+  没有 `.exe` 目标。Windows 版是待补项，不能假设"改个 target 就能编过"，需要单独验证
+  （文件对话框、字体、路径分隔符都是潜在差异）。
+- 管理方式沿用 Python 工具的习惯：**解压即用，一个目录一个工具，不写注册表、不装系统路径**。
+
+#### 8.5.2 Demo：一场景一 exe，废弃多场景 app
+
+- 每个 demo 保留 skylight 的**相机操作 / 截图 / selfcheck** 能力，但**去掉场景切换器和实验面板**。
+  每个 demo 只讲一件事；可调参数用 CLI flag 暴露，不做 UI 旋钮（UI 面板会让读者看不清 API 调用路径）。
+- `jpov_skylight_viewer` 保留为**内部 lab（工地）**：多场景、多开关、用于开发调试，**不进 dist**。
+- 一个 demo 的 `main.cc` 控制在 ~100~300 行；超过就说明它不是一个 example，而是两个。
+
+#### 8.5.3 目录布局
+
+```
+jpov-1.0.0/
+├── tools/
+│   └── clothing_tool/
+│       ├── jpov_clothing_tool          # Linux
+│       ├── jpov_clothing_tool.exe      # Windows（待补）
+│       ├── fonts/
+│       └── README.md
+├── demos/
+│   ├── water/
+│   │   ├── jpov_water                 # Linux
+│   │   ├── jpov_water.exe             # Windows
+│   │   ├── assets/                    # 只含这个 demo 用到的文件
+│   │   ├── main.cc
+│   │   ├── CMakeLists.txt             # 外部工程编译示例（链接已安装的 jpov）
+│   │   ├── README.md                  # 20 行：看什么、怎么跑、用了哪些 API
+│   │   └── screenshot.png             # 预期效果（gold 截图）
+│   └── ...
+└── docs/jpov_reference.html
+```
+
+**每个 `demos/<name>/` 是一个可独立压缩、拷走就能跑的单元**：exe 和 `assets/` 同级，
+源码与截图也在里面。用户不需要知道 dist 里还有别的 demo。
+
+#### 8.5.4 资源解析规则（已有基础设施，直接沿用）
+
+- `tools/common/utils.h` 已有 `GetExeDir()` + `ResolveResourcePath()`：
+  查找顺序 = **exe 旁** → 原路径（cwd）→ bazel test 沙箱。
+  所以 demo 里所有资源都写相对路径（如 `assets/models/...`），**不依赖启动时 cwd**，双击即可。
+- **每个 demo 只带自己用到的 assets**，不做 149 MB 全量拷贝。构建时按 `assets.txt` 清单
+  （仓库相对路径，一行一个）从 `tools/jpov/assets/` 取文件，保持原目录结构。
+- 开发态可用 `--assets <repo>/tools/jpov/assets` 覆盖，避免每次改代码都重新收集；
+  分发态默认用 exe 旁 `assets/`。
+- **Tool 不打包业务资产**：模型/贴图由用户显式给路径；缺参直接报错，不猜默认值。
+  唯一随 exe 的是 `fonts/`（字体是 UI 的硬依赖，不是业务资产）。
+- 新增 demo 的资源路径**必须走 `ResolveResourcePath`**，禁止裸拼 `../assets/...` ——
+  裸拼在 `bazel run` 下能过，拷到 Windows 就碎。
+
+#### 8.5.5 Example = 源码 + 效果 + README（三合一）
+
+每个 demo 文件夹同时承担三种用途：
+
+| 用途 | 内容 | 验收 |
+|---|---|---|
+| 可运行 demo | exe + assets | 双击能开、`--capture` 能出图 |
+| 教学 example | `main.cc` + `README.md` | 只 include 公共 API；读者能照着改 |
+| 功能调试器 | 固定场景 + CLI 参数 | 每个功能点有独立 demo，定位问题时不用在 3000 行 app 里找 |
+
+**硬规则：example 只能 include 公共头**（`<jpov/jpov.h>` + `interface/` + `include/jpov/`）。
+一旦某个 demo 需要 `src/` 下的头，只有两种处理：① 把缺的能力补进公共 API；② 这个 demo 不属于 example，留在 lab。
+这条规则让每个 demo 同时成为**消费者编译测试**：公共 API 不够用，demo 第一个编不过。
+
+#### 8.5.6 旧 viewer 怎么处置（不同意"直接打包发"）
+
+"好久不动的 viewer 直接当 demo 连源码发"有三个问题：
+
+1. **它们不是 example，是历史快照**。多数直接 include `src/`（如 `soft_mesh_viewer`、`pick_highlight_viewer`、
+   `skylight_viewer` 都 include `src/gltf_loader.h`），发出去等于把私有接口变成事实契约。
+2. **发出去了就要维护**。用户会复制示例代码；每多一个 example，就多一份随 API 变更必须同步修改的代码。
+3. **教学价值递减**。一个 1400 行的 `strip_viewer_app.h` 对读者是负担，不是帮助。
+
+**处置规则**：
+
+| 类别 | 处置 | 是否进 dist |
+|---|---|---|
+| 有独特教学价值、逻辑简单 | 重构成 `demos/<name>/`（只依赖公共 API） | ✅ |
+| 功能仍在开发/多开关调试 | 留在 `lab/`（skylight、model editor 等） | ❌ |
+| 已被取代、长期不动 | 删除（git 有历史）或移到 `legacy/` | ❌ |
+| 工具型（clothing / gen3d / mocap） | 归 `tools/`，不算 example | ✅（作为 tool） |
+
+**结论**：dist 里只放「我们愿意为它维护一个版本」的 example。宁可 8 个精品，不要 20 个腐坏的。
+
+#### 8.5.7 迁移顺序（避免大爆炸）
+
+1. **先立模板**：选 `water`、`ui`、`particles` 三个，按 §8.5.3 做成标准 demo（含 `assets.txt` + `README.md` + 截图）。
+2. **再接构建**：`release.sh` 按模板收集 exe/assets/源码 → `dist/demos/<name>/`，并跑 `--selfcheck`。
+3. **逐个迁移**：每迁一个，就从 `BUILD` 的"工地"清单里划掉一个；不做一次性重构。
+4. **最后收 lab**：skylight 的多场景逐个拆成 demo；拆完仍保留一个精简版做开发调试。
+
+**与 A/B 验收的接口**：每个 demo 必须支持 `--capture` 与 `--selfcheck`，直接进 A 套件的 G4 场景矩阵；
+不接受"只能手点、不能出图"的 demo。
 
 ---
 
