@@ -786,6 +786,9 @@ jpov-1.0.0/
 3. **逐个迁移**：每迁一个，就从 `BUILD` 的"工地"清单里划掉一个；不做一次性重构。
 4. **最后收 lab**：skylight 的多场景逐个拆成 demo；拆完仍保留一个精简版做开发调试。
 
+**待定（1.0 前必须拍板）**：1.0 的 demo 清单（目标 6~8 个）尚未定；首批 3 个只是模板，不是全部。
+发布前必须在 §8.5.8 列出最终清单，否则「替换大量 viewer」没有验收口径。
+
 **与 A/B 验收的接口**：
 
 - 每个 demo 必须支持 `--capture`（至少一张 `screenshot.png`）与 `--selfcheck`，直接进 A 套件的 G4 场景矩阵；
@@ -813,6 +816,7 @@ jpov-1.0.0/
 - `latest` = GitHub 上最新的 release；`stable` = `docs/release/stable.json` 里记录的「人工判定可长期使用」的版本
   （字段：版本号 / 标记日期 / 依据 / 批准人）。
 - **stable 只是标记，不是新产物**：同一份二进制不能既叫 latest 又叫 stable 还各存一份，否则校验和会对不上。
+- `stable.json` 是**移动指针**（当前推荐版本），不是 tag 的一部分；查历史版本以 tag 为准。
 - 旧 release 永久保留；GitHub 上可以隐藏但不能删除 —— 用户仓库可能锁着旧版本。
 
 #### 8.6.2 `release.sh` 流程
@@ -844,6 +848,8 @@ SHA256SUMS
 
 - **GitHub Releases**：对外唯一入口，附件不可变。
 - **构建机**：`output/releases/vX.Y.Z/` 保留同一份（含 `dist/` 与 `SHA256SUMS`）。
+- `src.tar.gz` 的范围固定为：源码 + `third_party/` + 字体；**不含 `assets-full`**（demo assets 随 dist，额外模型单独下载）。
+- Windows zip 只放**已通过 Windows 构建**的 tool；未通过的（如当前 clothing tool）不放进 Windows 包，release notes 明确标注。
 - **备份盘**：`release.sh` 支持 `JPOV_BACKUP_DIR=<path>`，发布后 `rsync -a --delete-after` **该版本子目录**
   （`output/releases/vX.Y.Z/` → `$JPOV_BACKUP_DIR/vX.Y.Z/`），不要对整个备份根做 `--delete`；
   这个路径可以是外接盘/另一台机器，确保 GitHub 不可用时还有副本。
