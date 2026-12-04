@@ -436,9 +436,13 @@ libstdc++（GCC 11 ABI）/ glibc ≥ 2.35
 | Q7 | Windows 上跑不跑 gold test？ | 不跑 gold，只跑 smoke（gold 是 Linux 基线） |
 | Q8 | 手册要不要内嵌进 launcher（F1 打开）？ | 不做 launcher；每个 demo 自己用 F1/`--help` 打开手册，dist 根目录也放一份 |
 | Q9 | 1.0 冻结哪几个头？ | 4 个（见 T4 表），其余标 experimental |
-| Q10 | 环境契约做到哪一步？ | ①`INSTALL-library.md` + `INSTALL-tools.md` + ②`--env-check` 进 1.0；③CI 跑 Dockerfile 放 1.0 后（已定） |
+| Q10 | 环境契约做到哪一步？ | ①`INSTALL-library.md` + `INSTALL-demos.md` + `INSTALL-tools.md` + ②`--env-check` 进 1.0；③CI 跑 Dockerfile 放 1.0 后（已定） |
 | Q11 | 兼容层级承诺到哪一级？ | **L1（源码级）**；L2（ABI）等真要发给第三方时再谈 |
 | Q12 | 许可证选型？ | **专有 / All rights reserved**（只有 Danis 可用）；第三方 notice 单独保留（已定） |
+| Q13 | hotfix 用回滚还是新版本？ | **不回滚**：hotfix = 新 PATCH 版本，已发布产物永不覆盖 |
+| Q14 | stable 的判定标准？ | 发布后 **14 天无 P0/P1** ⇒ 标记 `stable`（不重新构建） |
+| Q15 | 发版周期？ | **不定日期**，按变更发；不承诺 SLA |
+| Q16 | 事故报告包做到哪一步？ | 1.0 = F4 截图 + `report.json` + 最近输入 + 资产清单；帧回放 1.x，应用状态 dump 2.0 |
 
 ---
 
@@ -461,7 +465,7 @@ libstdc++（GCC 11 ABI）/ glibc ≥ 2.35
 |---|---|---|---|
 | **N3** | **发版验收流程** | 已重定义为「自动门 + 人工验收包」（见 8.3） | `--selfcheck` + testkit 打包脚本 + 机器矩阵 |
 | **N4** | **Demo 门面与 examples** | 已定方向：**一场景一 demo、一 demo 一 example、不做 launcher**（见 §8.5，待拍板细节） | 三个标准 demo 模板 + 目录布局 |
-| **N5** | **发布流程与事故处理** | `release.sh` 细节 + hotfix 路径 + tag 打错/包有 bug 怎么回滚 | 脚本 + 一页回滚预案 |
+| **N5** | **发布流程与事故处理** | 已定方向：**不回滚（hotfix = 新 patch）、stable 观察期标记、GitHub Releases + 备份、F4 报告包**（见 §8.6，细节待拍板） | `release.sh` + 报告包规范 |
 
 ### 8.2.1 许可证的现实补充（N2 定稿细节）
 
@@ -781,6 +785,121 @@ jpov-1.0.0/
   不接受"只能手点、不能出图"的 demo。
 - 每个 tool 必须通过 **launch smoke**（启动 → 渲染一帧 → 正常退出）；tool 闭源，启动坏了用户只能看到黑屏，
   机器必须替用户先撞一次。
+
+---
+
+### 8.6 N5 · 发布流程与事故处理（2026-12-04 讨论稿，待拍板）
+
+**结论先行：**
+
+| 问题 | 结论 |
+|---|---|
+| hotfix 怎么处理？ | **不回滚**。修复 = 发一个新的 patch 版本；已发布产物永不覆盖、永不删除 |
+| 什么时候算 stable？ | 发布后观察 **14 天无 P0/P1** ⇒ 给同一版本打 `stable` 标记（**不重新构建**） |
+| 发版周期？ | **不定日期**，按变更发；不承诺 SLA。开发周期不稳定，硬定周期只会制造空版本 |
+| 产物放哪？ | **GitHub Releases** 是唯一对外入口；构建机 `output/releases/` + 备份盘各留一份 |
+| 用户怎么安装？ | 下载某个 release，**锁定具体版本**；不跟 latest、不跟分支 |
+
+#### 8.6.1 版本与通道
+
+- 语义化版本 `vMAJOR.MINOR.PATCH`；hotfix 一律走 **PATCH**（`v1.0.1`），不移动 tag、不覆盖 release 附件。
+- `latest` = GitHub 上最新的 release；`stable` = `releases/stable.json` 里记录的「已观察通过」的版本
+  （字段：版本号 / 发布日期 / 观察截止日 / 证据链接 / 批准人）。
+- **stable 只是标记，不是新产物**：同一份二进制不能既叫 latest 又叫 stable 还各存一份，否则校验和会对不上。
+- 旧 release 永久保留；GitHub 上可以隐藏但不能删除 —— 用户仓库可能锁着旧版本。
+
+#### 8.6.2 `release.sh` 流程
+
+| 步 | 动作 | 失败即停 |
+|---|---|---|
+| 1 | 前置校验：git 干净、在 main、tag 不存在、`VERSION` / `version.h` / 版本号一致 | ✅ |
+| 2 | Linux 全量构建 + Windows 交叉全量构建 | ✅ |
+| 3 | 168 个 test target + gold（同平台基线）+ A 套件（demo 截图 / tool launch smoke） | ✅ |
+| 4 | 打包 dist（见 8.6.3） | ✅ |
+| 5 | 生成 `SHA256SUMS` 并自检（解压到干净目录、跑一次 `--version`） | ✅ |
+| 6 | 创建 **draft** GitHub Release + 上传附件 | ✅ |
+| 7 | 本地 `output/releases/vX.Y.Z/` 留一份；若设了 `$JPOV_BACKUP_DIR` 再 rsync 一份 | ✅ |
+| 8 | **人工闸门**：Danis 点 Publish | — |
+
+第 8 步和 PR merge 一样：**发布权在 Danis**。脚本只做到 draft，不自动 publish。
+
+#### 8.6.3 产物清单与备份
+
+每次 release 的附件固定为：
+
+```
+jpov-vX.Y.Z-win64.zip
+jpov-vX.Y.Z-linux-x64.tar.gz
+jpov-vX.Y.Z-src.tar.gz
+jpov_reference.html
+SHA256SUMS
+```
+
+- **GitHub Releases**：对外唯一入口，附件不可变。
+- **构建机**：`output/releases/vX.Y.Z/` 保留同一份（含 `dist/` 与 `SHA256SUMS`）。
+- **备份盘**：`release.sh` 支持 `JPOV_BACKUP_DIR=<path>`，发布后 `rsync -a --delete-after` 一份；
+  这个路径可以是外接盘/另一台机器，确保 GitHub 不可用时还有副本。
+- 备份只增不删；删旧版本由 Danis 手动决定。
+
+#### 8.6.4 用户怎么安装 JPOV
+
+1. 从 GitHub Releases 下载对应平台的压缩包（或 `src.tar.gz`）。
+2. 校验 `SHA256SUMS`。
+3. 库用户：把 `include/jpov/` + `libjpov.so` 放到自己的依赖目录，用 `jpov.pc` / `jpovConfig.cmake` 接入。
+4. **在用户仓库里锁定具体版本**（例如 `JPOV_VERSION=1.0.0`），不要写 `latest`、不要跟分支；
+   升级 = 改版本号 + 重新编译（L1 源码级承诺，本来就要重编）。
+5. demo/tool 用户：解压即用，不需要编译；资产相对 exe 解析（§8.5.5）。
+
+#### 8.6.5 事故记录：F4 报告包（1.0 范围）
+
+**F3 看 HUD，F4 出报告。** `F4` 与 `F3` 一样是**引擎保留键**（应用在 `InputSnapshot` 里看不到）；
+只在窗口模式有效，headless 用 `--report` CLI。
+
+报告默认写到**用户可写目录**（exe 可能在 Program Files 里，不能往 exe 旁写）：
+
+- Linux：`$XDG_DATA_HOME/jpov/reports/`，回退 `~/.local/share/jpov/reports/`
+- Windows：`%LOCALAPPDATA%\JPOV\reports\`
+- 可用 `--report-dir <path>` 覆盖
+
+一个报告目录的内容：
+
+```
+report-20261204-111500/
+├── screenshot.png      # 当前帧（含 HUD，如果 HUD 开着）
+├── report.json         # 版本/commit/OS/GPU/GL/窗口/DPI/demo/config/帧号
+├── input.dump          # 最近 N 秒的 InputSnapshot（帧级）
+├── assets.json         # 本 demo 用到的资产路径 + sha256
+└── jpov.log            # glog 文件（demo 启动时重定向到文件）
+```
+
+`report.json` 至少包含：JPOV 版本 + git commit、UTC 时间、OS 版本、GPU vendor/renderer、
+GL version、窗口尺寸、DPI、demo 名、`RenderCommandList` 命令计数、关键 config。
+
+**明确不包含**（否则会给人「报告=完整复现」的错觉）：GPU 显存内容、驱动内部状态、崩溃瞬间的线程栈。
+
+**事故记录**：每个 P0/P1 在 `docs/release/incidents/<fixed-version>.md` 留一条：
+症状、报告包/复现步骤、根因、修复版本、是否补了回归测试。GitHub issue 可选 ——
+现在用户只有一个人，不强制走 issue 流程，但**事故文档必须留**，否则同一个坑会踩第二次。
+
+#### 8.6.6 状态 dump：分三阶段，不要一次承诺到底
+
+用户 GPU 配置五花八门，靠口头描述很难联合复现。但「JPOV 把自己的 internal state dump 出来」
+要分清 dump 的是**渲染指令**还是**应用状态**——两者的成本和能力完全不同。
+
+| 阶段 | dump 什么 | 能复现什么 | 成本 | 进 1.0？ |
+|---|---|---|---|---|
+| **P0 报告包** | 截图 + 元数据 + 最近输入 + 资产清单 | 定位环境/输入/资产问题 | 低 | ✅ |
+| **P1 帧回放** | `RenderCommandList` + `WindowInfo` + `FrameTime` + config | **只复现渲染**：同一 GPU/驱动下像素级；跨 GPU 只能结构对比 | 中（要写序列化器） | ❌（1.x） |
+| **P2 应用状态** | demo 自己实现 `DumpAppState()` 的 opaque blob | 复现水体/粒子/布料等模拟状态 | 高（每个 demo 都要实现） | ❌（2.0） |
+
+**P1 的关键边界**：`RenderCommandList` 是 20+ 个 `std::vector` 的集合（不是 POD），
+不能 `memcpy` 落盘，必须写带版本号的序列化器（magic + version + 小端 + CRC32）。
+回放工具 `jpov_replay --dump frame.dump --out replay.png` 只走 Renderer，不跑 `OneIteration`，
+因此它能复现**渲染 bug**，复现不了**应用逻辑 bug**（后者用 §8.3.4 的 InputSnapshot 回放）。
+
+**Crash 单独说**：崩溃瞬间 dump 完整 internal state 不现实（信号处理器里不能分配内存、不能跑序列化）。
+1.0 只做两件事：**OS core dump**（Linux core / Windows WER minidump，后者需开启 LocalDumps）+ **最近一次 F4 报告**。
+「每帧预序列化、crash 时写出」的飞行记录仪列 2.0 候选，且只在 debug 构建 / `--flight-recorder` 下开。
 
 ---
 
