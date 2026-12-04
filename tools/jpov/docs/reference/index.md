@@ -251,26 +251,24 @@
 - 日志、退出码、截图目录、报告目录
 - 本文只覆盖**随 release 发布的工具**；`lab/` 与 `legacy/` 单列附录
 
-#### 5.2 查看器（Viewers）
+#### 5.2 查看器（Viewers）—— TODO
 
-| 工具 | 一句话 | 状态 |
-|---|---|---|
-| `jpov_demo` | 最小 RenderCommand 示例 | 待写 |
-| `jpov_model_viewer` | glb/gltf 模型查看 | 待写 |
-| `jpov_skylight_viewer` | 综合场景：PBR / SSR / 水 / 雾 / 天光 | 待写 |
-| `jpov_particle_viewer` | 广告牌粒子（火/烟/余烬） | 待写 |
-| `jpov_strip_viewer` | 半透明条带 / 水缸场景 | 待写 |
-| `jpov_fog_viewer` | 点状雾 / froxel 体积雾 | 待写 |
-| `jpov_pick_highlight_viewer` | 拾取与高亮描边 | 待写 |
-| `jpov_soft_mesh_viewer` | 软体 / 布料仿真 | 待写 |
-| `jpov_ui_demo` | 2D UI 图元与面板 | 待写 |
-| `jpov_sp_ui_demo` | SP UI 材质 / 面板 | 待写 |
-| `jpov_text_demo` | 2D 文本与字体 | 待写 |
-| `jpov_polyline_demo` | 折线绘制 | 待写 |
-| `jpov_polyline_verify` | 折线几何验证 | 待写 |
-| `jpov_screenshot_demo` | headless 截图最小示例 | 待写 |
-| `jpov_vegetation_v2_viewer` | 植被 shape/bark/leaf 组合与风 | 待写 |
-| `jpov_fbx_viewer` | FBX 骨骼动画查看 | 待写 |
+> **等 1.0 demo 清单定稿后再写。** demo 清单见发版设计 `docs/jpov_release_launch_design.md` §8.5.8
+> （1.0 前必须列死 6~8 个标准 demo）。
+>
+> 现在的 viewer 会分成三类：**变成标准 demo / 留在 lab / 删除或 legacy**。
+> 在清单拍板前，这一节**不写正文、不固定顺序、也不把现有 16 个 viewer 当成最终目录** ——
+> 否则 demo 一合入就要重写一遍。
+>
+> 本节最终要产出：一张「标准 demo 表」（名称 / 一句话 / 对应功能 / 源码目录），
+> 每个 demo 再按 5.5 的模板展开。
+
+**TODO 列表**：
+
+- [ ] 等 §8.5.8 的 demo 清单拍板
+- [ ] 把现有 viewer 逐个归类：demo / lab / legacy
+- [ ] 给每个入选 demo 补一句话和对应功能点
+- [ ] 用 5.5 模板写每个 demo 的正文
 
 #### 5.3 编辑器（Editors）
 
@@ -339,6 +337,6 @@
 - [ ] 第 2~5 章第一次提到概念时，只引用 Tutorial 章节号，不重复解释
 - [ ] 每章有明确的“回答什么问题”和“不写什么”
 - [ ] 第 4 章按 2D / 3D / 特效 / 后处理分组，不按文件顺序堆砌
-- [ ] 第 5 章按 查看器 / 编辑器 / 离线工具分组，每个工具有一句话
+- [ ] 第 5 章编辑器 / 离线工具已定型；查看器（5.2）保持 TODO，等 demo 清单后重排
 - [ ] 不写正文；不复制设计文档；不承诺未实现的能力
 - [ ] 后续正文的每个 API 条目都能追到代码或已有设计文档
