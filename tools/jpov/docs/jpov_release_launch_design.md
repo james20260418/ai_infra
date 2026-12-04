@@ -296,7 +296,7 @@ G4 的场景矩阵：把 13 个 viewer 的 capture 开关列成一张表（`--ca
 1. **gold 图对 Mesa 版本敏感，但 CI 用的是 runner 自带的 Mesa（未钉死）。** runner 某天升级 → gold 集体飘红，而本地镜像（25.2.8）与 CI 不一致时会出现「本地绿、CI 红」。这条目前是静默的。
 2. **「CI 绿」目前只证明「能构建」，不证明「你的镜像能跑」** —— 两者之间没有共同的事实来源。
 
-**结论（2026-12-03 定）**：环境文档**按受众拆两份，B 不写**。
+**结论（2026-12-03 定，2026-12-04 补第三类受众）**：环境文档**按受众拆三份，B 不写**。
 
 > Danis：改 JPOV 只能在维护者那个 Docker 里做 —— 「没有这个 docker 和里面的 agent 几乎维护不了它」。
 > 所以维护者环境（原 §1 镜像表）**不进用户文档**，`jpov_environment.md` 保留并标注「维护者文档」。
@@ -306,6 +306,7 @@ G4 的场景矩阵：把 13 个 viewer 的 capture 开关列成一张表（`--ca
 ```
 tools/jpov/docs/
   INSTALL-library.md     ← A 库使用者：一屏
+  INSTALL-demos.md       ← D demo 使用者：**只有运行时要求**（2026-12-04 补）
   INSTALL-tools.md       ← C 工具使用者：工具 × 依赖 表
   jpov_environment.md    ← B 维护者：标题加「维护者文档，非用户文档」
 
@@ -384,7 +385,7 @@ libstdc++（GCC 11 ABI）/ glibc ≥ 2.35
 - **R11** `SHA256SUMS` 与全部附件对应
 - **R12** **consumer smoke 通过**：干净 Ubuntu 容器里，不用 Bazel、纯 `g++/CMake`，`#include <jpov/jpov.h>` 编出程序并成功截一张图
 - **R13** 发布由 Danis 点「发」（同 PR merge 规则）
-- **R14** `INSTALL-library.md` / `INSTALL-tools.md` 就位，且 `jpov --env-check` 输出与 `INSTALL-library.md` 清单一致
+- **R14** `INSTALL-library.md` / `INSTALL-demos.md` / `INSTALL-tools.md` 就位，且 `jpov --env-check` 输出与 `INSTALL-library.md` 清单一致
 
 ---
 
@@ -396,10 +397,10 @@ libstdc++（GCC 11 ABI）/ glibc ≥ 2.35
 | P1 | 手册骨架（`docs/reference/` + pandoc 构建） | `jpov_reference.html` | 1 PR |
 | **P1b** | **公共头封闭化 + 库打包**（`include/jpov/` 自洽、去 glog/GLFW/src 泄漏、`cc_shared_library` + `jpov.pc` + `jpovConfig.cmake` + `examples/`） | `libjpov.so.1` 可被 `g++` 直接链接 | **2~3 PR（最大单项）** |
 | P2 | 版本号单点化 + `--version` + `-h` 统一 | 版本可查询 | 1 PR（小） |
-| **P2b** | **`INSTALL-library.md` + `INSTALL-tools.md` + `jpov --env-check`**（T8） | 用户能自诊断环境 | 1 PR（小） |
+| **P2b** | **`INSTALL-library.md` + `INSTALL-demos.md` + `INSTALL-tools.md` + `jpov --env-check`**（T8） | 用户能自诊断环境 | 1 PR（小） |
 | P3 | `release.sh` + dist 打包 + 自检 | 能产出 zip | 1 PR |
 | P4 | G4 场景矩阵 + gallery | 矩阵表 + 出图脚本 | 1 PR |
-| P5 | launcher | `jpov.exe` 列表页 | 1 PR |
+| P5 | **标准 demo 模板 + 首批 3 个 demo**（water / ui / particles） | 可独立运行、可截图、带 README/源码 | 1 PR |
 | P6 | G6 干净机验收 + R 清单逐条勾 | `docs/release/1.0.0.md` | 人工 |
 
 顺序理由：**P1 先做**，因为手册会逼迫我们把 CLI/API 口径定下来；**P1b 是最大单项**，它同时决定「库能不能用」和「agent 能不能只读头文件」两件事，建议手册骨架验收后立刻开。
@@ -450,7 +451,7 @@ libstdc++（GCC 11 ABI）/ glibc ≥ 2.35
 | T1 | **A 应用型 + D 库型（Ubuntu-only）**；撤销 C 源码型（救不了 Windows 开发者） |
 | T3 | 不发 `.dll`/`.so` 给 MSVC 工程；C ABI 门面列 2.0；平台契约只锁 Ubuntu 22.04 + GCC 11 + CXX11 ABI |
 | T4 | **只承诺 L1（源码级 / API）**，不承诺 L2（ABI）；`soname` 仍用 `.1`，手册写明「升级必须重编」 |
-| T8 | **A/C 两份 `INSTALL-*` + `jpov.pc` + `sbom.spdx.json`**；B（维护者环境）留在 Docker，不写给用户 |
+| T8 | **库 / demo / tool 三份 `INSTALL-*` + `jpov.pc` + `sbom.spdx.json`**；B（维护者环境）留在 Docker，不写给用户 |
 | N2 | **专有（Proprietary）**：`LICENSE` 写「All rights reserved / 仅授权使用」；**第三方 notice 仍必须随二进制发**（两件事） |
 | N1 | **因 T4 降为 L1 而自动降级**：1.0 不需要 struct 版本化 / `SetOption`；只剩头文件封闭化（P1b） |
 
@@ -533,6 +534,11 @@ Danis 的理解（UI + 渲染两大块）成立，落成下面两块：
 |---|---|---|---|
 | **A1 渲染** | pass 链、材质、光照、后处理、跨平台结构一致性 | gold 图 + G4 场景矩阵 + `--selfcheck` + G5 结构 smoke | gold 同平台全过；矩阵出图成功；跨平台区域均值在阈值内 |
 | **A2 UI** | 布局、命中测试、弹层遮挡、**输入 → UI 逻辑**的映射 | 伪造 `InputSnapshot` + 逐帧 `RunOnce` 的回放测试（样板：`test/sp_ui/sp_ui_replay_test.cc`） | 断言**具体字段 / 几何**变化 + 每条都有负向验证 |
+
+**A1 的输入必须包含 `demos/` 与 `tools/`**：每个 demo 至少出一张 `--capture` 截图
+（**成功产出即可**；像素级对比只在同平台 gold 基线内做，不跨平台比）；
+每个 tool 至少做一次 **launch smoke**（GUI 工具：启动 → 渲染一帧 → 正常退出；
+批处理工具：启动 → 跑一个最小输入 → 正常退出）。tool 是闭源的，启动失败无法从源码发现，必须机器先撞一次。
 
 **A2 的边界**：它验的是「snapshot 进来之后 UI 逻辑对不对」，**不验真实设备能否产生这个 snapshot** —— 后者是 B。
 所以 A2 可以完全自动化，但它最容易写成假绿：只断言「命令数量变了」等于没测（任何输入都会让它变）。
@@ -621,7 +627,9 @@ Step 3/12
 
 ---
 
-### 8.5 N4 · Demo / Example 结构（2026-12-04 讨论稿，待拍板）
+### 8.5 N4 · Demo / Example 结构（2026-12-04 Danis 定方向，细节待拍板）
+
+**目标**：1.0 发布时用一批标准 demo 替换现在大量 viewer；demo 同时是引擎开发者的单功能调试入口。
 
 **先回答三个问题：**
 
@@ -635,6 +643,7 @@ Step 3/12
 
 - `jpov_clothing_tool` 已经是这个形态：一个 exe，`--cloth_path` 必填，缺参直接报错；
   只有字体随 exe（`fonts/`），由 `clothing_tool.sh` 拷到产物目录。
+- **Tool 只发二进制，不发源码**（闭源）；它的环境要求单独写 `INSTALL-tools.md`，不沿用 demo 的运行时清单。
 - **现状缺口**：`clothing/BUILD` 目前只有 Linux target（`target_compatible_with` 限 linux/x86_64），
   没有 `.exe` 目标。Windows 版是待补项，不能假设"改个 target 就能编过"，需要单独验证
   （文件对话框、字体、路径分隔符都是潜在差异）。
@@ -642,12 +651,42 @@ Step 3/12
 
 #### 8.5.2 Demo：一场景一 exe，废弃多场景 app
 
-- 每个 demo 保留 skylight 的**相机操作 / 截图 / selfcheck** 能力，但**去掉场景切换器和实验面板**。
-  每个 demo 只讲一件事；可调参数用 CLI flag 暴露，不做 UI 旋钮（UI 面板会让读者看不清 API 调用路径）。
+- 每个 demo 保留 skylight 的**相机操作 / 截图 / selfcheck** 能力，但**去掉场景切换器**；一个 demo 只讲一件事。
+- **旋钮保留，但要做精致**：可调参数仍然给 UI 面板（不是只能改 CLI），统一样式 ——
+  可折叠、半透明深色底板、固定宽度贴边，和 `clothing_tool` 的面板一致；次要面板默认收起。
+  面板骨架抽成 header-only 的 `demo_kit.h`（只依赖公共 API），构建时随每个 demo 复制一份，
+  demo 自己只声明参数，既统一观感又不引入共享运行时依赖。
 - `jpov_skylight_viewer` 保留为**内部 lab（工地）**：多场景、多开关、用于开发调试，**不进 dist**。
-- 一个 demo 的 `main.cc` 控制在 ~100~300 行；超过就说明它不是一个 example，而是两个。
+- 一个 demo 自己的 `main.cc` 控制在 ~100~300 行（不含 `demo_kit`）；超过就说明它不是一个 example，而是两个。
 
-#### 8.5.3 目录布局
+#### 8.5.3 Demo 是范式：可复制调试，但 demo 本身不可妄动；Demo / Tool 双标准
+
+**A. 调试工作流（2026-12-04 Danis 定）**
+
+- demo 的第一身份是**样例**，第二身份才是调试工具。
+- 引擎开发者调试新功能时，**复制** `demos/<name>/` 到 `scratch/<topic>/` 再改；
+  **不要直接在 demo 上加临时 hack**。调试完把有价值的改动提炼回引擎，临时代码留在 `scratch/`（不入库）或 `lab/`（内部）。
+- 合入 `demos/` 的每一行都按「用户会照着抄」的标准 review：布局、命名、注释、默认值、README、截图。
+- 允许改 demo 的情况只有：公共 API 变了 / 功能行为变了 / 样例本身要展示新能力。
+  改完必须同步 `screenshot.png` 与 `README.md`。
+
+**B. Demo 与 Tool 是两套标准**
+
+| 维度 | Demo | Tool |
+|---|---|---|
+| 源码 | **随 dist 发**（教学用） | **闭源**，只发二进制 |
+| 受众 | 用户参考 + 引擎开发者临时调试 | 解决具体业务问题 |
+| 环境文档 | `INSTALL-demos.md`：**只写运行时要求**（GL / 显示器 / 字体） | `INSTALL-tools.md`：逐工具列依赖 |
+| 业务资产 | demo 自带 `assets/`，相对 exe | 由用户通过 CLI 传入；只有 `fonts/` 随 exe |
+| 改动纪律 | 按样例标准 review，不可妄动 | 按工具功能正常迭代 |
+| 验收 | `--capture` 必须出截图，进 A 套件 | 至少 launch smoke：启动 → 渲染一帧 → 正常退出 |
+
+**共同底线（两条标准都满足）**：
+
+- **绿色解压即用**：拷到任意硬盘路径都能跑，不需要安装、不写注册表/系统目录。
+- **资产相对路径**：所有资源相对 exe 解析（`ResolveResourcePath`），不依赖启动时 cwd，不写死开发机绝对路径。
+
+#### 8.5.4 目录布局
 
 ```
 jpov-1.0.0/
@@ -662,6 +701,8 @@ jpov-1.0.0/
 │   │   ├── jpov_water                 # Linux
 │   │   ├── jpov_water.exe             # Windows
 │   │   ├── assets/                    # 只含这个 demo 用到的文件
+│   │   ├── assets.txt                 # 资源清单：构建时从 tools/jpov/assets/ 收集
+│   │   ├── demo_kit.h                 # 面板/相机骨架（header-only，公共 API）
 │   │   ├── main.cc
 │   │   ├── CMakeLists.txt             # 外部工程编译示例（链接已安装的 jpov）
 │   │   ├── README.md                  # 20 行：看什么、怎么跑、用了哪些 API
@@ -671,9 +712,13 @@ jpov-1.0.0/
 ```
 
 **每个 `demos/<name>/` 是一个可独立压缩、拷走就能跑的单元**：exe 和 `assets/` 同级，
-源码与截图也在里面。用户不需要知道 dist 里还有别的 demo。
+源码与截图也在里面。`demo_kit.h` 每个 demo 带一份副本（~200 行），不依赖 `demos/` 下的其他目录。
+用户不需要知道 dist 里还有别的 demo。
 
-#### 8.5.4 资源解析规则（已有基础设施，直接沿用）
+**源目录约定**：新 demo 一律放 `tools/jpov/demos/<name>/`；现有的 `tools/jpov/demo/`
+是旧 viewer 的“工地”，两者不混用 —— 否则「哪些代码是样例、哪些是内部调试」迟早分不清。
+
+#### 8.5.5 资源解析规则（已有基础设施，直接沿用）
 
 - `tools/common/utils.h` 已有 `GetExeDir()` + `ResolveResourcePath()`：
   查找顺序 = **exe 旁** → 原路径（cwd）→ bazel test 沙箱。
@@ -687,7 +732,7 @@ jpov-1.0.0/
 - 新增 demo 的资源路径**必须走 `ResolveResourcePath`**，禁止裸拼 `../assets/...` ——
   裸拼在 `bazel run` 下能过，拷到 Windows 就碎。
 
-#### 8.5.5 Example = 源码 + 效果 + README（三合一）
+#### 8.5.6 Example = 源码 + 效果 + README（三合一）
 
 每个 demo 文件夹同时承担三种用途：
 
@@ -695,13 +740,13 @@ jpov-1.0.0/
 |---|---|---|
 | 可运行 demo | exe + assets | 双击能开、`--capture` 能出图 |
 | 教学 example | `main.cc` + `README.md` | 只 include 公共 API；读者能照着改 |
-| 功能调试器 | 固定场景 + CLI 参数 | 每个功能点有独立 demo，定位问题时不用在 3000 行 app 里找 |
+| 功能调试器 | 固定场景 + 面板旋钮 + CLI | **复制出去**调试；每个功能点有独立 demo，不用在 3000 行 app 里找 |
 
 **硬规则：example 只能 include 公共头**（`<jpov/jpov.h>` + `interface/` + `include/jpov/`）。
 一旦某个 demo 需要 `src/` 下的头，只有两种处理：① 把缺的能力补进公共 API；② 这个 demo 不属于 example，留在 lab。
 这条规则让每个 demo 同时成为**消费者编译测试**：公共 API 不够用，demo 第一个编不过。
 
-#### 8.5.6 旧 viewer 怎么处置（不同意"直接打包发"）
+#### 8.5.7 旧 viewer 怎么处置（不同意"直接打包发"）
 
 "好久不动的 viewer 直接当 demo 连源码发"有三个问题：
 
@@ -721,15 +766,21 @@ jpov-1.0.0/
 
 **结论**：dist 里只放「我们愿意为它维护一个版本」的 example。宁可 8 个精品，不要 20 个腐坏的。
 
-#### 8.5.7 迁移顺序（避免大爆炸）
+#### 8.5.8 迁移顺序（避免大爆炸）
 
-1. **先立模板**：选 `water`、`ui`、`particles` 三个，按 §8.5.3 做成标准 demo（含 `assets.txt` + `README.md` + 截图）。
-2. **再接构建**：`release.sh` 按模板收集 exe/assets/源码 → `dist/demos/<name>/`，并跑 `--selfcheck`。
+1. **先立模板**：选 `water`、`ui`、`particles` 三个，按 §8.5.4 做成标准 demo
+   （含 `assets.txt` + `README.md` + 截图 + `demo_kit` 折叠面板）。
+2. **再接构建**：`release.sh` 按模板收集 exe/assets/源码 → `dist/demos/<name>/`，
+   并跑每个 demo 的 `--capture` 与每个 tool 的 launch smoke。
 3. **逐个迁移**：每迁一个，就从 `BUILD` 的"工地"清单里划掉一个；不做一次性重构。
 4. **最后收 lab**：skylight 的多场景逐个拆成 demo；拆完仍保留一个精简版做开发调试。
 
-**与 A/B 验收的接口**：每个 demo 必须支持 `--capture` 与 `--selfcheck`，直接进 A 套件的 G4 场景矩阵；
-不接受"只能手点、不能出图"的 demo。
+**与 A/B 验收的接口**：
+
+- 每个 demo 必须支持 `--capture`（至少一张 `screenshot.png`）与 `--selfcheck`，直接进 A 套件的 G4 场景矩阵；
+  不接受"只能手点、不能出图"的 demo。
+- 每个 tool 必须通过 **launch smoke**（启动 → 渲染一帧 → 正常退出）；tool 闭源，启动坏了用户只能看到黑屏，
+  机器必须替用户先撞一次。
 
 ---
 
