@@ -1,8 +1,8 @@
 # JPOV 发版（Release / Launch）设计 — 1.0 的必要条件与执行细节
 
-> **状态**：讨论稿 · 2026-12-03 · 未拍板
+> **状态**：讨论稿 · 2026-12-04 · 方向基本收敛，细节待拍板
 > **用途**：定义「JPOV 满足什么条件才可以对外发一个版本」，以及发版要执行的具体步骤。
-> §2 是八个需要逐条拍板的话题，每条我给了选项 + 推荐 + 代价；§7 是收敛后的 10 个问题。
+> §2 是八个需要逐条拍板的话题，每条我给了选项 + 推荐 + 代价；§7 是收敛后的 16 个问题。
 > 拍板后 §4 直接转成执行清单。
 
 **一句话判断**：
@@ -20,7 +20,7 @@
 | §4 | 发版必要条件 R1~R14（可判定） | 都看 |
 | §5 | 执行清单（按序） | 我执行 |
 | §6 | 明确不做（防 scope creep） | 都看 |
-| §7 | 12 个问题 + 我的默认答案 | **Danis 回复** |
+| §7 | 16 个问题 + 我的默认答案 | **Danis 回复** |
 
 ---
 
@@ -32,7 +32,7 @@
 | 2 | Linux 产物 | ELF，需要 DISPLAY（WSL 里用 `xvfb-run`） | `tools/jpov/build_jpov_demo.sh` |
 | 3 | Windows 产物 | **MinGW 交叉编译 + 全静态**（`--copt=-static --linkopt=-static`），单个 `.exe` 可双击 | `.bazelrc` `build:windows` 段 |
 | 4 | 可执行体 | **25 个 `cc_binary`**（含 10 个 `.exe` 变体）+ 12 个 `build_*.sh` | `grep -c 'cc_binary(' tools/jpov/BUILD` |
-| 5 | 测试 | **168 个 test target** | `bazel query 'tests(//tools/jpov/...)'` |
+| 5 | 测试 | **169 个 test target** | `bazel query 'tests(//tools/jpov/...)'` |
 | 6 | 资源体积 | `tools/jpov/assets` **149 MB** | `du -sh` |
 | 7 | 库化程度 | **零出口**：全仓没有 `cc_shared_library` / `pkg_tar` / `install` / `exports_files`（jpov 侧） | `grep` 全仓 |
 | 8 | 公共头封闭性 | `include/jpov/jpov.h` **直接 include `tools/jpov/src/renderer.h`、`src/gltf_loader.h`**，还 include `<GLFW/glfw3.h>` | 读文件 |
@@ -82,18 +82,24 @@
 | 标识 | 作用 | 可变性 |
 |------|------|--------|
 | `v1.0.0` **tag** | **发布的唯一真身** | 不可变 |
-| `release/1.x` 分支 | 可选，只收 hotfix | 可变 |
+| `release/1.x` 分支 | **不采用**（见 §8.6.1）；只打 tag | 可变 |
 | GitHub Release 附件 | 实际交付给用户的二进制 | 不可变（附件不可改，只能重发） |
 
 **推荐：只打 tag，不开长期 release 分支。** hotfix 走 `fix/xxx` → PR → main → 打 `v1.0.1`。理由：双分支必然漂移，等真有人在 1.0 上等 bugfix 了再开分支也不迟（那时才有人需要）。
 
-**dist 目录结构（提案）：**
+**dist 目录结构（2026-12-04 按 §8.5 更新）：**
 
 ```
-jpov-1.0.0-win64/
-├── jpov.exe                  # 门面启动器（T6）
-├── bin/                      # 13 个 viewer exe
-├── assets-core/              # demo 必需的最小资源
+jpov-v1.0.0-win64/
+├── demos/
+│   └── water/                # 一场景一 demo，目录自包含
+│       ├── jpov_water.exe
+│       ├── assets/
+│       ├── main.cc
+│       ├── README.md
+│       └── screenshot.png
+├── tools/
+│   └── clothing_tool/        # 单 exe + fonts/
 ├── docs/
 │   ├── jpov_reference.html   # 用户手册（单文件，双击即开）
 │   └── THIRD_PARTY_LICENSES.md
@@ -101,11 +107,11 @@ jpov-1.0.0-win64/
 └── SHA256SUMS
 ```
 
-Release 附件清单：`win64.zip` / `linux-x64.tar.gz` / `src.tar.gz` / `SHA256SUMS` / `jpov_reference.html`（单独一份，方便只想要手册的人）。
+Release 附件清单：`jpov-vX.Y.Z-win64.zip` / `jpov-vX.Y.Z-linux-x64.tar.gz` / `jpov-vX.Y.Z-src.tar.gz` / `SHA256SUMS` / `jpov_reference.html`（手册单独一份，方便只想要文档的人）。
 
-**依赖策略（沿用现状，写进文档）**：全静态 ⇒ dist 里**不会出现任何第三方 dll**，只有 Windows 自带的 `opengl32.dll` / `msvcrt.dll`。这是「双击就能跑」的根本原因，也是 1.0 不该改成动态链接的理由。
+**依赖策略（沿用现状，写进文档）**：**Windows 产物全静态** ⇒ Windows dist 里不会出现任何第三方 dll，只有系统自带的 `opengl32.dll` / `msvcrt.dll`。这是「双击就能跑」的根本原因，也是 1.0 不该把 Windows 改成动态链接的理由。Ubuntu 库形态另见 T1-附录。
 
-**体积问题**：assets 149 MB。推荐拆成 `assets-core`（默认包，只放 demo 必需，目标 < 30 MB）+ `assets-full.zip`（可选下载）。理由：150 MB 的 zip 在微信/邮件里传不动，而大部分场景用不到全部模型。
+**体积问题**：149 MB 全量资产**不进 dist**。按 §8.5 每个 demo 自带最小 `assets/`；确实需要额外模型时，另发 `assets-full.zip` 可选下载。理由：150 MB 的 zip 在微信/邮件里传不动，而大部分场景用不到全部模型。
 
 ---
 
@@ -127,7 +133,7 @@ Release 附件清单：`win64.zip` / `linux-x64.tar.gz` / `src.tar.gz` / `SHA256
 
 理由：C ABI 门面的工作量约等于重写接口层，而现在的消费者（agent、自己的 viewer）都在同一个仓库里用源码编译，收益为零。但**文档必须写清楚**，否则这就是未来最大的技术债 —— 有人拿 `.dll` 塞进 MSVC 工程，折腾两天，最后骂 JPOV 不好用。
 
-> 附带结论：**1.0 不发 `.so` / `.dll` 供外部链接，只随源码发 `.a`（或干脆不发库，让人自己编）。** 发了就等于承诺了一个我们维护不了的 ABI。
+> 附带结论：**1.0 不发 Windows `.dll`**；Ubuntu-only 的 `libjpov.so.1` 按 T1-附录 / T4 发（只承诺 L1 源码级，同编译器、同 STL 大版本）。两者别混：不发 `.dll` 是因为 MSVC/MinGW ABI 矩阵维护不了，不是因为不做库。
 
 ---
 
@@ -148,6 +154,8 @@ Release 附件清单：`win64.zip` / `linux-x64.tar.gz` / `src.tar.gz` / `SHA256
 > License 定为「只有 Danis 能用」⇒ 消费者只有你自己 ⇒ 库和程序始终**一起重编** ⇒ 根本不需要「换 `.so` 不重编」这个能力。
 
 L1 下，`render_command.h` 加字段是**完全安全**的（重编就好）—— N1 那个「3174 行冻结」的难题**直接消失**。代价只是手册里必须写一句：**升级 JPOV 必须重新编译你的程序**。
+
+> 注意：`libjpov.so.1` 的 soname 是打包惯例，**不等于** L2 承诺。`INSTALL-library.md` 首屏必须写「升级必须重编」，否则用户会按动态库惯例理解成「换 `.so` 不用重编」。
 
 **1.x 内的规则（L1 语义）：**
 
@@ -178,12 +186,12 @@ L1 下，`render_command.h` 加字段是**完全安全**的（重编就好）—
 
 ### T5 · 质量门（含你说的「更大规模集成测试」）
 
-现在有 168 个 test target + 一批 gold 图。发版需要在这之上加，**但不要加错方向**：
+现在有 169 个 test target + 一批 gold 图。发版需要在这之上加，**但不要加错方向**：
 
 | 门 | 内容 | 现状 | 缺口 |
 |----|------|------|------|
 | G1 编译 | Linux 全量 + Windows 交叉全量 | ✅ | 无 |
-| G2 单测 | 168 targets | ✅ | 无 |
+| G2 单测 | 169 targets | ✅ | 无 |
 | G3 黄金图 | 现有 gold 全过 | ✅ | 无 |
 | G4 **场景矩阵 e2e** | 所有 `--capture-*` 跑一遍，产出 gallery + diff | ❌ | **新增** |
 | G5 **跨平台一致性** | Linux 产物 vs Windows 产物 同场景对比 | ❌ | **新增** |
@@ -195,7 +203,7 @@ L1 下，`render_command.h` 加字段是**完全安全**的（重编就好）—
 1. **跨平台不能比 gold 像素。** Linux 侧跑的是 llvmpipe（软件 Mesa），Windows 侧是真 GPU，光照/浮点/纹理过滤必然有差。G5 只能做**结构性 smoke**：同一场景出图成功 + 关键区域颜色均值差在阈值内 + 分辨率/Alpha 通道一致。**别承诺跨平台像素级一致，那是做不到的。**
 2. **gold 只在"同平台同工具链"内有效。** 现有 gold 是 Linux/llvmpipe 基线，Windows 跑同一批 test 必须允许 diff（或者 Windows 侧不跑 gold，只跑 smoke）—— 这条要写进文档，否则 CI 一开 Windows 就红。
 
-G4 的场景矩阵：把 13 个 viewer 的 capture 开关列成一张表（`--capture-*` × 场景号 × 输出张数），release 前全跑，输出 `gallery/index.html`（缩略图墙）+ `report.json`（每张的路径/尺寸/哈希）。**这张表本身就是手册的一部分**，一举两得。
+G4 的场景矩阵：把所有发布的可执行体的 capture 开关列成一张表（`--capture-*` × 场景号 × 输出张数），release 前全跑，输出 `gallery/index.html`（缩略图墙）+ `report.json`（每张的路径/尺寸/哈希）。**这张表本身就是手册的一部分**，一举两得。
 
 ---
 
@@ -204,7 +212,7 @@ G4 的场景矩阵：把 13 个 viewer 的 capture 开关列成一张表（`--ca
 > ⚠️ **2026-12-04 讨论后推翻「launcher」方案**：改为**一个 demo 一个 exe、一个场景一个文件夹**，不做启动器。
 > 新方案见 §8.5；本节保留为历史讨论。
 
-**先说不要做的**：不要合并二进制。25 个 exe 的代码路径差异很大（各自的 App 类、各自 main），合并成一个多模式 exe 是重构级工作量 + 回归风险，收益只是"少几个文件"。
+**先说不要做的**：不要合并二进制。25 个可执行体的代码路径差异很大（各自的 App 类、各自 main），合并成一个多模式 exe 是重构级工作量 + 回归风险，收益只是"少几个文件"。
 
 **推荐：一个 native launcher + 分层目录。**
 
@@ -225,14 +233,14 @@ G4 的场景矩阵：把 13 个 viewer 的 capture 开关列成一张表（`--ca
  1. 前置校验     git 干净 / 在 main / tag 不存在 / version 一致
  2. 构建        bazel build //tools/jpov/...            (Linux)
                 bazel build //tools/jpov/... --config=windows
- 3. 测试        bazel test  tests(//tools/jpov/...)      (168 targets)
+ 3. 测试        bazel test  tests(//tools/jpov/...)      (169 targets)
                 gold 全过
  4. 场景矩阵    跑 G4 表 → gallery/ + report.json
  5. 打包        收集 exe/assets/docs → dist/
  6. 自检        解压到干净目录，校验无绝对路径依赖、手册可开、exe 能 --version
  7. 校验和      SHA256SUMS
- 8. 打 tag      git tag -a v<version>（本地，不推）
- 9. 人工闸门    Danis 确认后：git push --tags + 建 GitHub Release + 上传附件
+ 8. 建 draft    git tag -a v<version>（本地）+ 创建 draft GitHub Release + 上传附件
+ 9. 人工闸门    Danis 点 Publish；发布后再 push tag（或由 GitHub 在 publish 时建 tag）
 ```
 
 第 9 步必须人工 —— 和 PR merge 一样，发布权在 Danis 手上。
@@ -286,7 +294,7 @@ G4 的场景矩阵：把 13 个 viewer 的 capture 开关列成一张表（`--ca
 | job | 装的包 | 干什么 |
 |---|---|---|
 | test | GL 头 6 个 + xvfb | Linux 全量 build + test |
-| windows-build | `g++-mingw-w64-x86-64` | 交叉编 13 个 .exe |
+| windows-build | `g++-mingw-w64-x86-64` | 交叉编 10 个 .exe |
 | genvolume | `python3-numpy python3-openvdb python3-pil` | 两个 Python 工具的单测 |
 
 **未被 CI 覆盖的（差集）**：ffmpeg、ImageMagick、osslsigncode、SciPy、Blender、mantaflow、mediapipe venv、字体包、**Mesa 版本**、30 MB 姿态模型。
@@ -353,18 +361,18 @@ libstdc++（GCC 11 ABI）/ glibc ≥ 2.35
 **做：**
 
 - [x] 单文件手册 `jpov_reference.html` + Markdown 源（三层地图：L0 一页纸 / L1 每子系统一页 / L2 链到 design doc）
-- [x] `start` 启动器 + Core/Lab 分层
+- [x] 标准 demo 模板 + 首批 3 个 demo（water / ui / particles，一场景一 demo，无启动器）
 - [x] `release.sh` 全流程 + `VERSION` + `SHA256SUMS`
 - [x] G4 场景矩阵 + gallery
 - [x] G6 干净机 smoke（一次人工验收，记录在 `docs/release/1.0.0-smoke.md`）
 - [x] 版本宏 + `jpov::VersionString()`
 - [x] `THIRD_PARTY_LICENSES.md`
-- [x] **库型（Ubuntu-only）**：`libjpov.so.1` + `include/jpov/` + `jpov.pc` + `jpovConfig.cmake` + `examples/` 三个 30 行样例
+- [x] **库型（Ubuntu-only）**：`libjpov.so.1` + `include/jpov/` + `jpov.pc` + `jpovConfig.cmake` + `demos/` 首批三个样例（含源码/README/截图）
 - [x] **公共头封闭化**（T1-附录）——这是库形态的前置条件，也是 agent 上下文收益的来源
 - [x] `examples/consumer_smoke`：**不经过 Bazel**，用干净 Ubuntu 容器 + 纯 `g++` 编一个调用 JPOV 的 30 行程序并截图
-- [x] **`INSTALL-library.md` + `INSTALL-tools.md`** + `jpov --env-check`（T8）
+- [x] **`INSTALL-library.md` + `INSTALL-demos.md` + `INSTALL-tools.md`** + `jpov --env-check`（T8）
 
-**不做（见 §6）：** 库二进制分发、C ABI、MSVC、包管理器、跨平台像素级一致、多语言绑定。
+**不做（见 §6）：** 跨平台库二进制（只发 Ubuntu-only）、C ABI、MSVC、包管理器、跨平台像素级一致、多语言绑定。
 
 ---
 
@@ -375,12 +383,12 @@ libstdc++（GCC 11 ABI）/ glibc ≥ 2.35
 - **R1** `VERSION` / `version.h` / git tag 三者一致（脚本校验）
 - **R2** Linux 全量构建通过
 - **R3** Windows 交叉全量构建通过
-- **R4** 168 个 test target 全绿
+- **R4** 169 个 test target 全绿
 - **R5** 现有 gold 全过（同平台基线）
 - **R6** G4 场景矩阵全过，`gallery/` + `report.json` 产出
 - **R7** G5 跨平台结构一致性通过（阈值见 §2-T5）
 - **R8** G6 干净机 smoke 通过（人工签字，附截图）
-- **R9** dist 自检：解压即用、手册可开、`jpov.exe --version` 正确
+- **R9** dist 自检：解压即用、手册可开、任一发布的可执行体 `--version` 正确
 - **R10** 手册与代码一致性：`include/jpov/*.h` 清单与 `docs/reference/api.md` 的表格 diff 为空
 - **R11** `SHA256SUMS` 与全部附件对应
 - **R12** **consumer smoke 通过**：干净 Ubuntu 容器里，不用 Bazel、纯 `g++/CMake`，`#include <jpov/jpov.h>` 编出程序并成功截一张图
@@ -393,7 +401,7 @@ libstdc++（GCC 11 ABI）/ glibc ≥ 2.35
 
 | 阶段 | 事项 | 产出 | 粗估 |
 |------|------|------|------|
-| P0 | 拍板 §7 的 10 个问题 | 本文档更新为「定稿」 | 1 轮对话 |
+| P0 | 拍板 §7 的 16 个问题 | 本文档更新为「定稿」 | 1 轮对话 |
 | P1 | 手册骨架（`docs/reference/` + pandoc 构建） | `jpov_reference.html` | 1 PR |
 | **P1b** | **公共头封闭化 + 库打包**（`include/jpov/` 自洽、去 glog/GLFW/src 泄漏、`cc_shared_library` + `jpov.pc` + `jpovConfig.cmake` + `examples/`） | `libjpov.so.1` 可被 `g++` 直接链接 | **2~3 PR（最大单项）** |
 | P2 | 版本号单点化 + `--version` + `-h` 统一 | 版本可查询 | 1 PR（小） |
@@ -415,7 +423,7 @@ libstdc++（GCC 11 ABI）/ glibc ≥ 2.35
 | MSVC / Clang 支持 | 同上；Clang 的 libstdc++ ABI 虽兼容，但没人验证就不承诺 |
 | 跨 Ubuntu 大版本兼容 | 平台契约只锁一个点，扩大矩阵 = 维护成本指数上升 |
 | vcpkg / conan / apt 包 | 1.0 用户只有一个，收益为零 |
-| 合并 25 个 exe 为单二进制 | 重构风险 >> 收益 |
+| 合并 25 个可执行体为单二进制 | 重构风险 >> 收益 |
 | 跨平台像素级 gold 一致 | 物理上做不到（llvmpipe vs 真 GPU） |
 | 符号版本（symbol versioning） | 只在动态库场景有意义，我们不发动态库 |
 | install 到系统路径（`/usr/local`） | 引入环境污染，与"绿色解压即用"冲突 |
@@ -429,8 +437,8 @@ libstdc++（GCC 11 ABI）/ glibc ≥ 2.35
 |---|------|---------|
 | Q1 | 1.0 定位是「应用型」还是「库型」？ | **A + D**：应用型照发 + 库型（Ubuntu-only）。`C 源码型` 撤销（救不了 Windows 开发者） |
 | Q2 | 发布标识用 tag 还是长期 `release/1.x` 分支？ | 只打 tag；hotfix 走 PR 回 main |
-| Q3 | dist 里带不带全部 assets（149 MB）？ | 拆 `assets-core`（<30 MB）+ `assets-full` 可选 |
-| Q4 | G4 场景矩阵跑多少？时间预算？ | 13 个 viewer 全跑，目标 < 30 min；超时再砍 Lab |
+| Q3 | dist 里带不带全部 assets（149 MB）？ | **不带全量**：每个 demo 自带最小 `assets/`；额外模型另发 `assets-full` 可选 |
+| Q4 | G4 场景矩阵跑多少？时间预算？ | 所有发布的可执行体全跑，目标 < 30 min；超时再砍 Lab |
 | Q5 | G5 跨平台门禁强度？ | 结构性 smoke（出图 + 区域均值），不比像素 |
 | Q6 | demo 门面用 native launcher 还是目录 + README？ | **一个 demo 一个 exe**，不做 launcher；见 §8.5 |
 | Q7 | Windows 上跑不跑 gold test？ | 不跑 gold，只跑 smoke（gold 是 Linux 基线） |
@@ -459,7 +467,7 @@ libstdc++（GCC 11 ABI）/ glibc ≥ 2.35
 | N2 | **专有（Proprietary）**：`LICENSE` 写「All rights reserved / 仅授权使用」；**第三方 notice 仍必须随二进制发**（两件事） |
 | N1 | **因 T4 降为 L1 而自动降级**：1.0 不需要 struct 版本化 / `SetOption`；只剩头文件封闭化（P1b） |
 
-### 8.2 第二批 · 待讨论（按对 1.0 的影响排序）
+### 8.2 第二批 · 已定方向（细节待拍板，按对 1.0 的影响排序）
 
 | # | 话题 | 为什么必须现在谈 | 需要产出 |
 |---|---|---|---|
@@ -484,7 +492,7 @@ libstdc++（GCC 11 ABI）/ glibc ≥ 2.35
 | 门 | 跑在哪 | 判据 |
 |---|---|---|
 | G1 编译 | Linux 全量 + Windows 交叉 | 全过 |
-| G2 单测（168 个 target） | 本地 / CI | 全绿 |
+| G2 单测（169 个 target） | 本地 / CI | 全绿 |
 | G3 gold | 同平台基线 | 全绿；渲染变化允许，但**必须有人批准**（8.3.5） |
 | G4 场景矩阵 | 发版机 | 出图成功 + 生成 `gallery/`；**人只看 gallery，不看窗口** |
 
@@ -493,21 +501,20 @@ G1~G4 合起来就是 **A 套件（`auto-release-test`）的机器部分**；B �
 #### 8.3.2 人工验收包 `jpov-1.0.0-testkit.zip`
 
 ```
-bin/                         # 13 个 exe
-assets-core/
+demos/ + tools/              # 与 dist 同构，各自带自己的 assets/
 auto-release-test.bat/.sh    # A：逐个跑 --selfcheck + 场景矩阵，写 results/auto/
-input-release-test(.exe)    # B：提示式输入向导，写 results/input/
+input-release-test(.exe)     # B：提示式输入向导，写 results/input/
 CHECKLIST.md                 # 一张表，逐项打勾
 ```
 
-每个 viewer 新增 `--selfcheck`：固定场景渲染 N 帧 → 写 `results/<name>.json`：
+每个 demo / viewer 新增 `--selfcheck`：固定场景渲染 N 帧 → 写 `results/<name>.json`：
 
 - GL vendor / version / renderer 字符串
 - 窗口创建成功 / 字体加载个数
 - 截图路径 + 尺寸 + 像素均值 + 哈希
 - 退出码
 
-**Danis 的动线**：解压 → 双击 `auto-release-test` → 等 3 分钟（**只看失败项**）→ 双击 `input-release-test` 跟着提示做 12 步（约 2 分钟）→ 把 `results/` 发回来。
+**Danis 的动线**：解压 → 双击 `auto-release-test` → 等 3 分钟（**只看失败项**）→ 双击 `input-release-test` 跟着提示走完清单（约 2 分钟）→ 把 `results/` 发回来。
 
 #### 8.3.3 人工真正不可替代的只有 3 件
 
@@ -557,7 +564,7 @@ B 只回答一个问题：**真实鼠标 / 键盘 / 滚轮 / DPI 经过 GLFW 是
 **形态**：单个可执行体 `input-release-test`，全屏窗口，一次只显示一步：
 
 ```
-Step 3/12
+Step 3/N
 请在窗口内按住鼠标左键，从左向右拖动 ≥ 200 px
 [ 等待中… ]        Esc = 退出（标记未完成）
 ```
@@ -624,7 +631,7 @@ Step 3/12
 
 ### 8.4 可后置（1.0 不做，但要记着）
 
-- **资产分发**：149 MB 怎么拆（`assets-core` / 全量包）
+- **资产分发**：149 MB 怎么拆（每个 demo 最小 assets / `assets-full` 可选包）
 - **文档防腐**：`--dump-args` 生成 CLI 表 + CI diff 校验（否则 `cli.md` 必腐朽）
 - **支持渠道**：`SUPPORT.md` / issue 模板 —— 现在用户只有一个人，可省
 - **性能基线**：是否承诺帧率/内存（建议不承诺，只记录）
@@ -788,7 +795,7 @@ jpov-1.0.0/
 
 ---
 
-### 8.6 N5 · 发布流程与事故处理（2026-12-04 讨论稿，待拍板）
+### 8.6 N5 · 发布流程与事故处理（2026-12-04 Danis 定方向，细节待拍板）
 
 **结论先行：**
 
@@ -803,7 +810,7 @@ jpov-1.0.0/
 #### 8.6.1 版本与通道
 
 - 语义化版本 `vMAJOR.MINOR.PATCH`；hotfix 一律走 **PATCH**（`v1.0.1`），不移动 tag、不覆盖 release 附件。
-- `latest` = GitHub 上最新的 release；`stable` = `releases/stable.json` 里记录的「人工判定可长期使用」的版本
+- `latest` = GitHub 上最新的 release；`stable` = `docs/release/stable.json` 里记录的「人工判定可长期使用」的版本
   （字段：版本号 / 标记日期 / 依据 / 批准人）。
 - **stable 只是标记，不是新产物**：同一份二进制不能既叫 latest 又叫 stable 还各存一份，否则校验和会对不上。
 - 旧 release 永久保留；GitHub 上可以隐藏但不能删除 —— 用户仓库可能锁着旧版本。
@@ -813,8 +820,8 @@ jpov-1.0.0/
 | 步 | 动作 | 失败即停 |
 |---|---|---|
 | 1 | 前置校验：git 干净、在 main、tag 不存在、`VERSION` / `version.h` / 版本号一致 | ✅ |
-| 2 | Linux 全量构建 + Windows 交叉全量构建 | ✅ |
-| 3 | 168 个 test target + gold（同平台基线）+ A 套件（demo 截图 / tool launch smoke） | ✅ |
+| 2 | Linux 全量构建（**必须在 `docker/release-ubuntu22.04.Dockerfile` 内**：GCC 11 / glibc 2.35；维护者镜像的 gcc 13 只用于开发）+ Windows 交叉全量构建 | ✅ |
+| 3 | 169 个 test target + gold（同平台基线）+ A 套件（demo 截图 / tool launch smoke） | ✅ |
 | 4 | 打包 dist（见 8.6.3） | ✅ |
 | 5 | 生成 `SHA256SUMS` 并自检（解压到干净目录、跑一次 `--version`） | ✅ |
 | 6 | 创建 **draft** GitHub Release + 上传附件 | ✅ |
@@ -837,7 +844,8 @@ SHA256SUMS
 
 - **GitHub Releases**：对外唯一入口，附件不可变。
 - **构建机**：`output/releases/vX.Y.Z/` 保留同一份（含 `dist/` 与 `SHA256SUMS`）。
-- **备份盘**：`release.sh` 支持 `JPOV_BACKUP_DIR=<path>`，发布后 `rsync -a --delete-after` 一份；
+- **备份盘**：`release.sh` 支持 `JPOV_BACKUP_DIR=<path>`，发布后 `rsync -a --delete-after` **该版本子目录**
+  （`output/releases/vX.Y.Z/` → `$JPOV_BACKUP_DIR/vX.Y.Z/`），不要对整个备份根做 `--delete`；
   这个路径可以是外接盘/另一台机器，确保 GitHub 不可用时还有副本。
 - 备份只增不删；删旧版本由 Danis 手动决定。
 
