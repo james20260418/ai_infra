@@ -1,6 +1,6 @@
 # JPOV 用户手册
 
-> **状态**：框架稿 · 2026-12-04
+> **状态**：框架稿 · 2026-12-11（已 rebase 到 1.0 demo 批 1/批 2 合入后的 main）
 > **本 PR 的范围**：只定目录、每章边界和写作顺序；**不写正文**。
 > **读者**：使用 JPOV 库的工程师、运行 demo/tool 的用户、按 API 生成画面的 agent。
 > **与设计文档的关系**：`docs/*.md` 回答「为什么这样设计」；本手册回答「怎么用」。
@@ -13,9 +13,9 @@
 
 | 你是谁 | 建议顺序 |
 |---|---|
-| 第一次接触 JPOV / 3D 基础不牢 | 1.1 → 1.6 → 2 → 3 → 4.0 → 4.4 → 5.2 |
-| 只做 2D / UI | 1.2 → 3.5 → 4.1 / 4.2 → 5.2（ui / sp_ui / text） |
-| 只做 3D | 1.3 → 1.6 → 3.4 → 4.3 / 4.4 → 5.2（model / skylight） |
+| 第一次接触 JPOV / 3D 基础不牢 | 1.1 → 1.6 → 2 → 3 → 4.0 → 4.4 → 5.2（先跑 `skylight`） |
+| 只做 2D / UI | 1.2 → 3.5 → 4.1 / 4.2 → 5.2（`sp_ui`；`canvas2d` 批 3 合入后补） |
+| 只做 3D | 1.3 → 1.6 → 3.4 → 4.3 / 4.4 → 5.2（`model` / `skylight`） |
 | 要接自己的宿主循环 | 2.4 / 2.5 → 3.1 / 3.2 → 4.7 |
 | 只想跑工具 | 5 |
 
@@ -55,18 +55,22 @@
 - 1.12 **JPOV 术语 vs 业界术语**（对照表，见下）
 - 1.13 进阶路线与练习：每个概念对应跑哪个 demo、改哪个参数
 
+> 全部指 `tools/jpov/release_demos/<demo>/` 下的标准 demo（清单见 §5.2），
+> 不指向开发期 viewer —— viewer 不再是最终入口。
+
 | 概念 | 先跑这个 demo | 建议动手改什么 |
 |---|---|---|
-| 2D 图元 / UI | `jpov_ui_demo` | 加一个按钮、改 alpha |
-| PBR 材质 | `jpov_model_viewer` | metal / roughness / 法线贴图 |
-| CSM 阴影 | `jpov_skylight_viewer` | 太阳角度、PCF 核 |
-| SSR / IBL | `jpov_skylight_viewer` | 开/关 SSR，看反射差异 |
-| 粒子 | `jpov_particle_viewer` | 发射率、颜色、寿命 |
-| 条带 / 水 | `jpov_strip_viewer` | 条带 alpha、水体吸收 |
-| 雾 | `jpov_fog_viewer` | 雾浓度、光源位置 |
-| 蒙皮 / 骨骼 | `jpov_fbx_viewer` | 播放动画、换 pose |
-| 拾取 / 高亮 | `jpov_pick_highlight_viewer` | 点物体、看描边 |
-| 软体 / 布料 | `jpov_soft_mesh_viewer` | 重力、刚度 |
+| 2D 图元 / UI | `sp_ui` | 加一个按钮、改 alpha、切中英/折叠 |
+| PBR 材质 | `model` | metal / roughness / 法线贴图、单位切换 |
+| CSM 阴影 | `lighting` | 太阳角度、点光 tile、阴影 A/B |
+| SSR / IBL | `ssr-mirror` / `skylight` | 四种地面材质、开/关 SSR 看反射差异 |
+| 粒子 | `particles` | 发射率、颜色、软深度 |
+| 条带 / 水 | `strip` / `water` | 条带采样档、水体吸收、水下机位 |
+| 雾 | `fog` | 雾浓度、光源位置、硬边 vs 圆角 |
+| 蒙皮 / 骨骼 | `skinning`（批 3） | 播放动画、换 pose、LAG |
+| 拾取 / 高亮 | `picking` | 点物体、看描边与遮挡 |
+| 实例化 / 层级 | `instancing` | per-instance 颜色/变换、数量档 |
+| 后处理 | `postfx`（批 3） | 曝光、bloom、SMAA、坏点 |
 
 **1.12 术语对照（初稿）**
 
@@ -228,7 +232,7 @@
 
 - 一张总表：入口 → 命令体 → 2D/3D → 依赖 → 默认值 → 典型用途
 - 一张“不要这样用”表：常见误用与后果
-- 一张“最小示例索引”：每个入口对应 `demos/` 里的哪个文件
+- 一张“最小示例索引”：每个入口对应 `release_demos/<demo>/` 里的哪一行（清单见 5.2）
 
 #### 4.9 常见错误与约束
 
@@ -251,26 +255,60 @@
 - 日志、退出码、截图目录、报告目录
 - 本文只覆盖**随 release 发布的工具**；`lab/` 与 `legacy/` 单列附录
 
-#### 5.2 查看器（Viewers）
+#### 5.2 标准 Demo（1.0 对外的“查看器”）
 
-| 工具 | 一句话 | 状态 |
-|---|---|---|
-| `jpov_demo` | 最小 RenderCommand 示例 | 待写 |
-| `jpov_model_viewer` | glb/gltf 模型查看 | 待写 |
-| `jpov_skylight_viewer` | 综合场景：PBR / SSR / 水 / 雾 / 天光 | 待写 |
-| `jpov_particle_viewer` | 广告牌粒子（火/烟/余烬） | 待写 |
-| `jpov_strip_viewer` | 半透明条带 / 水缸场景 | 待写 |
-| `jpov_fog_viewer` | 点状雾 / froxel 体积雾 | 待写 |
-| `jpov_pick_highlight_viewer` | 拾取与高亮描边 | 待写 |
-| `jpov_soft_mesh_viewer` | 软体 / 布料仿真 | 待写 |
-| `jpov_ui_demo` | 2D UI 图元与面板 | 待写 |
-| `jpov_sp_ui_demo` | SP UI 材质 / 面板 | 待写 |
-| `jpov_text_demo` | 2D 文本与字体 | 待写 |
-| `jpov_polyline_demo` | 折线绘制 | 待写 |
-| `jpov_polyline_verify` | 折线几何验证 | 待写 |
-| `jpov_screenshot_demo` | headless 截图最小示例 | 待写 |
-| `jpov_vegetation_v2_viewer` | 植被 shape/bark/leaf 组合与风 | 待写 |
-| `jpov_fbx_viewer` | FBX 骨骼动画查看 | 待写 |
+> **demo 清单已定稿**：`docs/jpov_release_demo_design.md` §4 名录总表（14 个）。
+> 原 16 个开发期 viewer **不再作为最终入口**：成熟能力迁移到 `release_demos/<name>/`，
+> viewer 保持原样、不再加新东西；未迁移的留在 `tools/jpov/legacy/` 或开发期 viewer 目录，
+> 不进本手册正文章节。
+
+**现状（2026-12-11）**：`skylight` + 批 1（`ssr-mirror` / `lighting` / `particles` /
+`sp_ui` / `instancing`）+ 批 2（`water` / `fog` / `strip` / `model` / `picking`）共 **11 个已落地**；
+批 3（`skinning` / `canvas2d` / `postfx`）待做，本表先占位、合入后补正文。
+
+| # | demo | 一句话 | 主要看什么 | 源码目录 | 状态 |
+|---|---|---|---|---|---|
+| 1 | `skylight` | 天光参数如何改变整个画面 | 天光梯度、日月切换、季节色温、IBL 探针 | `release_demos/skylight/` | ✅ |
+| 2 | `ssr-mirror` | 四种地面上的 SSR 反射阶梯 | 镜面/金属/石砖/岩石四段对比、SSR 开关差异 | `release_demos/ssr-mirror/` | ✅ |
+| 3 | `water` | 全局水：海面 + 船 + 蓝人 + 水下 | 水皮/水体吸收、水上/水下两机位、质量档 | `release_demos/water/` | ✅ |
+| 4 | `lighting` | 材质阶梯 + 点光 tile + 阴影 A/B | PBR 通道、点光上限、CSM 与 PCF | `release_demos/lighting/` | ✅ |
+| 5 | `fog` | 局部 box 雾：god ray / 自发光 / 圆角 | 光柱、火盆 emission、硬边 vs 圆角 | `release_demos/fog/` | ✅ |
+| 6 | `particles` | 火/烟/余烬/水花：发光 vs 吸收 | 发射器参数、软深度、透明合成 | `release_demos/particles/` | ✅ |
+| 7 | `sp_ui` | 控件全集 + 中英 + 折叠 | 面板/按钮/滑条、主题、折叠布局 | `release_demos/sp_ui/` | ✅ |
+| 8 | `strip` | 半透明条带 + 采样档 A/B | 4/8/16/32 采样差异、覆盖集 vs 加法集 | `release_demos/strip/` | ✅ |
+| 9 | `instancing` | 一次 draw 画 N 份，per-instance 状态 | 实例属性/变换、数量档与预算 | `release_demos/instancing/` | ✅ |
+| 10 | `model` | 真实 glTF：材质通道 / 包围盒 / 单位 | 材质档、包围盒自适应、cm/mm 单位 | `release_demos/model/` | ✅ |
+| 11 | `picking` | 三类 renderer 都能点选 + 描边 | color-ID 拾取、屏幕空间描边、遮挡外包络 | `release_demos/picking/` | ✅ |
+| 12 | `skinning` | 蒙皮/动画/粗细/局部旋转/LAG | 骨骼动画、体型参数、LAG 副运动 | `release_demos/skinning/` | 批 3 |
+| 13 | `canvas2d` | 2D 图元 + 文字 + 平滑折线 | 图元全集、文本对齐/DPI、九宫格面板 | `release_demos/canvas2d/` | 批 3 |
+| 14 | `postfx` | 曝光/分级/bloom/SMAA/坏点 | HDR 后处理链顺序、各开关单独效果 | `release_demos/postfx/` | 批 3 |
+
+**怎么跑**（每个 demo 一样，正文只写一次，各 demo 页引用本节）：
+
+```bash
+# 默认：先 export_dist.sh 出双平台发布包，再用发布包编译本 demo
+cd tools/jpov/release_demos/<demo> && ./build_demo.sh
+# 快速迭代：复用 output/jpov_dist/ 下最新包，不重新 export
+./build_demo.sh --no-export
+# 产物：output/release_demos/<demo>/{linux,windows}/<demo>_demo[.exe]
+```
+
+**每个 demo 页固定结构**（与 `release_demos/README.md` §二 的 8 节模板一致）：
+
+1. **看什么**：这个 demo 演示哪一个能力、hero 机位
+2. **怎么操作**：面板上每个控件的含义（中英双语，F3 默认开）
+3. **动手改一改**：3 个由浅到深的实验（改参数 → 改场景 → 改代码）
+4. **核心 20 行**：教学部分标注，外壳代码明确标注非教学内容
+5. **物理量标签**：每个滑条的单位与合理范围
+6. **排错表**：跑不起来 / 画面不对 / 性能超预算
+7. **实测性能**：本机（llvmpipe）默认档 ms @ 1280×720，低档 960×540
+8. **对应设计文档**：这个能力“为什么这样设计”看哪篇 `docs/jpov_*.md`
+
+**验收尺寸矩阵**（每个 demo 页都适用）：1280×720 / 960×540 必过，900×600 最小窗口，
+中英双语 × 面板折叠；`--capture` 出干净图、`--ui-capture` 出带面板图、`--selfcheck` 退 0。
+
+> 正文写作顺序：先按批 1/批 2 已落地的 demo 写，批 3 合入后补三节；
+> 不写“计划中但未实现”的能力。
 
 #### 5.3 编辑器（Editors）
 
@@ -339,6 +377,6 @@
 - [ ] 第 2~5 章第一次提到概念时，只引用 Tutorial 章节号，不重复解释
 - [ ] 每章有明确的“回答什么问题”和“不写什么”
 - [ ] 第 4 章按 2D / 3D / 特效 / 后处理分组，不按文件顺序堆砌
-- [ ] 第 5 章按 查看器 / 编辑器 / 离线工具分组，每个工具有一句话
+- [ ] 第 5 章编辑器 / 离线工具已定型；查看器（5.2）已按 demo 清单定稿为 14 个标准 demo（批 3 留占位）
 - [ ] 不写正文；不复制设计文档；不承诺未实现的能力
 - [ ] 后续正文的每个 API 条目都能追到代码或已有设计文档
