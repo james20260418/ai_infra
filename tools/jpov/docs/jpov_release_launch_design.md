@@ -156,6 +156,7 @@ Release 附件清单：`jpov-vX.Y.Z-win64.zip` / `jpov-vX.Y.Z-linux-x64.tar.gz` 
 L1 下，`render_command.h` 加字段是**完全安全**的（重编就好）—— N1 那个「3174 行冻结」的难题**直接消失**。代价只是手册里必须写一句：**升级 JPOV 必须重新编译你的程序**。
 
 > 注意：`libjpov.so.1` 的 soname 是打包惯例，**不等于** L2 承诺。`INSTALL-library.md` 首屏必须写「升级必须重编」，否则用户会按动态库惯例理解成「换 `.so` 不用重编」。
+> **2026-12-04 Danis 定：按此执行（发 `.so.1` + 首屏警告），不改发 `.a`。**
 
 **1.x 内的规则（L1 语义）：**
 
@@ -445,7 +446,7 @@ libstdc++（GCC 11 ABI）/ glibc ≥ 2.35
 | Q8 | 手册要不要内嵌进 launcher（F1 打开）？ | 不做 launcher；每个 demo 自己用 F1/`--help` 打开手册，dist 根目录也放一份 |
 | Q9 | 1.0 冻结哪几个头？ | 4 个（见 T4 表），其余标 experimental |
 | Q10 | 环境契约做到哪一步？ | ①`INSTALL-library.md` + `INSTALL-demos.md` + `INSTALL-tools.md` + ②`--env-check` 进 1.0；③CI 跑 Dockerfile 放 1.0 后（已定） |
-| Q11 | 兼容层级承诺到哪一级？ | **L1（源码级）**；L2（ABI）等真要发给第三方时再谈 |
+| Q11 | 兼容层级承诺到哪一级？ | **L1（源码级）**；1.0 发 `libjpov.so.1`，但 `INSTALL-library.md` 首屏必须写「升级必须重编」；L2（ABI）等真要发给第三方时再谈 |
 | Q12 | 许可证选型？ | **专有 / All rights reserved**（只有 Danis 可用）；第三方 notice 单独保留（已定） |
 | Q13 | hotfix 用回滚还是新版本？ | **不回滚**：hotfix = 新 PATCH 版本，已发布产物永不覆盖 |
 | Q14 | stable 的判定标准？ | **Danis 人工判断**，不设固定天数；标记 `stable` 但不重新构建 |
@@ -646,7 +647,7 @@ Step 3/N
 
 | 问题 | 结论 |
 |---|---|
-| Tool 怎么发？ | 一个工具 = 一个可执行体；Linux + Windows 各一版；无安装器、无 launcher |
+| Tool 怎么发？ | 一个工具 = 一个可执行体；**能出 Windows 版就出，出不来的 Linux-only，不阻塞 1.0**；无安装器、无 launcher |
 | Demo 怎么发？ | 一个场景 = 一个 demo = 一个 example = 一个文件夹；每个文件夹自包含 |
 | 资源怎么配？ | 相对路径 + **exe 旁解析**；demo 只带自己用到的 assets；tool 的资源由用户 CLI 传入 |
 
@@ -655,9 +656,9 @@ Step 3/N
 - `jpov_clothing_tool` 已经是这个形态：一个 exe，`--cloth_path` 必填，缺参直接报错；
   只有字体随 exe（`fonts/`），由 `clothing_tool.sh` 拷到产物目录。
 - **Tool 只发二进制，不发源码**（闭源）；它的环境要求单独写 `INSTALL-tools.md`，不沿用 demo 的运行时清单。
-- **现状缺口**：`clothing/BUILD` 目前只有 Linux target（`target_compatible_with` 限 linux/x86_64），
-  没有 `.exe` 目标。Windows 版是待补项，不能假设"改个 target 就能编过"，需要单独验证
-  （文件对话框、字体、路径分隔符都是潜在差异）。
+- **现状 & 决策（2026-12-04）**：`clothing/BUILD` 目前只有 Linux target（`target_compatible_with` 限 linux/x86_64），
+  没有 `.exe` 目标。**Windows 版按难度决定**：容易就补，不容易就 Linux-only —— JPOV 用户本来就被强制在
+  Linux 下开发，最不济在 Linux 里用工具即可。**这不是 1.0 的阻塞项**；真要补时单独验证对话框/字体/路径分隔符。
 - 管理方式沿用 Python 工具的习惯：**解压即用，一个目录一个工具，不写注册表、不装系统路径**。
 
 #### 8.5.2 Demo：一场景一 exe，废弃多场景 app
@@ -849,7 +850,7 @@ SHA256SUMS
 - **GitHub Releases**：对外唯一入口，附件不可变。
 - **构建机**：`output/releases/vX.Y.Z/` 保留同一份（含 `dist/` 与 `SHA256SUMS`）。
 - `src.tar.gz` 的范围固定为：源码 + `third_party/` + 字体；**不含 `assets-full`**（demo assets 随 dist，额外模型单独下载）。
-- Windows zip 只放**已通过 Windows 构建**的 tool；未通过的（如当前 clothing tool）不放进 Windows 包，release notes 明确标注。
+- Windows zip 只放**已通过 Windows 构建**的 tool；未通过的（如当前 clothing tool）不放进 Windows 包，release notes 明确标注「该 tool 仅 Linux 提供」。
 - **备份盘**：`release.sh` 支持 `JPOV_BACKUP_DIR=<path>`，发布后 `rsync -a --delete-after` **该版本子目录**
   （`output/releases/vX.Y.Z/` → `$JPOV_BACKUP_DIR/vX.Y.Z/`），不要对整个备份根做 `--delete`；
   这个路径可以是外接盘/另一台机器，确保 GitHub 不可用时还有副本。
