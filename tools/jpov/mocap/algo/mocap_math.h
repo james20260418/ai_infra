@@ -12,7 +12,7 @@
 #include <vector>
 
 #include <glog/logging.h>
-#include "geom/common/vec.h"
+#include "tools/jpov/interface/geom.h"
 
 namespace jpov {
 namespace mocap {
@@ -102,11 +102,11 @@ inline std::vector<float> MedianFilter(const std::vector<float>& values, int win
 }
 
 // 归一化；长度过小/非有限 → 清零并返回 false（调用方决定回落到 rest）。
-inline bool NormalizeVec3(geom::Vec3<float>* v) {
+inline bool NormalizeVec3(jpov::Vec3<float>* v) {
     CHECK(v != nullptr) << "NormalizeVec3: v 不能为空";
     const float len = v->Norm();
     if (!std::isfinite(len) || len < kMocapEps) {
-        *v = geom::Vec3<float>{};
+        *v = jpov::Vec3<float>{};
         return false;
     }
     *v = *v * (1.0f / len);

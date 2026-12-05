@@ -42,8 +42,12 @@
 
 #include <glog/logging.h>
 
+#include <GLFW/glfw3.h>
+
 #include "tools/jpov/src/debug_overlay/debug_overlay_renderer.h"
+#include "tools/jpov/src/gltf_loader.h"
 #include "tools/jpov/src/gpu_info_query.h"
+#include "tools/jpov/src/renderer.h"
 
 #ifndef _WIN32
 #include <sys/wait.h>
@@ -1024,4 +1028,13 @@ void JPOV::FlushKeyboard(jpov::InputSnapshot* input) {
         input->keys[i].raw = raw;
     }
     input->mods = mods_;
+}
+
+// ---- 拾取结果 ----
+//
+// 定义放在这里（而不是头文件里的 inline）：jpov.h 对 Renderer 只有前置声明，
+// 不能解引用 renderer_。语义与旧版 inline 一致：返回 Renderer 持有的最近一次
+// pick 结果引用（未发起过查询时是初始状态）。
+const jpov::PickResult& JPOV::last_pick() const {
+    return renderer_->last_pick();
 }

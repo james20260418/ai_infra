@@ -42,7 +42,7 @@
 
 #include <cmath>
 
-#include <glog/logging.h>
+#include "tools/jpov/interface/log.h"
 
 #include "tools/jpov/interface/camera.h"
 
@@ -60,21 +60,21 @@ namespace jpov {
 // Pre-condition: fbo_height_px > 0
 // Pre-condition: cam.fov in (0, 180)
 // Pre-condition: anchor 在相机前方（depth > 0）；anchor 落在相机平面/后方时
-//                换算无意义 → LOG(FATAL) crash（不返回 inf/负值静默传播）。
+//                换算无意义 → JPOV_LOG_FATAL() crash（不返回 inf/负值静默传播）。
 //
 // 说明：fov 是**竖直**视野（与 BuildPerspProj 一致），故用 fbo 高度而非宽度。
 inline float PixelsPerMeterAt(const Vec3f& anchor, const Camera& cam,
                               int fbo_height_px) {
-    CHECK_GT(fbo_height_px, 0) << "PixelsPerMeterAt: fbo_height_px 必须 > 0";
-    CHECK_GT(cam.fov, 0.0f) << "PixelsPerMeterAt: fov 必须 > 0";
-    CHECK_LT(cam.fov, 180.0f) << "PixelsPerMeterAt: fov 必须 < 180";
+    JPOV_CHECK_GT(fbo_height_px, 0) << "PixelsPerMeterAt: fbo_height_px 必须 > 0";
+    JPOV_CHECK_GT(cam.fov, 0.0f) << "PixelsPerMeterAt: fov 必须 > 0";
+    JPOV_CHECK_LT(cam.fov, 180.0f) << "PixelsPerMeterAt: fov 必须 < 180";
 
     // forward = normalize(target - position)
     const float fx = cam.target.x() - cam.position.x();
     const float fy = cam.target.y() - cam.position.y();
     const float fz = cam.target.z() - cam.position.z();
     const float fl = std::sqrt(fx*fx + fy*fy + fz*fz);
-    CHECK_GT(fl, 1e-8f)
+    JPOV_CHECK_GT(fl, 1e-8f)
         << "PixelsPerMeterAt: camera.position 与 target 重合，无法定义视线方向";
     const float inv_fl = 1.0f / fl;
 
@@ -84,7 +84,7 @@ inline float PixelsPerMeterAt(const Vec3f& anchor, const Camera& cam,
     const float dz = anchor.z() - cam.position.z();
     const float depth = (dx * fx + dy * fy + dz * fz) * inv_fl;
 
-    CHECK_GT(depth, 1e-6f)
+    JPOV_CHECK_GT(depth, 1e-6f)
         << "PixelsPerMeterAt: anchor 不在相机前方（depth=" << depth
         << " ≤ 0），换算比无定义（该处不会出现在画面上）";
 
@@ -95,7 +95,7 @@ inline float PixelsPerMeterAt(const Vec3f& anchor, const Camera& cam,
 
     // px_per_meter = fbo_h * f / (2 * depth)
     const float ppm = static_cast<float>(fbo_height_px) * f / (2.0f * depth);
-    CHECK_GT(ppm, 0.0f) << "PixelsPerMeterAt: 换算比非正（内部计算异常）";
+    JPOV_CHECK_GT(ppm, 0.0f) << "PixelsPerMeterAt: 换算比非正（内部计算异常）";
     return ppm;
 }
 

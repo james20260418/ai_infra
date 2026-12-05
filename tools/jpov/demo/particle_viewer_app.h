@@ -34,6 +34,7 @@
 #include "tools/jpov/interface/particle_types.h"
 #include "tools/jpov/interface/ui.h"
 #include "tools/jpov/src/particles/particle_system.h"
+#include <glog/logging.h>
 
 namespace jpov_particle {
 

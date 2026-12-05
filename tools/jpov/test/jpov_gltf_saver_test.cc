@@ -26,6 +26,7 @@
 #include "tools/jpov/interface/skeleton_types.h"
 #include "tools/jpov/src/gltf_loader.h"
 #include "tools/jpov/src/gltf_saver.h"
+#include "tools/jpov/interface/geom.h"
 
 namespace jpov {
 namespace {
@@ -101,10 +102,10 @@ SkeletonType MakeSkeleton() {
     t.joints[2].rest_offset = {0.0f, 0.3f, 0.1f};
     t.joints[2].name = "arm_b";
     t.bind_rotation.resize(3);
-    t.bind_rotation[0] = geom::Quaternion<float>::Identity();
-    t.bind_rotation[1] = geom::Quaternion<float>::FromAxisAngle(
+    t.bind_rotation[0] = jpov::Quaternion<float>::Identity();
+    t.bind_rotation[1] = jpov::Quaternion<float>::FromAxisAngle(
         {0.0f, 0.0f, 1.0f}, static_cast<float>(M_PI / 2.0));
-    t.bind_rotation[2] = geom::Quaternion<float>::FromAxisAngle(
+    t.bind_rotation[2] = jpov::Quaternion<float>::FromAxisAngle(
         {1.0f, 0.0f, 0.0f}, static_cast<float>(M_PI / 6.0));
     t.Validate();
     return t;

@@ -37,8 +37,9 @@
 #ifndef JPOV_SOFT_MESH_SIMULATOR_POINT_IN_MESH_H_
 #define JPOV_SOFT_MESH_SIMULATOR_POINT_IN_MESH_H_
 
-#include "geom/common/vec.h"
+#include "tools/jpov/interface/geom.h"
 #include "tools/jpov/interface/mesh.h"
+#include <glog/logging.h>
 
 namespace jpov {
 namespace soft_mesh_simulator {
@@ -59,7 +60,7 @@ namespace soft_mesh_simulator {
 //   - 索引网格的每个索引都 < positions.size()（越界读是 UB，直接崩）。
 //
 // 本函数是纯查询：不修改 mesh，且不持有任何状态（可重入、可并发只读调用）。
-bool IsPointInMesh(const geom::Vec3<float>& point, const MeshData& mesh);
+bool IsPointInMesh(const jpov::Vec3f& point, const MeshData& mesh);
 
 }  // namespace soft_mesh_simulator
 }  // namespace jpov

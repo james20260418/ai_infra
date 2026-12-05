@@ -62,7 +62,7 @@ TwoBoneRig MakeTwoBoneRig() {
     const int bone = rig.type.bone_count();
     rig.pose_rest = jpov::SkeletonPose::Identity(bone);
     rig.pose_bend = jpov::SkeletonPose::Identity(bone);
-    rig.pose_bend.joint_rotation[1] = geom::Quaternion<float>::FromAxisAngle(
+    rig.pose_bend.joint_rotation[1] = jpov::Quaternion<float>::FromAxisAngle(
         jpov::Vec3f(0.0f, 0.0f, 1.0f), 90.0f * kPi / 180.0f);
     return rig;
 }

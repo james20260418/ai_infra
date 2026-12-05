@@ -19,15 +19,15 @@
 #include <cstdint>
 #include <vector>
 
-#include "geom/common/vec.h"
+#include "tools/jpov/interface/geom.h"
 #include "tools/jpov/interface/particle_types.h"
 #include "tools/jpov/interface/pbr_material.h"
 
 namespace jpov {
 namespace particles {
 
-using Vec2f = geom::Vec2<float>;
-using Vec3f = geom::Vec3<float>;
+using Vec2f = jpov::Vec2f;
+using Vec3f = jpov::Vec3f;
 
 // ==================== 确定性随机 ====================
 

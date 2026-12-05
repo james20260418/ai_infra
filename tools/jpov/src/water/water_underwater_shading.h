@@ -32,6 +32,7 @@
 #include "tools/jpov/interface/camera.h"                  // Vec3f（header-only，无 GL）
 #include "tools/jpov/src/water/water_medium_math.h"        // WaterMediumSample
 #include "tools/jpov/src/water/water_optics.h"             // 菲涅尔 / 界面透射率常量
+#include <glog/logging.h>
 
 namespace jpov {
 

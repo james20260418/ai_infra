@@ -9,6 +9,7 @@
 #include "tools/jpov/include/jpov/jpov.h"
 #include "tools/jpov/test/skeleton/jpov_asset_skeleton_gold_common.h"
 #include "tools/jpov/test/test_utils.h"
+#include <glog/logging.h>
 
 static std::string TestDataDir() {
     const char* e = std::getenv("TEST_SRCDIR");

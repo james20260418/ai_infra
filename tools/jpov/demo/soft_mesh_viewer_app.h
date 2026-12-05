@@ -29,8 +29,10 @@
 #include "tools/jpov/include/jpov/jpov.h"
 #include "tools/jpov/soft_mesh_simulator/screen_projection.h"
 #include "tools/jpov/soft_mesh_simulator/soft_mesh_simulator.h"
+#include "tools/jpov/src/geom_bridge.h"
 #include "tools/jpov/demo/view_config.h"
 #include "tools/jpov/interface/ui.h"
+#include <glog/logging.h>
 
 namespace jpov {
 namespace soft_mesh_viewer {

@@ -16,6 +16,8 @@ cc_binary(
         "//tools/jpov/assets/models:scene_assets",
     ],
     deps = [
+        "//tools/jpov/src:geom_bridge",
+
         "//tools/jpov/include/jpov:jpov",
         "//tools/jpov/interface:gltf_object",
         "//tools/jpov/src:gltf_loader",
@@ -41,6 +43,8 @@ cc_test(
         ":human_skeleton_gold_t_rest_1280x720.png",
     ],
     deps = [
+        "//tools/jpov/src:geom_bridge",
+
         "//tools/jpov/include/jpov:jpov",
         "//tools/jpov/interface:gltf_object",
         "//tools/jpov/src:gltf_loader",
@@ -78,6 +82,10 @@ cc_test(
         "//tools/jpov/assets/models:scene_assets",
     ],
     deps = [
+        "//tools/jpov/src:geom_bridge",
+
+        "//tools/jpov/interface:skeleton_types",
+
         "//tools/jpov/include/jpov:jpov",
         "//tools/jpov/interface:gltf_object",
         "//tools/jpov/src:gltf_loader",
@@ -125,6 +133,8 @@ cc_binary(
         "jpov_bone_mesh_gold_common.h",
     ],
     deps = [
+        "//tools/jpov/interface:mesh",
+
         "//tools/jpov/include/jpov:jpov",
         "//tools/jpov/interface:mixamo23_skeleton",
         "//tools/jpov/interface:skeleton_mesh",
@@ -147,6 +157,8 @@ cc_test(
         ":bone_mesh_stickman_1280x720.png",
     ],
     deps = [
+        "//tools/jpov/interface:mesh",
+
         "//tools/jpov/include/jpov:jpov",
         "//tools/jpov/interface:mixamo23_skeleton",
         "//tools/jpov/interface:skeleton_mesh",
@@ -180,6 +192,8 @@ cc_binary(
         "//tools/jpov/assets/models:mixamo_male_glb_data",
     ],
     deps = [
+        "//tools/jpov/interface:mesh",
+
         "//tools/jpov/include/jpov:jpov",
         "//tools/jpov/interface:skeleton_mesh",
         "//tools/jpov/interface:skeleton_types",
@@ -205,6 +219,8 @@ cc_test(
         ":skeleton_from_glb_fbx_1280x720.png",
     ],
     deps = [
+        "//tools/jpov/interface:mesh",
+
         "//tools/jpov/include/jpov:jpov",
         "//tools/jpov/interface:skeleton_mesh",
         "//tools/jpov/interface:skeleton_types",
@@ -239,6 +255,8 @@ cc_test(
         "//tools/jpov/assets/models:mixamo_male_glb_data",
     ],
     deps = [
+        "//tools/jpov/src:geom_bridge",
+
         "//tools/jpov/include/jpov:jpov",
         "//tools/jpov/interface:gltf_object",
         "//tools/jpov/interface:mesh",

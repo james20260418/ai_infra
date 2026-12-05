@@ -98,7 +98,7 @@ struct WaterConfig {
     }
     // Pre-condition: speed_ms >= 0（风速是大小，方向靠 dir_rad；负数会静默反向）。
     void SetWind(float speed_ms, float dir_rad) {
-        CHECK_GE(speed_ms, 0.0f) << "WaterConfig::SetWind: speed_ms 必须 >= 0";
+        JPOV_CHECK_GE(speed_ms, 0.0f) << "WaterConfig::SetWind: speed_ms 必须 >= 0";
         wind_velocity = {speed_ms * std::sin(dir_rad), 0.0f, speed_ms * std::cos(dir_rad)};
     }
     bool HasSwell() const { return swell.height_m > 0.0f && swell.period_s > 0.0f; }
@@ -213,12 +213,12 @@ inline void WindSeaHsTp(float u_ms, float fetch_km, float duration_h, float* hs,
 // 纯函数（同输入 ⇒ 同输出；只看 seed，不看时间）。
 inline void BuildWater(const WaterConfig& cfg, const WaterQuality& quality,
                        WaterWaves* out_waves, WaterReadout* out_readout) {
-    CHECK(out_waves != nullptr);
-    CHECK_GE(quality.main_waves, 1) << "WaterQuality.main_waves 必须 >= 1";
-    CHECK_LE(quality.main_waves, WaterWaves::kMaxWaves)
+    JPOV_CHECK(out_waves != nullptr);
+    JPOV_CHECK_GE(quality.main_waves, 1) << "WaterQuality.main_waves 必须 >= 1";
+    JPOV_CHECK_LE(quality.main_waves, WaterWaves::kMaxWaves)
         << "WaterQuality.main_waves 超过 WaterWaves::kMaxWaves（" << WaterWaves::kMaxWaves << "）";
-    CHECK_GE(quality.detail_waves, 0) << "WaterQuality.detail_waves 必须 >= 0";
-    CHECK_LE(quality.detail_waves, WaterWaves::kMaxDetailWaves)
+    JPOV_CHECK_GE(quality.detail_waves, 0) << "WaterQuality.detail_waves 必须 >= 0";
+    JPOV_CHECK_LE(quality.detail_waves, WaterWaves::kMaxDetailWaves)
         << "WaterQuality.detail_waves 超过 WaterWaves::kMaxDetailWaves（"
         << WaterWaves::kMaxDetailWaves << "）";
     WaterWaves w;

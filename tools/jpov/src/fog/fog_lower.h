@@ -111,7 +111,7 @@ inline void AppendBodyCoveredTiles(const Obb& box,
     };
 
     // 8 个 OBB 角点：center ± Σ_i axis[i]·half_extent[i]。
-    std::vector<Vec2d> pts;
+    std::vector<jpov::Vec2d> pts;
     pts.reserve(8);
     for (int s = 0; s < 8; ++s) {
         const float sx = (s & 1) ? 1.0f : -1.0f;
@@ -130,7 +130,7 @@ inline void AppendBodyCoveredTiles(const Obb& box,
             *out_behind = true;
             return;
         }
-        pts.push_back(Vec2d(static_cast<double>(px), static_cast<double>(py)));
+        pts.push_back(jpov::Vec2d(static_cast<double>(px), static_cast<double>(py)));
     }
 
     const TileGrid grid{static_cast<double>(tile_size), grid_w, grid_h};

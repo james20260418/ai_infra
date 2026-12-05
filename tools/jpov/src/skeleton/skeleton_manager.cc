@@ -48,9 +48,13 @@
 #include <string>
 #include <vector>
 
+#ifndef GLOG_NO_ABBREVIATED_SEVERITIES
+#define GLOG_NO_ABBREVIATED_SEVERITIES
+#endif
 #include <glog/logging.h>
 #include "geom/math/dual_quat.h"
-#include "geom/math/mat4.h"
+#include "tools/jpov/src/geom_bridge.h"
+#include "tools/jpov/interface/geom.h"
 #ifdef _WIN32
 #include "third_party/gl_loader-mingw/gl_loader.h"
 // MinGW 的 GL/gl.h / gl_loader.h 可能不定义 GL_CLAMP_TO_EDGE(renderer.cc 兜底同款)。
@@ -283,12 +287,13 @@ SkeletonManager::SkeletonManager(
                 const geom::Quaternion<float> bind =
                     type.bind_rotation.empty()
                         ? geom::Quaternion<float>::Identity()
-                        : type.bind_rotation[j];
+                        : jpov::geom_bridge::ToGeom(type.bind_rotation[j]);
                 const geom::Quaternion<float> pose_rot =
                     pose.joint_rotation.size() > static_cast<size_t>(j)
-                        ? pose.joint_rotation[j]
+                        ? jpov::geom_bridge::ToGeom(pose.joint_rotation[j])
                         : geom::Quaternion<float>::Identity();
-                Mat4 local = geom::math::JointLocal(off, bind, pose_rot);
+                Mat4 local = geom::math::JointLocal(jpov::geom_bridge::ToGeom(off), bind,
+                                                    pose_rot);
                 if (is_root) {
                     jw[j] = local;
                 } else {
@@ -375,7 +380,8 @@ SkeletonManager::SkeletonManager(
             const int j = partial_joint[static_cast<size_t>(c)];
             if (j >= 0) {
                 const Mat4 bw = geom::math::Mat4InverseAffine(inv[static_cast<size_t>(j)]);
-                partial_pivot[static_cast<size_t>(c)] = geom::math::Mat4TranslationOf(bw);
+                partial_pivot[static_cast<size_t>(c)] =
+                    jpov::geom_bridge::ToJpov(geom::math::Mat4TranslationOf(bw));
             }
         }
         // 逐骨算槽位：{外层通道, 内层通道}（-1 = 无）。

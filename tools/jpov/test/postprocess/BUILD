@@ -75,6 +75,8 @@ cc_binary(
         "final_adjust_common.h",
     ],
     deps = [
+        "//tools/jpov/interface:gltf_object",
+
         ":final_adjust_common",
         "//tools/jpov/include/jpov:jpov",
         "//tools/jpov/test:test_utils",
@@ -94,6 +96,8 @@ cc_test(
         "final_adjust_common.h",
     ],
     deps = [
+        "//tools/jpov/interface:gltf_object",
+
         ":final_adjust_common",
         "//tools/jpov/include/jpov:jpov",
         "//third_party/stb:stb_image",

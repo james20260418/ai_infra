@@ -97,15 +97,14 @@
 #include <utility>
 #include <vector>
 
-#include <glog/logging.h>
+#include "tools/jpov/interface/log.h"
 
-#include "geom/common/quaternion.h"
-#include "geom/common/vec.h"
+#include "tools/jpov/interface/geom.h"
 #include "tools/jpov/interface/skeleton_types.h"
 
 namespace jpov {
 
-using Quatf = geom::Quaternion<float>;
+using Quatf = jpov::Quaternion<float>;
 
 // ==================== 骨名对齐 ====================
 
@@ -177,7 +176,7 @@ inline std::vector<Vec3f> RestWorldPositions(const SkeletonType& skeleton) {
             pos[j] = skeleton.joints[j].rest_offset;
         } else {
             pos[j] = pos[static_cast<size_t>(p)] +
-                     geom::RotateVector(world[static_cast<size_t>(p)],
+                     jpov::RotateVector(world[static_cast<size_t>(p)],
                                         skeleton.joints[j].rest_offset);
         }
     }
@@ -233,7 +232,7 @@ struct BodyFrame {
 inline constexpr float kBodyFrameMinSpan = 1e-4f;
 
 // 估计人体随动系（见上「M 的定义」）。
-// Pre-condition: skeleton 非空且满足 SkeletonType::Validate()（违反 → LOG(FATAL)）。
+// Pre-condition: skeleton 非空且满足 SkeletonType::Validate()（违反 → JPOV_LOG_FATAL()）。
 inline BodyFrame EstimateBodyFrame(const SkeletonType& skeleton) {
     skeleton.Validate();
     BodyFrame f;
@@ -380,7 +379,7 @@ struct BodyRetargetPlan {
 
 // 建 plan：骨名对位 + 两侧人体随动系 + Q_body。整段动画建一次。
 //
-// Pre-condition（违反 → LOG(FATAL)，不 fallback）：
+// Pre-condition（违反 → JPOV_LOG_FATAL()，不 fallback）：
 //   两侧骨架非空、满足 SkeletonType::Validate()；
 //   两侧人体随动系都能估出（否则**拒绝**而不是给个错的结果——没 M 就没几何基准）。
 inline BodyRetargetPlan BuildBodyRetargetPlan(const SkeletonType& target,
@@ -405,10 +404,10 @@ inline BodyRetargetPlan BuildBodyRetargetPlan(const SkeletonType& target,
     // 两侧人体随动系（几何基准）；估不出就 FATAL——静默用一个错的基准会产出错动作。
     p.source_frame = EstimateBodyFrame(p.source);
     p.target_frame = EstimateBodyFrame(p.target);
-    LOG_IF(FATAL, !p.source_frame.valid)
+    JPOV_LOG_IF_FATAL(!p.source_frame.valid)
         << "BuildBodyRetargetPlan: 源骨架估不出人体随动系（缺 Left/Right Hand 与 ForeArm，"
            "或腕连线退化沿 up）—— 重定向需要几何基准，不猜。";
-    LOG_IF(FATAL, !p.target_frame.valid)
+    JPOV_LOG_IF_FATAL(!p.target_frame.valid)
         << "BuildBodyRetargetPlan: 目标骨架估不出人体随动系（同上）。";
 
     // Q_body = M_t · M_s⁻¹（M 为纯旋转 ⇒ 逆 = 共轭）。
@@ -430,7 +429,7 @@ inline BodyRetargetPlan BuildBodyRetargetPlan(const SkeletonType& target,
     auto pelvis_rest_height = [](const SkeletonType& skel) -> float {
         const int hips = FindJointBySuffix(skel, "Hips");  // 兼容 mixamorig:* 前缀
         if (hips < 0) {
-            LOG(WARNING) << "BuildBodyRetargetPlan: 骨架里没有 *Hips 骨名，退回 joints[0]"
+            JPOV_LOG_WARNING() << "BuildBodyRetargetPlan: 骨架里没有 *Hips 骨名，退回 joints[0]"
                             "量骨盆高度。若 joints[0] 是零长包装层（如 Tripo glb 的 Root），"
                             "这个比值会是错的。";
         }
@@ -440,14 +439,14 @@ inline BodyRetargetPlan BuildBodyRetargetPlan(const SkeletonType& target,
         p.source_leg_length = pelvis_rest_height(p.source);
         p.target_leg_length = pelvis_rest_height(p.target);
         // 退化（骨盆高度 ≤ 0：非人形 / 数据错）⇒ 不猜、不 fallback。
-        LOG_IF(FATAL, p.source_leg_length <= 0.0f)
+        JPOV_LOG_IF_FATAL(p.source_leg_length <= 0.0f)
             << "BuildBodyRetargetPlan: 源骨架 rest 骨盆高度 y=" << p.source_leg_length
             << " ≤ 0，无法建立 root-motion 尺度比（不猜）。";
-        LOG_IF(FATAL, p.target_leg_length <= 0.0f)
+        JPOV_LOG_IF_FATAL(p.target_leg_length <= 0.0f)
             << "BuildBodyRetargetPlan: 目标骨架 rest 骨盆高度 y=" << p.target_leg_length
             << " ≤ 0，无法建立 root-motion 尺度比（不猜）。";
         p.root_offset_scale = p.target_leg_length / p.source_leg_length;
-        LOG(INFO) << "BuildBodyRetargetPlan: 骨盆高度 src=" << p.source_leg_length
+        JPOV_LOG_INFO() << "BuildBodyRetargetPlan: 骨盆高度 src=" << p.source_leg_length
                   << " tgt=" << p.target_leg_length
                   << " ⇒ root_offset_scale=" << p.root_offset_scale
                   << " (Q_body=" << p.q_body_angle_deg << "°)";
@@ -466,13 +465,13 @@ inline BodyRetargetPlan BuildBodyRetargetPlan(const SkeletonType& target,
 //
 // 逐帧代价：一次拓扑序扫（源 W）+ 一次拓扑序扫（目标 W_t 与 P_t），纯四元数乘。
 //
-// Pre-condition: out != nullptr；source_pose 尺寸与源骨数一致（违反 → LOG(FATAL)）。
+// Pre-condition: out != nullptr；source_pose 尺寸与源骨数一致（违反 → JPOV_LOG_FATAL()）。
 inline void BodyRetargetPose(const BodyRetargetPlan& plan, const SkeletonPose& source_pose,
                              SkeletonPose* out /*output*/) {
-    CHECK(out != nullptr) << "BodyRetargetPose: out 不能为空";
+    JPOV_CHECK(out != nullptr) << "BodyRetargetPose: out 不能为空";
     const bool src_has_rot = !source_pose.joint_rotation.empty();
     if (src_has_rot) {
-        CHECK_EQ(source_pose.joint_rotation.size(), plan.source.joints.size())
+        JPOV_CHECK_EQ(source_pose.joint_rotation.size(), plan.source.joints.size())
             << "BodyRetargetPose: source_pose 尺寸 " << source_pose.joint_rotation.size()
             << " 应 == 源骨架骨数 " << plan.source.joints.size();
     }
@@ -504,14 +503,14 @@ inline void BodyRetargetPose(const BodyRetargetPlan& plan, const SkeletonPose& s
     //   · 尺度因子：把源的位移从【源骨架尺度】换算到【目标骨架尺度】（scale adaptation）。
     //   · Q_body：位移方向随角色朝向一起转 —— 源朝 +Z / 目标朝 +X 时不会"往前走变往侧面滑"。
     //   · 源为 0（纯原地动作）⇒ 输出 0（向后兼容，既有 gold 零回归）。
-    out->root_offset = geom::RotateVector(q_body, source_pose.root_offset) * plan.root_offset_scale;
+    out->root_offset = jpov::RotateVector(q_body, source_pose.root_offset) * plan.root_offset_scale;
 
     std::vector<Quatf> dst_world(n_dst);
     for (size_t j = 0; j < n_dst; ++j) {
         const Quatf b = plan.target.bind_rotation.empty() ? Quatf::Identity()
                                                           : plan.target.bind_rotation[j];
         const int par = plan.target.joints[j].parent;
-        CHECK(par == kSkeletonNoParent || par < static_cast<int>(j))
+        JPOV_CHECK(par == kSkeletonNoParent || par < static_cast<int>(j))
             << "BodyRetargetPose: 目标骨架非拓扑序 joint[" << j << "] parent=" << par;
         const Quatf parent_world =
             (par == kSkeletonNoParent) ? Quatf::Identity()

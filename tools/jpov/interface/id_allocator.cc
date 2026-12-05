@@ -1,6 +1,6 @@
 #include "tools/jpov/interface/id_allocator.h"
 
-#include <glog/logging.h>
+#include "tools/jpov/interface/log.h"
 
 namespace jpov {
 
@@ -8,7 +8,7 @@ uint32_t IdAllocator::Acquire() {
     if (live_.size() + released_.size() >= (static_cast<std::size_t>(1) << 32) - 1) {
         // 理论上的 id 空间耗尽（live + released 挤满除 0 外的全部号）。实际不可达，
         // 但库不该静默回绕去踩 live —— 返回 0 让调用方按资源耗尽显式处理。
-        LOG(WARNING) << "IdAllocator: id space exhausted, return 0";
+        JPOV_LOG_WARNING() << "IdAllocator: id space exhausted, return 0";
         return 0;
     }
 

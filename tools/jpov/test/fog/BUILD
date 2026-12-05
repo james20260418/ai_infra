@@ -26,6 +26,8 @@ cc_binary(
     ],
     data = ["//tools/jpov/assets/models:oak_tripo_negative_data"],
     deps = [
+        "//tools/jpov:skylight_scene",
+
         ":fog_gold_common",
         "//tools/jpov/include/jpov:jpov",
         "//tools/jpov/src:gltf_loader",
@@ -50,6 +52,8 @@ cc_test(
         ":fog_godray_1280x720.png",
     ],
     deps = [
+        "//tools/jpov:skylight_scene",
+
         ":fog_gold_common",
         "//tools/jpov/include/jpov:jpov",
         "//tools/jpov/src:gltf_loader",
@@ -73,6 +77,8 @@ cc_binary(
     ],
     data = ["//tools/jpov/assets/models:oak_tripo_negative_data"],
     deps = [
+        "//tools/jpov:skylight_scene",
+
         ":fog_gold_common",
         "//tools/jpov/include/jpov:jpov",
         "//tools/jpov/src:gltf_loader",
@@ -97,6 +103,8 @@ cc_test(
         ":fog_pointlight_1280x720.png",
     ],
     deps = [
+        "//tools/jpov:skylight_scene",
+
         ":fog_gold_common",
         "//tools/jpov/include/jpov:jpov",
         "//tools/jpov/src:gltf_loader",
@@ -118,6 +126,8 @@ cc_test(
     name = "fog_composite_gpu_test",
     srcs = ["fog_composite_gpu_test.cc"],
     deps = [
+        "//tools/jpov/src/water:water_medium_math",
+
         "//tools/jpov/include/jpov:jpov",
         "//tools/jpov/src/fog:fog_composite_renderer",
         "@glog_static//:glog",

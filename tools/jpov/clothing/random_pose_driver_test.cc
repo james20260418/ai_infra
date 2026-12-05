@@ -13,6 +13,7 @@
 #include <string>
 
 #include <gtest/gtest.h>
+#include "tools/jpov/interface/geom.h"
 
 namespace jpov {
 namespace clothing {
@@ -32,14 +33,14 @@ SkeletonType MakeChainSkeleton(int n) {
 }
 
 // 单位四元数对应的旋转角（弧度）：θ = 2·atan2(|xyz|, |w|) ∈ [0, π]。
-float QuatAngle(const geom::Quaternion<float>& q) {
+float QuatAngle(const jpov::Quaternion<float>& q) {
     const float vlen = std::sqrt(q.x * q.x + q.y * q.y + q.z * q.z);
     return 2.0f * std::atan2(vlen, std::fabs(q.w));
 }
 
 // 两个四元数是否表示同一旋转（允许 q 与 -q 等价：比点积绝对值）。
-bool SameRotation(const geom::Quaternion<float>& a,
-                  const geom::Quaternion<float>& b) {
+bool SameRotation(const jpov::Quaternion<float>& a,
+                  const jpov::Quaternion<float>& b) {
     return std::fabs(a.Dot(b)) > 1.0f - 1e-5f;
 }
 

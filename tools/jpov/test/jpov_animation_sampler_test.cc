@@ -29,8 +29,7 @@
 #include <glog/logging.h>
 #include "ufbx.h"
 
-#include "geom/common/quaternion.h"
-#include "geom/math/mat4.h"
+#include "tools/jpov/interface/geom.h"
 #include "tools/jpov/interface/animation_sampler.h"
 #include "tools/jpov/interface/skeleton_types.h"
 #include "tools/jpov/src/fbx_loader.h"
@@ -55,20 +54,20 @@ void CollectBoneNodes(const ufbx_node* n, std::vector<const ufbx_node*>* out) {
 // 公式与烘焙端一致（见 skeleton_types.h / skeleton_mesh.h 的
 //   jointLocal = T(rest_offset)·R(bind)·R(pose)）—— 测试端独立复算一遍，
 // 便于与 ufbx 的独立求值交叉比对（不复用被测代码的任何结果）。
-std::vector<geom::math::Mat4> JointWorld(const jpov::SkeletonType& skel,
+std::vector<jpov::math::Mat4> JointWorld(const jpov::SkeletonType& skel,
                                          const jpov::SkeletonPose& pose) {
     const size_t n = skel.joints.size();
-    std::vector<geom::math::Mat4> jw(n);
+    std::vector<jpov::math::Mat4> jw(n);
     for (size_t j = 0; j < n; ++j) {
-        const geom::Quaternion<float> bind = skel.bind_rotation.empty()
-            ? geom::Quaternion<float>::Identity()
+        const jpov::Quaternion<float> bind = skel.bind_rotation.empty()
+            ? jpov::Quaternion<float>::Identity()
             : skel.bind_rotation[j];
-        const geom::math::Mat4 local = geom::math::JointLocal(
+        const jpov::math::Mat4 local = jpov::math::JointLocal(
             skel.joints[j].rest_offset, bind, pose.joint_rotation[j]);
         const int p = skel.joints[j].parent;
         jw[j] = (p == jpov::kSkeletonNoParent)
                     ? local
-                    : geom::math::Mat4Mul(jw[static_cast<size_t>(p)], local);
+                    : jpov::math::Mat4Mul(jw[static_cast<size_t>(p)], local);
     }
     return jw;
 }
@@ -81,8 +80,8 @@ double MaxJointPositionDeviation(const jpov::SkeletonType& skel,
                                  const jpov::SkeletonPose& pose,
                                  const std::vector<const ufbx_node*>& ufbx_nodes,
                                  double unit_meters, std::string* worst_name) {
-    const std::vector<geom::math::Mat4> jw = JointWorld(skel, pose);
-    const geom::math::Mat4& our_root = jw[0];
+    const std::vector<jpov::math::Mat4> jw = JointWorld(skel, pose);
+    const jpov::math::Mat4& our_root = jw[0];
     const ufbx_matrix& u_root = ufbx_nodes[0]->node_to_world;
     const double uox = u_root.cols[3].x * unit_meters;
     const double uoy = u_root.cols[3].y * unit_meters;
@@ -214,7 +213,7 @@ int main(int argc, char** argv) {
         jpov::SampleClipPose(clip, t, &pose);
         CHECK_EQ(pose.joint_rotation.size(), nb) << "t=" << t;
         for (size_t b = 0; b < nb; ++b) {
-            const geom::Quaternion<float>& q = pose.joint_rotation[b];
+            const jpov::Quaternion<float>& q = pose.joint_rotation[b];
             CheckNear(q.Norm(), 1.0, 1e-4, "采到的四元数非单位");
             CHECK(std::isfinite(q.x) && std::isfinite(q.y) && std::isfinite(q.z) &&
                   std::isfinite(q.w))

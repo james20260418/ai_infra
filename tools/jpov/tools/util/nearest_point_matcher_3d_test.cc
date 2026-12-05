@@ -16,14 +16,15 @@
 #include <random>
 #include <vector>
 
-#include "geom/common/vec.h"
+#include "tools/jpov/interface/geom.h"
 #include "gtest/gtest.h"
+#include <glog/logging.h>
 
 namespace jpov {
 namespace util {
 namespace {
 
-using Vec3d = geom::Vec3<double>;
+using Vec3d = jpov::Vec3<double>;
 
 // 参照实现：遍历全部线段（折线只有一个点时按点算），返回最小距离与归属。
 struct BruteForceResult {
@@ -264,12 +265,12 @@ TEST(NearestPointMatcher3dTest, MatchesBruteForceAtScale) {
 
 // float 版本也要能编译并给出同样量级的结果（模板别只对 double 成立）。
 TEST(NearestPointMatcher3dTest, WorksWithFloat) {
-  std::vector<std::vector<geom::Vec3<float>>> polylines;
-  polylines.push_back({ geom::Vec3<float>(0.0f, 0.0f, 0.0f),
-                        geom::Vec3<float>(0.0f, 2.0f, 0.0f) });
+  std::vector<std::vector<jpov::Vec3<float>>> polylines;
+  polylines.push_back({ jpov::Vec3<float>(0.0f, 0.0f, 0.0f),
+                        jpov::Vec3<float>(0.0f, 2.0f, 0.0f) });
   const NearestPointMatcher3d<float> matcher(polylines, /*cell_size=*/0.5f);
   const std::optional<NearestPointMatcher3d<float>::Match> match =
-      matcher.Query(geom::Vec3<float>(1.0f, 1.0f, 0.0f));
+      matcher.Query(jpov::Vec3<float>(1.0f, 1.0f, 0.0f));
   ASSERT_TRUE(match.has_value());
   EXPECT_NEAR(match->distance, 1.0f, 1e-5f);
 }

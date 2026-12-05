@@ -41,15 +41,13 @@
 
 #include "tools/jpov/interface/pbr_material.h"  // BaseTint（逐实例调色板）
 
-#include <glog/logging.h>
-#include "geom/common/quaternion.h"
-#include "geom/common/vec.h"
-#include "geom/math/mat4.h"
+#include "tools/jpov/interface/log.h"
+#include "tools/jpov/interface/geom.h"
 
 namespace jpov {
 
 // 类型别名：复用 geom 向量（与 camera.h / mesh.h 一致）
-using Vec3f = geom::Vec3<float>;
+using Vec3f = jpov::Vec3<float>;
 
 // 根关节的父索引哨兵（SkeletonJoint::parent）
 inline constexpr int kSkeletonNoParent = -1;
@@ -147,12 +145,12 @@ struct SkeletonType {
     //   pose 恒等 → jointLocal = T(rest_offset)·R(bind_rotation) = 该骨在 T-pose 下的局部变换。
     // ⚠️ bind_rotation 通常**不是恒等**：正是它把骨长轴从局部 +Y 掰到"实际朝向"（如手臂掰水平）。
     // 空 = 全恒等（"骨长即朝向"的极简直链骨架；也兼容老数据）。非空须 size == joints.size()。
-    std::vector<geom::Quaternion<float>> bind_rotation;
+    std::vector<jpov::Quaternion<float>> bind_rotation;
 
     int bone_count() const { return static_cast<int>(joints.size()); }
 
     // 校验：joints 非空、0 为根、每 parent 索引合法且在拓扑序早于自身；
-    // bind_rotation 若非空须尺寸 == joints.size()。非法 LOG(FATAL)，不 fallback。
+    // bind_rotation 若非空须尺寸 == joints.size()。非法 JPOV_LOG_FATAL()，不 fallback。
     void Validate() const;
 
     // 派生：算每关节的 inverse bind（相对"骨架空间"原点的逆绑定矩阵）。
@@ -195,8 +193,8 @@ struct SkeletonPose {
     // 每关节相对其父关节的**旋转**（四元数，需整单位。索引与 SkeletonType::joints 对齐）。
     // joint_rotation[i] = 从父关节系转到本关节系的 local 旋转(相对父)。
     // 应为 size == bone_count（若含根且根无旋转可用 identity）。为空=走 rest(隐式全单位)。
-    // 非空但 size != bone_count 视为非法（烘焙端 LOG(FATAL)）。
-    std::vector<geom::Quaternion<float>> joint_rotation;
+    // 非空但 size != bone_count 视为非法（烘焙端 JPOV_LOG_FATAL()）。
+    std::vector<jpov::Quaternion<float>> joint_rotation;
 
     // 根(0 号关节)的 **root-motion 平移量**：根关节在【其父坐标系】下、相对【其 bind 位置】
     // 的平移（= 当前平移 − bind 平移）。纯原地动作/静态 pose 保持默认 0（根停在 bind 位置）。
@@ -262,7 +260,7 @@ struct SkinnedInstanceState {
     // 连续动画 = 用户在相邻姿态对之间推进该三元组(自己记数组/自己走时间)——JPOV 不做播放：
     //   例：走＝把 12 个 pose 排成 a0,a1…a11，逐帧发 (a_{k},a_{k+1},t) 推进 k/t。
     // pose_a/pose_b 是【构造该骨架的 SkeletonManager 时传入的 pose 数组下标】(0-based)。
-    //   要“静态”就让 pose_a==pose_b==那一姿态。索引越界 → 实现应 LOG(FATAL)/批次剔除。
+    //   要“静态”就让 pose_a==pose_b==那一姿态。索引越界 → 实现应 JPOV_LOG_FATAL()/批次剔除。
     int    pose_a = 0;       // 插值起点：SkeletonManager pose 数组下标（0-based）。
     int    pose_b = 0;       // 插值终点：同上；==pose_a 时无插值(=pose_a 静态)。
     float  ratio = 0.0f;     // [0,1] pose_a→pose_b 的权重。
@@ -307,8 +305,8 @@ struct SkinnedInstanceState {
     //
     // 默认恒等 = 不转（旧场景零回归，靠 host 侧开关跳过整段）。
     // Pre-condition: 每项为单位四元数（实现会归一化；NaN/非有限判非法）。
-    std::array<geom::Quaternion<float>, kNumPartialRotation> partial_rotations = {
-        geom::Quaternion<float>::Identity(), geom::Quaternion<float>::Identity()};
+    std::array<jpov::Quaternion<float>, kNumPartialRotation> partial_rotations = {
+        jpov::Quaternion<float>::Identity(), jpov::Quaternion<float>::Identity()};
 
     // ---- LAG（惯性滞后副运动）状态：滞后 partial + 相对坐标 ----
     // 设计见 docs/jpov_instance_attr_lag_design.md。LAG = 同一 pose 下，把**部位额外旋转**与
@@ -316,8 +314,8 @@ struct SkinnedInstanceState {
     //   「滞后」两套蒙皮结果做 mix。**pose 的 lag 机制已移除**（Danis 2026-10-12：pose 差值脱离
     //   不了动作幅度、用户难用）；滞后状态如何演进（一阶/二阶滤波器）由用户逐帧维护。
     // lag 的部位额外旋转（模型系四元数，同 partial_rotations 语义）。
-    std::array<geom::Quaternion<float>, kNumPartialRotation> partial_rotations_lag = {
-        geom::Quaternion<float>::Identity(), geom::Quaternion<float>::Identity()};
+    std::array<jpov::Quaternion<float>, kNumPartialRotation> partial_rotations_lag = {
+        jpov::Quaternion<float>::Identity(), jpov::Quaternion<float>::Identity()};
     // lag 位置相对坐标 (dx,dy,dz)：**模型/锚点系**的小值域偏移（米）——half 存储（§6.6）。
     Vec3f pos_lag{0.0f, 0.0f, 0.0f};
 
@@ -343,45 +341,45 @@ struct SkinnedInstanceState {
 
 inline void SkeletonType::Validate() const {
     // 校验：joints 非空、parent 索引合法(不在自身/越界)、每个关节父早于自身(拓扑序);
-    // bind_rotation 若非空必须尺寸 == joints.size()。非法 LOG(FATAL)，绝不 fallback。
-    CHECK(!joints.empty())
+    // bind_rotation 若非空必须尺寸 == joints.size()。非法 JPOV_LOG_FATAL()，绝不 fallback。
+    JPOV_CHECK(!joints.empty())
         << "SkeletonType::Validate: joints 不能为空（缺一种骨架定义）";
     const size_t n = joints.size();
     for (size_t i = 0; i < n; ++i) {
         const int p = joints[i].parent;
         if (p != kSkeletonNoParent) {
-            CHECK_GE(p, 0) << "SkeletonType::Validate: joint[" << i << "].parent="
+            JPOV_CHECK_GE(p, 0) << "SkeletonType::Validate: joint[" << i << "].parent="
                            << p << " 非法(parent<0 只能用 kSkeletonNoParent)";
-            CHECK_LT(p, static_cast<int>(n))
+            JPOV_CHECK_LT(p, static_cast<int>(n))
                 << "SkeletonType::Validate: joint[" << i
                 << "].parent 越界=" << p;
-            CHECK_NE(p, static_cast<int>(i))
+            JPOV_CHECK_NE(p, static_cast<int>(i))
                 << "SkeletonType::Validate: joint[" << i
                 << "] 不能是自己的父";
-            CHECK_LT(p, static_cast<int>(i))
+            JPOV_CHECK_LT(p, static_cast<int>(i))
                 << "SkeletonType::Validate: joint[" << i << "].parent=" << p
                 << " 不满足拓扑序(须 < " << i << ", 否则树在容器里乱序)";
         }
     }
     if (!bind_rotation.empty()) {
-        CHECK_EQ(bind_rotation.size(), n)
+        JPOV_CHECK_EQ(bind_rotation.size(), n)
             << "SkeletonType::Validate: bind_rotation 尺寸 " << bind_rotation.size()
             << " 应 == joints " << n;
     }
 }
 
 inline SkeletonPose SkeletonPose::Identity(int bone_count) {
-    CHECK_GT(bone_count, 0) << "SkeletonPose::Identity: bone_count 必须 >0";
+    JPOV_CHECK_GT(bone_count, 0) << "SkeletonPose::Identity: bone_count 必须 >0";
     SkeletonPose pose;
     pose.bone_count = bone_count;
     // 显式给满 bone_count 个恒等旋转（而非留空走隐式 rest）—— 语义更明确、尺寸可校验。
     pose.joint_rotation.assign(static_cast<size_t>(bone_count),
-                               geom::Quaternion<float>::Identity());
+                               jpov::Quaternion<float>::Identity());
     return pose;
 }
 
 inline std::vector<std::array<float, 16>> SkeletonType::ComputeInverseBind() const {
-    using geom::math::Mat4;
+    using jpov::math::Mat4;
     Validate();
     const size_t n = joints.size();
 
@@ -389,25 +387,25 @@ inline std::vector<std::array<float, 16>> SkeletonType::ComputeInverseBind() con
     //    JW_bind[j] = JW_bind[parent] · T(rest_offset[j]) · R(bind_rotation[j])；根则无父。
     std::vector<Mat4> jw(n);
     for (size_t j = 0; j < n; ++j) {
-        const geom::Quaternion<float> bind =
-            bind_rotation.empty() ? geom::Quaternion<float>::Identity()
+        const jpov::Quaternion<float> bind =
+            bind_rotation.empty() ? jpov::Quaternion<float>::Identity()
                                   : bind_rotation[j];
-        const geom::math::Mat4 local =
-            geom::math::JointLocalRest(joints[j].rest_offset, bind);
+        const jpov::math::Mat4 local =
+            jpov::math::JointLocalRest(joints[j].rest_offset, bind);
         const int p = joints[j].parent;
         if (p == kSkeletonNoParent) {
             jw[j] = local;
         } else {
             // Validate() 已保证拓扑序（parent < j），此处只需再确认一次下界（防御）。
-            CHECK_GE(p, 0);
-            jw[j] = geom::math::Mat4Mul(jw[static_cast<size_t>(p)], local);
+            JPOV_CHECK_GE(p, 0);
+            jw[j] = jpov::math::Mat4Mul(jw[static_cast<size_t>(p)], local);
         }
     }
 
     // 2) inverse_bind[j] = JW_bind[j]⁻¹（仿射求逆；含缩放也支持）。
     std::vector<std::array<float, 16>> out(n);
     for (size_t j = 0; j < n; ++j) {
-        const geom::math::Mat4 inv = geom::math::Mat4InverseAffine(jw[j]);
+        const jpov::math::Mat4 inv = jpov::math::Mat4InverseAffine(jw[j]);
         for (int k = 0; k < 16; ++k) {
             out[j][k] = inv.m[k];
         }

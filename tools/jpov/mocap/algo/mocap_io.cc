@@ -10,6 +10,7 @@
 #include <nlohmann/json.hpp>
 
 #include "tools/jpov/interface/mixamo23_skeleton.h"
+#include "tools/jpov/interface/geom.h"
 
 namespace jpov {
 namespace mocap {
@@ -172,7 +173,7 @@ bool WritePosesJson(const std::string& path, const DirectionSequence& directions
         CHECK_EQ(frame.pose.joint_rotation.size(), static_cast<size_t>(kMixamo23BoneCount))
             << "WritePosesJson: pose != 23 骨";
         json quat = json::array();
-        for (const geom::Quaternion<float>& q : frame.pose.joint_rotation) {
+        for (const jpov::Quaternion<float>& q : frame.pose.joint_rotation) {
             quat.push_back({q.x, q.y, q.z, q.w});
         }
         json root_entry = {

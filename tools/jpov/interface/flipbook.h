@@ -54,7 +54,7 @@
 
 #include <cmath>
 
-#include <glog/logging.h>
+#include "tools/jpov/interface/log.h"
 
 namespace jpov {
 
@@ -78,10 +78,10 @@ struct FlipbookDesc {
 
     // Pre-condition: tiles_x >= 1；tiles_y >= 1；fps >= 0；fps > 0 时需有限值
     void Validate() const {
-        CHECK_GE(tiles_x, 1) << "FlipbookDesc tiles_x 必须 >= 1";
-        CHECK_GE(tiles_y, 1) << "FlipbookDesc tiles_y 必须 >= 1";
-        CHECK_GE(fps, 0.0f) << "FlipbookDesc fps 必须 >= 0";
-        CHECK(std::isfinite(fps)) << "FlipbookDesc fps 必须是有限值";
+        JPOV_CHECK_GE(tiles_x, 1) << "FlipbookDesc tiles_x 必须 >= 1";
+        JPOV_CHECK_GE(tiles_y, 1) << "FlipbookDesc tiles_y 必须 >= 1";
+        JPOV_CHECK_GE(fps, 0.0f) << "FlipbookDesc fps 必须 >= 0";
+        JPOV_CHECK(std::isfinite(fps)) << "FlipbookDesc fps 必须是有限值";
     }
 };
 
@@ -98,8 +98,8 @@ struct FlipbookDesc {
 // Pre-condition: out_frame != nullptr；desc 已 Validate
 inline bool ResolveFlipbookFrame(const FlipbookDesc& desc, float time_seconds,
                                  float* out_frame) {
-    CHECK(out_frame != nullptr) << "ResolveFlipbookFrame: out_frame 不能为空";
-    CHECK(std::isfinite(time_seconds))
+    JPOV_CHECK(out_frame != nullptr) << "ResolveFlipbookFrame: out_frame 不能为空";
+    JPOV_CHECK(std::isfinite(time_seconds))
         << "ResolveFlipbookFrame: time_seconds 必须是有限值";
     if (!desc.IsAtlas()) {
         *out_frame = 0.0f;

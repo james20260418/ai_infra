@@ -6,6 +6,7 @@
 #include <cmath>
 
 #include <glog/logging.h>
+#include "tools/jpov/interface/geom.h"
 
 namespace jpov {
 namespace particles {
@@ -16,7 +17,7 @@ constexpr float kPi = 3.14159265358979323846f;
 // 存活粒子上限（防御失控；rate 与 lifetime 之积正常应远小于此）。
 constexpr int kMaxLiveParticles = 20000;
 
-// 叉积（geom::Vec3 无成员 Cross，自行实现）。
+// 叉积（jpov::Vec3 无成员 Cross，自行实现）。
 Vec3f Cross(const Vec3f& a, const Vec3f& b) {
     return Vec3f(a.y() * b.z() - a.z() * b.y(),
                  a.z() * b.x() - a.x() * b.z(),

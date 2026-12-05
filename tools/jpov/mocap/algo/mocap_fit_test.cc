@@ -12,8 +12,7 @@
 #include <gtest/gtest.h>
 #include <glog/logging.h>
 
-#include "geom/common/quaternion.h"
-#include "geom/common/vec.h"
+#include "tools/jpov/interface/geom.h"
 #include "tools/jpov/interface/mixamo23_skeleton.h"
 #include "tools/jpov/interface/skeleton_types.h"
 #include "tools/jpov/mocap/algo/mocap_algorithms.h"
@@ -74,7 +73,7 @@ DirectionSequence RestDirectionsWithOverrides(
     seq.frames.resize(1);
     BoneDirectionFrame& frame = seq.frames[0];
     for (int j = 1; j < kMixamo23BoneCount; ++j) {
-        frame.direction[static_cast<size_t>(j)] = geom::RotateVector(
+        frame.direction[static_cast<size_t>(j)] = jpov::RotateVector(
             rest_world[static_cast<size_t>(j)], Vec3f{0.0f, 1.0f, 0.0f});
         frame.valid[static_cast<size_t>(j)] = true;
     }

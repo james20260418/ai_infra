@@ -26,6 +26,8 @@ cc_library(
     srcs = ["shape_builder.cc"],
     hdrs = ["shape_builder.h"],
     deps = [
+        "//tools/jpov/interface:geom",
+
         ":sapling_dump",
         "//geom/common:vec",
         "//tools/jpov/tools/util:nearest_point_matcher_3d",

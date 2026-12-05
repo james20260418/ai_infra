@@ -13,6 +13,8 @@ cc_library(
     name = "nearest_point_matcher_3d",
     hdrs = ["nearest_point_matcher_3d.h"],
     deps = [
+        "//tools/jpov/interface:geom",
+
         "//geom/common:check",
         "//geom/common:grid",
         "//geom/common:grid_map",
@@ -25,6 +27,8 @@ cc_test(
     name = "nearest_point_matcher_3d_test",
     srcs = ["nearest_point_matcher_3d_test.cc"],
     deps = [
+        "//tools/jpov/interface:geom",
+
         ":nearest_point_matcher_3d",
         "//geom/common:vec",
         "@glog_static//:glog",

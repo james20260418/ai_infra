@@ -104,9 +104,9 @@
 #include <string>
 #include <vector>
 
-#include <glog/logging.h>
+#include "tools/jpov/interface/log.h"
 
-#include "geom/common/vec.h"
+#include "tools/jpov/interface/geom.h"
 
 #include "tools/jpov/interface/input_snapshot.h"
 #include "tools/jpov/interface/pbr_material.h"

@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "tools/jpov/mocap/algo/mocap_types.h"
+#include <glog/logging.h>
 
 namespace jpov {
 namespace mocap {

@@ -40,6 +40,7 @@
 #endif
 
 #include <glog/logging.h>
+#include "tools/jpov/interface/geom.h"
 
 namespace jpov {
 
@@ -132,7 +133,7 @@ void BuildModelMatrix(const Vec3f& center,
 }
 
 // 校验一个四元数契约：分量有限、范数不近 0（否则 shader 的 normalize 出 NaN）。
-void CheckUnitQuat(const geom::Quaternion<float>& q, const char* what, int c, size_t k) {
+void CheckUnitQuat(const jpov::Quaternion<float>& q, const char* what, int c, size_t k) {
     CHECK(std::isfinite(q.x) && std::isfinite(q.y) && std::isfinite(q.z) &&
           std::isfinite(q.w))
         << what << "[" << c << "] 含非有限分量 —— 实例 " << k;
@@ -145,7 +146,7 @@ void CheckUnitQuat(const geom::Quaternion<float>& q, const char* what, int c, si
 bool AnyNonIdentityPartialRotation(const std::vector<SkinnedInstanceState>& instances) {
     for (const SkinnedInstanceState& inst : instances) {
         for (int c = 0; c < kNumPartialRotation; ++c) {
-            const geom::Quaternion<float>& q = inst.partial_rotations[static_cast<size_t>(c)];
+            const jpov::Quaternion<float>& q = inst.partial_rotations[static_cast<size_t>(c)];
             if (q.x != 0.0f || q.y != 0.0f || q.z != 0.0f || q.w != 1.0f) {
                 return true;
             }
@@ -278,7 +279,7 @@ void SkeletonRenderer::UploadSkinningInstanceAttributes(
         const SkinnedInstanceState& inst = cmd.instances[k];
         float qp[8];
         for (int c = 0; c < kNumPartialRotation; ++c) {
-            const geom::Quaternion<float>& q = inst.partial_rotations[static_cast<size_t>(c)];
+            const jpov::Quaternion<float>& q = inst.partial_rotations[static_cast<size_t>(c)];
             CheckUnitQuat(q, "partial_rotations", c, k);
             qp[c * 4 + 0] = q.x;
             qp[c * 4 + 1] = q.y;
@@ -303,7 +304,7 @@ void SkeletonRenderer::UploadSkinningInstanceAttributes(
             const SkinnedInstanceState& inst = cmd.instances[k];
             float ql[8];
             for (int c = 0; c < kNumPartialRotation; ++c) {
-                const geom::Quaternion<float>& qlag =
+                const jpov::Quaternion<float>& qlag =
                     inst.partial_rotations_lag[static_cast<size_t>(c)];
                 CheckUnitQuat(qlag, "partial_rotations_lag", c, k);
                 ql[c * 4 + 0] = qlag.x;

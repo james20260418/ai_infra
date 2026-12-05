@@ -36,6 +36,7 @@
 #endif
 
 #include <glog/logging.h>
+#include "tools/jpov/interface/geom.h"
 
 namespace jpov {
 
@@ -270,7 +271,7 @@ void Primitives3DRenderer::BuildText3DWorldVerts(
     CHECK_GT(cmd.font_height_world, 0.0f);
 
     // ---- 1) 构建正交基（face 优先） ----
-    // 注：拆成分量变量而非 Vec3f 成员访问，避免与 geom::Vec 的 .x()/.y()/.z()
+    // 注：拆成分量变量而非 Vec3f 成员访问，避免与 jpov::Vec 的 .x()/.y()/.z()
     //     成员函数在表达式里歧义（n.x 会被解析成"未调用的成员函数"）。
     const float fnx = cmd.face_direction.x();
     const float fny = cmd.face_direction.y();

@@ -30,6 +30,8 @@ cc_test(
     name = "debug_overlay_gpu_test",
     srcs = ["debug_overlay_gpu_test.cc"],
     deps = [
+        "//tools/jpov/src:debug_overlay_headers",
+
         "//third_party/stb:stb_image",
         "//tools/common:utils",
         "//tools/jpov/include/jpov:jpov",

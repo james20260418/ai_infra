@@ -35,8 +35,8 @@ SkeletonJoint MakeJoint(int parent, float x, float y, float z, const std::string
 }
 
 // 绕 Y 轴旋转 deg 度的单位四元数（“整个骨架朝向 / 绕自身骨轴 roll”测试用）。
-geom::Quaternion<float> RotYDeg(float deg) {
-    return geom::Quaternion<float>::FromAxisAngle(Vec3f(0.0f, 1.0f, 0.0f),
+jpov::Quaternion<float> RotYDeg(float deg) {
+    return jpov::Quaternion<float>::FromAxisAngle(Vec3f(0.0f, 1.0f, 0.0f),
                                                   deg * kPi / 180.0f);
 }
 
@@ -44,13 +44,13 @@ geom::Quaternion<float> RotYDeg(float deg) {
 // 结构: 0 Hips(root) → 1 Right<..>(−span) / 2 Left<..>(+span)
 SkeletonType MakeTposeHands(const std::string& left_name, const std::string& right_name,
                             float span = 0.5f,
-                            const geom::Quaternion<float>& root_bind =
-                                geom::Quaternion<float>::Identity()) {
+                            const jpov::Quaternion<float>& root_bind =
+                                jpov::Quaternion<float>::Identity()) {
     SkeletonType s;
     s.joints.push_back(MakeJoint(kSkeletonNoParent, 0.0f, 1.0f, 0.0f, "mixamorig:Hips"));
     s.joints.push_back(MakeJoint(0, -span, 0.0f, 0.0f, right_name));  // 右 = −X
     s.joints.push_back(MakeJoint(0, +span, 0.0f, 0.0f, left_name));   // 左 = +X
-    s.bind_rotation.assign(3, geom::Quaternion<float>::Identity());
+    s.bind_rotation.assign(3, jpov::Quaternion<float>::Identity());
     s.bind_rotation[0] = root_bind;
     s.Validate();
     return s;
@@ -59,11 +59,11 @@ SkeletonType MakeTposeHands(const std::string& left_name, const std::string& rig
 // M 的定义：M 的**三列** = 人体随动系三轴在 world 下的表达 ⇒
 //   RotateVector(M, 单位轴) 应 == 对应 axis_*。这条把"定义"钉在代码上。
 void ExpectColumnsAreAxes(const BodyFrame& f) {
-    EXPECT_NEAR((geom::RotateVector(f.rotation, Vec3f(1, 0, 0)) - f.axis_left).Norm(),
+    EXPECT_NEAR((jpov::RotateVector(f.rotation, Vec3f(1, 0, 0)) - f.axis_left).Norm(),
                 0.0f, 1e-4f) << "M 第 0 列应为 X_body(左)";
-    EXPECT_NEAR((geom::RotateVector(f.rotation, Vec3f(0, 1, 0)) - f.axis_up).Norm(),
+    EXPECT_NEAR((jpov::RotateVector(f.rotation, Vec3f(0, 1, 0)) - f.axis_up).Norm(),
                 0.0f, 1e-4f) << "M 第 1 列应为 Y_body(上)";
-    EXPECT_NEAR((geom::RotateVector(f.rotation, Vec3f(0, 0, 1)) - f.axis_forward).Norm(),
+    EXPECT_NEAR((jpov::RotateVector(f.rotation, Vec3f(0, 0, 1)) - f.axis_forward).Norm(),
                 0.0f, 1e-4f) << "M 第 2 列应为 Z_body(前)";
 }
 
@@ -71,18 +71,18 @@ void ExpectColumnsAreAxes(const BodyFrame& f) {
 //   W(j) = W(parent) ⊗ B(j) ⊗ P(j)
 // ⚠️ **不能**用 `Rb(j) ⊗ P(j)` 代入：那个等式只在**父骨处于 rest**时成立，
 //    父骨一有 pose，W(parent) 就把父骨的偏差带进来。本文件曾因此写出错误断言（伪失败）。
-std::vector<geom::Quaternion<float>> WorldRotations(const SkeletonType& skel,
+std::vector<jpov::Quaternion<float>> WorldRotations(const SkeletonType& skel,
                                                     const SkeletonPose& pose) {
     const size_t n = skel.joints.size();
-    std::vector<geom::Quaternion<float>> w(n);
+    std::vector<jpov::Quaternion<float>> w(n);
     for (size_t j = 0; j < n; ++j) {
-        const geom::Quaternion<float> b = skel.bind_rotation.empty()
-                                             ? geom::Quaternion<float>::Identity()
+        const jpov::Quaternion<float> b = skel.bind_rotation.empty()
+                                             ? jpov::Quaternion<float>::Identity()
                                              : skel.bind_rotation[j];
-        const geom::Quaternion<float> p = (pose.joint_rotation.empty())
-                                             ? geom::Quaternion<float>::Identity()
+        const jpov::Quaternion<float> p = (pose.joint_rotation.empty())
+                                             ? jpov::Quaternion<float>::Identity()
                                              : pose.joint_rotation[j];
-        const geom::Quaternion<float> local = (b * p).Normalized();
+        const jpov::Quaternion<float> local = (b * p).Normalized();
         const int par = skel.joints[j].parent;
         w[j] = (par == kSkeletonNoParent)
                    ? local
@@ -92,9 +92,9 @@ std::vector<geom::Quaternion<float>> WorldRotations(const SkeletonType& skel,
 }
 
 // 沿树复算某骨的**世界朝向**（独立实现，用于偏差断言）。
-geom::Quaternion<float> WorldRotationOf(const SkeletonType& skel, const SkeletonPose& pose,
+jpov::Quaternion<float> WorldRotationOf(const SkeletonType& skel, const SkeletonPose& pose,
                                         int idx) {
-    const std::vector<geom::Quaternion<float>> all = WorldRotations(skel, pose);
+    const std::vector<jpov::Quaternion<float>> all = WorldRotations(skel, pose);
     return all[static_cast<size_t>(idx)];
 }
 
@@ -106,23 +106,23 @@ geom::Quaternion<float> WorldRotationOf(const SkeletonType& skel, const Skeleton
 //     · 而"局部 pose P"**不**逐骨一致（子骨会因父骨转动而不同）——P 只有根一级才一致。
 //   所以断言必须落在 deviation 上；拿 P 去比会得到"看上去有 bug"的伪失败（本文件曾踩）。
 struct Deviation {
-    geom::Quaternion<float> q;      // 旋转量（在本骨 rest 世界里表达）
+    jpov::Quaternion<float> q;      // 旋转量（在本骨 rest 世界里表达）
     float angle_deg = 0.0f;         // q 的旋转角（∈[0,180]）
 };
 
 // 按 header 定义复算偏差（独立路径：自己沿树算 W，不调被测的 RetargetPose）。
 Deviation ComputeDeviation(const SkeletonType& skel, const SkeletonPose& pose, int idx) {
-    const std::vector<geom::Quaternion<float>> rb = RestWorldRotations(skel);
+    const std::vector<jpov::Quaternion<float>> rb = RestWorldRotations(skel);
     const size_t i = static_cast<size_t>(idx);
-    const geom::Quaternion<float> world = WorldRotationOf(skel, pose, idx);
+    const jpov::Quaternion<float> world = WorldRotationOf(skel, pose, idx);
     Deviation d;
-    geom::Quaternion<float> q = (rb[i].Conjugate() * world).Normalized();
+    jpov::Quaternion<float> q = (rb[i].Conjugate() * world).Normalized();
     // 规范化到 w ≥ 0（q 与 −q 表示同一旋转，不规范化会让比对结果随机翻符号）。
     if (q.w < 0.0f) {
-        q = geom::Quaternion<float>(-q.x, -q.y, -q.z, -q.w);
+        q = jpov::Quaternion<float>(-q.x, -q.y, -q.z, -q.w);
     }
     d.q = q;
-    d.angle_deg = QuatAngleDeg(q, geom::Quaternion<float>::Identity());
+    d.angle_deg = QuatAngleDeg(q, jpov::Quaternion<float>::Identity());
     return d;
 }
 
@@ -136,7 +136,7 @@ TEST(SkeletonRetargetTest, BodyFrameTposeFacingZIsIdentity) {
     const BodyFrame f = EstimateBodyFrame(s);
     ASSERT_TRUE(f.valid);
     EXPECT_NEAR(f.yaw_deg, 0.0f, 1e-3f);
-    EXPECT_NEAR(QuatAngleDeg(f.rotation, geom::Quaternion<float>::Identity()), 0.0f, 1e-3f);
+    EXPECT_NEAR(QuatAngleDeg(f.rotation, jpov::Quaternion<float>::Identity()), 0.0f, 1e-3f);
     EXPECT_NEAR((f.axis_left - Vec3f(1, 0, 0)).Norm(), 0.0f, 1e-4f);
     EXPECT_NEAR((f.axis_up - Vec3f(0, 1, 0)).Norm(), 0.0f, 1e-4f);
     EXPECT_NEAR((f.axis_forward - Vec3f(0, 0, 1)).Norm(), 0.0f, 1e-4f);
@@ -148,7 +148,7 @@ TEST(SkeletonRetargetTest, BodyFrameTposeFacingZIsIdentity) {
 // 整具骨架绕 Y 转 θ ⇒ M 应 = 同角度 yaw（含 ±90°、180°、负角）。
 TEST(SkeletonRetargetTest, BodyFrameFollowsRootYaw) {
     for (const float deg : {30.0f, 90.0f, 180.0f, -90.0f, -150.0f}) {
-        const geom::Quaternion<float> q = RotYDeg(deg);
+        const jpov::Quaternion<float> q = RotYDeg(deg);
         const SkeletonType s =
             MakeTposeHands("mixamorig:LeftHand", "mixamorig:RightHand", 0.5f, q);
         const BodyFrame f = EstimateBodyFrame(s);
@@ -198,7 +198,7 @@ TEST(SkeletonRetargetTest, BodyFrameInvalidWhenSpanParallelToUp) {
     s.joints.push_back(MakeJoint(kSkeletonNoParent, 0.0f, 0.0f, 0.0f, "mixamorig:Hips"));
     s.joints.push_back(MakeJoint(0, 0.0f, 0.3f, 0.0f, "mixamorig:RightHand"));
     s.joints.push_back(MakeJoint(0, 0.0f, 0.6f, 0.0f, "mixamorig:LeftHand"));
-    s.bind_rotation.assign(3, geom::Quaternion<float>::Identity());
+    s.bind_rotation.assign(3, jpov::Quaternion<float>::Identity());
     s.Validate();
     EXPECT_FALSE(EstimateBodyFrame(s).valid);
 }
@@ -223,7 +223,7 @@ TEST(SkeletonRetargetTest, BodyFrameOfOfficialMixamo23) {
     EXPECT_NEAR(f.axis_left.x(), 1.0f, 0.05f) << "轴 = ("
         << f.axis_left.x() << "," << f.axis_left.y() << "," << f.axis_left.z() << ")";
     EXPECT_NEAR(f.yaw_deg, 0.0f, 3.0f) << "官方 Mixamo 骨架应面朝 +Z（左 = +X）";
-    LOG(INFO) << "Mixamo23 人体随动系: yaw=" << f.yaw_deg << "° axis_left=("
+    JPOV_LOG_INFO() << "Mixamo23 人体随动系: yaw=" << f.yaw_deg << "° axis_left=("
               << f.axis_left.x() << "," << f.axis_left.y() << "," << f.axis_left.z()
               << ") axis_forward=(" << f.axis_forward.x() << "," << f.axis_forward.y()
               << "," << f.axis_forward.z() << ")";
@@ -299,42 +299,42 @@ GeoChain MakeGeoArmChain(float root_yaw_deg = 0.0f,
                        0.0f * d.y() - 1.0f * d.x());
         const float s = ax.Norm();
         if (s < 1e-9f) {
-            if (c > 0.0f) return geom::Quaternion<float>::Identity();
-            return geom::Quaternion<float>(1.0f, 0.0f, 0.0f, 0.0f);  // 180° 绕 X
+            if (c > 0.0f) return jpov::Quaternion<float>::Identity();
+            return jpov::Quaternion<float>(1.0f, 0.0f, 0.0f, 0.0f);  // 180° 绕 X
         }
-        const geom::Quaternion<float> q(ax.x() / s, ax.y() / s, ax.z() / s,
+        const jpov::Quaternion<float> q(ax.x() / s, ax.y() / s, ax.z() / s,
                                         std::cos(std::acos(c) * 0.5f));
         const float half = std::acos(c) * 0.5f;
-        return geom::Quaternion<float>(ax.x() / s * std::sin(half),
+        return jpov::Quaternion<float>(ax.x() / s * std::sin(half),
                                        ax.y() / s * std::sin(half),
                                        ax.z() / s * std::sin(half), std::cos(half))
             .Normalized();
     };
 
     // 整体 yaw 作用的 world 位置与方向。
-    const geom::Quaternion<float> qyaw = RotYDeg(root_yaw_deg);
+    const jpov::Quaternion<float> qyaw = RotYDeg(root_yaw_deg);
     Vec3f pos[n];
     for (int i = 0; i < n; ++i) {
-        pos[i] = geom::RotateVector(qyaw, Vec3f(specs[i].x, specs[i].y, specs[i].z));
+        pos[i] = jpov::RotateVector(qyaw, Vec3f(specs[i].x, specs[i].y, specs[i].z));
     }
     Vec3f wdir[n];
     for (int i = 0; i < n; ++i) {
-        wdir[i] = geom::RotateVector(qyaw, dir[i]);
+        wdir[i] = jpov::RotateVector(qyaw, dir[i]);
     }
 
     GeoChain g;
     g.type.joints.resize(n);
-    g.type.bind_rotation.assign(n, geom::Quaternion<float>::Identity());
+    g.type.bind_rotation.assign(n, jpov::Quaternion<float>::Identity());
     // 逐层算：rest 世界旋转 Rw(i) = Rw(父) · bind(i)；要求 Rw(i)·ŷ = wdir[i]。
     // ⇒ bind(i) = Rw(父)⁻¹ · (使 ŷ → wdir[i] 的旋转)，再叠不可见 roll。
-    std::vector<geom::Quaternion<float>> rw(n, geom::Quaternion<float>::Identity());
+    std::vector<jpov::Quaternion<float>> rw(n, jpov::Quaternion<float>::Identity());
     for (int i = 0; i < n; ++i) {
         const int p = specs[i].parent;
-        const geom::Quaternion<float> rw_parent =
-            (p == kSkeletonNoParent) ? geom::Quaternion<float>::Identity() : rw[p];
+        const jpov::Quaternion<float> rw_parent =
+            (p == kSkeletonNoParent) ? jpov::Quaternion<float>::Identity() : rw[p];
         // 本骨局部系里“指向子骨”的方向 = Rw(父)⁻¹·wdir[i]（因为 bind 后要对齐 wdir）。
-        const Vec3f d_local = geom::RotateVector(rw_parent.Conjugate(), wdir[i]);
-        geom::Quaternion<float> bind = rot_from_y(d_local);
+        const Vec3f d_local = jpov::RotateVector(rw_parent.Conjugate(), wdir[i]);
+        jpov::Quaternion<float> bind = rot_from_y(d_local);
         // 叠不可见 roll（绕自身骨轴 = 局部 +Y —— 不影响 Rw·ŷ）。
         float roll_deg = 0.0f;
         if (i < static_cast<int>(rolls.size())) roll_deg = rolls[static_cast<size_t>(i)];
@@ -347,7 +347,7 @@ GeoChain MakeGeoArmChain(float root_yaw_deg = 0.0f,
         } else {
             const Vec3f delta(pos[i].x() - pos[p].x(), pos[i].y() - pos[p].y(),
                               pos[i].z() - pos[p].z());
-            g.type.joints[i].rest_offset = geom::RotateVector(rw_parent.Conjugate(), delta);
+            g.type.joints[i].rest_offset = jpov::RotateVector(rw_parent.Conjugate(), delta);
         }
         g.type.joints[i].parent = p;
         g.type.joints[i].name = names[i];
@@ -358,9 +358,9 @@ GeoChain MakeGeoArmChain(float root_yaw_deg = 0.0f,
 
 // 把骨架绕 Y 转 yaw（几何整体旋转）：改 root 的 bind + 把所有 rest_offset 跟着转。
 void YawSkeletonInPlace(SkeletonType* s, float yaw_deg) {
-    const geom::Quaternion<float> q = RotYDeg(yaw_deg);
+    const jpov::Quaternion<float> q = RotYDeg(yaw_deg);
     for (auto& j : s->joints) {
-        j.rest_offset = geom::RotateVector(q, j.rest_offset);
+        j.rest_offset = jpov::RotateVector(q, j.rest_offset);
     }
     s->bind_rotation[0] = (q * s->bind_rotation[0]).Normalized();
     s->Validate();
@@ -383,9 +383,9 @@ TEST(SkeletonRetargetTest, BodyRetargetZeroErrorForIdenticalGeometry) {
 
         // 源给一段动作（每骨绕世界某轴转）。
         SkeletonPose sp = SkeletonPose::Identity(10);
-        sp.joint_rotation[1] = geom::Quaternion<float>::FromAxisAngle(Vec3f(0, 0, 1), 0.3f);
-        sp.joint_rotation[3] = geom::Quaternion<float>::FromAxisAngle(Vec3f(1, 0, 0), 0.4f);
-        sp.joint_rotation[4] = geom::Quaternion<float>::FromAxisAngle(Vec3f(0, 1, 0), -0.5f);
+        sp.joint_rotation[1] = jpov::Quaternion<float>::FromAxisAngle(Vec3f(0, 0, 1), 0.3f);
+        sp.joint_rotation[3] = jpov::Quaternion<float>::FromAxisAngle(Vec3f(1, 0, 0), 0.4f);
+        sp.joint_rotation[4] = jpov::Quaternion<float>::FromAxisAngle(Vec3f(0, 1, 0), -0.5f);
 
         const SkeletonPose out = BodyRetargetOnePose(tgt.type, src.type, sp);
 
@@ -396,16 +396,16 @@ TEST(SkeletonRetargetTest, BodyRetargetZeroErrorForIdenticalGeometry) {
         const std::vector<Quatf> ws = WorldRotations(src.type, sp);
         const std::vector<Quatf> wt = WorldRotations(tgt.type, out);
         for (size_t j = 0; j < ws.size(); ++j) {
-            const Vec3f dS = geom::RotateVector(ws[j], Vec3f(0, 1, 0));
-            const Vec3f want = geom::RotateVector(plan.q_body, dS);
-            const Vec3f dT = geom::RotateVector(wt[j], Vec3f(0, 1, 0));
+            const Vec3f dS = jpov::RotateVector(ws[j], Vec3f(0, 1, 0));
+            const Vec3f want = jpov::RotateVector(plan.q_body, dS);
+            const Vec3f dT = jpov::RotateVector(wt[j], Vec3f(0, 1, 0));
             float c = want.x() * dT.x() + want.y() * dT.y() + want.z() * dT.z();
             c = std::max(-1.0f, std::min(1.0f, c));
             EXPECT_NEAR(std::acos(c) * 180.0f / kPi, 0.0f, 0.5f)
                 << "yaw=" << yaw << " joint=" << j << " '"
                 << src.type.joints[j].name << "' 骨指向应 = Q_body·源指向（零误差）";
         }
-        LOG(INFO) << "BodyRetarget 几何一致 yaw=" << yaw << "°: Q_body="
+        JPOV_LOG_INFO() << "BodyRetarget 几何一致 yaw=" << yaw << "°: Q_body="
                   << plan.q_body_angle_deg << "° 全部骨指向零误差";
     }
 }
@@ -419,16 +419,16 @@ TEST(SkeletonRetargetTest, BodyRetargetHandlesRealOrientationDifference) {
     EXPECT_NEAR(plan.q_body_angle_deg, 90.0f, 1.0f);
 
     SkeletonPose sp = SkeletonPose::Identity(10);
-    sp.joint_rotation[3] = geom::Quaternion<float>::FromAxisAngle(Vec3f(0, 0, 1), 0.5f);
+    sp.joint_rotation[3] = jpov::Quaternion<float>::FromAxisAngle(Vec3f(0, 0, 1), 0.5f);
     const SkeletonPose out = BodyRetargetOnePose(tgt.type, src.type, sp);
 
     // 目标骨指向 应 = Q_body 作用于源骨指向（几何一致的旋转对应）。
     const std::vector<Quatf> ws = WorldRotations(src.type, sp);
     const std::vector<Quatf> wt = WorldRotations(tgt.type, out);
     for (size_t j = 0; j < ws.size(); ++j) {
-        const Vec3f dS = geom::RotateVector(ws[j], Vec3f(0, 1, 0));
-        const Vec3f want = geom::RotateVector(plan.q_body, dS);
-        const Vec3f dT = geom::RotateVector(wt[j], Vec3f(0, 1, 0));
+        const Vec3f dS = jpov::RotateVector(ws[j], Vec3f(0, 1, 0));
+        const Vec3f want = jpov::RotateVector(plan.q_body, dS);
+        const Vec3f dT = jpov::RotateVector(wt[j], Vec3f(0, 1, 0));
         float c = want.x() * dT.x() + want.y() * dT.y() + want.z() * dT.z();
         c = std::max(-1.0f, std::min(1.0f, c));
         EXPECT_NEAR(std::acos(c) * 180.0f / kPi, 0.0f, 0.5f)
@@ -443,7 +443,7 @@ TEST(SkeletonRetargetTest, BodyRetargetIdentitySourceGivesIdentityTarget) {
     const SkeletonPose out =
         BodyRetargetOnePose(tgt.type, src.type, SkeletonPose::Identity(10));
     for (size_t j = 0; j < out.joint_rotation.size(); ++j) {
-        EXPECT_NEAR(QuatAngleDeg(out.joint_rotation[j], geom::Quaternion<float>::Identity()),
+        EXPECT_NEAR(QuatAngleDeg(out.joint_rotation[j], jpov::Quaternion<float>::Identity()),
                     0.0f, 1e-3f)
             << "joint " << j << " 源不动 ⇒ 目标保持自己 rest";
     }
@@ -465,12 +465,12 @@ TEST(SkeletonRetargetTest, BodyRetargetUnmatchedStaysAtRest) {
     EXPECT_EQ(plan.source_of_target[3], -1);
 
     SkeletonPose sp = SkeletonPose::Identity(10);
-    sp.joint_rotation[4] = geom::Quaternion<float>::FromAxisAngle(Vec3f(0, 1, 0), 0.7f);
+    sp.joint_rotation[4] = jpov::Quaternion<float>::FromAxisAngle(Vec3f(0, 1, 0), 0.7f);
     const SkeletonPose out = BodyRetargetOnePose(tgt, src, sp);
-    EXPECT_NEAR(QuatAngleDeg(out.joint_rotation[3], geom::Quaternion<float>::Identity()),
+    EXPECT_NEAR(QuatAngleDeg(out.joint_rotation[3], jpov::Quaternion<float>::Identity()),
                 0.0f, 1e-4f)
         << "未命中的目标骨必须保持自身 rest";
-    EXPECT_NEAR(QuatAngleDeg(out.joint_rotation[4], geom::Quaternion<float>::Identity()),
+    EXPECT_NEAR(QuatAngleDeg(out.joint_rotation[4], jpov::Quaternion<float>::Identity()),
                 0.0f, 1e-4f)
         << "未命中的目标骨必须保持自身 rest";
 }
@@ -625,7 +625,7 @@ TEST(SkeletonRetargetTest, RootOffsetScaleUsesHipsNotWrapperRoot) {
     wrapped.joints[0].parent = kSkeletonNoParent;
     wrapped.joints[0].name = "Root";                              // 包装层
     wrapped.joints[0].rest_offset = Vec3f(0.0f, 0.0f, -0.0045f);  // 导出残差（高度≈0）
-    wrapped.bind_rotation[0] = geom::Quaternion<float>::Identity();
+    wrapped.bind_rotation[0] = jpov::Quaternion<float>::Identity();
     for (size_t i = 0; i < tgt.joints.size(); ++i) {
         SkeletonJoint j = tgt.joints[i];
         j.parent = (j.parent == kSkeletonNoParent) ? 0 : j.parent + 1;

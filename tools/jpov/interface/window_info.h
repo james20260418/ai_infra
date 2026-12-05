@@ -15,7 +15,7 @@
 
 #include <cmath>
 
-#include <glog/logging.h>
+#include "tools/jpov/interface/log.h"
 
 namespace jpov {
 
@@ -32,7 +32,7 @@ struct WindowInfo {
 
     // 宽高比（width / height），用于投影矩阵计算
     float AspectRatio() const {
-        CHECK_GT(height, 0.0f);
+        JPOV_CHECK_GT(height, 0.0f);
         return width / height;
     }
 };

@@ -10,7 +10,7 @@
 #include <utility>
 #include <vector>
 
-#include "geom/common/vec.h"
+#include "tools/jpov/interface/geom.h"
 #include "tools/jpov/tools/util/nearest_point_matcher_3d.h"
 
 namespace jpov {
@@ -71,8 +71,8 @@ Vec3d ToUp(const Vec3d& v) {
   return Vec3d{ v.x, v.z, -v.y };
 }
 
-geom::Vec3<double> ToGeom(const Vec3d& v) {
-  return geom::Vec3<double>(v.x, v.y, v.z);
+jpov::Vec3<double> ToGeom(const Vec3d& v) {
+  return jpov::Vec3<double>(v.x, v.y, v.z);
 }
 
 // ----------------------------- 采样 -----------------------------
@@ -173,10 +173,10 @@ Hierarchy BuildHierarchy(const std::vector<SampledPolyline>& polys) {
   hierarchy.root = root;
 
   // 每条折线拿自己的起点去问「最近的其他折线」= 父枝。
-  std::vector<std::vector<geom::Vec3<double>>> polylines;
+  std::vector<std::vector<jpov::Vec3<double>>> polylines;
   polylines.reserve(static_cast<std::size_t>(count));
   for (const SampledPolyline& polyline : polys) {
-    std::vector<geom::Vec3<double>> converted;
+    std::vector<jpov::Vec3<double>> converted;
     converted.reserve(polyline.points.size());
     for (const Vec3d& point : polyline.points) {
       converted.push_back(ToGeom(point));
@@ -829,7 +829,7 @@ bool BuildShape(const SaplingDump& dump, const BuildOptions& options, Shape* out
   if (!dump.leaf_vertices.empty()) {
     // 骨架采样点的「点云」查询：叶卡的 anchor 取**最近的采样点**（不是最近线段），
     // 与 Python 版一致（这样同一圈上的顶点拿到同一个 anchor，卡片不会被剪切）。
-    std::vector<std::vector<geom::Vec3<double>>> point_cloud;
+    std::vector<std::vector<jpov::Vec3<double>>> point_cloud;
     std::vector<int> point_branch;
     std::vector<int> point_local;
     for (std::size_t i = 0; i < polys_up.size(); ++i) {

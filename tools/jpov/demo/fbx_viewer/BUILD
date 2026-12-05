@@ -23,6 +23,8 @@ cc_library(
     ],
     visibility = ["//visibility:public"],
     deps = [
+        "//tools/jpov/interface:geom",
+
         "//tools/jpov:view_config",
         "//tools/jpov/include/jpov:jpov",
         "//tools/jpov/interface:animation_sampler",
@@ -88,6 +90,8 @@ cc_test(
         "//tools/jpov/assets/models:mixamo_male_glb_data",
     ],
     deps = [
+        "//tools/jpov/interface:geom",
+
         ":fbx_viewer_app",
         "//geom/common:quaternion",
         "//tools/jpov/interface:skeleton_types",
@@ -112,6 +116,10 @@ cc_test(
     name = "fbx_viewer_playback_test",
     srcs = ["fbx_viewer_playback_test.cc"],
     deps = [
+        "//tools/jpov/interface:geom",
+
+        "//tools/jpov/interface:skeleton_retarget",
+
         ":fbx_viewer_app",
         "//geom/common:quaternion",
         "//tools/jpov/interface:animation_sampler",

@@ -61,10 +61,11 @@
 #include <utility>
 #include <vector>
 
-#include "geom/common/check.h"
+#include "tools/jpov/interface/geom.h"
 #include "geom/common/grid.h"
 #include "geom/common/grid_map.h"
-#include "geom/common/vec.h"
+#include "tools/jpov/interface/geom.h"
+#include <glog/logging.h>
 
 namespace jpov {
 namespace util {
@@ -81,7 +82,7 @@ namespace util {
 template <typename T>
 class NearestPointMatcher3d {
  public:
-  using Vec3 = geom::Vec3<T>;
+  using Vec3 = jpov::Vec3<T>;
   using Grid = geom::Grid<3, int, T>;
   using CellIndex = typename Grid::Indice;
 

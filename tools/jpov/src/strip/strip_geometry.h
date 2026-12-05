@@ -24,6 +24,7 @@
 #include <glog/logging.h>
 
 #include "tools/jpov/interface/strip_types.h"
+#include "tools/jpov/interface/geom.h"
 
 namespace jpov {
 
@@ -556,7 +557,7 @@ inline constexpr float kSmoothMaxWidenScale = 8.0f;
 
 namespace smooth_internal {
 
-// 加减/数乘/点积用 geom::Vec3 自带的运算符与 Dot() 成员，这里只补 Hermite 需要的两个。
+// 加减/数乘/点积用 jpov::Vec3 自带的运算符与 Dot() 成员，这里只补 Hermite 需要的两个。
 inline Vec3f Lerp(const Vec3f& a, const Vec3f& b, float t) {
     return Vec3f{a.x() + (b.x() - a.x()) * t, a.y() + (b.y() - a.y()) * t,
                  a.z() + (b.z() - a.z()) * t};

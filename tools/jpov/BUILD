@@ -395,6 +395,9 @@ cc_binary(
     name = "jpov_ui_demo",
     srcs = ["demo/jpov_ui_demo.cc"],
     deps = [
+        "//tools/jpov/interface:render_command",
+        "//tools/jpov/interface:ui",
+
         "//tools/jpov:viewer_render_preference",
         "//tools/jpov:ui_demo_panel",
         "//tools/jpov/include/jpov:jpov",
@@ -409,6 +412,9 @@ cc_binary(
     name = "jpov_ui_demo.exe",
     srcs = ["demo/jpov_ui_demo.cc"],
     deps = [
+        "//tools/jpov/interface:render_command",
+        "//tools/jpov/interface:ui",
+
         "//tools/jpov:viewer_render_preference",
         "//tools/jpov:ui_demo_panel",
         "//tools/jpov/include/jpov:jpov",
@@ -443,6 +449,9 @@ cc_binary(
     name = "jpov_sp_ui_demo",
     srcs = ["demo/sp_ui_demo.cc"],
     deps = [
+        "//tools/jpov/interface:render_command",
+        "//tools/jpov/sp_ui:sp_ui",
+
         "//tools/jpov:viewer_render_preference",
         "//tools/jpov:sp_ui_demo_panel",
         "//tools/jpov/include/jpov:jpov",
@@ -457,6 +466,9 @@ cc_binary(
     name = "jpov_sp_ui_demo.exe",
     srcs = ["demo/sp_ui_demo.cc"],
     deps = [
+        "//tools/jpov/interface:render_command",
+        "//tools/jpov/sp_ui:sp_ui",
+
         "//tools/jpov:viewer_render_preference",
         "//tools/jpov:sp_ui_demo_panel",
         "//tools/jpov/include/jpov:jpov",
@@ -549,6 +561,8 @@ cc_library(
     hdrs = ["demo/soft_mesh_viewer_app.h"],
     visibility = ["//visibility:public"],
     deps = [
+        "//tools/jpov/src:geom_bridge",
+
         "//tools/jpov:view_config",
         "//tools/jpov/include/jpov:jpov",
         "//tools/jpov/interface:ui",
@@ -663,6 +677,8 @@ cc_library(
     hdrs = ["demo/strip_viewer_app.h"],
     visibility = ["//visibility:public"],
     deps = [
+        "//tools/jpov/src/strip:strip_geometry",
+
         ":skylight_scene",
         ":view_config",
         ":viewer_app",

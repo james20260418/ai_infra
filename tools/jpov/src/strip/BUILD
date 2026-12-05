@@ -6,6 +6,8 @@ cc_library(
     hdrs = ["strip_geometry.h"],
     visibility = ["//visibility:public"],
     deps = [
+        "//tools/jpov/interface:geom",
+
         "//tools/jpov/interface:strip_types",
         "@glog_static//:glog",
     ],

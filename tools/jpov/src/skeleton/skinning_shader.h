@@ -1,3 +1,4 @@
+#include "tools/jpov/interface/geom.h"
 // JPOV skeleton skinning — 蒙皮顶点/片元着色器 + 渲染入口
 //
 // 目的：把「rest mesh 顶点 (带 JOINTS_0/WEIGHTS_0) 经 SkeletonManager 的 pose atlas
@@ -350,7 +351,7 @@ void ShapeByWeight(ivec4 joint, vec4 weight, vec3 v, vec3 n, vec3 t,
 //   绕“当前点”的刚体旋转 ⇒ 不会出现“下半身不动、上半身绕原地转”的腰斩。
 // 每骨用到的通道（外层/内层）由 uPartialBind 给；每通道常量（p_c + 骨号）由 uPartialChannel 给。
 
-// 四元数 Hamilton 乘法：a⊗b = 「先 b 后 a」（与 geom::Quaternion::operator* 同序）。
+// 四元数 Hamilton 乘法：a⊗b = 「先 b 后 a」（与 jpov::Quaternion::operator* 同序）。
 vec4 QuatMulP(vec4 a, vec4 b) {
     return vec4(a.w * b.xyz + b.w * a.xyz + cross(a.xyz, b.xyz),
                 a.w * b.w - dot(a.xyz, b.xyz));

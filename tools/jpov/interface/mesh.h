@@ -21,7 +21,7 @@
 //   mesh.positions = {...};
 //   mesh.uvs = {...};
 //   mesh.indices = {...};
-//   mesh.Validate();  // 校验数组对齐，非法输入 LOG(FATAL) crash
+//   mesh.Validate();  // 校验数组对齐，非法输入 JPOV_LOG_FATAL() crash
 //
 // 说明：
 //   - indices（索引）不属于 flags 位掩码：indexed mesh 渲染必需，
@@ -35,8 +35,8 @@
 #include <limits>
 #include <vector>
 
-#include <glog/logging.h>
-#include "geom/common/vec.h"
+#include "tools/jpov/interface/log.h"
+#include "tools/jpov/interface/geom.h"
 #include "tools/jpov/interface/pbr_material.h"  // kNumBaseTintColors（tint 索引空间单一来源）
 
 namespace jpov {
@@ -44,8 +44,8 @@ namespace jpov {
 // ==================== 类型别名 ====================
 
 // 复用 geom 库的向量类型（与 render_command.h / camera.h 一致）
-using Vec2f = geom::Vec2<float>;
-using Vec3f = geom::Vec3<float>;
+using Vec2f = jpov::Vec2<float>;
+using Vec3f = jpov::Vec3<float>;
 
 // 骨骼蒙皮每顶点固定 4 组 joint/weight（与 Danis 伪代码 int32_t[4]/float[4] 对应），
 // 由 joint_indices / joint_weights 数组元素类型直接表达，无需运行时配置。
@@ -92,7 +92,7 @@ inline bool WindScalarIsFinite(float v) {
 //   - positions 非空（至少 1 个顶点）
 //   - positions.size() 必须能被子属性长度整除，保证每个顶点都有完整属性
 //   - indices 可为空（non-indexed），非空时按 triangle list 语义使用
-//   - 元素数量（vertex_count）上限以内置宏约束，超限 LOG(FATAL)
+//   - 元素数量（vertex_count）上限以内置宏约束，超限 JPOV_LOG_FATAL()
 //
 // Validate() 在数据就绪后显式调用一次；渲染前调用方可确保数据合法。
 struct MeshData {
@@ -194,7 +194,7 @@ struct MeshData {
                                     const Vec3f& translation);
 
     // 校验各数组长度与 positions 一致、flag 声明与数据匹配。
-    // 非法输入（长度不一致 / 缺 position / 骨骼 flag 但数据缺失）→ LOG(FATAL) crash。
+    // 非法输入（长度不一致 / 缺 position / 骨骼 flag 但数据缺失）→ JPOV_LOG_FATAL() crash。
     //
     // Pre-condition: 调用前应已设置 flags 并填充各数组。
     void Validate() const;
@@ -213,36 +213,36 @@ inline void MeshData::Validate() const {
     const size_t vcount = positions.size();
 
     // 1. 至少 1 个顶点
-    CHECK_GT(vcount, 0u) << "MeshData::Validate: positions 不能为空";
+    JPOV_CHECK_GT(vcount, 0u) << "MeshData::Validate: positions 不能为空";
 
     // 2. 位置属性必有（flags 必须声明 kPosition）
-    CHECK(MeshHasFlag(flags, MeshVertexFlags::kPosition))
+    JPOV_CHECK(MeshHasFlag(flags, MeshVertexFlags::kPosition))
         << "MeshData::Validate: kPosition 为必有属性，flags 必须包含它";
 
     // 3. 各可选属性：非空数组长度必须与 positions 一致
     if (!normals.empty()) {
-        CHECK_EQ(normals.size(), vcount)
+        JPOV_CHECK_EQ(normals.size(), vcount)
             << "MeshData::Validate: normals.size() != positions.size()";
     }
     if (!uvs.empty()) {
-        CHECK_EQ(uvs.size(), vcount)
+        JPOV_CHECK_EQ(uvs.size(), vcount)
             << "MeshData::Validate: uvs.size() != positions.size()";
     }
     if (!tangents.empty()) {
-        CHECK_EQ(tangents.size(), vcount)
+        JPOV_CHECK_EQ(tangents.size(), vcount)
             << "MeshData::Validate: tangents.size() != positions.size()";
     }
     if (!relaxations.empty()) {
-        CHECK_EQ(relaxations.size(), vcount)
+        JPOV_CHECK_EQ(relaxations.size(), vcount)
             << "MeshData::Validate: relaxations.size() != positions.size()";
     }
     // base tint：逐顶点 uint8 索引，值域 0..kNumBaseTintColors（0 = 不换色）。
     //   越界 id 会让片元着色器取不到调色板（静默不变色），故必须在注册时崩。
     if (!base_tint.empty()) {
-        CHECK_EQ(base_tint.size(), vcount)
+        JPOV_CHECK_EQ(base_tint.size(), vcount)
             << "MeshData::Validate: base_tint.size() != positions.size()";
         for (size_t i = 0; i < base_tint.size(); ++i) {
-            CHECK_LE(static_cast<int>(base_tint[i]), kNumBaseTintColors)
+            JPOV_CHECK_LE(static_cast<int>(base_tint[i]), kNumBaseTintColors)
                 << "MeshData::Validate: base_tint[" << i << "] = "
                 << static_cast<int>(base_tint[i]) << " 越界（合法 0.."
                 << kNumBaseTintColors << "，0 = 不换色）";
@@ -250,78 +250,78 @@ inline void MeshData::Validate() const {
     }
     // 植被风：逐顶点 (joint_id, phase) 须与顶点数对齐；有关节下标就一定要有表。
     if (!wind_link.empty()) {
-        CHECK_EQ(wind_link.size(), vcount)
+        JPOV_CHECK_EQ(wind_link.size(), vcount)
             << "MeshData::Validate: wind_link.size() != positions.size()";
-        CHECK(!wind_joints.empty())
+        JPOV_CHECK(!wind_joints.empty())
             << "MeshData::Validate: 有 wind_link 但无 wind_joints 关节表";
     }
     for (const Vec2f& wl : wind_link) {
-        CHECK_GE(wl.x(), 0.0f) << "MeshData::Validate: wind_link 关节下标为负";
-        CHECK_LT(static_cast<size_t>(wl.x()), wind_joints.size())
+        JPOV_CHECK_GE(wl.x(), 0.0f) << "MeshData::Validate: wind_link 关节下标为负";
+        JPOV_CHECK_LT(static_cast<size_t>(wl.x()), wind_joints.size())
             << "MeshData::Validate: wind_link 关节下标越出关节表";
-        CHECK_GE(wl.y(), 0.0f) << "MeshData::Validate: wind_link 相位为负";
-        CHECK_LT(wl.y(), 1.0f) << "MeshData::Validate: wind_link 相位应落在 [0,1)";
+        JPOV_CHECK_GE(wl.y(), 0.0f) << "MeshData::Validate: wind_link 相位为负";
+        JPOV_CHECK_LT(wl.y(), 1.0f) << "MeshData::Validate: wind_link 相位应落在 [0,1)";
     }
     if (!joint_indices.empty()) {
-        CHECK_EQ(joint_indices.size(), vcount)
+        JPOV_CHECK_EQ(joint_indices.size(), vcount)
             << "MeshData::Validate: joint_indices.size() != positions.size()";
     }
     if (!joint_weights.empty()) {
-        CHECK_EQ(joint_weights.size(), vcount)
+        JPOV_CHECK_EQ(joint_weights.size(), vcount)
             << "MeshData::Validate: joint_weights.size() != positions.size()";
     }
 
     // 4. flags 声明与数据一致性
     if (MeshHasFlag(flags, MeshVertexFlags::kNormal)) {
-        CHECK_EQ(normals.size(), vcount)
+        JPOV_CHECK_EQ(normals.size(), vcount)
             << "MeshData::Validate: flags 声明 kNormal 但 normals 长度不一致或缺数据";
     } else {
-        CHECK(normals.empty())
+        JPOV_CHECK(normals.empty())
             << "MeshData::Validate: 未声明 kNormal 但 normals 非空";
     }
 
     if (MeshHasFlag(flags, MeshVertexFlags::kUV)) {
-        CHECK_EQ(uvs.size(), vcount)
+        JPOV_CHECK_EQ(uvs.size(), vcount)
             << "MeshData::Validate: flags 声明 kUV 但 uvs 长度不一致或缺数据";
     } else {
-        CHECK(uvs.empty())
+        JPOV_CHECK(uvs.empty())
             << "MeshData::Validate: 未声明 kUV 但 uvs 非空";
     }
 
     if (MeshHasFlag(flags, MeshVertexFlags::kTangent)) {
-        CHECK_EQ(tangents.size(), vcount)
+        JPOV_CHECK_EQ(tangents.size(), vcount)
             << "MeshData::Validate: flags 声明 kTangent 但 tangents 长度不一致或缺数据";
         // TBN 需要 normal + uv 才能从纹理推导切线空间
-        CHECK(MeshHasFlag(flags, MeshVertexFlags::kNormal))
+        JPOV_CHECK(MeshHasFlag(flags, MeshVertexFlags::kNormal))
             << "MeshData::Validate: flags 声明 kTangent 但未声明 kNormal";
-        CHECK(MeshHasFlag(flags, MeshVertexFlags::kUV))
+        JPOV_CHECK(MeshHasFlag(flags, MeshVertexFlags::kUV))
             << "MeshData::Validate: flags 声明 kTangent 但未声明 kUV";
     } else {
-        CHECK(tangents.empty())
+        JPOV_CHECK(tangents.empty())
             << "MeshData::Validate: 未声明 kTangent 但 tangents 非空";
     }
 
     if (MeshHasFlag(flags, MeshVertexFlags::kRelax)) {
-        CHECK_EQ(relaxations.size(), vcount)
+        JPOV_CHECK_EQ(relaxations.size(), vcount)
             << "MeshData::Validate: flags 声明 kRelax 但 relaxations 长度不一致或缺数据";
     } else {
-        CHECK(relaxations.empty())
+        JPOV_CHECK(relaxations.empty())
             << "MeshData::Validate: 未声明 kRelax 但 relaxations 非空";
     }
 
     if (MeshHasFlag(flags, MeshVertexFlags::kBaseTint)) {
-        CHECK_EQ(base_tint.size(), vcount)
+        JPOV_CHECK_EQ(base_tint.size(), vcount)
             << "MeshData::Validate: flags 声明 kBaseTint 但 base_tint 长度不一致或缺数据";
     } else {
-        CHECK(base_tint.empty())
+        JPOV_CHECK(base_tint.empty())
             << "MeshData::Validate: 未声明 kBaseTint 但 base_tint 非空";
     }
 
     if (MeshHasFlag(flags, MeshVertexFlags::kWind)) {
-        CHECK_EQ(wind_link.size(), vcount)
+        JPOV_CHECK_EQ(wind_link.size(), vcount)
             << "MeshData::Validate: flags 声明 kWind 但 wind_link 长度不一致或缺数据";
     } else {
-        CHECK(wind_link.empty())
+        JPOV_CHECK(wind_link.empty())
             << "MeshData::Validate: 未声明 kWind 但 wind_link 非空";
     }
     // 关节表内容：**引擎会拿它算数**（载入期算 cum 链长、VS 逐 texelFetch），
@@ -333,29 +333,29 @@ inline void MeshData::Validate() const {
     for (size_t i = 0; i < wind_joints.size(); ++i) {
         const WindJoint& j = wind_joints[i];
         for (int a = 0; a < 3; ++a) {
-            CHECK(WindScalarIsFinite(j.pivot[a]))
+            JPOV_CHECK(WindScalarIsFinite(j.pivot[a]))
                 << "MeshData::Validate: wind_joints[" << i << "].pivot 非有限数";
         }
         // parent 用 float 存（资产 7 float/关节）但语义是下标：先按范围兜住（NaN/±Inf
         // 在这里必然为假），再确认是整数值 —— 否则“3.7 这种值”在 VS 里会四舍五入到 4。
-        CHECK(j.parent >= -1.0f && j.parent < static_cast<float>(wind_joints.size()))
+        JPOV_CHECK(j.parent >= -1.0f && j.parent < static_cast<float>(wind_joints.size()))
             << "MeshData::Validate: wind_joints[" << i << "].parent = " << j.parent
             << " 越出关节表（合法值：-1 或 [0, " << wind_joints.size() << ")）";
         const int parent = static_cast<int>(j.parent);   // 已被上式夹进 [-1, N) ⇒ 转换安全
-        CHECK(j.parent == static_cast<float>(parent))
+        JPOV_CHECK(j.parent == static_cast<float>(parent))
             << "MeshData::Validate: wind_joints[" << i << "].parent 必须是整数（-1 = 根），当前 "
             << j.parent;
-        CHECK(WindScalarIsFinite(j.level) && j.level >= 0.0f)
+        JPOV_CHECK(WindScalarIsFinite(j.level) && j.level >= 0.0f)
             << "MeshData::Validate: wind_joints[" << i << "].level 必须是非负有限数";
-        CHECK(WindScalarIsFinite(j.phase))
+        JPOV_CHECK(WindScalarIsFinite(j.phase))
             << "MeshData::Validate: wind_joints[" << i << "].phase 非有限数";
-        CHECK(WindScalarIsFinite(j.soft) && j.soft >= 0.0f && j.soft <= 1.0f)
+        JPOV_CHECK(WindScalarIsFinite(j.soft) && j.soft >= 0.0f && j.soft <= 1.0f)
             << "MeshData::Validate: wind_joints[" << i << "].soft 必须落在 [0,1]";
     }
 
     // kRelax 与 kWind **互斥**：二者同占顶点 loc6 的 .x/.y（次级运动通道），不能同一 mesh
     // 同时声明。kBaseTint 只占 .z ⇒ 与两者都可共存（风树也能换色 = 四季变色）。
-    CHECK(!(MeshHasFlag(flags, MeshVertexFlags::kRelax) &&
+    JPOV_CHECK(!(MeshHasFlag(flags, MeshVertexFlags::kRelax) &&
             MeshHasFlag(flags, MeshVertexFlags::kWind)))
         << "MeshData::Validate: kRelax 与 kWind 互斥（同占 loc6 的 .x/.y），不能同时声明";
 
@@ -365,18 +365,18 @@ inline void MeshData::Validate() const {
     // 「哪条路径画它，另一半特性就静默消失」——看到的是变形怪异而不是报错。
     // （2026-10-26 前这里是 loc3 属性槽冲突；顶点风改成 (joint_id, phase) 后 loc3 已释放，
     //   互斥的理由变成「渲染路径只能选一条」，约束本身保留。）
-    CHECK(!(joints_declared && MeshHasFlag(flags, MeshVertexFlags::kWind)))
+    JPOV_CHECK(!(joints_declared && MeshHasFlag(flags, MeshVertexFlags::kWind)))
         << "MeshData::Validate: kWind 与 kJoints 互斥（风 VS 与蒙皮 VS 不组合）";
     if (joints_declared) {
         // 5. 骨骼 flag 时 joint_indices / joint_weights 必须成对存在且对齐
-        CHECK_EQ(joint_indices.size(), vcount)
+        JPOV_CHECK_EQ(joint_indices.size(), vcount)
             << "MeshData::Validate: flags 声明 kJoints 但 joint_indices 缺失或长度不一致";
-        CHECK_EQ(joint_weights.size(), vcount)
+        JPOV_CHECK_EQ(joint_weights.size(), vcount)
             << "MeshData::Validate: flags 声明 kJoints 但 joint_weights 缺失或长度不一致";
     } else {
-        CHECK(joint_indices.empty())
+        JPOV_CHECK(joint_indices.empty())
             << "MeshData::Validate: 未声明 kJoints 但 joint_indices 非空";
-        CHECK(joint_weights.empty())
+        JPOV_CHECK(joint_weights.empty())
             << "MeshData::Validate: 未声明 kJoints 但 joint_weights 非空";
     }
 }
@@ -384,9 +384,9 @@ inline void MeshData::Validate() const {
 inline MeshData MeshData::MakeBox(float front_half_width,
                                   float up_half_width,
                                   float left_half_width) {
-    CHECK_GT(front_half_width, 0.0f) << "MakeBox: front_half_width 必须 > 0";
-    CHECK_GT(up_half_width, 0.0f) << "MakeBox: up_half_width 必须 > 0";
-    CHECK_GT(left_half_width, 0.0f) << "MakeBox: left_half_width 必须 > 0";
+    JPOV_CHECK_GT(front_half_width, 0.0f) << "MakeBox: front_half_width 必须 > 0";
+    JPOV_CHECK_GT(up_half_width, 0.0f) << "MakeBox: up_half_width 必须 > 0";
+    JPOV_CHECK_GT(left_half_width, 0.0f) << "MakeBox: left_half_width 必须 > 0";
 
     const float fw = front_half_width;
     const float uw = up_half_width;
@@ -466,8 +466,8 @@ inline MeshData MeshData::MakeOrientedBox(float front_half_width,
     const float u_len = std::sqrt(up.x()*up.x() + up.y()*up.y() + up.z()*up.z());
     const float f_len = std::sqrt(front.x()*front.x() + front.y()*front.y() +
                                   front.z()*front.z());
-    CHECK_GT(u_len, 1e-8f) << "MakeOrientedBox: up 向量不能为零";
-    CHECK_GT(f_len, 1e-8f) << "MakeOrientedBox: front 向量不能为零";
+    JPOV_CHECK_GT(u_len, 1e-8f) << "MakeOrientedBox: up 向量不能为零";
+    JPOV_CHECK_GT(f_len, 1e-8f) << "MakeOrientedBox: front 向量不能为零";
 
     const Vec3f upn(up.x()/u_len, up.y()/u_len, up.z()/u_len);
     const Vec3f frn(front.x()/f_len, front.y()/f_len, front.z()/f_len);
@@ -478,7 +478,7 @@ inline MeshData MeshData::MakeOrientedBox(float front_half_width,
                upn.x()*frn.y() - upn.y()*frn.x());
     const float l_len = std::sqrt(left.x()*left.x() + left.y()*left.y() +
                                   left.z()*left.z());
-    CHECK_GT(l_len, 1e-8f)
+    JPOV_CHECK_GT(l_len, 1e-8f)
         << "MakeOrientedBox: up 与 front 平行（cross 退化），无法确定朝向";
     left = Vec3f(left.x()/l_len, left.y()/l_len, left.z()/l_len);
 
@@ -489,7 +489,7 @@ inline MeshData MeshData::MakeOrientedBox(float front_half_width,
                  frn.z() - proj*upn.z());
     const float fo_len = std::sqrt(f_orth.x()*f_orth.x() + f_orth.y()*f_orth.y() +
                                    f_orth.z()*f_orth.z());
-    CHECK_GT(fo_len, 1e-8f)
+    JPOV_CHECK_GT(fo_len, 1e-8f)
         << "MakeOrientedBox: up 与 front 近乎平行，正交化后退化";
     f_orth = Vec3f(f_orth.x()/fo_len, f_orth.y()/fo_len, f_orth.z()/fo_len);
 

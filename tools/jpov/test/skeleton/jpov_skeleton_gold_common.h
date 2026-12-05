@@ -14,6 +14,7 @@
 #include "glog/logging.h"
 
 #include "geom/math/dual_quat.h"
+#include "tools/jpov/src/geom_bridge.h"
 #include "tools/jpov/include/jpov/jpov.h"
 #include "tools/jpov/interface/gltf_object.h"
 #include "tools/jpov/src/gltf_loader.h"
@@ -142,7 +143,7 @@ inline std::vector<jpov::SkeletonPose> MakeMultiPoses(int bone_count) {
             if (deg > 180.0f) deg -= 360.0f;
             if (deg <= -180.0f) deg += 360.0f;
             const float half = 0.5f * deg * 3.14159265358979323846f / 180.0f;
-            p.joint_rotation[b] = geom::Quaternion<float>(0.0f, 0.0f,
+            p.joint_rotation[b] = jpov::Quaternion<float>(0.0f, 0.0f,
                                                           std::sin(half),
                                                           std::cos(half));
         }
@@ -190,11 +191,12 @@ inline std::vector<geom::math::Mat4> SkinMatricesOnCpuForTest(
     std::vector<Mat4> jw(bone), sm(bone);
     for (int j = 0; j < bone; ++j) {
         const geom::Quaternion<float> bind =
-            type.bind_rotation.empty() ? geom::Quaternion<float>::Identity()
-                                       : type.bind_rotation[j];
+            type.bind_rotation.empty()
+                ? geom::Quaternion<float>::Identity()
+                : jpov::geom_bridge::ToGeom(type.bind_rotation[j]);
         const geom::Quaternion<float> pr =
             pose.joint_rotation.size() > static_cast<size_t>(j)
-                ? pose.joint_rotation[j]
+                ? jpov::geom_bridge::ToGeom(pose.joint_rotation[j])
                 : geom::Quaternion<float>::Identity();
         // ⚠️ 与 skeleton_manager.cc 的烘焙**同一条规则**（2026-09-20 接线 root-motion）：
         //   顶层骨（parent == kSkeletonNoParent）的平移多吃一项 pose.root_offset。
@@ -207,7 +209,8 @@ inline std::vector<geom::math::Mat4> SkinMatricesOnCpuForTest(
                               off.y() + pose.root_offset.y(),
                               off.z() + pose.root_offset.z());
         }
-        const Mat4 local = geom::math::JointLocal(off, bind, pr);
+        const Mat4 local =
+            geom::math::JointLocal(jpov::geom_bridge::ToGeom(off), bind, pr);
         jw[j] = is_root
                     ? local
                     : geom::math::Mat4Mul(
@@ -280,12 +283,18 @@ inline jpov::MeshData SkinMeshOnCpuForTest(const jpov::SkeletonType& type,
             (count > 0) ? geom::math::DualQuatBlendWithReference(dqs, ws, count, ref)
                         : geom::math::DualQuatIdentity();
         // ③ 变换：位置用旋转+平移；法线/切线只用旋转（刚体混合保长，不需再归一化）。
-        out.positions[i] = geom::math::DualQuatTransformPoint(blended, rest.positions[i]);
+        out.positions[i] = jpov::geom_bridge::ToJpov(
+            geom::math::DualQuatTransformPoint(blended,
+                                               jpov::geom_bridge::ToGeom(rest.positions[i])));
         if (!rest.normals.empty()) {
-            out.normals[i] = geom::math::DualQuatRotateVector(blended, rest.normals[i]);
+            out.normals[i] = jpov::geom_bridge::ToJpov(
+                geom::math::DualQuatRotateVector(blended,
+                                                 jpov::geom_bridge::ToGeom(rest.normals[i])));
         }
         if (!rest.tangents.empty()) {
-            out.tangents[i] = geom::math::DualQuatRotateVector(blended, rest.tangents[i]);
+            out.tangents[i] = jpov::geom_bridge::ToJpov(
+                geom::math::DualQuatRotateVector(blended,
+                                                 jpov::geom_bridge::ToGeom(rest.tangents[i])));
         }
     }
     return out;

@@ -14,17 +14,16 @@
 
 #include <cmath>
 
-#include "geom/common/math_util.h"
-#include "geom/math/mat4.h"
+#include "tools/jpov/interface/geom.h"
 #include "gtest/gtest.h"
 #include "tools/jpov/interface/skeleton_types.h"
 
 namespace jpov {
 namespace {
 
-using geom::math::Mat4;
-using geom::math::Mat4Mul;
-using geom::math::Mat4TransformPoint;
+using jpov::math::Mat4;
+using jpov::math::Mat4Mul;
+using jpov::math::Mat4TransformPoint;
 
 // 把 SkeletonType + pose 沿树复合出每关节的 world（相对骨架空间原点）。
 std::vector<Mat4> ComputeJointWorld(const SkeletonType& type,
@@ -34,7 +33,7 @@ std::vector<Mat4> ComputeJointWorld(const SkeletonType& type,
     for (int j = 0; j < n; ++j) {
         const auto& bind = type.bind_rotation[static_cast<size_t>(j)];
         const auto& pr = pose.joint_rotation[static_cast<size_t>(j)];
-        const Mat4 local = geom::math::JointLocal(
+        const Mat4 local = jpov::math::JointLocal(
             type.joints[static_cast<size_t>(j)].rest_offset, bind, pr);
         const int p = type.joints[static_cast<size_t>(j)].parent;
         jw[static_cast<size_t>(j)] =
@@ -253,12 +252,12 @@ TEST(Mixamo23SkeletonTest, ComputeInverseBindPreservesDistances) {
 
         const Vec3f in_bone = Mat4TransformPoint(m, probe);
         // 探针相对关节原点的偏移（两边同一参照）。
-        const float d_bone = std::sqrt(geom::Sqr(in_bone.x() - bone_origin.x()) +
-                                       geom::Sqr(in_bone.y() - bone_origin.y()) +
-                                       geom::Sqr(in_bone.z() - bone_origin.z()));
-        const float d_world = std::sqrt(geom::Sqr(probe.x() - world_origin.x()) +
-                                        geom::Sqr(probe.y() - world_origin.y()) +
-                                        geom::Sqr(probe.z() - world_origin.z()));
+        const float d_bone = std::sqrt(jpov::Sqr(in_bone.x() - bone_origin.x()) +
+                                       jpov::Sqr(in_bone.y() - bone_origin.y()) +
+                                       jpov::Sqr(in_bone.z() - bone_origin.z()));
+        const float d_world = std::sqrt(jpov::Sqr(probe.x() - world_origin.x()) +
+                                        jpov::Sqr(probe.y() - world_origin.y()) +
+                                        jpov::Sqr(probe.z() - world_origin.z()));
         EXPECT_NEAR(d_bone, d_world, 1e-3f) << "joint " << j << " 相对原点距离不守恒（IBM 非刚性）";
         // 且关节自身世界原点必须落到骨系原点（IBM 的定义性质）。
         EXPECT_NEAR(bone_origin.x(), 0.0f, 1e-4f) << "joint " << j;
@@ -284,12 +283,12 @@ TEST(Mixamo23SkeletonTest, DistanceGateWouldCatchAWrongInverse) {
     const Vec3f world_origin = Mat4TransformPoint(jw[0], Vec3f(0, 0, 0));
     const Vec3f bone_origin = Mat4TransformPoint(m, world_origin);
     const Vec3f in_bone = Mat4TransformPoint(m, probe);
-    const float d_bone = std::sqrt(geom::Sqr(in_bone.x() - bone_origin.x()) +
-                                   geom::Sqr(in_bone.y() - bone_origin.y()) +
-                                   geom::Sqr(in_bone.z() - bone_origin.z()));
-    const float d_world = std::sqrt(geom::Sqr(probe.x() - world_origin.x()) +
-                                    geom::Sqr(probe.y() - world_origin.y()) +
-                                    geom::Sqr(probe.z() - world_origin.z()));
+    const float d_bone = std::sqrt(jpov::Sqr(in_bone.x() - bone_origin.x()) +
+                                   jpov::Sqr(in_bone.y() - bone_origin.y()) +
+                                   jpov::Sqr(in_bone.z() - bone_origin.z()));
+    const float d_world = std::sqrt(jpov::Sqr(probe.x() - world_origin.x()) +
+                                    jpov::Sqr(probe.y() - world_origin.y()) +
+                                    jpov::Sqr(probe.z() - world_origin.z()));
     // 错的 IBM 必须让距离不守恒（差值远超上一条门禁的 1e-3 容差）。
     EXPECT_GT(std::fabs(d_bone - d_world), 1e-2f)
         << "距离门禁对错误的 IBM 未能报错 → 上一条断言是恒真的";

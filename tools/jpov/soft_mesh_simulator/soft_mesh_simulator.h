@@ -54,7 +54,7 @@
 #include <glog/logging.h>
 
 #include "geom/3d/triangle_matcher_3d.h"
-#include "geom/common/vec.h"
+#include "tools/jpov/interface/geom.h"
 #include "tools/jpov/interface/mesh.h"
 
 namespace jpov {
@@ -69,10 +69,10 @@ enum class Axis { kX = 0, kY = 1, kZ = 2 };
 // 下坠/变形，包围盒随仿真推进而变化（未 Step 时等于绑定姿态的包围盒）。
 // 带 valid 标志：空网格时 min/max 未定义，调用方必须先看标志。
 struct SimBounds {
-    // 说明：这里用完整拼写 geom::Vec3<float>（而非 jpov 命名空间内的 Vec3f 别名），
+    // 说明：这里用完整拼写 jpov::Vec3<float>（而非 jpov 命名空间内的 Vec3f 别名），
     // 因为本头需要自带类型来源，避免被别名可见性牵连。
-    geom::Vec3<float> min = geom::Vec3<float>(0.0f, 0.0f, 0.0f);
-    geom::Vec3<float> max = geom::Vec3<float>(0.0f, 0.0f, 0.0f);
+    jpov::Vec3<float> min = jpov::Vec3<float>(0.0f, 0.0f, 0.0f);
+    jpov::Vec3<float> max = jpov::Vec3<float>(0.0f, 0.0f, 0.0f);
     bool valid = false;
 };
 
@@ -276,7 +276,7 @@ public:
     // 调试/单测/面板诊断用：直接暴露“该点当前受什么加速度”，使力的公式可被
     // 逐项验证（DESIGN §6 的单测需要它读力的截断效果）。
     // Pre-condition: idx < sim_point_count()；越界是调用方 bug → 崩。
-    geom::Vec3<float> AccelAtPoint(size_t idx) const {
+    jpov::Vec3<float> AccelAtPoint(size_t idx) const {
         CHECK_LT(idx, sim_positions_.size()) << "AccelAtPoint 索引越界: " << idx;
         return ComputeAccel(idx, sim_positions_[idx]);
     }
@@ -289,7 +289,7 @@ public:
 
     // 仿真点的**当前**位置（索引 0..original_point_count()-1 为原始仿真点（焊接组质心；
     // 未开焊接时 = 原始顶点），其后为虚拟顶点）。纯查询，返回常量引用。
-    const std::vector<geom::Vec3<float>>& sim_positions() const {
+    const std::vector<jpov::Vec3<float>>& sim_positions() const {
         return sim_positions_;
     }
 
@@ -405,16 +405,16 @@ public:
 
     // 平移：位置与绑定姿态 += delta；速度不变。
     // Pre-condition（不满足即 LOG(FATAL)）：已 Init；delta 各分量有限。
-    void ApplyTranslation(const geom::Vec3<float>& delta);
+    void ApplyTranslation(const jpov::Vec3<float>& delta);
 
     // 绕轴 axis、通过 pivot 的直线旋转 degrees 度（右手系逆时针）：位置与绑定姿态
     // 绕 pivot 旋转，**速度也旋转**（旋转 ⇒ 角速度）。
     // Pre-condition（不满足即 LOG(FATAL)）：已 Init；degrees / pivot 有限。
-    void ApplyRotation(Axis axis, float degrees, const geom::Vec3<float>& pivot);
+    void ApplyRotation(Axis axis, float degrees, const jpov::Vec3<float>& pivot);
 
     // 以 pivot 为中心等比缩放 factor 倍：位置与绑定姿态缩放；**速度不变**。
     // Pre-condition（不满足即 LOG(FATAL)）：已 Init；factor > 0 且有限；pivot 有限。
-    void ApplyScaling(float factor, const geom::Vec3<float>& pivot);
+    void ApplyScaling(float factor, const jpov::Vec3<float>& pivot);
 
     // ── 即时操作（**部分顶点**）：只对指定的**原始顶点子集**施加变换，其余顶点不动 ──
     //
@@ -434,17 +434,17 @@ public:
     // Pre-condition（不满足即 LOG(FATAL)）：已 Init；每个 index < original_point_count()；
     //   数值参数有限（factor > 0）。
     void ApplyPartialTranslation(const std::vector<uint32_t>& vertex_indices,
-                                 const geom::Vec3<float>& delta);
+                                 const jpov::Vec3<float>& delta);
     void ApplyPartialRotation(const std::vector<uint32_t>& vertex_indices, Axis axis,
-                              float degrees, const geom::Vec3<float>& pivot);
+                              float degrees, const jpov::Vec3<float>& pivot);
     void ApplyPartialScaling(const std::vector<uint32_t>& vertex_indices, float factor,
-                             const geom::Vec3<float>& pivot);
+                             const jpov::Vec3<float>& pivot);
 
     // ── 仿真点速度（纯查询）──
     //
     // 与 sim_positions() 同序同长：索引 0..original_point_count()-1 = 原始仿真点，
     // 其后为虚拟顶点。未 Step 过时全为 0。供单测/调试读取。
-    const std::vector<geom::Vec3<float>>& sim_velocities() const {
+    const std::vector<jpov::Vec3<float>>& sim_velocities() const {
         return sim_velocities_;
     }
 
@@ -458,7 +458,7 @@ public:
     //   其后为虚拟点。
     //   注意：全体平移也会写进本数组，但力公式用相对 offset（pij(0) = 两者之差）⇒ 平移无影响。
     // 供查看器可视化「力学参照网格」（clothing tool 的蓝色调试点）用。
-    const std::vector<geom::Vec3<float>>& reference_positions() const {
+    const std::vector<jpov::Vec3<float>>& reference_positions() const {
         return bind_positions_;
     }
 
@@ -508,17 +508,17 @@ private:
     // 仿真点集合（原始 + 虚拟）的**当前位置**。索引 0..vertex_count_-1 = 原始顶点，
     // 之后为虚拟顶点。M1 可视化与后续物理都基于这份。
     // 不变量：其前 vertex_count_ 个元素始终与 mesh_.positions 一致（见 ExtractMesh）。
-    std::vector<geom::Vec3<float>> sim_positions_;
+    std::vector<jpov::Vec3<float>> sim_positions_;
 
     // 仿真点集合的**当前速度**（与 sim_positions_ 同序同长）。
     // 积分状态之一；Reset/Init 时清零。
-    std::vector<geom::Vec3<float>> sim_velocities_;
+    std::vector<jpov::Vec3<float>> sim_velocities_;
 
     // 积分器第一趟的**半步速度**缓冲（与 sim_positions_ 同长）。
     // 作为成员复用：每个子步 resize 一次（不增不减时零开销），避免每子步堆分配。
     // 之所以需要它，是因为「前半 kick 必须全部基于旧位置算完，才能批量推进位置」——
     // 否则后算的点会读到已推进的邻居位置（半新半旧，见 IntegrateSubstep 注释）。
-    std::vector<geom::Vec3<float>> v_half_buf_;
+    std::vector<jpov::Vec3<float>> v_half_buf_;
 
     // 人体接触的**几何外侧方向**缓存（与 sim_positions_ 同长）：上一子步查到的人体
     // 外方向（单位向量）；(0,0,0) = 上一子步无接触。第一趟拿它做**预速度约束**（把
@@ -526,7 +526,7 @@ private:
     // “硬投影×硬弹簧 ⇒ 每子步位置锯齿（阻尼无效）”的关键（见 IntegrateSubstep 注释）。
     // mutable：ApplyBodyRepulsion 是**逻辑 const**（纯查询 + 位置投影，不改可观测状态），
     //   但需要把本子步查到的接触方向写进这份**跨步缓存**，故声明为 mutable。
-    mutable std::vector<geom::Vec3<float>> body_outward_buf_;
+    mutable std::vector<jpov::Vec3<float>> body_outward_buf_;
 
     // 当前重力加速度（m/s²，可负），方向 -Y。可由 SetGravity 覆盖。
     float gravity_ = kDefaultGravity;
@@ -554,12 +554,12 @@ private:
     // 故单独快照一份（Init/Reset 时更新）。
     // ⚠️ 注意：ApplyTranslation/Rotation/Scaling 会**同步变换 bind_positions_**（否则弹簧
     //   会把顶点拽回旧形状），故它反映的是“**当前变换后**的静止形状”，**不是**启动几何。
-    std::vector<geom::Vec3<float>> bind_positions_;
+    std::vector<jpov::Vec3<float>> bind_positions_;
 
     // 启动几何的**原始快照**（Init 时录入，Apply* **绝不**改它）。
     // 专供 Reset()：重置必须回到“clothing tool 启动时的样子”，而 bind_positions_ 已被
     //   即时变换污染（见上），不能直接用它（否则重置只回到“变换后的姿态”，等于没重置）。
-    std::vector<geom::Vec3<float>> startup_positions_;
+    std::vector<jpov::Vec3<float>> startup_positions_;
 
     // 当前地面高度 y（米）。低于它的顶点被投影回地面（水平面，法线 +Y）。
     float ground_y_ = kDefaultGroundY;
@@ -613,9 +613,9 @@ private:
     //   - 速度：消除沿 n 的分量，平行分量乘 body_parallel_damping_。
     // 无 matcher / 开关关 / 查询未命中则不动（缓存清零）。
     // Pre-condition: x/v != nullptr；idx < 仿真点数。
-    void ApplyBodyRepulsion(size_t idx, const geom::Vec3<float>& x_pre,
-                            geom::Vec3<float>* x /*inout*/,
-                            geom::Vec3<float>* v /*inout*/) const;
+    void ApplyBodyRepulsion(size_t idx, const jpov::Vec3<float>& x_pre,
+                            jpov::Vec3<float>* x /*inout*/,
+                            jpov::Vec3<float>* v /*inout*/) const;
 
     // ── 人体最近三角形查询（内部工具）──
     //
@@ -624,18 +624,18 @@ private:
     //   signed_dist = (p − closest)·normal：>0 体外 / <0 体内。
     struct BodyHit {
         bool ok = false;
-        geom::Vec3<double> closest = geom::Vec3<double>(0.0, 0.0, 0.0);
-        geom::Vec3<double> normal = geom::Vec3<double>(0.0, 0.0, 0.0);
+        jpov::Vec3<double> closest = jpov::Vec3<double>(0.0, 0.0, 0.0);
+        jpov::Vec3<double> normal = jpov::Vec3<double>(0.0, 0.0, 0.0);
         double signed_dist = 0.0;
     };
     // 查 p 的最近人体三角形（借 body_matcher_）。
-    BodyHit QueryBody(const geom::Vec3<double>& p) const;
+    BodyHit QueryBody(const jpov::Vec3<double>& p) const;
     // 「带 buffer 的体内」判定：命中且 signed_dist < body_buffer_（buffer=0 即严格体内）。
-    bool IsInsideBodyWithBuffer(const geom::Vec3<double>& p) const;
+    bool IsInsideBodyWithBuffer(const jpov::Vec3<double>& p) const;
     // 在 [outside, inside] 上二分 rounds 轮，返回**离 inside 最近**的“不在体内(带 buffer)”点。
     // Pre-condition: inside 在体内；outside 通常在外（若也在内，结果退化为 outside）。
-    geom::Vec3<double> BisectEscapeBoundary(const geom::Vec3<double>& outside,
-                                            const geom::Vec3<double>& inside,
+    jpov::Vec3<double> BisectEscapeBoundary(const jpov::Vec3<double>& outside,
+                                            const jpov::Vec3<double>& inside,
                                             int rounds) const;
 
     // ⭐ 该点在某位置受到的**总加速度** a(x) = (重力 + 弹簧力场) / m。
@@ -653,7 +653,7 @@ private:
     //    才能调本函数（这正是“KDK 两趟”结构的原因）。
     //
     // idx = 该点在 sim_positions_ 中的下标（力场需要它去查 neighbors_[idx]）。
-    geom::Vec3<float> ComputeAccel(size_t idx, const geom::Vec3<float>& x) const;
+    jpov::Vec3<float> ComputeAccel(size_t idx, const jpov::Vec3<float>& x) const;
 };
 
 }  // namespace soft_mesh_simulator

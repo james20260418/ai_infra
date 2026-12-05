@@ -19,7 +19,7 @@
 
 #include <glog/logging.h>
 
-#include "geom/common/quaternion.h"
+#include "tools/jpov/interface/geom.h"
 #include "tools/jpov/demo/fbx_viewer/skeleton_pose_transfer.h"
 #include "tools/jpov/interface/skeleton_types.h"
 #include "tools/jpov/src/fbx_loader.h"
@@ -30,9 +30,9 @@ namespace {
 
 constexpr float kPi = 3.14159265358979323846f;
 
-geom::Quaternion<float> RotAxis(float ax, float ay, float az, float deg) {
-    const geom::Vec3<float> axis(ax, ay, az);
-    return geom::Quaternion<float>::FromAxisAngle(axis, deg * kPi / 180.0f);
+jpov::Quaternion<float> RotAxis(float ax, float ay, float az, float deg) {
+    const jpov::Vec3<float> axis(ax, ay, az);
+    return jpov::Quaternion<float>::FromAxisAngle(axis, deg * kPi / 180.0f);
 }
 
 // 骨架工厂：骨名为 name0..nameN，直链（0 为根）。
@@ -48,7 +48,7 @@ jpov::SkeletonType MakeChain(const std::vector<std::string>& names) {
     return s;
 }
 
-jpov::SkeletonPose MakePose(const std::vector<geom::Quaternion<float>>& rots) {
+jpov::SkeletonPose MakePose(const std::vector<jpov::Quaternion<float>>& rots) {
     jpov::SkeletonPose p;
     p.bone_count = static_cast<int>(rots.size());
     p.joint_rotation = rots;
@@ -65,15 +65,15 @@ int IndexOf(const jpov::SkeletonType& s, const std::string& name) {
 }
 
 // 骨架 + 位姿 → 每关节世界朝向（旋转部分，沿树累积）：W[j] = W[parent]·R(bind_j)·R(pose_j)
-std::vector<geom::Quaternion<float>> WorldRot(const jpov::SkeletonType& s,
+std::vector<jpov::Quaternion<float>> WorldRot(const jpov::SkeletonType& s,
                                               const jpov::SkeletonPose& p) {
-    std::vector<geom::Quaternion<float>> w(s.joints.size());
+    std::vector<jpov::Quaternion<float>> w(s.joints.size());
     for (size_t j = 0; j < s.joints.size(); ++j) {
-        const geom::Quaternion<float> bind = s.bind_rotation.empty()
-            ? geom::Quaternion<float>::Identity() : s.bind_rotation[j];
-        const geom::Quaternion<float> pose = p.joint_rotation.empty()
-            ? geom::Quaternion<float>::Identity() : p.joint_rotation[j];
-        const geom::Quaternion<float> local = bind * pose;
+        const jpov::Quaternion<float> bind = s.bind_rotation.empty()
+            ? jpov::Quaternion<float>::Identity() : s.bind_rotation[j];
+        const jpov::Quaternion<float> pose = p.joint_rotation.empty()
+            ? jpov::Quaternion<float>::Identity() : p.joint_rotation[j];
+        const jpov::Quaternion<float> local = bind * pose;
         const int par = s.joints[j].parent;
         w[j] = (par == jpov::kSkeletonNoParent)
                    ? local
@@ -83,18 +83,18 @@ std::vector<geom::Quaternion<float>> WorldRot(const jpov::SkeletonType& s,
 }
 
 // 骨段（父→子）的世界方向（单位向量）：dir_j = normalize(W[parent] · rest_offset_j)
-geom::Vec3<float> BoneDirection(const jpov::SkeletonType& s,
-                                const std::vector<geom::Quaternion<float>>& w,
+jpov::Vec3<float> BoneDirection(const jpov::SkeletonType& s,
+                                const std::vector<jpov::Quaternion<float>>& w,
                                 size_t j) {
     const int par = s.joints[j].parent;
-    const geom::Vec3<float> off = s.joints[j].rest_offset;
+    const jpov::Vec3<float> off = s.joints[j].rest_offset;
     if (par == jpov::kSkeletonNoParent) {
         return off.Unit();
     }
-    return geom::RotateVector(w[static_cast<size_t>(par)], off.Unit());
+    return jpov::RotateVector(w[static_cast<size_t>(par)], off.Unit());
 }
 
-float AngleBetweenDeg(const geom::Vec3<float>& a, const geom::Vec3<float>& b) {
+float AngleBetweenDeg(const jpov::Vec3<float>& a, const jpov::Vec3<float>& b) {
     const float d = std::max(-1.0f, std::min(1.0f, a.Dot(b)));
     return std::acos(d) * 180.0f / kPi;
 }
@@ -106,8 +106,8 @@ void TestMappingByName() {
     // 目标：LeftArm, Hips, Unknown（3 骨，顺序不同 + 含一个源里没有的骨）
     const jpov::SkeletonType dst = MakeChain({"LeftArm", "Hips", "Unknown"});
 
-    const geom::Quaternion<float> q_hips = RotAxis(1, 0, 0, 30);
-    const geom::Quaternion<float> q_arm = RotAxis(0, 1, 0, 70);
+    const jpov::Quaternion<float> q_hips = RotAxis(1, 0, 0, 30);
+    const jpov::Quaternion<float> q_arm = RotAxis(0, 1, 0, 70);
     const jpov::SkeletonPose src_pose =
         MakePose({q_hips, RotAxis(0, 0, 1, 10), q_arm, RotAxis(1, 0, 0, 5)});
 
@@ -122,7 +122,7 @@ void TestMappingByName() {
     // 命中骨：**数值原样**（逐分量相等 —— 本函数刻意不做任何重定向/共轭）。
     const int i_arm = IndexOf(dst, "LeftArm");
     const int i_hips = IndexOf(dst, "Hips");
-    const geom::Quaternion<float>& got_arm = dst_pose.joint_rotation[i_arm];
+    const jpov::Quaternion<float>& got_arm = dst_pose.joint_rotation[i_arm];
     CHECK_EQ(got_arm.x, q_arm.x);
     CHECK_EQ(got_arm.y, q_arm.y);
     CHECK_EQ(got_arm.z, q_arm.z);
@@ -130,7 +130,7 @@ void TestMappingByName() {
     CHECK_EQ(dst_pose.joint_rotation[i_hips].x, q_hips.x);
     CHECK_EQ(dst_pose.joint_rotation[i_hips].w, q_hips.w);
     // 未命中骨：identity（|w|=1，x/y/z=0）。
-    const geom::Quaternion<float>& got_unknown =
+    const jpov::Quaternion<float>& got_unknown =
         dst_pose.joint_rotation[IndexOf(dst, "Unknown")];
     CHECK_EQ(got_unknown.x, 0.0f);
     CHECK_EQ(got_unknown.y, 0.0f);
@@ -150,7 +150,7 @@ void TestEmptySourcePoseIsRest() {
         jpov_fbx_viewer::TransferPoseByNameNoRetarget(src, jpov::SkeletonPose{},
                                                       dst, &dst_pose);
     CHECK_EQ(st.mapped, 2) << "骨架里两根同名骨都应计为命中（命中数与源 pose 内容无关）";
-    for (const geom::Quaternion<float>& q : dst_pose.joint_rotation) {
+    for (const jpov::Quaternion<float>& q : dst_pose.joint_rotation) {
         CHECK_EQ(q.w, 1.0f) << "源没有旋转可搬 → 目标全部 identity";
         CHECK_LT(std::fabs(q.x) + std::fabs(q.y) + std::fabs(q.z), 1e-6f);
     }
@@ -179,8 +179,8 @@ void TestNaiveTransferIsWrongOnRealAssets() {
     CHECK_GT(st.mapped, 15) << "两个资产应有大量同名骨（实测 22/23）";
 
     // 两侧各自的世界朝向 / 骨段方向。
-    const std::vector<geom::Quaternion<float>> w_src = WorldRot(src, clip.frames[0]);
-    const std::vector<geom::Quaternion<float>> w_dst = WorldRot(dst, dst_pose);
+    const std::vector<jpov::Quaternion<float>> w_src = WorldRot(src, clip.frames[0]);
+    const std::vector<jpov::Quaternion<float>> w_dst = WorldRot(dst, dst_pose);
 
     // 逐骨比"骨段方向"（父→子，肉眼看到的那根杆的方向）：应差很远。
     float max_dir = 0.0f;

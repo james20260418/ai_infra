@@ -23,6 +23,7 @@
 #include "tools/jpov/demo/skylight_scene.h"   // 复用 MakeGroundQuad / MakeSkyLighting / DirFromAngles
 #include "tools/jpov/test/test_utils.h"       // GetModelsDir / GetTestDataDir
 #include "tools/common/utils.h"
+#include <glog/logging.h>
 
 namespace jpov_fog_gold {
 

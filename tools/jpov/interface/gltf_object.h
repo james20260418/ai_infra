@@ -24,6 +24,17 @@
 
 namespace jpov {
 
+// LoadGltf 的加载选项（公开类型）。
+//
+// 定义在这里而不是 src/gltf_loader.h：它出现在 JPOV::LoadGltf 的签名里，
+// 用户必须能写出这个类型（此前藏在私有头里，只能靠默认参数调用）。
+struct GltfLoadOptions {
+    // 源文件长度单位 → 米的换算系数。
+    //   <= 0：自动（读 asset.extras.jpov_unit / unit；没有则按 glTF 规范当米 = 1.0）。
+    //   >  0：以此为准（显式覆盖，例：cm 资产传 0.01）。
+    float unit_meters = 0.0f;
+};
+
 // 一个 glTF primitive = 一份 GPU 几何 + 一份材质。
 //
 // mesh_id: 该 primitive 经 MeshManager 上传后得到的句柄

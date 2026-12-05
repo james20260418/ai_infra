@@ -23,6 +23,7 @@
 #include <limits>
 
 #include "tools/jpov/interface/camera.h"   // Vec3f（header-only，无 GL）
+#include <glog/logging.h>
 
 namespace jpov {
 namespace water {

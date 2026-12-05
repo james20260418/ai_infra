@@ -19,6 +19,8 @@ cc_library(
     hdrs = ["mocap_types.h"],
     visibility = ["//visibility:public"],
     deps = [
+        "//tools/jpov/interface:geom",
+
         "//geom/common:vec",
         "//tools/jpov/interface:mixamo23_skeleton",
         "@glog_static//:glog",
@@ -31,6 +33,8 @@ cc_library(
     hdrs = ["mocap_math.h"],
     visibility = ["//visibility:public"],
     deps = [
+        "//tools/jpov/interface:geom",
+
         "//geom/common:vec",
         "@glog_static//:glog",
     ],
@@ -42,6 +46,8 @@ cc_library(
     hdrs = ["mocap_landmarks.h"],
     visibility = ["//visibility:public"],
     deps = [
+        "//tools/jpov/interface:geom",
+
         ":mocap_types",
         "//geom/common:vec",
         "@glog_static//:glog",
@@ -55,6 +61,8 @@ cc_library(
     hdrs = ["mocap_algorithms.h"],
     visibility = ["//visibility:public"],
     deps = [
+        "//tools/jpov/interface:geom",
+
         ":mocap_landmarks",
         ":mocap_math",
         ":mocap_types",
@@ -72,6 +80,8 @@ cc_library(
     hdrs = ["mocap_fit.h"],
     visibility = ["//visibility:public"],
     deps = [
+        "//tools/jpov/interface:geom",
+
         ":mocap_landmarks",
         ":mocap_math",
         ":mocap_types",
@@ -90,6 +100,8 @@ cc_library(
     hdrs = ["mocap_io.h"],
     visibility = ["//visibility:public"],
     deps = [
+        "//tools/jpov/interface:geom",
+
         ":mocap_types",
         "//third_party/nlohmann-json:json",
         "//tools/jpov/interface:mixamo23_skeleton",
@@ -118,6 +130,10 @@ cc_test(
     name = "mocap_fit_test",
     srcs = ["mocap_fit_test.cc"],
     deps = [
+        "//tools/jpov/interface:geom",
+
+        "//tools/jpov/mocap/algo:mocap_math",
+
         ":mocap_algorithms",
         ":mocap_fit",
         ":mocap_landmarks",
