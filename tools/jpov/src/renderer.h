@@ -42,6 +42,7 @@
 #include "tools/jpov/src/skeleton/skeleton_manager.h"
 #include "tools/jpov/src/skeleton/skinning_shader.h"
 #include "tools/jpov/src/texture_manager.h"
+#include <glog/logging.h>
 
 struct GLFWwindow;
 

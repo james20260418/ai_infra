@@ -79,6 +79,8 @@ cc_test(
     name = "ssr_filter_test",
     srcs = ["ssr_filter_test.cc"],
     deps = [
+        "//tools/jpov/src:shader_manager",
+
         "//tools/jpov/include/jpov:jpov",
         "//tools/jpov/src/ssr:ssr_filter",
         "@glog_static//:glog",

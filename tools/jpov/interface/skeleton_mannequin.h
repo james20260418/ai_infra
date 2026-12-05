@@ -21,9 +21,8 @@
 #include <string>
 #include <vector>
 
-#include <glog/logging.h>
-#include "geom/common/quaternion.h"
-#include "geom/common/vec.h"
+#include "tools/jpov/interface/log.h"
+#include "tools/jpov/interface/geom.h"
 #include "tools/jpov/interface/mesh.h"
 #include "tools/jpov/interface/skeleton_types.h"
 
@@ -78,8 +77,8 @@ namespace mannequin_internal {
 
 inline void AddVertex(MeshData* mesh, const Vec3f& position, const Vec3f& normal,
                       int joint) {
-    CHECK(mesh != nullptr);
-    CHECK_GE(joint, 0);
+    JPOV_CHECK(mesh != nullptr);
+    JPOV_CHECK_GE(joint, 0);
     mesh->positions.push_back(position);
     mesh->normals.push_back(normal.Norm() > 1e-8f ? normal.Unit() : Vec3f{0, 1, 0});
     mesh->joint_indices.push_back(std::array<int32_t, 4>{joint, 0, 0, 0});
@@ -91,7 +90,7 @@ inline Vec3f AnyPerpendicular(const Vec3f& axis) {
     Vec3f u = Vec3f{axis.y() * candidate.z() - axis.z() * candidate.y(),
                     axis.z() * candidate.x() - axis.x() * candidate.z(),
                     axis.x() * candidate.y() - axis.y() * candidate.x()};
-    CHECK_GT(u.Norm(), 1e-6f) << "AnyPerpendicular: 轴退化";
+    JPOV_CHECK_GT(u.Norm(), 1e-6f) << "AnyPerpendicular: 轴退化";
     return u.Unit();
 }
 
@@ -174,16 +173,16 @@ inline void AddSphere(MeshData* mesh, const Vec3f& center, float radius, int joi
 inline MeshData BuildMannequinMeshInBoneSpace(const SkeletonType& skeleton,
                                               float radius_scale = 1.0f) {
     skeleton.Validate();
-    CHECK_GT(radius_scale, 0.0f)
+    JPOV_CHECK_GT(radius_scale, 0.0f)
         << "BuildMannequinMeshInBoneSpace: radius_scale 必须 >0";
 
     // rest 世界朝向 + 位置（与 skeleton_mesh.h 同一条复合规则）。
     const size_t n = skeleton.joints.size();
-    std::vector<geom::Quaternion<float>> world_rot(n, geom::Quaternion<float>::Identity());
+    std::vector<jpov::Quaternion<float>> world_rot(n, jpov::Quaternion<float>::Identity());
     std::vector<Vec3f> world_pos(n, Vec3f{});
     for (size_t j = 0; j < n; ++j) {
-        const geom::Quaternion<float> bind = skeleton.bind_rotation.empty()
-                                                 ? geom::Quaternion<float>::Identity()
+        const jpov::Quaternion<float> bind = skeleton.bind_rotation.empty()
+                                                 ? jpov::Quaternion<float>::Identity()
                                                  : skeleton.bind_rotation[j];
         const int p = skeleton.joints[j].parent;
         world_rot[j] = (p == kSkeletonNoParent ? bind
@@ -193,7 +192,7 @@ inline MeshData BuildMannequinMeshInBoneSpace(const SkeletonType& skeleton,
             world_pos[j] = skeleton.joints[j].rest_offset;
         } else {
             world_pos[j] = world_pos[static_cast<size_t>(p)] +
-                           geom::RotateVector(world_rot[static_cast<size_t>(p)],
+                           jpov::RotateVector(world_rot[static_cast<size_t>(p)],
                                               skeleton.joints[j].rest_offset);
         }
     }
@@ -234,7 +233,7 @@ inline MeshData BuildMannequinMeshInBoneSpace(const SkeletonType& skeleton,
     // 头：Head 骨段很短，单独给一个更大的球（人台辨识度主要靠头）。
     for (size_t j = 0; j < n; ++j) {
         if (skeleton.joints[j].name.find("Head") != std::string::npos) {
-            const Vec3f head_dir = geom::RotateVector(
+            const Vec3f head_dir = jpov::RotateVector(
                 world_rot[j], Vec3f{0.0f, 1.0f, 0.0f});
             mannequin_internal::AddSphere(
                 &mesh, world_pos[j] + head_dir * (0.070f * radius_scale),

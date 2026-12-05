@@ -67,6 +67,8 @@ cc_library(
     ],
     visibility = ["//visibility:public"],
     deps = [
+        "//tools/jpov/src/fog:fog_renderer",
+
         ":convex_hull_tiles",
         "//tools/jpov/interface:render_command",
         "@glog_static//:glog",
@@ -79,6 +81,8 @@ cc_test(
     name = "fog_lower_test",
     srcs = ["fog_lower_test.cc"],
     deps = [
+        "//tools/jpov/src/fog:fog_renderer",
+
         ":fog_lower",
         "@glog_static//:glog",
         "@gtest//:gtest_main",
@@ -94,6 +98,8 @@ cc_library(
     hdrs = ["convex_hull_tiles.h"],
     visibility = ["//visibility:public"],
     deps = [
+        "//tools/jpov/interface:geom",
+
         "//geom/common:check",
         "//geom/common:vec",
     ],
@@ -126,6 +132,8 @@ cc_test(
     name = "fog_contract_test",
     srcs = ["fog_contract_test.cc"],
     deps = [
+        "//tools/jpov/src/fog:fog_renderer",
+
         ":fog_lower",
         ":fog_shader",
         "@gtest//:gtest_main",

@@ -15,11 +15,11 @@
 
 #include <cstdint>
 
-#include "geom/common/vec.h"
+#include "tools/jpov/interface/geom.h"
 
 namespace jpov {
 
-using Vec3f = geom::Vec3<float>;
+using Vec3f = jpov::Vec3f;
 
 // 一团体积火的绘制命令（世界空间，一次性描述整团）。
 struct VolumeFireCommand {

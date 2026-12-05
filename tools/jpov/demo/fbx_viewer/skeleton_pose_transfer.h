@@ -29,6 +29,7 @@
 #include <glog/logging.h>
 
 #include "tools/jpov/interface/skeleton_types.h"
+#include "tools/jpov/interface/geom.h"
 
 namespace jpov_fbx_viewer {
 
@@ -74,7 +75,7 @@ inline PoseTransferStats TransferPoseByNameNoRetarget(
     stats.target_bones = dst_type.bone_count();
     dst_pose->bone_count = stats.target_bones;
     dst_pose->joint_rotation.assign(static_cast<size_t>(stats.target_bones),
-                                    geom::Quaternion<float>::Identity());
+                                    jpov::Quaternion<float>::Identity());
     dst_pose->root_offset = jpov::Vec3f(0.0f, 0.0f, 0.0f);
 
     for (size_t i = 0; i < dst_type.joints.size(); ++i) {

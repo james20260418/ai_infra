@@ -34,6 +34,7 @@
 #include <string>
 
 #include "tools/jpov/interface/mesh.h"
+#include <glog/logging.h>
 
 namespace jpov {
 

@@ -7,6 +7,8 @@ cc_test(
     name = "sp_ui_gold_test",
     srcs = ["sp_ui_gold_test.cc"],
     deps = [
+        "//tools/jpov/interface:input_snapshot",
+
         "//tools/jpov:sp_ui_demo_panel",
         "//tools/jpov/interface:render_command",
         "//tools/jpov/sp_ui:sp_ui",

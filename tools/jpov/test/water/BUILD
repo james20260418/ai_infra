@@ -36,6 +36,8 @@ cc_test(
     name = "water_skin_gpu_test",
     srcs = ["water_skin_gpu_test.cc"],
     deps = [
+        "//tools/jpov/src/water:water_medium_math",
+
         "//tools/jpov/include/jpov:jpov",
         "//tools/jpov/src/lighting:ggx_specular",
         "//tools/jpov/src:shader_manager",
@@ -67,6 +69,8 @@ cc_test(
     name = "water_skin_math_test",
     srcs = ["water_skin_math_test.cc"],
     deps = [
+        "//tools/jpov/interface:camera",
+
         "//tools/jpov/src/lighting:ggx_specular",
         "//tools/jpov/src/water:water_skin_math",
         "@gtest//:gtest_main",

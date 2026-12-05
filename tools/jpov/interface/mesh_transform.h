@@ -66,9 +66,8 @@
 
 #include <cmath>
 
-#include <glog/logging.h>
-#include "geom/common/quaternion.h"
-#include "geom/common/vec.h"
+#include "tools/jpov/interface/log.h"
+#include "tools/jpov/interface/geom.h"
 #include "tools/jpov/interface/mesh.h"
 #include "tools/jpov/interface/skeleton_types.h"
 
@@ -90,16 +89,16 @@ struct PlacementBasis {
     Vec3f front;  // 正交化 + 归一化后的 front
 };
 
-// Pre-condition: up / front 非零且不平行（cross 非退化），否则 LOG(FATAL)。
+// Pre-condition: up / front 非零且不平行（cross 非退化），否则 JPOV_LOG_FATAL()。
 inline PlacementBasis MakePlacementBasis(const Vec3f& up, const Vec3f& front) {
     const float u_len = std::sqrt(up.x() * up.x() + up.y() * up.y() +
                                   up.z() * up.z());
-    CHECK_GT(u_len, 1e-8f) << "MakePlacementBasis: up 向量不能为零";
+    JPOV_CHECK_GT(u_len, 1e-8f) << "MakePlacementBasis: up 向量不能为零";
     const Vec3f upn(up.x() / u_len, up.y() / u_len, up.z() / u_len);
 
     const float f_len = std::sqrt(front.x() * front.x() + front.y() * front.y() +
                                   front.z() * front.z());
-    CHECK_GT(f_len, 1e-8f) << "MakePlacementBasis: front 向量不能为零";
+    JPOV_CHECK_GT(f_len, 1e-8f) << "MakePlacementBasis: front 向量不能为零";
     const Vec3f frn(front.x() / f_len, front.y() / f_len, front.z() / f_len);
 
     // left = normalize(cross(upn, frn))
@@ -107,7 +106,7 @@ inline PlacementBasis MakePlacementBasis(const Vec3f& up, const Vec3f& front) {
             upn.z() * frn.x() - upn.x() * frn.z(),
             upn.x() * frn.y() - upn.y() * frn.x());
     const float l_len = std::sqrt(l.x() * l.x() + l.y() * l.y() + l.z() * l.z());
-    CHECK_GT(l_len, 1e-8f)
+    JPOV_CHECK_GT(l_len, 1e-8f)
         << "MakePlacementBasis: up 与 front 平行（cross 退化），无法确定朝向";
     l = Vec3f(l.x() / l_len, l.y() / l_len, l.z() / l_len);
 
@@ -118,7 +117,7 @@ inline PlacementBasis MakePlacementBasis(const Vec3f& up, const Vec3f& front) {
     const float fo_len = std::sqrt(f_orth.x() * f_orth.x() +
                                    f_orth.y() * f_orth.y() +
                                    f_orth.z() * f_orth.z());
-    CHECK_GT(fo_len, 1e-8f)
+    JPOV_CHECK_GT(fo_len, 1e-8f)
         << "MakePlacementBasis: up 与 front 近乎平行，正交化后退化";
     f_orth = Vec3f(f_orth.x() / fo_len, f_orth.y() / fo_len, f_orth.z() / fo_len);
 
@@ -139,14 +138,14 @@ inline Vec3f RotateByBasis(const PlacementBasis& b, const Vec3f& v) {
 
 // 由标准正交旋转基构造单位四元数（用于 bind_rotation 共轭）。
 // 用 Shepperd 法（选最大对角元分支）避免 trace 接近 0 时的数值不稳。
-inline geom::Quaternion<float> QuaternionFromBasis(const PlacementBasis& b) {
+inline jpov::Quaternion<float> QuaternionFromBasis(const PlacementBasis& b) {
     // 3x3 元素（列主序）：col0=left, col1=up, col2=front。
     const float m00 = b.left.x(),  m10 = b.left.y(),  m20 = b.left.z();
     const float m01 = b.up.x(),    m11 = b.up.y(),    m21 = b.up.z();
     const float m02 = b.front.x(), m12 = b.front.y(), m22 = b.front.z();
     const float trace = m00 + m11 + m22;
 
-    geom::Quaternion<float> q;
+    jpov::Quaternion<float> q;
     if (trace > 0.0f) {
         const float s = std::sqrt(trace + 1.0f) * 2.0f;   // s = 4w
         q.w = 0.25f * s;
@@ -177,9 +176,9 @@ inline geom::Quaternion<float> QuaternionFromBasis(const PlacementBasis& b) {
 }
 
 // 共轭旋转：q · b · q⁻¹（q 为单位四元数）。把 b 表达的朝向换到 q 之后的新基。
-inline geom::Quaternion<float> QuaternionConjugateRotate(
-    const geom::Quaternion<float>& q,
-    const geom::Quaternion<float>& b) {
+inline jpov::Quaternion<float> QuaternionConjugateRotate(
+    const jpov::Quaternion<float>& q,
+    const jpov::Quaternion<float>& b) {
     return q * b * q.Conjugate();   // 单位四元数：逆 = 共轭
 }
 
@@ -203,7 +202,7 @@ MeshData ApplyPlacementToMesh(const MeshData& in,
                               const Vec3f& front,
                               float scale) {
     in.Validate();
-    CHECK_GT(scale, 0.0f) << "ApplyPlacementToMesh: scale 必须 > 0";
+    JPOV_CHECK_GT(scale, 0.0f) << "ApplyPlacementToMesh: scale 必须 > 0";
     const PlacementBasis b = MakePlacementBasis(up, front);
 
     MeshData out = in;   // 拷贝：uvs/indices/joint_* / flags 原样保留
@@ -240,7 +239,7 @@ SkeletonType ApplyPlacementToSkeleton(const SkeletonType& in,
                                       const Vec3f& front) {
     in.Validate();
     const PlacementBasis b = MakePlacementBasis(up, front);
-    const geom::Quaternion<float> q_r = QuaternionFromBasis(b);
+    const jpov::Quaternion<float> q_r = QuaternionFromBasis(b);
 
     SkeletonType out = in;
 
@@ -255,11 +254,11 @@ SkeletonType ApplyPlacementToSkeleton(const SkeletonType& in,
     for (size_t j = 0; j < out.joints.size(); ++j) {
         const Vec3f rotated = RotateByBasis(b, in.joints[j].rest_offset);
         // 平移修正项 center − R(b'_j)·center（见文件头推导；b 恒等时为 0）。
-        const geom::Quaternion<float> b_prime =
+        const jpov::Quaternion<float> b_prime =
             (out.bind_rotation.empty() || j >= out.bind_rotation.size())
-                ? geom::Quaternion<float>::Identity()
+                ? jpov::Quaternion<float>::Identity()
                 : out.bind_rotation[j];
-        const Vec3f bc = geom::RotateVector(b_prime, center);
+        const Vec3f bc = jpov::RotateVector(b_prime, center);
         out.joints[j].rest_offset =
             Vec3f(rotated.x() + center.x() - bc.x(),
                   rotated.y() + center.y() - bc.y(),

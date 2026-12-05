@@ -19,7 +19,7 @@
 #include <string>
 
 #include <glog/logging.h>
-#include "geom/common/vec.h"
+#include "tools/jpov/interface/geom.h"
 #include "tools/jpov/mocap/algo/mocap_types.h"
 
 namespace jpov {
@@ -71,7 +71,7 @@ inline constexpr std::array<BoneSegment, kMixamo23BoneCount> kSegments = {{
 
 // 2D 观测下的一个点（像素，y-up）。缺失点返回 false，不写 NaN 到 out。
 // Pre-condition: landmark 在 {-7..32}；范围外的值直接 CHECK 崩（表写错了要当场发现）。
-inline bool Point2D(const TrackFrame& frame, int landmark, geom::Vec2<float>* out) {
+inline bool Point2D(const TrackFrame& frame, int landmark, jpov::Vec2<float>* out) {
     CHECK(out != nullptr) << "Point2D: out 不能为空";
     CHECK(landmark >= kRightHandTip && landmark < kLandmarkCount)
         << "Point2D: landmark 索引越界: " << landmark;
@@ -80,7 +80,7 @@ inline bool Point2D(const TrackFrame& frame, int landmark, geom::Vec2<float>* ou
     }
     const auto& p = frame.landmarks;
     auto avg = [&p](int a, int b) {
-        return geom::Vec2<float>{0.5f * (p[static_cast<size_t>(a)].x_px +
+        return jpov::Vec2<float>{0.5f * (p[static_cast<size_t>(a)].x_px +
                                         p[static_cast<size_t>(b)].x_px),
                                  0.5f * (p[static_cast<size_t>(a)].y_px +
                                          p[static_cast<size_t>(b)].y_px)};
@@ -96,9 +96,9 @@ inline bool Point2D(const TrackFrame& frame, int landmark, geom::Vec2<float>* ou
             *out = avg(kLeftEar, kRightEar);
             return true;
         case kHeadTop: {
-            const geom::Vec2<float> hc = avg(kLeftEar, kRightEar);
-            const geom::Vec2<float> sc = avg(kLeftShoulder, kRightShoulder);
-            *out = geom::Vec2<float>{hc.x() + (hc.x() - sc.x()) * 0.8f,
+            const jpov::Vec2<float> hc = avg(kLeftEar, kRightEar);
+            const jpov::Vec2<float> sc = avg(kLeftShoulder, kRightShoulder);
+            *out = jpov::Vec2<float>{hc.x() + (hc.x() - sc.x()) * 0.8f,
                                      hc.y() + (hc.y() - sc.y()) * 0.8f};
             return true;
         }
@@ -110,7 +110,7 @@ inline bool Point2D(const TrackFrame& frame, int landmark, geom::Vec2<float>* ou
             return true;
         default: {
             const auto& q = p[static_cast<size_t>(landmark)];
-            *out = geom::Vec2<float>{q.x_px, q.y_px};
+            *out = jpov::Vec2<float>{q.x_px, q.y_px};
             return true;
         }
     }
@@ -182,7 +182,7 @@ inline bool RawBoneVector3D(const TrackFrame& frame, int bone_index, Vec3f* out)
 
 // 2D 版本（像素，y-up）。
 inline bool RawBoneVector2D(const TrackFrame& frame, int bone_index,
-                            geom::Vec2<float>* out) {
+                            jpov::Vec2<float>* out) {
     CHECK_GE(bone_index, 0);
     CHECK_LT(bone_index, kMixamo23BoneCount);
     CHECK(out != nullptr) << "RawBoneVector2D: out 不能为空";
@@ -190,8 +190,8 @@ inline bool RawBoneVector2D(const TrackFrame& frame, int bone_index,
         return false;
     }
     const BoneSegment& seg = kSegments[static_cast<size_t>(bone_index)];
-    geom::Vec2<float> parent;
-    geom::Vec2<float> child;
+    jpov::Vec2<float> parent;
+    jpov::Vec2<float> child;
     if (!Point2D(frame, seg.parent_landmark, &parent) ||
         !Point2D(frame, seg.child_landmark, &child)) {
         return false;

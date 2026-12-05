@@ -27,6 +27,10 @@ cc_library(
     ],
     visibility = ["//visibility:public"],
     deps = [
+        "//tools/jpov/interface:geom",
+
+        "//tools/jpov/src:geom_bridge",
+
         "//geom/3d:triangle_matcher_3d",
         "//geom/common:quaternion",
         "//geom/common:vec",
@@ -47,6 +51,10 @@ cc_library(
     hdrs = ["point_in_mesh.h"],
     visibility = ["//visibility:public"],
     deps = [
+        "//tools/jpov/interface:geom",
+
+        "//geom/common:quaternion",
+
         "//geom/common:vec",
         "//tools/jpov/interface:mesh",
         "@glog_static//:glog",
@@ -59,6 +67,8 @@ cc_test(
     name = "point_in_mesh_test",
     srcs = ["point_in_mesh_test.cc"],
     deps = [
+        "//tools/jpov/interface:geom",
+
         ":point_in_mesh",
         "//geom/common:vec",
         "//tools/jpov/interface:mesh",
@@ -77,6 +87,10 @@ cc_test(
     name = "soft_mesh_simulator_test",
     srcs = ["soft_mesh_simulator_test.cc"],
     deps = [
+        "//tools/jpov/interface:geom",
+
+        "//geom/common:quaternion",
+
         ":soft_mesh_simulator",
         "//geom/3d:triangle_matcher_3d",
         "//geom/common:vec",
@@ -96,6 +110,8 @@ cc_test(
     name = "screen_projection_test",
     srcs = ["screen_projection_test.cc"],
     deps = [
+        "//tools/jpov/interface:geom",
+
         ":soft_mesh_simulator",
         "//geom/common:vec",
         "@gtest//:gtest_main",

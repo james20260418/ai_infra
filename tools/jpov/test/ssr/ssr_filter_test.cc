@@ -19,11 +19,15 @@
 #include <GL/gl.h>
 #include <GL/glext.h>
 
+#ifndef GLOG_NO_ABBREVIATED_SEVERITIES
+#define GLOG_NO_ABBREVIATED_SEVERITIES
+#endif
 #include <glog/logging.h>
 #include <gtest/gtest.h>
 
 #include "tools/jpov/include/jpov/jpov.h"
 #include "tools/jpov/src/ssr/ssr_filter.h"
+#include "tools/jpov/src/shader_manager.h"
 
 namespace {
 

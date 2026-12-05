@@ -58,6 +58,7 @@
 #include "tools/jpov/interface/mesh.h"
 #include "tools/jpov/interface/skeleton_types.h"
 #include "tools/jpov/src/gltf_loader.h"   // 复用 GltfMaterialInfo（贴图来源 + 常值）
+#include <glog/logging.h>
 
 namespace jpov {
 

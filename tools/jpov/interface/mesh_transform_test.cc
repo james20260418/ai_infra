@@ -17,8 +17,7 @@
 #include <vector>
 
 #include <gtest/gtest.h>
-#include "geom/common/quaternion.h"
-#include "geom/math/mat4.h"
+#include "tools/jpov/interface/geom.h"
 #include "tools/jpov/interface/mesh.h"
 #include "tools/jpov/interface/mesh_transform.h"
 #include "tools/jpov/interface/skeleton_types.h"
@@ -26,8 +25,8 @@
 namespace jpov {
 namespace {
 
-using geom::Quaternion;
-using geom::math::Mat4;
+using jpov::Quaternion;
+using jpov::math::Mat4;
 
 // ---- 与 skeleton_manager.cc 同式的 jointWorld 复合（独立实现，供对照）----
 // jw[j] = (根 ? local : jw[parent]) · local；local = T(rest)·R(bind)·R(pose)。
@@ -42,12 +41,12 @@ std::vector<Mat4> ComputeJointWorld(const SkeletonType& type,
         const Quaternion<float> pr = pose.joint_rotation.size() > j
                                          ? pose.joint_rotation[j]
                                          : Quaternion<float>::Identity();
-        const Mat4 local = geom::math::JointLocal(
+        const Mat4 local = jpov::math::JointLocal(
             type.joints[j].rest_offset, bind, pr);
         const int p = type.joints[j].parent;
         jw[j] = (p == kSkeletonNoParent)
                     ? local
-                    : geom::math::Mat4Mul(jw[static_cast<size_t>(p)], local);
+                    : jpov::math::Mat4Mul(jw[static_cast<size_t>(p)], local);
     }
     return jw;
 }
@@ -55,7 +54,7 @@ std::vector<Mat4> ComputeJointWorld(const SkeletonType& type,
 // 放置矩阵 U = T(center)·R(up,front)（与 BuildModelMatrix 一致的刚体部）。
 Mat4 PlacementMatrix(const Vec3f& center, const Vec3f& up, const Vec3f& front) {
     const PlacementBasis b = MakePlacementBasis(up, front);
-    Mat4 r = geom::math::Mat4Identity();
+    Mat4 r = jpov::math::Mat4Identity();
     // 列主序：col0=left, col1=up, col2=front。
     r.m[0] = b.left.x();  r.m[1] = b.left.y();  r.m[2] = b.left.z();
     r.m[4] = b.up.x();    r.m[5] = b.up.y();    r.m[6] = b.up.z();
@@ -134,9 +133,9 @@ Vec3f SkinVertex(const std::vector<Mat4>& jw, const SkeletonType& t,
         for (int i = 0; i < 16; ++i) {
             inv.m[i] = ibm[static_cast<size_t>(ji[k])][i];
         }
-        const Mat4 final_m = geom::math::Mat4Mul(jw[static_cast<size_t>(ji[k])],
+        const Mat4 final_m = jpov::math::Mat4Mul(jw[static_cast<size_t>(ji[k])],
                                                  inv);
-        const Vec3f p = geom::math::Mat4TransformPoint(final_m, v);
+        const Vec3f p = jpov::math::Mat4TransformPoint(final_m, v);
         acc = Vec3f(acc.x() + wt[k] * p.x(), acc.y() + wt[k] * p.y(),
                     acc.z() + wt[k] * p.z());
     }
@@ -188,7 +187,7 @@ TEST(MeshTransformTest, VertexBakeRotationMatchesManualMatrix) {
 
     // 用独立构造的 U 矩阵算期望值（不调被测的 RotateByBasis）。
     const Mat4 u = PlacementMatrix(center, up, front);
-    const Vec3f expect = geom::math::Mat4TransformPoint(
+    const Vec3f expect = jpov::math::Mat4TransformPoint(
         u, Vec3f(scale * 1.0f, scale * 0.0f, scale * 0.0f));
     EXPECT_LT(MaxDiff(out.positions[0], expect), 1e-4f);
 
@@ -238,7 +237,7 @@ TEST(MeshTransformTest, SkeletonAndVertexBakeAreConsistent) {
 
     // 期望：skin1 == U·skin0。
     const Mat4 u = PlacementMatrix(center, up, front);
-    const Vec3f expect = geom::math::Mat4TransformPoint(u, skin0);
+    const Vec3f expect = jpov::math::Mat4TransformPoint(u, skin0);
     EXPECT_LT(MaxDiff(skin1, expect), 1e-3f)
         << "骨架共轭烘 U 与顶点烘 U 不等价（skin1 应 == U·skin0）";
 }
@@ -270,7 +269,7 @@ TEST(MeshTransformTest, SkeletonAndVertexBakeConsistentUnderRotation) {
         SkinVertex(jw1, baked, ji, wt, baked_mesh.positions[0]);
 
     const Mat4 u = PlacementMatrix(center, up, front);
-    const Vec3f expect = geom::math::Mat4TransformPoint(u, skin0);
+    const Vec3f expect = jpov::math::Mat4TransformPoint(u, skin0);
     EXPECT_LT(MaxDiff(skin1, expect), 1e-3f);
 }
 
@@ -301,7 +300,7 @@ TEST(MeshTransformTest, NonIdentityPoseRequiresPoseConjugation) {
         SkinVertex(jw1, baked, ji, wt, baked_mesh.positions[0]);
 
     const Mat4 u = PlacementMatrix(center, up, front);
-    const Vec3f expect = geom::math::Mat4TransformPoint(u, skin0);
+    const Vec3f expect = jpov::math::Mat4TransformPoint(u, skin0);
     EXPECT_GT(MaxDiff(skin1, expect), 1e-2f)
         << "非恒等 pose 未共轭却与正确结果一致 → 前提说明失效";
 }
@@ -337,7 +336,7 @@ TEST(MeshTransformTest, BakeIsOnlyValidAtRestPose) {
     const Vec3f skin1 =
         SkinVertex(jw1, baked, ji, wt, baked_mesh.positions[0]);
 
-    const Vec3f expect = geom::math::Mat4TransformPoint(u, skin0);
+    const Vec3f expect = jpov::math::Mat4TransformPoint(u, skin0);
     // 非 rest 姿态下不等价（偏差项少了 pose 旋转）—— 锁住这个边界。
     EXPECT_GT(MaxDiff(skin1, expect), 1e-2f)
         << "带 pose 的资产直接用本函数烘焙本就不被支持；若恰好相等说明前提变了";

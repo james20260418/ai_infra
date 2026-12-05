@@ -79,7 +79,9 @@ cc_library(
 cc_test(
     name = "sweep_test",
     srcs = ["sweep_test.cc"],
-    deps = [":sweep"],
+    deps = [
+        "//tools/jpov/tools/vegetation_tool_v2:shape",
+":sweep"],
 )
 
 # 叶卡贴图的 CPU 流水线（黑底→alpha / 法线贴图 / PNG 编解码）：查看器与 GLB 烘焙共用。

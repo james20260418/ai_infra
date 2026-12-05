@@ -9,6 +9,7 @@
 #include <cstddef>
 
 #include <glog/logging.h>
+#include "tools/jpov/interface/geom.h"
 
 namespace jpov {
 namespace soft_mesh_simulator {
@@ -35,28 +36,28 @@ constexpr double kHitEps = 1e-9;
 // 对三角形绕序不敏感：u、v、t 都带 1/det 归一，det 的符号在除法中自动抵消。
 // 对 dir 的模长也不敏感：u、v 是两组点积之比（分子分母同含一次 dir，约去），t 只
 // 用来判「是否在起点前方」，故 dir 无需是单位向量。
-bool RayHitsTriangleInterior(const geom::Vec3<double>& origin,
-                             const geom::Vec3<double>& dir,
-                             const geom::Vec3<double>& v0,
-                             const geom::Vec3<double>& v1,
-                             const geom::Vec3<double>& v2) {
-    const geom::Vec3<double> edge1 = v1 - v0;
-    const geom::Vec3<double> edge2 = v2 - v0;
+bool RayHitsTriangleInterior(const jpov::Vec3<double>& origin,
+                             const jpov::Vec3<double>& dir,
+                             const jpov::Vec3<double>& v0,
+                             const jpov::Vec3<double>& v1,
+                             const jpov::Vec3<double>& v2) {
+    const jpov::Vec3<double> edge1 = v1 - v0;
+    const jpov::Vec3<double> edge2 = v2 - v0;
 
-    const geom::Vec3<double> pvec = dir.Cross(edge2);
+    const jpov::Vec3<double> pvec = dir.Cross(edge2);
     const double det = edge1.Dot(pvec);
     if (std::fabs(det) < kParallelEps) {
         return false;  // 射线与三角形平面（近乎）平行
     }
     const double inv_det = 1.0 / det;
 
-    const geom::Vec3<double> tvec = origin - v0;
+    const jpov::Vec3<double> tvec = origin - v0;
     const double u = tvec.Dot(pvec) * inv_det;
     if (u < kBaryEps || u > 1.0 - kBaryEps) {
         return false;  // 交点在三角形外（或落在某条棱边上）
     }
 
-    const geom::Vec3<double> qvec = tvec.Cross(edge1);
+    const jpov::Vec3<double> qvec = tvec.Cross(edge1);
     const double v = dir.Dot(qvec) * inv_det;
     if (v < kBaryEps || u + v > 1.0 - kBaryEps) {
         return false;  // 同上（第三条边）
@@ -70,7 +71,7 @@ bool RayHitsTriangleInterior(const geom::Vec3<double>& origin,
 //
 // 索引网格：vertex index = indices[tri*3 + corner]（越界读是 UB → 直接 CHECK 崩）。
 // 非索引网格：vertex index = tri*3 + corner（三角形即连续三个顶点）。
-geom::Vec3<double> TriangleVertex(const MeshData& mesh, size_t tri, int corner) {
+jpov::Vec3<double> TriangleVertex(const MeshData& mesh, size_t tri, int corner) {
     size_t vertex_index = 0;
     if (mesh.indices.empty()) {
         vertex_index = tri * 3 + static_cast<size_t>(corner);
@@ -81,12 +82,12 @@ geom::Vec3<double> TriangleVertex(const MeshData& mesh, size_t tri, int corner) 
             << " >= positions.size()=" << mesh.positions.size() << "）";
     }
     const Vec3f& position = mesh.positions[vertex_index];
-    return geom::Vec3<double>(position.x(), position.y(), position.z());
+    return jpov::Vec3<double>(position.x(), position.y(), position.z());
 }
 
 }  // namespace
 
-bool IsPointInMesh(const geom::Vec3<float>& point, const MeshData& mesh) {
+bool IsPointInMesh(const jpov::Vec3f& point, const MeshData& mesh) {
     // —— 前置条件：网格至少含 1 个完整三角形（索引越界在取顶点时 CHECK）。——
     size_t triangle_count = 0;
     if (mesh.indices.empty()) {
@@ -106,16 +107,16 @@ bool IsPointInMesh(const geom::Vec3<float>& point, const MeshData& mesh) {
     // 射线方向：取一个三分量互不相等、都非零的「一般位置」方向，使射线对常见的
     // 轴对齐资产（盒 / 地面 / 墙）不会恰好与面共面、也不会恰好穿过棱边——那类退化
     // 穿越会让奇偶计数差 1。方向本身任意，只要不落在网格的对称轴上。
-    const geom::Vec3<double> ray_dir =
-        geom::Vec3<double>(0.5321, 0.7231, 0.4411).Unit();
-    const geom::Vec3<double> origin(point.x(), point.y(), point.z());
+    const jpov::Vec3<double> ray_dir =
+        jpov::Vec3<double>(0.5321, 0.7231, 0.4411).Unit();
+    const jpov::Vec3<double> origin(point.x(), point.y(), point.z());
 
     // 逐三角形统计穿越次数；奇数次 = 在体内（偶-奇判据）。
     int crossing_count = 0;
     for (size_t tri = 0; tri < triangle_count; ++tri) {
-        const geom::Vec3<double> v0 = TriangleVertex(mesh, tri, /*corner=*/0);
-        const geom::Vec3<double> v1 = TriangleVertex(mesh, tri, /*corner=*/1);
-        const geom::Vec3<double> v2 = TriangleVertex(mesh, tri, /*corner=*/2);
+        const jpov::Vec3<double> v0 = TriangleVertex(mesh, tri, /*corner=*/0);
+        const jpov::Vec3<double> v1 = TriangleVertex(mesh, tri, /*corner=*/1);
+        const jpov::Vec3<double> v2 = TriangleVertex(mesh, tri, /*corner=*/2);
         if (RayHitsTriangleInterior(origin, ray_dir, v0, v1, v2)) {
             ++crossing_count;
         }

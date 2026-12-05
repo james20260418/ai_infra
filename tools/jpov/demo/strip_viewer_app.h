@@ -33,6 +33,7 @@
 #include "tools/jpov/demo/view_config.h"
 #include "tools/jpov/demo/viewer_app.h"
 #include "tools/jpov/interface/strip_types.h"
+#include "tools/jpov/src/strip/strip_geometry.h"
 #include "tools/jpov/interface/ui.h"
 
 namespace jpov_strip {

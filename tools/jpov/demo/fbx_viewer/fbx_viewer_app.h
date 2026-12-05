@@ -85,6 +85,7 @@
 #include "tools/jpov/interface/ui.h"
 #include "tools/jpov/src/fbx_loader.h"
 #include "tools/jpov/src/gltf_loader.h"
+#include "tools/jpov/interface/geom.h"
 
 namespace jpov_fbx_viewer {
 
@@ -280,13 +281,13 @@ inline constexpr float kPartialTiltMaxDeg  = 30.0f;
 //     扭腰 = 绕 +Y（竖直轴）转（正角把朝向前方从 +X 扭向 -Z）；
 //     仰头 = 绕 +Z（左右轴）转（正角把 +X 转向 +Y = 抬头向上）。
 //   （用 SkeletonManager 的通道配置，这两个四元数会被施加到「腰/头关节的整个子树」。）
-inline std::array<geom::Quaternion<float>, jpov::kNumPartialRotation> MakeGlbPartialRotations(
+inline std::array<jpov::Quaternion<float>, jpov::kNumPartialRotation> MakeGlbPartialRotations(
     float twist_waist_deg, float tilt_head_deg) {
     constexpr float kDeg2Rad = 3.14159265358979323846f / 180.0f;
-    std::array<geom::Quaternion<float>, jpov::kNumPartialRotation> r;
-    r[static_cast<size_t>(kPartialChannelWaist)] = geom::Quaternion<float>::FromAxisAngle(
+    std::array<jpov::Quaternion<float>, jpov::kNumPartialRotation> r;
+    r[static_cast<size_t>(kPartialChannelWaist)] = jpov::Quaternion<float>::FromAxisAngle(
         jpov::Vec3f(0.0f, 1.0f, 0.0f), twist_waist_deg * kDeg2Rad);
-    r[static_cast<size_t>(kPartialChannelHead)] = geom::Quaternion<float>::FromAxisAngle(
+    r[static_cast<size_t>(kPartialChannelHead)] = jpov::Quaternion<float>::FromAxisAngle(
         jpov::Vec3f(0.0f, 0.0f, 1.0f), tilt_head_deg * kDeg2Rad);
     return r;
 }
@@ -644,12 +645,12 @@ public:
                     //   ⚠️ 只用于 kSkinnedOnly（单角色展示）；并列对比模式不改朝向——
                     //   那里 Q_body 是“资产差异”这一待观察的事实，不该被遮掉。
                     if (ViewGlbIsSkinnedOnly(view_mode_)) {
-                        const geom::Quaternion<float> to_source =
+                        const jpov::Quaternion<float> to_source =
                             retarget_plan_.q_body.Conjugate();
                         inst.transform.up =
-                            geom::RotateVector(to_source, jpov::Vec3f(0.0f, 1.0f, 0.0f));
+                            jpov::RotateVector(to_source, jpov::Vec3f(0.0f, 1.0f, 0.0f));
                         inst.transform.front =
-                            geom::RotateVector(to_source, jpov::Vec3f(0.0f, 0.0f, 1.0f));
+                            jpov::RotateVector(to_source, jpov::Vec3f(0.0f, 0.0f, 1.0f));
                     }
                     inst.transform.scale  = 1.0f;
                     inst.pose_a = fi;

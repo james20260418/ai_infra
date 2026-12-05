@@ -43,6 +43,7 @@
 #include <glog/logging.h>
 
 #include "ufbx.h"
+#include "tools/jpov/interface/geom.h"
 
 namespace jpov {
 
@@ -124,7 +125,7 @@ void BuildSkeletonFromBoneNodes(const std::vector<const ufbx_node*>& nodes,
         // 源自 PreRotation 的合成）。它与单位无关（纯旋转），不需换算直接收。
         {
             const ufbx_quat& q = b->local_transform.rotation;
-            geom::Quaternion<float> bind(static_cast<float>(q.x),
+            jpov::Quaternion<float> bind(static_cast<float>(q.x),
                                          static_cast<float>(q.y),
                                          static_cast<float>(q.z),
                                          static_cast<float>(q.w));
@@ -227,7 +228,7 @@ bool LoadFbxAnimation(const std::string& path, FBXClip* out) {
             const ufbx_node* b = nodes[i];
             // local 变换(相对父): 每骨该时刻的【全量】local 旋转; 根骨平移 → root_offset。
             const ufbx_transform tf = ufbx_evaluate_transform(anim, b, t);
-            geom::Quaternion<float> full(static_cast<float>(tf.rotation.x),
+            jpov::Quaternion<float> full(static_cast<float>(tf.rotation.x),
                                          static_cast<float>(tf.rotation.y),
                                          static_cast<float>(tf.rotation.z),
                                          static_cast<float>(tf.rotation.w));
@@ -238,8 +239,8 @@ bool LoadFbxAnimation(const std::string& path, FBXClip* out) {
             // 要求 pose 为 bind 之上的增量（identity pose ⇒ 源 Lcl Rotation=0 的形态）。
             // 故取 delta = R(bind)⁻¹ ⊗ R_full —— 结果即"源每帧 Lcl Rotation"的语义。
             // （旧行为直接存 full → 静态朝向被双倍施加，如肩 115° 级 → 姿态明显歪。）
-            const geom::Quaternion<float>& bind = clip.skeleton.bind_rotation[i];
-            geom::Quaternion<float> delta = bind.Conjugate() * full;
+            const jpov::Quaternion<float>& bind = clip.skeleton.bind_rotation[i];
+            jpov::Quaternion<float> delta = bind.Conjugate() * full;
             delta.NormalizeInPlace();  // 防御：两单位四元数乘积的浮点微偏
             pose.joint_rotation[i] = delta;
             if (i == 0) {

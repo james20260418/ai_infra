@@ -10,6 +10,7 @@
 
 #include "tools/jpov/include/jpov/jpov.h"
 #include "tools/common/utils.h"
+#include <glog/logging.h>
 
 class PolylineDemo : public JPOV {
 public:

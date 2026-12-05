@@ -107,7 +107,7 @@
 
 #include <glog/logging.h>
 
-#include "geom/common/vec.h"
+#include "tools/jpov/interface/geom.h"
 
 #include "tools/jpov/interface/flipbook.h"
 #include "tools/jpov/interface/input_snapshot.h"

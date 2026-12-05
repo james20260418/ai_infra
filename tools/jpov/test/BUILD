@@ -70,6 +70,8 @@ cc_test(
     name = "jpov_thickness_config_test",
     srcs = ["jpov_thickness_config_test.cc"],
     deps = [
+        "//tools/jpov/interface:geom",
+
         "//tools/jpov/interface:skeleton_types",
         "//tools/jpov/src/skeleton:skeleton",
         "@glog_static//:glog",
@@ -89,6 +91,8 @@ cc_test(
     name = "jpov_partial_rotation_config_test",
     srcs = ["jpov_partial_rotation_config_test.cc"],
     deps = [
+        "//tools/jpov/interface:geom",
+
         "//tools/jpov/interface:skeleton_types",
         "//tools/jpov/src/skeleton:skeleton",
         "@glog_static//:glog",
@@ -136,6 +140,8 @@ cc_test(
     srcs = ["jpov_fbx_loader_test.cc"],
     data = ["//tools/jpov/assets/models:hip_hop_dance_fbx_data"],
     deps = [
+        "//tools/jpov/interface:geom",
+
         "//tools/jpov/src:fbx_loader",
         "@glog_static//:glog",
     ],
@@ -154,6 +160,8 @@ cc_test(
     srcs = ["jpov_animation_sampler_test.cc"],
     data = ["//tools/jpov/assets/models:hip_hop_dance_fbx_data"],
     deps = [
+        "//tools/jpov/interface:geom",
+
         "//tools/jpov/interface:animation_sampler",
         "//tools/jpov/interface:skeleton_types",
         "//tools/jpov/src:fbx_loader",
@@ -192,6 +200,8 @@ cc_test(
         "//tools/jpov/assets/models:lantern_glb_data",
     ],
     deps = [
+        "//tools/jpov/interface:geom",
+
         "//tools/common:utils",
         "//tools/jpov/interface:mesh",
         "//tools/jpov/interface:mesh_transform",

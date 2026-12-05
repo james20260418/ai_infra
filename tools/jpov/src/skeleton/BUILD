@@ -17,6 +17,10 @@ cc_library(
     ],
     visibility = ["//visibility:public"],
     deps = [
+        "//tools/jpov/src:geom_bridge",
+
+        "//tools/jpov/interface:geom",
+
         "//tools/jpov/interface:pbr_material",
         "//tools/jpov/interface:skeleton_types",
         "//geom/common:quaternion",
@@ -42,6 +46,8 @@ cc_library(
     hdrs = ["skeleton_renderer.h"],
     visibility = ["//visibility:public"],
     deps = [
+        "//tools/jpov/interface:geom",
+
         "//tools/jpov/src:instance_buffer",
         "//tools/jpov/src:texture_units",
         "//tools/jpov/src:env_specular",

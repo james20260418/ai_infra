@@ -26,6 +26,7 @@
 
 #include <glog/logging.h>
 #include "third_party/nlohmann-json/include/nlohmann/json.hpp"
+#include "tools/jpov/interface/geom.h"
 
 namespace jpov {
 namespace {
@@ -600,7 +601,7 @@ json BuildRoot(const GltfSaveAsset& asset, const SaveContext& ctx,
             n["translation"] = json::array(
                 {jt.rest_offset.x(), jt.rest_offset.y(), jt.rest_offset.z()});
             if (!sk.bind_rotation.empty()) {
-                const geom::Quaternion<float>& q = sk.bind_rotation[j];
+                const jpov::Quaternion<float>& q = sk.bind_rotation[j];
                 // glTF 四元数顺序 [x,y,z,w]。
                 n["rotation"] = json::array({q.x, q.y, q.z, q.w});
             }

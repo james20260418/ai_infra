@@ -1,4 +1,19 @@
-load("@rules_cc//cc:defs.bzl", "cc_library")
+load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
+
+# 后端几何桥接（header-only）：公开类型 jpov::Vec/Quaternion ↔ 仓库 geom 类型的
+# 显式转换。只在 src/ 内部使用，不进公开头文件（见文件头说明）。
+cc_library(
+    name = "geom_bridge",
+    hdrs = ["geom_bridge.h"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "//tools/jpov/interface:geom",
+        "//geom/common:vec",
+        "//geom/common:quaternion",
+    ],
+    copts = ["-std=c++20"],
+)
+
 
 # ShaderManager — GLSL shader program 注册/编译/缓存管理
 cc_library(
@@ -59,6 +74,8 @@ cc_library(
     hdrs = ["texture_manager.h"],
     visibility = ["//visibility:public"],
     deps = [
+        "//tools/jpov/interface:texture_options",
+
         ":coverage_mipmap",
         "//third_party/stb:stb_image",
         "//tools/jpov/interface:id_allocator",
@@ -189,6 +206,9 @@ cc_library(
     hdrs = ["gltf_loader.h"],
     visibility = ["//visibility:public"],
     deps = [
+        "//tools/jpov/interface:geom",
+        "//tools/jpov/interface:gltf_object",
+
         "//tools/jpov/interface:mesh",
         "//tools/jpov/interface:pbr_material",
         "//tools/jpov/interface:skeleton_types",
@@ -208,6 +228,8 @@ cc_library(
     hdrs = ["fbx_loader.h"],
     visibility = ["//visibility:public"],
     deps = [
+        "//tools/jpov/interface:geom",
+
         "//tools/jpov/interface:animation_clip",
         "//third_party/ufbx-static:ufbx",
         "@glog_static//:glog",
@@ -276,6 +298,8 @@ cc_library(
     hdrs = ["gltf_saver.h"],
     visibility = ["//visibility:public"],
     deps = [
+        "//tools/jpov/interface:geom",
+
         ":gltf_loader",
         "//tools/jpov/interface:mesh",
         "//tools/jpov/interface:skeleton_types",
@@ -348,6 +372,13 @@ cc_library(
     data = ["//tools/jpov/fonts:all_fonts"],
     visibility = ["//visibility:public"],
     deps = [
+        "//tools/jpov/interface:geom",
+
+        "//tools/jpov/src/water:water_underwater_shading",
+        "//tools/jpov/src:debug_overlay_headers",
+        "//tools/jpov/src:instance_buffer",
+        "//tools/jpov/src:transparent_layer",
+
         ":debug_overlay_renderer",
         ":font_renderer",
         ":primitives2d_renderer",
@@ -495,6 +526,8 @@ cc_library(
     hdrs = ["primitives3d/primitives3d_renderer.h"],
     visibility = ["//visibility:public"],
     deps = [
+        "//tools/jpov/interface:geom",
+
         "//tools/jpov/interface:render_command",
         "//tools/jpov/interface:camera",
         "@glog_static//:glog",

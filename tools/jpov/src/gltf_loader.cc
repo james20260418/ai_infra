@@ -36,6 +36,7 @@
 
 #include "third_party/tinygltf/tiny_gltf.h"
 #include "tools/jpov/src/orm_unpack.h"
+#include "tools/jpov/interface/geom.h"
 
 namespace jpov {
 
@@ -1195,9 +1196,9 @@ bool LoadGltfSkeleton(const std::string& path,
             // 注：2026-09-11 起不再读 skin.inverseBindMatrices —— inverse_bind 已是派生量
             //   （SkeletonType::ComputeInverseBind）；保留"读资产自带 IBM"的能力留给将来
             //   "外部资产规范化时共轭"那一步（见 docs/jpov_retarget_design.md §5.5）。
-            geom::Quaternion<float> bind(0.0f, 0.0f, 0.0f, 1.0f);
+            jpov::Quaternion<float> bind(0.0f, 0.0f, 0.0f, 1.0f);
             if (node.rotation.size() >= 4) {
-                bind = geom::Quaternion<float>(
+                bind = jpov::Quaternion<float>(
                     static_cast<float>(node.rotation[0]),
                     static_cast<float>(node.rotation[1]),
                     static_cast<float>(node.rotation[2]),

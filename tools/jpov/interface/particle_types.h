@@ -11,7 +11,7 @@
 
 #include <cstdint>
 
-#include "geom/common/vec.h"
+#include "tools/jpov/interface/geom.h"
 #include "tools/jpov/interface/pbr_material.h"
 
 namespace jpov {
@@ -33,8 +33,8 @@ enum class AlignMode : uint8_t {
 
 // 一个已解算好的广告牌面片（模拟产出，渲染消费）。
 struct ParticleInstance {
-    geom::Vec3<float> position;  // 世界位置（面片中心）
-    geom::Vec3<float> velocity;  // 当前速度（供 velocity 对齐 / 拉伸用）
+    jpov::Vec3<float> position;  // 世界位置（面片中心）
+    jpov::Vec3<float> velocity;  // 当前速度（供 velocity 对齐 / 拉伸用）
     float width = 0.0f;          // 世界宽度
     float height = 0.0f;         // 世界高度
     float rotation = 0.0f;       // 面片平面内滚转角（弧度）

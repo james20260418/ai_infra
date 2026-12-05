@@ -2,7 +2,7 @@
 
 #include <chrono>
 
-#include <glog/logging.h>
+#include "tools/jpov/interface/log.h"
 
 namespace jpov {
 
@@ -13,7 +13,7 @@ constexpr int64_t kPtpUnixEpochOffsetSeconds = 2208988800LL;
 
 // 向下取整的整数除法（C++ 的 / 对负数是向零截断，纳秒拆秒需要 floor）。
 int64_t FloorDiv(int64_t a, int64_t b) {
-    CHECK_GT(b, 0);
+    JPOV_CHECK_GT(b, 0);
     const int64_t q = a / b;
     const int64_t r = a % b;
     return (r != 0 && a < 0) ? q - 1 : q;
@@ -31,8 +31,8 @@ TsnTime NowTsn() {
     TsnTime out;
     out.seconds = unix_seconds + kPtpUnixEpochOffsetSeconds;
     out.nanoseconds = static_cast<int32_t>(unix_ns - unix_seconds * 1000000000LL);
-    CHECK_GE(out.nanoseconds, 0);
-    CHECK_LT(out.nanoseconds, 1000000000);
+    JPOV_CHECK_GE(out.nanoseconds, 0);
+    JPOV_CHECK_LT(out.nanoseconds, 1000000000);
     return out;
 }
 
@@ -44,9 +44,9 @@ void FrameClock::Reset() {
 
 FrameTime FrameClock::Tick(double monotonic_now_seconds, TsnTime tsn,
                            int64_t frame_index) {
-    CHECK_GE(frame_index, 0);
-    CHECK_GE(tsn.nanoseconds, 0);
-    CHECK_LT(tsn.nanoseconds, 1000000000);
+    JPOV_CHECK_GE(frame_index, 0);
+    JPOV_CHECK_GE(tsn.nanoseconds, 0);
+    JPOV_CHECK_LT(tsn.nanoseconds, 1000000000);
 
     FrameTime out;
     out.frame_index = frame_index;
@@ -64,7 +64,7 @@ FrameTime FrameClock::Tick(double monotonic_now_seconds, TsnTime tsn,
     double dt_seconds = monotonic_now_seconds - last_seconds_;
     if (dt_seconds < 0.0) {
         // 单调时钟理论上不会倒退；真倒退时按 0 处理，保证 elapsed 单调不减。
-        LOG(WARNING) << "FrameClock: monotonic clock went backwards by "
+        JPOV_LOG_WARNING() << "FrameClock: monotonic clock went backwards by "
                      << -dt_seconds << " s; dt clamped to 0";
         dt_seconds = 0.0;
     }

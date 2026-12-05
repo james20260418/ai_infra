@@ -14,7 +14,8 @@
 #include <unordered_map>
 #include <vector>
 
-#include "geom/common/common.h"
+#include "geom/common/common.h"  // EnsurePathForFilename（目录创建）
+#include "tools/jpov/interface/geom.h"
 
 #include "tools/jpov/interface/gltf_object.h"
 // 3D 文本的像素/米 换算（PixelsPerMeterAt）：纯函数，选字形光栅化精度用。
@@ -41,6 +42,9 @@
 #undef far
 #endif
 
+#ifndef GLOG_NO_ABBREVIATED_SEVERITIES
+#define GLOG_NO_ABBREVIATED_SEVERITIES
+#endif
 #include <glog/logging.h>
 
 // stb_image_write — 轻量级 PNG 编码

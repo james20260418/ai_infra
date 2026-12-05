@@ -19,6 +19,7 @@
 #include "tools/jpov/demo/viewer_app.h"
 #include "tools/jpov/interface/volume_fire_types.h"
 #include "tools/jpov/interface/ui.h"
+#include <glog/logging.h>
 
 namespace jpov_volume_fire {
 

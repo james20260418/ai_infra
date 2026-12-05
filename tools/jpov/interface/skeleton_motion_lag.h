@@ -30,30 +30,29 @@
 #include <cmath>
 #include <vector>
 
-#include <glog/logging.h>
-#include "geom/common/quaternion.h"
-#include "geom/common/vec.h"
+#include "tools/jpov/interface/log.h"
+#include "tools/jpov/interface/geom.h"
 #include "tools/jpov/interface/skeleton_types.h"
 
 namespace jpov {
 
 // ==================== ① SkeletonPose 插值 ====================
 
-// 两个 SkeletonPose 的插值：逐骨 joint_rotation 做 SLERP（自动走最短路径，见 geom::Slerp），
+// 两个 SkeletonPose 的插值：逐骨 joint_rotation 做 SLERP（自动走最短路径，见 jpov::Slerp），
 // root_offset 线性插值。t 会在 [0,1] 内 clamp。
 // Pre-condition: a.bone_count == b.bone_count；a/b 的 joint_rotation 尺寸相等（允许同为空 =
 //   隐式 rest，此时不动旋转只插 root_offset）。
 inline SkeletonPose SkeletonPoseLerp(const SkeletonPose& a, const SkeletonPose& b, float t) {
-    CHECK_EQ(a.bone_count, b.bone_count)
+    JPOV_CHECK_EQ(a.bone_count, b.bone_count)
         << "SkeletonPoseLerp: 两个 pose 的 bone_count 不同（不同骨架的 pose 不能插值）";
-    CHECK_EQ(a.joint_rotation.size(), b.joint_rotation.size())
+    JPOV_CHECK_EQ(a.joint_rotation.size(), b.joint_rotation.size())
         << "SkeletonPoseLerp: joint_rotation 尺寸不一致";
     const float tt = std::clamp(t, 0.0f, 1.0f);
     SkeletonPose r;
     r.bone_count = a.bone_count;
     r.joint_rotation.resize(a.joint_rotation.size());
     for (size_t i = 0; i < a.joint_rotation.size(); ++i) {
-        r.joint_rotation[i] = geom::Slerp(a.joint_rotation[i], b.joint_rotation[i], tt);
+        r.joint_rotation[i] = jpov::Slerp(a.joint_rotation[i], b.joint_rotation[i], tt);
     }
     r.root_offset = a.root_offset + (b.root_offset - a.root_offset) * tt;
     return r;
@@ -74,7 +73,7 @@ public:
 
     // 配置上升时间（秒，> 0）。<= 0 → CHECK 崩溃（避免「静默不延迟」的假象）。
     void Configure(float rising_time_s) {
-        CHECK_GT(rising_time_s, 0.0f)
+        JPOV_CHECK_GT(rising_time_s, 0.0f)
             << "FirstOrderLagTracker::Configure: rising_time 必须 > 0";
         rising_time_s_ = rising_time_s;
         tau_s_ = rising_time_s / std::log(9.0f);  // 10%→90% = τ·ln9
@@ -88,9 +87,9 @@ public:
 
     // 推进一帧：向 target 逼近。dt 单位秒（>= 0；0 = 不动）。首次调用等价 Reset(target)。
     void Update(const SkeletonPose& target, float dt) {
-        CHECK_GT(rising_time_s_, 0.0f)
+        JPOV_CHECK_GT(rising_time_s_, 0.0f)
             << "FirstOrderLagTracker::Update: 未 Configure(rising_time)";
-        CHECK_GE(dt, 0.0f) << "FirstOrderLagTracker::Update: dt 不能为负";
+        JPOV_CHECK_GE(dt, 0.0f) << "FirstOrderLagTracker::Update: dt 不能为负";
         if (!initialized_) {
             Reset(target);
             return;
@@ -148,7 +147,7 @@ inline float UnitOmegaRiseTime(float zeta) {
             break;
         }
     }
-    CHECK_GT(t90, t10) << "UnitOmegaRiseTime: 标定失败（zeta 非法？）";
+    JPOV_CHECK_GT(t90, t10) << "UnitOmegaRiseTime: 标定失败（zeta 非法？）";
     return static_cast<float>(t90 - t10);
 }
 
@@ -172,9 +171,9 @@ public:
 
     // rising_time_s > 0（秒，10%→90%）；overshoot ∈ [0,1)（0 = 临界阻尼）。
     void Configure(float rising_time_s, float overshoot) {
-        CHECK_GT(rising_time_s, 0.0f)
+        JPOV_CHECK_GT(rising_time_s, 0.0f)
             << "SecondOrderLagTracker::Configure: rising_time 必须 > 0";
-        CHECK_GE(overshoot, 0.0f) << "SecondOrderLagTracker::Configure: overshoot 不能为负";
+        JPOV_CHECK_GE(overshoot, 0.0f) << "SecondOrderLagTracker::Configure: overshoot 不能为负";
         rising_time_s_ = rising_time_s;
         overshoot_ = overshoot;
         zeta_ = OvershootToDampingRatio(overshoot);
@@ -189,20 +188,20 @@ public:
     }
 
     void Update(const SkeletonPose& target, float dt) {
-        CHECK_GT(rising_time_s_, 0.0f)
+        JPOV_CHECK_GT(rising_time_s_, 0.0f)
             << "SecondOrderLagTracker::Update: 未 Configure(rising_time, overshoot)";
-        CHECK_GE(dt, 0.0f) << "SecondOrderLagTracker::Update: dt 不能为负";
+        JPOV_CHECK_GE(dt, 0.0f) << "SecondOrderLagTracker::Update: dt 不能为负";
         if (!initialized_) {
             Reset(target);
             return;
         }
-        CHECK_EQ(target.bone_count, tracked_.bone_count)
+        JPOV_CHECK_EQ(target.bone_count, tracked_.bone_count)
             << "SecondOrderLagTracker::Update: 目标姿态骨架不一致";
         if (dt <= 0.0f) {
             return;
         }
         const size_t nb = tracked_.joint_rotation.size();
-        CHECK_EQ(target.joint_rotation.size(), nb);
+        JPOV_CHECK_EQ(target.joint_rotation.size(), nb);
         if (omega_vec_.size() != nb) {
             omega_vec_.assign(nb, Vec3f(0.0f, 0.0f, 0.0f));
         }
@@ -219,10 +218,10 @@ public:
         for (int s = 0; s < substeps; ++s) {
             for (size_t i = 0; i < nb; ++i) {
                 // 从 tracked 到 target 的旋转（父系）：qe = target · conj(tracked)，取最短路径。
-                geom::Quaternion<float> qe =
+                jpov::Quaternion<float> qe =
                     target.joint_rotation[i] * tracked_.joint_rotation[i].Conjugate();
                 if (qe.w < 0.0f) {
-                    qe = geom::Quaternion<float>(-qe.x, -qe.y, -qe.z, -qe.w);
+                    qe = jpov::Quaternion<float>(-qe.x, -qe.y, -qe.z, -qe.w);
                 }
                 qe.NormalizeInPlace();
                 // 旋转向量 e = 轴×角：e = 2·atan2(|v|, w)·v/|v|（|v|→0 时取 0）。
@@ -242,8 +241,8 @@ public:
                 const Vec3f w = omega_vec_[i];
                 const float wlen = std::sqrt(w.Sqr());
                 if (wlen > 1e-9f) {
-                    const geom::Quaternion<float> dq =
-                        geom::Quaternion<float>::FromAxisAngle(w * (1.0f / wlen), wlen * h);
+                    const jpov::Quaternion<float> dq =
+                        jpov::Quaternion<float>::FromAxisAngle(w * (1.0f / wlen), wlen * h);
                     tracked_.joint_rotation[i] =
                         (dq * tracked_.joint_rotation[i]).Normalized();
                 }

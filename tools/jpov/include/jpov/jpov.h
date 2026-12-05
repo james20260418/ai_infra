@@ -9,13 +9,18 @@
 #include <sys/types.h>
 #endif
 
-#include <GLFW/glfw3.h>
+// GLFWwindow 只以指针形式出现在本类的私有成员与静态回调签名里，
+// 因此这里只需要前置声明 —— 不把 GLFW 的头文件（以及它在 Windows 上间接带来的
+// windows.h 宏污染）带进每一个使用者。实现文件（jpov.cc）才 include GLFW。
+struct GLFWwindow;
 
-// MinGW / MSVC 的 windows.h（由 GLFW 头在 Windows 上间接包含）把 near / far
-// 定义成**空宏**，而 Camera 的字段就叫 `near` / `far` ⇒ `cmds.camera.near = 0.1f`
-// 会被展开成 `cmds.camera. = 0.1f`（MinGW 报 "expected unqualified-id before '='"）。
-// 引擎自己不用这两个宏，就地撤销，任何 include jpov.h 的 TU 都不必再记着 undef
-// （此前只有个别 src/*.cc 各自 `#undef near` / `#undef far`，demo 侧照样踩）。
+// MinGW / MSVC 的 windows.h 把 near / far 定义成**空宏**，而 Camera 的字段就叫
+// `near` / `far` ⇒ `cmds.camera.near = 0.1f` 会被展开成 `cmds.camera. = 0.1f`
+// （MinGW 报 "expected unqualified-id before '='"）。
+//
+// 本头文件不再 include GLFW（也就不会自己引入 windows.h），但如果使用者在本文件
+// 之前 include 了 <windows.h>，这两个宏依然会污染后续所有代码 —— 所以仍在入口处
+// 就地撤销，让「include jpov.h 之后就能正常写 camera.near」成为稳定契约。
 #ifdef near
 #undef near
 #endif
@@ -27,13 +32,19 @@
 #include "tools/jpov/interface/debug_info.h"
 #include "tools/jpov/interface/frame_time.h"
 #include "tools/jpov/interface/gltf_object.h"
-#include "tools/jpov/src/gltf_loader.h"
 #include "tools/jpov/interface/mesh.h"
 #include "tools/jpov/interface/render_command.h"
 #include "tools/jpov/interface/render_preference.h"
+#include "tools/jpov/interface/texture_options.h"
 #include "tools/jpov/interface/windowed_stat.h"
 #include "tools/jpov/interface/window_info.h"
-#include "tools/jpov/src/renderer.h"
+
+namespace jpov {
+// Renderer 是纯实现细节（src/renderer.h）。JPOV 以 unique_ptr 持有它，析构函数
+// 在 jpov.cc 里定义，因此这里只需要前置声明 —— 公开头文件不应把后端实现目录
+// （45 个头 + tinygltf + 各 pass 的渲染器）拖给使用者。
+struct Renderer;
+}  // namespace jpov
 
 // ============================================================================
 // JPOV — 轻型渲染窗口框架
@@ -427,7 +438,8 @@ public:
     // 一帧延迟——需求方按下帧读即可。
     //
     // 未发起过 pick 查询时返回初始状态（hit=false, picking_id=0）。
-    const jpov::PickResult& last_pick() const { return renderer_->last_pick(); }
+    // 实现放在 jpov.cc：Renderer 在本头文件里只有前置声明。
+    const jpov::PickResult& last_pick() const;
 
     // ---- Debug 信息 ----
 
@@ -538,8 +550,11 @@ private:
     // 否则会把整台机器的计时器精度一直钉在 1ms（费电，且影响其它进程）。
     bool timer_period_active_ = false;
 #endif
+#ifndef _WIN32
+    // 自动拉起的 Xvfb 子进程（仅 Linux headless）；Windows 分支没有该逻辑。
     pid_t xvfb_pid_    = 0;
     bool  started_xvfb_ = false;
+#endif
     bool  initialized_  = false;
 
     // ---- GLFW 回调（静态转发） ----

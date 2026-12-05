@@ -8,7 +8,7 @@
 
 #include "tools/jpov/soft_mesh_simulator/screen_projection.h"
 
-#include "geom/common/vec.h"
+#include "tools/jpov/interface/geom.h"
 #include "gtest/gtest.h"
 
 namespace {
@@ -20,9 +20,9 @@ using jpov::soft_mesh_simulator::ProjectionCamera;
 // 位置 (0,0,10)，目标 (0,0,0)，1280×720，fov=90（tan(45)=1，便于手算）。
 ProjectionCamera MakeCamera() {
     ProjectionCamera cam;
-    cam.position = geom::Vec3<float>(0.0f, 0.0f, 10.0f);
-    cam.target   = geom::Vec3<float>(0.0f, 0.0f, 0.0f);
-    cam.up       = geom::Vec3<float>(0.0f, 1.0f, 0.0f);
+    cam.position = jpov::Vec3<float>(0.0f, 0.0f, 10.0f);
+    cam.target   = jpov::Vec3<float>(0.0f, 0.0f, 0.0f);
+    cam.up       = jpov::Vec3<float>(0.0f, 1.0f, 0.0f);
     cam.fov_deg  = 90.0f;
     cam.near     = 0.1f;
     cam.far      = 100.0f;
@@ -33,7 +33,7 @@ ProjectionCamera MakeCamera() {
 
 // 投影中心点（原点，恰在相机视线轴上）→ 屏幕正中心 (640, 360)。
 TEST(ScreenProjectionTest, CenterProjectsToScreenCenter) {
-    const auto sp = ProjectToScreen(geom::Vec3<float>(0, 0, 0), MakeCamera());
+    const auto sp = ProjectToScreen(jpov::Vec3<float>(0, 0, 0), MakeCamera());
     ASSERT_TRUE(sp.visible);
     EXPECT_NEAR(sp.x, 640.0f, 0.5f);
     EXPECT_NEAR(sp.y, 360.0f, 0.5f);
@@ -42,8 +42,8 @@ TEST(ScreenProjectionTest, CenterProjectsToScreenCenter) {
 // 世界 +Y 方向（向上）的点必须投到屏幕**上方**（y 更小）。
 // 这条锁住「NDC +y 上 → 屏幕 +y 下」的那次翻转；翻错方向会 FAIL。
 TEST(ScreenProjectionTest, WorldUpMapsToScreenUp) {
-    const auto center = ProjectToScreen(geom::Vec3<float>(0, 0, 0), MakeCamera());
-    const auto above  = ProjectToScreen(geom::Vec3<float>(0, 1, 0), MakeCamera());
+    const auto center = ProjectToScreen(jpov::Vec3<float>(0, 0, 0), MakeCamera());
+    const auto above  = ProjectToScreen(jpov::Vec3<float>(0, 1, 0), MakeCamera());
     ASSERT_TRUE(center.visible);
     ASSERT_TRUE(above.visible);
     EXPECT_LT(above.y, center.y) << "世界 +Y 的点应投到屏幕上方（y 更小）";
@@ -52,8 +52,8 @@ TEST(ScreenProjectionTest, WorldUpMapsToScreenUp) {
 
 // 世界 +X（向右）的点必须投到屏幕**右侧**（x 更大）。
 TEST(ScreenProjectionTest, WorldRightMapsToScreenRight) {
-    const auto center = ProjectToScreen(geom::Vec3<float>(0, 0, 0), MakeCamera());
-    const auto right  = ProjectToScreen(geom::Vec3<float>(1, 0, 0), MakeCamera());
+    const auto center = ProjectToScreen(jpov::Vec3<float>(0, 0, 0), MakeCamera());
+    const auto right  = ProjectToScreen(jpov::Vec3<float>(1, 0, 0), MakeCamera());
     ASSERT_TRUE(center.visible);
     ASSERT_TRUE(right.visible);
     EXPECT_GT(right.x, center.x) << "世界 +X 的点应投到屏幕右侧（x 更大）";
@@ -62,7 +62,7 @@ TEST(ScreenProjectionTest, WorldRightMapsToScreenRight) {
 
 // 相机背后的点（z = 20，相机在 z=10 朝 -Z 看）必须 visible=false。
 TEST(ScreenProjectionTest, PointBehindCameraIsInvisible) {
-    const auto behind = ProjectToScreen(geom::Vec3<float>(0, 0, 20), MakeCamera());
+    const auto behind = ProjectToScreen(jpov::Vec3<float>(0, 0, 20), MakeCamera());
     EXPECT_FALSE(behind.visible);
 }
 
@@ -70,10 +70,10 @@ TEST(ScreenProjectionTest, PointBehindCameraIsInvisible) {
 TEST(ScreenProjectionTest, PerspectiveShrinksWithDistance) {
     ProjectionCamera cam = MakeCamera();
     // 在 z=0 平面上取 x=0 与 x=1 两点 → 近；在 z=-5 平面上同样 x=0/1 → 远。
-    const auto near_a = ProjectToScreen(geom::Vec3<float>(0, 0, 0), cam);
-    const auto near_b = ProjectToScreen(geom::Vec3<float>(1, 0, 0), cam);
-    const auto far_a  = ProjectToScreen(geom::Vec3<float>(0, 0, -5), cam);
-    const auto far_b  = ProjectToScreen(geom::Vec3<float>(1, 0, -5), cam);
+    const auto near_a = ProjectToScreen(jpov::Vec3<float>(0, 0, 0), cam);
+    const auto near_b = ProjectToScreen(jpov::Vec3<float>(1, 0, 0), cam);
+    const auto far_a  = ProjectToScreen(jpov::Vec3<float>(0, 0, -5), cam);
+    const auto far_b  = ProjectToScreen(jpov::Vec3<float>(1, 0, -5), cam);
     ASSERT_TRUE(near_a.visible && near_b.visible && far_a.visible && far_b.visible);
     const float near_gap = near_b.x - near_a.x;
     const float far_gap  = far_b.x - far_a.x;

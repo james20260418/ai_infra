@@ -1,5 +1,41 @@
 load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
 
+# ---------------------------------------------------------------------------
+# 对外基础设施（所有公开头的最小公共依赖）
+#
+# log  —— 公共日志/断言宏（JPOV_*）。glog 只出现在 log.cc 里，是 JPOV 的实现细节：
+#         用户的 TU 不会展开 glog 宏，链接命令也不会出现 -lglog。
+# geom —— 对外几何类型（jpov::Vec / Quaternion / Mat4 / PiecewiseLinearFunction）。
+#         脱胎于仓库 geom/，但只保留接口需要的一小块，并去掉了 protobuf 与 glog。
+# ---------------------------------------------------------------------------
+cc_library(
+    name = "log",
+    srcs = ["log.cc"],
+    hdrs = ["log.h"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "@glog_static//:glog",
+    ],
+    copts = ["-std=c++20"],
+    linkstatic = 1,
+)
+
+cc_library(
+    name = "geom",
+    hdrs = ["geom.h"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":log",
+    ],
+    copts = ["-std=c++20"],
+)
+
+cc_library(
+    name = "texture_options",
+    hdrs = ["texture_options.h"],
+    visibility = ["//visibility:public"],
+)
+
 # IdAllocator — 可复用/避回绕的 uint32 句柄分配器（freelist / LIFO + live 集）。
 # 作为【新增】skeleton renderer 侧 id 管理；将来修 MeshManager/TextureManager 的裸递增回绕
 # bug 时同款（见 id_allocator.h 文件头）。
@@ -11,7 +47,7 @@ cc_library(
     visibility = ["//visibility:public"],
     deps = [
         ":render_command",
-        "@glog_static//:glog",
+        ":log",
     ],
     copts = ["-std=c++20"],
 )
@@ -22,7 +58,7 @@ cc_library(
     hdrs = ["id_allocator.h"],
     visibility = ["//visibility:public"],
     deps = [
-        "@glog_static//:glog",
+        ":log",
     ],
     copts = ["-std=c++20"],
     linkstatic = 1,
@@ -33,7 +69,7 @@ cc_test(
     srcs = ["id_allocator_test.cc"],
     deps = [
         ":id_allocator",
-        "@glog_static//:glog",
+        ":log",
         "@gtest//:gtest_main",
     ],
     copts = ["-std=c++20"],
@@ -45,7 +81,7 @@ cc_library(
     hdrs = ["input_snapshot.h"],
     visibility = ["//visibility:public"],
     deps = [
-        "@glog_static//:glog",
+        ":log",
     ],
 )
 
@@ -57,7 +93,7 @@ cc_library(
     hdrs = ["frame_time.h"],
     visibility = ["//visibility:public"],
     deps = [
-        "@glog_static//:glog",
+        ":log",
     ],
     copts = ["-std=c++20"],
     linkstatic = 1,
@@ -68,7 +104,7 @@ cc_test(
     srcs = ["frame_time_test.cc"],
     deps = [
         ":frame_time",
-        "@glog_static//:glog",
+        ":log",
         "@gtest//:gtest_main",
     ],
     copts = ["-std=c++20"],
@@ -88,8 +124,9 @@ cc_library(
     hdrs = ["particle_types.h"],
     visibility = ["//visibility:public"],
     deps = [
+        "//tools/jpov/interface:geom",
+
         ":pbr_material",
-        "//geom/common:vec",
     ],
     copts = ["-std=c++20"],
 )
@@ -100,8 +137,9 @@ cc_library(
     hdrs = ["strip_types.h"],
     visibility = ["//visibility:public"],
     deps = [
+        "//tools/jpov/interface:geom",
+
         ":pbr_material",
-        "//geom/common:vec",
     ],
     copts = ["-std=c++20"],
 )
@@ -116,15 +154,15 @@ cc_library(
     ],
     visibility = ["//visibility:public"],
     deps = [
+        "//tools/jpov/interface:geom",
+
         ":camera",
         ":gltf_object",
         ":pbr_material",
         ":particle_types",
         ":skeleton_types",
         ":strip_types",
-        "//geom/common:vec",
-        "//geom/math:piecewise_linear_function",
-        "@glog_static//:glog",
+        ":log",
     ],
 )
 
@@ -134,7 +172,7 @@ cc_test(
     srcs = ["sky_lighting_test.cc"],
     deps = [
         ":render_command",
-        "@glog_static//:glog",
+        ":log",
         "@gtest//:gtest_main",
     ],
     copts = ["-std=c++20"],
@@ -163,12 +201,11 @@ cc_library(
     hdrs = ["skeleton_types.h"],
     visibility = ["//visibility:public"],
     deps = [
+        "//tools/jpov/interface:geom",
+
         # BaseTint（逐实例调色板）定义在 pbr_material.h。
         ":pbr_material",
-        "//geom/common:quaternion",
-        "//geom/common:vec",
-        "//geom/math:mat4",
-        "@glog_static//:glog",
+        ":log",
     ],
     copts = ["-std=c++20"],
 )
@@ -181,10 +218,10 @@ cc_library(
     hdrs = ["skeleton_motion_lag.h"],
     visibility = ["//visibility:public"],
     deps = [
+        "//tools/jpov/interface:geom",
+
         ":skeleton_types",
-        "//geom/common:quaternion",
-        "//geom/common:vec",
-        "@glog_static//:glog",
+        ":log",
     ],
     copts = ["-std=c++20"],
 )
@@ -194,11 +231,11 @@ cc_test(
     name = "skeleton_motion_lag_test",
     srcs = ["skeleton_motion_lag_test.cc"],
     deps = [
+        "//tools/jpov/interface:geom",
+
         ":skeleton_motion_lag",
         ":skeleton_types",
-        "//geom/common:quaternion",
-        "//geom/common:vec",
-        "@glog_static//:glog",
+        ":log",
         "@gtest//:gtest_main",
     ],
     copts = ["-std=c++20"],
@@ -211,10 +248,10 @@ cc_library(
     hdrs = ["mixamo23_skeleton.h"],
     visibility = ["//visibility:public"],
     deps = [
+        "//tools/jpov/interface:geom",
+
         ":skeleton_types",
-        "//geom/common:quaternion",
-        "//geom/common:vec",
-        "@glog_static//:glog",
+        ":log",
     ],
     copts = ["-std=c++20"],
 )
@@ -223,11 +260,11 @@ cc_test(
     name = "mixamo23_skeleton_test",
     srcs = ["mixamo23_skeleton_test.cc"],
     deps = [
+        "//tools/jpov/interface:geom",
+
         ":mixamo23_skeleton",
         ":skeleton_types",
-        "//geom/common:math_util",
-        "//geom/math:mat4",
-        "@glog_static//:glog",
+        ":log",
         "@gtest//:gtest_main",
     ],
     copts = ["-std=c++20"],
@@ -241,10 +278,10 @@ cc_library(
     hdrs = ["skeleton_retarget.h"],
     visibility = ["//visibility:public"],
     deps = [
+        "//tools/jpov/interface:geom",
+
         ":skeleton_types",
-        "//geom/common:quaternion",
-        "//geom/common:vec",
-        "@glog_static//:glog",
+        ":log",
     ],
     copts = ["-std=c++20"],
 )
@@ -256,9 +293,7 @@ cc_test(
         ":mixamo23_skeleton",
         ":skeleton_retarget",
         ":skeleton_types",
-        "//geom/common:quaternion",
-        "//geom/common:vec",
-        "@glog_static//:glog",
+        ":log",
         "@gtest//:gtest_main",
     ],
     copts = ["-std=c++20"],
@@ -271,12 +306,11 @@ cc_library(
     hdrs = ["skeleton_mesh.h"],
     visibility = ["//visibility:public"],
     deps = [
+        "//tools/jpov/interface:geom",
+
         ":mesh",
         ":skeleton_types",
-        "//geom/common:quaternion",
-        "//geom/common:vec",
-        "//geom/math:mat4",
-        "@glog_static//:glog",
+        ":log",
     ],
     copts = ["-std=c++20"],
 )
@@ -288,11 +322,11 @@ cc_library(
     hdrs = ["skeleton_mannequin.h"],
     visibility = ["//visibility:public"],
     deps = [
+        "//tools/jpov/interface:geom",
+
         ":mesh",
         ":skeleton_types",
-        "//geom/common:quaternion",
-        "//geom/common:vec",
-        "@glog_static//:glog",
+        ":log",
     ],
     copts = ["-std=c++20"],
 )
@@ -303,8 +337,7 @@ cc_test(
     deps = [
         ":mixamo23_skeleton",
         ":skeleton_mannequin",
-        "//geom/common:vec",
-        "@glog_static//:glog",
+        ":log",
         "@gtest//:gtest_main",
     ],
     copts = ["-std=c++20"],
@@ -322,7 +355,7 @@ cc_library(
         ":mesh",
         ":pbr_material",
         ":render_command",
-        "@glog_static//:glog",
+        ":log",
     ],
     copts = ["-std=c++20"],
 )
@@ -335,7 +368,7 @@ cc_test(
         ":mesh",
         ":pbr_material",
         ":render_command",
-        "@glog_static//:glog",
+        ":log",
         "@gtest//:gtest_main",
     ],
     copts = ["-std=c++20"],
@@ -357,7 +390,7 @@ cc_library(
     deps = [
         ":pbr_material",
         ":render_command",
-        "@glog_static//:glog",
+        ":log",
     ],
     copts = ["-std=c++20"],
 )
@@ -369,7 +402,7 @@ cc_test(
         ":axis_gizmo",
         ":pbr_material",
         ":render_command",
-        "@glog_static//:glog",
+        ":log",
         "@gtest//:gtest_main",
     ],
     copts = ["-std=c++20"],
@@ -385,14 +418,16 @@ cc_test(
         "//tools/jpov/assets/models:mixamo_male_glb_data",
     ],
     deps = [
+        "//tools/jpov/interface:geom",
+        "//tools/jpov/interface:mesh",
+
         ":mixamo23_skeleton",
         ":skeleton_mesh",
         ":skeleton_types",
-        "//geom/math:mat4",
         "//tools/jpov/src:fbx_loader",
         "//tools/jpov/src:gltf_loader",
         "//tools/jpov/test:test_utils",
-        "@glog_static//:glog",
+        ":log",
         "@gtest//:gtest_main",
     ],
     copts = ["-std=c++20"],
@@ -406,11 +441,11 @@ cc_library(
     hdrs = ["mesh_transform.h"],
     visibility = ["//visibility:public"],
     deps = [
+        "//tools/jpov/interface:geom",
+
         ":mesh",
         ":skeleton_types",
-        "//geom/common:quaternion",
-        "//geom/common:vec",
-        "@glog_static//:glog",
+        ":log",
     ],
     copts = ["-std=c++20"],
 )
@@ -419,12 +454,12 @@ cc_test(
     name = "mesh_transform_test",
     srcs = ["mesh_transform_test.cc"],
     deps = [
+        "//tools/jpov/interface:geom",
+
         ":mesh",
         ":mesh_transform",
         ":skeleton_types",
-        "//geom/common:quaternion",
-        "//geom/math:mat4",
-        "@glog_static//:glog",
+        ":log",
         "@gtest//:gtest_main",
     ],
     copts = ["-std=c++20"],
@@ -451,11 +486,11 @@ cc_library(
     hdrs = ["animation_sampler.h"],
     visibility = ["//visibility:public"],
     deps = [
+        "//tools/jpov/interface:geom",
+
         ":animation_clip",
         ":skeleton_types",
-        "//geom/common:quaternion",
-        "//geom/common:vec",
-        "@glog_static//:glog",
+        ":log",
     ],
     copts = ["-std=c++20"],
 )
@@ -464,9 +499,10 @@ cc_test(
     name = "animation_sampler_test",
     srcs = ["animation_sampler_test.cc"],
     deps = [
+        "//tools/jpov/interface:geom",
+
         ":animation_sampler",
-        "//geom/common:quaternion",
-        "@glog_static//:glog",
+        ":log",
         "@gtest//:gtest_main",
     ],
     copts = ["-std=c++20"],
@@ -478,7 +514,8 @@ cc_library(
     hdrs = ["camera.h"],
     visibility = ["//visibility:public"],
     deps = [
-        "//geom/common:vec",
+        "//tools/jpov/interface:geom",
+
     ],
 )
 
@@ -506,7 +543,7 @@ cc_library(
     srcs = ["windowed_stat.cc"],
     hdrs = ["windowed_stat.h"],
     visibility = ["//visibility:public"],
-    deps = ["@glog_static//:glog"],
+    deps = [":log"],
     copts = ["-std=c++20"],
     linkstatic = 1,
 )
@@ -576,7 +613,7 @@ cc_library(
     visibility = ["//visibility:public"],
     deps = [
         ":camera",
-        "@glog_static//:glog",
+        ":log",
     ],
     copts = ["-std=c++20"],
 )
@@ -587,7 +624,7 @@ cc_library(
     hdrs = ["window_info.h"],
     visibility = ["//visibility:public"],
     deps = [
-        "@glog_static//:glog",
+        ":log",
     ],
 )
 
@@ -597,10 +634,11 @@ cc_library(
     hdrs = ["mesh.h"],
     visibility = ["//visibility:public"],
     deps = [
+        "//tools/jpov/interface:geom",
+
         # kNumBaseTintColors（tint 索引空间）单一定义在 pbr_material.h。
         ":pbr_material",
-        "//geom/common:vec",
-        "@glog_static//:glog",
+        ":log",
     ],
     copts = ["-std=c++20"],
 )
@@ -623,11 +661,12 @@ cc_library(
     hdrs = ["ui.h"],
     visibility = ["//visibility:public"],
     deps = [
+        "//tools/jpov/interface:geom",
+
         ":input_snapshot",
         ":pbr_material",
         ":render_command",
-        "//geom/common:vec",
-        "@glog_static//:glog",
+        ":log",
     ],
     copts = ["-std=c++20"],
 )
@@ -640,7 +679,7 @@ cc_library(
     deps = [
         ":pbr_material",
         ":ui",
-        "@glog_static//:glog",
+        ":log",
     ],
     copts = ["-std=c++20"],
 )
@@ -671,6 +710,11 @@ cc_library(
     ],
     visibility = ["//visibility:public"],
     deps = [
+        "//tools/jpov/interface:geom",
+        "//tools/jpov/interface:log",
+        "//tools/jpov/interface:particle_types",
+        "//tools/jpov/interface:strip_types",
+
         ":camera",
         ":gltf_object",
         ":gpumesh",
@@ -686,5 +730,4 @@ cc_library(
         ":text3d_util",
     ],
 )
-
 

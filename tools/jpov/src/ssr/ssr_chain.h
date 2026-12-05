@@ -105,6 +105,7 @@
 #include "tools/jpov/src/ssr/ssr_renderer.h"
 #include "tools/jpov/src/ssr/ssr_slab_back.h"
 #include "tools/jpov/src/ssr/ssr_upsample.h"
+#include <glog/logging.h>
 
 namespace jpov {
 

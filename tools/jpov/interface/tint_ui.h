@@ -17,7 +17,7 @@
 #include <algorithm>
 #include <cstdio>
 
-#include <glog/logging.h>
+#include "tools/jpov/interface/log.h"
 
 #include "tools/jpov/interface/pbr_material.h"
 #include "tools/jpov/interface/ui.h"
@@ -39,9 +39,9 @@ inline UiRect RowRect(const UiRect& first_row, int row, float step_y) {
 // 画 base tint 调色板（就地修改 tint）。返回占用的行数（= kBaseTintPaletteRows）。
 inline int DrawBaseTintPalette(Ui& ui, BaseTint* tint, const UiRect& first_row,
                                float step_y) {
-    CHECK(tint != nullptr);
-    CHECK_GT(first_row.size.x(), 0.0f);
-    CHECK_GT(step_y, 0.0f);
+    JPOV_CHECK(tint != nullptr);
+    JPOV_CHECK_GT(first_row.size.x(), 0.0f);
+    JPOV_CHECK_GT(step_y, 0.0f);
 
     int row = 0;
     ui.Checkbox("启用 tint 乘法（关 = 不做乘法）", &tint->enabled,

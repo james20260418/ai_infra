@@ -15,10 +15,10 @@
 
 #include <cmath>
 
-#include <glog/logging.h>
+#include "tools/jpov/interface/log.h"
 #include <gtest/gtest.h>
 
-#include "geom/common/quaternion.h"
+#include "tools/jpov/interface/geom.h"
 #include "tools/jpov/interface/animation_sampler.h"
 
 namespace {
@@ -26,16 +26,16 @@ namespace {
 constexpr float kPi = 3.14159265358979323846f;
 
 // 绕 Z 轴旋转 deg 度的单位四元数（本测试的全部旋转都取 Z 轴，便于从 w/z 反解角度）。
-geom::Quaternion<float> RotZ(float deg) {
+jpov::Quaternion<float> RotZ(float deg) {
     const float half = deg * 0.5f * kPi / 180.0f;
-    return geom::Quaternion<float>(0.0f, 0.0f, std::sin(half), std::cos(half));
+    return jpov::Quaternion<float>(0.0f, 0.0f, std::sin(half), std::cos(half));
 }
 
 // 反解纯 Z 轴旋转的带符号角度（度，(-180, 180]）：q = (0,0,sin(θ/2),cos(θ/2)) → θ=2·atan2(z,w)。
 // 只对纯 Z 轴旋转单位四元数有意义；非纯 Z（x/y 非零）视为测试构造错误。
-float SignedAngleZDeg(const geom::Quaternion<float>& q) {
-    CHECK_LT(std::fabs(q.x), 1e-5f) << "测试构造的旋转应为纯 Z 轴";
-    CHECK_LT(std::fabs(q.y), 1e-5f) << "测试构造的旋转应为纯 Z 轴";
+float SignedAngleZDeg(const jpov::Quaternion<float>& q) {
+    JPOV_CHECK_LT(std::fabs(q.x), 1e-5f) << "测试构造的旋转应为纯 Z 轴";
+    JPOV_CHECK_LT(std::fabs(q.y), 1e-5f) << "测试构造的旋转应为纯 Z 轴";
     return 2.0f * std::atan2(q.z, q.w) * 180.0f / kPi;
 }
 
@@ -84,7 +84,7 @@ TEST(AnimationSampler, SampleAtGridPointEqualsThatFrame) {
         EXPECT_EQ(jpov::SampleClipPose(clip, static_cast<double>(k) / 10.0, &pose), k);
         EXPECT_EQ(pose.bone_count, 2);
         ASSERT_EQ(pose.joint_rotation.size(), 2u);
-        const geom::Quaternion<float>& want = clip.frames[k].joint_rotation[1];
+        const jpov::Quaternion<float>& want = clip.frames[k].joint_rotation[1];
         // 帧精确：z/w 两个分量应逐位相等（ratio==0 走拷贝路径，不做任何插值运算）。
         EXPECT_EQ(pose.joint_rotation[1].z, want.z) << "k=" << k;
         EXPECT_EQ(pose.joint_rotation[1].w, want.w) << "k=" << k;
@@ -173,7 +173,7 @@ TEST(AnimationSampler, EverySampledPoseIsValid) {
         ASSERT_EQ(pose.joint_rotation.size(), 2u) << "t=" << t;
         EXPECT_GE(k, 0) << "t=" << t;
         EXPECT_LT(k, 4) << "t=" << t;
-        for (const geom::Quaternion<float>& q : pose.joint_rotation) {
+        for (const jpov::Quaternion<float>& q : pose.joint_rotation) {
             EXPECT_NEAR(q.Norm(), 1.0f, 1e-4f) << "t=" << t << " 非单位四元数";
         }
         EXPECT_TRUE(std::isfinite(pose.root_offset.y())) << "t=" << t;

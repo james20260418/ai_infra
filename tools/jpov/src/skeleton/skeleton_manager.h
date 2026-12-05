@@ -48,6 +48,7 @@
 #include <vector>
 
 #include "tools/jpov/interface/skeleton_types.h"
+#include <glog/logging.h>
 
 namespace jpov {
 
