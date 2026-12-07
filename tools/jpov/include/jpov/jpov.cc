@@ -718,6 +718,7 @@ void JPOV::Finalize() {
     initialized_ = false;
     LOG(INFO) << "JPOV::Finalize()";
     RestoreStderrAndClose();
+    debug_log_path_.clear();
 }
 
 // ========== 纹理管理 ==========
