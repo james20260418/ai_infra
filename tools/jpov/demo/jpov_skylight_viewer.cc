@@ -2801,7 +2801,7 @@ jpov::ParticleCloudCommand BuildRealScene(int scene, uint32_t seed) {
     cmd.shape = jpov::CloudParticleShape::kRealistic;
     cmd.sigma = 0.026f;      // 云量；配合下面的密度剖面
     cmd.view_steps = 16;
-    cmd.noise_amp = 0.62f;
+    cmd.noise_amp = 0.70f;
     cmd.noise_scale = 2.0f;  // shape 6 不用这个字段（保留给其它档）
     cmd.brightness = 1.45f;
 
@@ -3220,20 +3220,23 @@ jpov::ParticleCloudCommand MakeGalleryClouds(int id, uint32_t seed) {
         AddClouds(&cmd, &rng, c, 9);
     } else if (id == 2) {   // 层积云：几乎连成一片的扁盘，留缝
         cmd.sigma = 0.031f;
-        cmd.noise_amp = 0.62f;
-        cmd.feature_m = 340.0f;
+        cmd.noise_amp = 0.70f;
+        cmd.feature_m = 380.0f;
         cmd.brightness = 1.35f;
+        cmd.view_steps = 192;   // 掠视时盒内光程 10+ km：步长必须 ≤ 云顶淡出宽度
         // 不规则重叠：读成"一片"而不是"一盘盘"。扁盒之间相互穿插，
         // 只有上表面与缝隙可见 —— 这是层积云的典型外观。
-        for (int i = 0; i < 14; ++i) {
+        // 一整块：相交的多个半透明盒会产生**硬接缝**（混合顺序无解），
+        // 云海必须是**一个**体积。
+        {
             CloudSpec c;
-            c.x = rng.Range(-6000.0f, 6000.0f);
-            c.y = 2380.0f + rng.Range(-70.0f, 70.0f);
-            c.z = -5200.0f - rng.Range(0.0f, 7200.0f);
-            c.rx = rng.Range(1400.0f, 2300.0f);
-            c.ry = rng.Range(170.0f, 280.0f);
-            c.rz = rng.Range(900.0f, 1500.0f);
-            c.density = 0.90f;
+            c.x = 0.0f;
+            c.y = 1950.0f;
+            c.z = -11000.0f;
+            c.rx = 8000.0f;
+            c.ry = 240.0f;
+            c.rz = 6000.0f;
+            c.density = 0.58f;   // 半透明：侵蚀出的薄处才看得见
             AddClouds(&cmd, &rng, &c, 1);
         }
     } else if (id == 3) {   // 积雨云：塔身 + 砧状顶

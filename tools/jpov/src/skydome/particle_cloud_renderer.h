@@ -52,6 +52,7 @@ layout(location = 2) in vec4 aRotSeed;        // (yaw, tilt, seed, unused)
 uniform mat4 uViewProj;
 uniform vec3 uCamRight;
 uniform vec3 uCamUp;
+uniform vec3 uCamPos;
 uniform int  uShape;
 
 out vec3 vCenter;
@@ -68,11 +69,26 @@ void main() {
     vec3 rr = aRadiiDensity.xyz;
     vec2 half_size;
     if (uShape == 7) {
-        // 轴对齐盒：沿相机基的支撑函数给出**精确**投影半宽（不留裁切）。
-        half_size = vec2(rr.x * abs(uCamRight.x) + rr.y * abs(uCamRight.y) +
-                             rr.z * abs(uCamRight.z),
-                         rr.x * abs(uCamUp.x) + rr.y * abs(uCamUp.y) +
-                             rr.z * abs(uCamUp.z)) * 1.03;
+        // 轴对齐盒：**透视**下的角向包围盒。
+        // 旧实现用「相机基上的支撑函数」当半宽 —— 那是正交投影的精确解；
+        // 透视下靠近相机的角张角远大于中心平面的支撑值，大扁盒（层积云）
+        // 会被 billboard 四边形的顶边**裁成一条直线**（云顶硬边的根因）。
+        vec3 fwd = normalize(cross(uCamUp, uCamRight));
+        float dc = dot(aCenter - uCamPos, fwd);
+        float sx = 0.0;
+        float sy = 0.0;
+        for (int i = 0; i < 8; ++i) {
+            vec3 corner = aCenter + vec3((i & 1) == 0 ? -rr.x : rr.x,
+                                         (i & 2) == 0 ? -rr.y : rr.y,
+                                         (i & 4) == 0 ? -rr.z : rr.z);
+            vec3 v = corner - uCamPos;
+            float d = dot(v, fwd);
+            if (d > 1.0) {
+                sx = max(sx, abs(dot(v, uCamRight)) / d);
+                sy = max(sy, abs(dot(v, uCamUp)) / d);
+            }
+        }
+        half_size = vec2(sx, sy) * max(dc, 1.0) * 1.06;
     } else {
         half_size = vec2(max(max(rr.x, rr.y), rr.z) * 1.05);
     }
@@ -303,7 +319,9 @@ void VolumeMain() {
     float tExit = min(min(tmx.x, tmx.y), tmx.z);
     if (tExit <= tEnter) { discard; }
 
-    int steps = clamp(uViewSteps, 6, 48);
+    // 上限曾经是 48：大盒/掠视时步长可达 300 m，云顶 140 m 的淡出被整段跳过
+    // ⇒ 轮廓变成一条 1 px 硬边。步数必须能随"盒内光程"增长。
+    int steps = clamp(uViewSteps, 6, 256);
     float dt = (tExit - tEnter) / float(steps);
     float jitter = Hash13(vec3(gl_FragCoord.xy, vSeed * 17.3 + 5.1));
 

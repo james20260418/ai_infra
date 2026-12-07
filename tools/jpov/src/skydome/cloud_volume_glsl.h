@@ -86,7 +86,16 @@ float CloudVolumeDensity(vec3 wp, vec3 center, vec3 radii, float feature_m,
     // 这里把过渡放宽到 ~10%，并让凝结面随低频噪声起伏（真实云底也不是一块板）。
     float base_wave = (FbmLod(q * 2.5 + 5.0, fp * 2.5, 2) - 0.5);
     float hh = h + 0.060 * base_wave;
-    float prof = smoothstep(-0.030, 0.100, hh) * smoothstep(1.02, 0.66, h);
+    // 顶面也必须**起伏**：平顶大板在掠视时，投影密度梯度由路径长度主导，
+    // 轮廓会退化成一条 1 px 的笔直白线（层积云上半部分的硬边）。
+    float top_wave = (FbmLod(q * 1.6 + 71.0, fp * 1.6, 2) - 0.5) * 2.0;
+    // ⚠️ h_top 必须 < 1：淡出若越过盒顶（|p|=1.12 的早退），
+    // 密度会在盒面被**硬切**成一条笔直的轮廓线。
+    float h_top = 0.92 + 0.06 * top_wave;
+    // ⚠️ smoothstep 的 edge0 > edge1 在 GLSL 里是**未定义行为**；
+    // 一律写成 `1.0 - smoothstep(小, 大, h)`。
+    float prof = smoothstep(-0.030, 0.100, hh) *
+                 (1.0 - smoothstep(h_top - 0.34, h_top, h));
 
     // ④ 两个尺度的侵蚀：低频掏大洞、高频撕边。**必须能减到 0 以下**才有花椰菜轮廓。
     float n1 = FbmLod(q, fp, 4);
