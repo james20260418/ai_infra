@@ -419,13 +419,10 @@ void PrintGpu(const JPOV& app) {
 std::string g_font_ui_path;
 std::string g_font_latin_path;
 
-void RegisterFonts(JPOV::Config* cfg) {
-    // 面板文字用 CJK 字体（含拉丁）；缺失时退 DejaVu；都没有就不开面板
-    //（exe 单独拷走也能跑，只是没有面板）。
-    g_font_ui_path = FindAsset("fonts/NotoSansCJK-Regular.ttc");
-    if (g_font_ui_path.empty()) {
-        g_font_ui_path = FindAsset("fonts/DejaVuSans.ttf");
-    }
+// 返回：是否找到 CJK 字体（有 CJK 才开面板；只有 DejaVu 时中文标签画不出来）。
+bool RegisterFonts(JPOV::Config* cfg) {
+    const std::string cjk = FindAsset("fonts/NotoSansCJK-Regular.ttc");
+    g_font_ui_path = cjk.empty() ? FindAsset("fonts/DejaVuSans.ttf") : cjk;
     g_font_latin_path = FindAsset("fonts/DejaVuSans.ttf");
     if (!g_font_ui_path.empty()) {
         cfg->fonts.push_back({g_font_ui_path.c_str(), 0, "ui"});
@@ -433,6 +430,7 @@ void RegisterFonts(JPOV::Config* cfg) {
     if (!g_font_latin_path.empty()) {
         cfg->fonts.push_back({g_font_latin_path.c_str(), 0, "latin"});
     }
+    return !cjk.empty();
 }
 
 }  // namespace
@@ -472,13 +470,10 @@ int main(int argc, char** argv) {
     // 保证 CI/验收产物旁边始终有 jpov_debug.log。
     cfg.debug_log = true;
     cfg.debug_log_in_headless = true;
-    RegisterFonts(&cfg);
+    const bool panel_available = RegisterFonts(&cfg);
 
     MinimalSkyViewer app(cfg);
     app.Init();
-    const bool panel_available =
-        !cfg.fonts.empty() &&
-        !FindAsset("fonts/NotoSansCJK-Regular.ttc").empty();
     app.Setup(panel_available);
 
     if (diag) {

@@ -1,8 +1,12 @@
 #ifndef JPOV_JPOV_H_
 #define JPOV_JPOV_H_
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <string>
+#include <vector>
 
 #ifndef _WIN32
 #include <csignal>
@@ -183,7 +187,8 @@ public:
         // 自动日志的单文件大小上限（字节，默认 8 MiB）。
         // 运行中每帧检查一次，超过就截断并写入一行 marker——
         // 保证长时间运行时文件体积可控，而不是一直上涨。
-        // 0 = 不限制。
+        // 0 = 不限制。调试/测试时可用环境变量 JPOV_DEBUG_LOG_MAX_BYTES
+        // 临时覆盖（只接受十进制字节数；非法值忽略）。
         size_t debug_log_max_bytes = 8u * 1024u * 1024u;
 
         // debug HUD 的字形放大倍数（整数倍字节点阵缩放，1 = 8x8 原生像素）。

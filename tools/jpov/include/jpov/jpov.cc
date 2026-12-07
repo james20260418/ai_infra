@@ -31,10 +31,8 @@
 #define GLOG_NO_ABBREVIATED_SEVERITIES
 #endif
 #include <windows.h>
-#include <fcntl.h>
 #include <io.h>
 #include <share.h>
-#include <sys/stat.h>
 #include <timeapi.h>   // timeBeginPeriod：把系统计时器粒度压到 1ms（帧率控制需要）
 // winuser.h 把 DrawText 定义成 DrawTextA（Win32 GDI 的绘制文本 API），会撞上
 // RenderCommandList::DrawText。本文件不用 GDI 画字，撤掉这个宏。
@@ -43,10 +41,10 @@
 #endif
 #endif
 
+#include <fcntl.h>
 #include <sys/stat.h>
 
 #if !defined(_WIN32)
-#include <fcntl.h>
 #include <unistd.h>
 #endif
 
@@ -162,11 +160,9 @@ void SleepUntilSeconds(double deadline, bool spin_tail) {
 //   · JPOV_LOG_* / glog / 第三方库 / CHECK 栈 / 未捕获异常走同一条 stderr 通路。
 namespace {
 
-int g_log_fd = -1;            // 当前日志文件 fd（stderr 已 dup 到它）
 int g_saved_stderr_fd = -1;   // 原始 stderr，Finalize 时恢复
 FILE* g_log_stream = nullptr; // 日志文件自己的 FILE（Finalize 时关闭）
 size_t g_log_max_bytes = 0;
-std::string g_log_path;
 
 std::string ExeDir() {
 #if defined(_WIN32)
@@ -259,7 +255,7 @@ FILE* OpenSecureLogFile(const std::string& path) {
 }
 
 void RestoreStderrAndClose() {
-    if (g_log_fd < 0) {
+    if (g_log_stream == nullptr) {
         return;
     }
     std::fflush(stderr);
@@ -272,20 +268,16 @@ void RestoreStderrAndClose() {
         close(g_saved_stderr_fd);
 #endif
     }
-    if (g_log_stream != nullptr) {
-        std::fclose(g_log_stream);
-        g_log_stream = nullptr;
-    }
-    g_log_fd = -1;
+    std::fclose(g_log_stream);
+    g_log_stream = nullptr;
     g_saved_stderr_fd = -1;
     g_log_max_bytes = 0;
-    g_log_path.clear();
 }
 
 // 打开日志并接管 stderr。返回实际路径（失败返回空串）。
 std::string OpenDebugLog(const char* requested, size_t max_bytes) {
     // 一个进程只支持一份日志；重复 Init 时先把上一份收掉（避免 fd/偏移错乱）。
-    if (g_log_fd >= 0) {
+    if (g_log_stream != nullptr) {
         RestoreStderrAndClose();
     }
     std::string path = (requested != nullptr) ? ResolveLogPath(requested)
@@ -325,9 +317,7 @@ std::string OpenDebugLog(const char* requested, size_t max_bytes) {
     // 不设的话 abort 时最后几 KB（含 Check failed 行）会丢。
     std::setvbuf(stderr, nullptr, _IONBF, 0);
     g_log_stream = file;
-    g_log_fd = fileno(file);
     g_log_max_bytes = max_bytes;
-    g_log_path = path;
     LOG(INFO) << "debug log: " << path
               << (max_bytes == 0 ? "（不限制大小）" : "（超限自动截断）");
     return path;
@@ -335,36 +325,37 @@ std::string OpenDebugLog(const char* requested, size_t max_bytes) {
 
 // 每帧检查一次：超过上限就截断并写一行 marker。
 void MaybeRotateDebugLog() {
-    if (g_log_fd < 0 || g_log_max_bytes == 0) {
+    if (g_log_stream == nullptr || g_log_max_bytes == 0) {
         return;
     }
+    const int fd = fileno(g_log_stream);
 #if defined(_WIN32)
     struct _stat64 st;
-    if (_fstat64(g_log_fd, &st) != 0) {
+    if (_fstat64(fd, &st) != 0) {
         return;
     }
     if (static_cast<unsigned long long>(st.st_size) <= g_log_max_bytes) {
         return;
     }
-    _chsize_s(g_log_fd, 0);
-    _lseeki64(g_log_fd, 0, SEEK_SET);
+    _chsize_s(fd, 0);
+    _lseeki64(fd, 0, SEEK_SET);
 #else
     struct stat st;
-    if (fstat(g_log_fd, &st) != 0) {
+    if (fstat(fd, &st) != 0) {
         return;
     }
     if (static_cast<unsigned long long>(st.st_size) <= g_log_max_bytes) {
         return;
     }
-    ftruncate(g_log_fd, 0);
-    lseek(g_log_fd, 0, SEEK_SET);
+    ftruncate(fd, 0);
+    lseek(fd, 0, SEEK_SET);
 #endif
     const char* msg =
         "\n*** debug log 超过上限，已截断（后续日志继续写入本文件）***\n";
 #if defined(_WIN32)
-    _write(g_log_fd, msg, static_cast<unsigned>(std::strlen(msg)));
+    _write(fd, msg, static_cast<unsigned>(std::strlen(msg)));
 #else
-    const ssize_t ignored = write(g_log_fd, msg, std::strlen(msg));
+    const ssize_t ignored = write(fd, msg, std::strlen(msg));
     (void)ignored;
 #endif
 }

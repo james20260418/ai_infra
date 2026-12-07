@@ -331,7 +331,7 @@ dist/
 ```
 jpov-<version>-<platform>-x86_64/
   include/jpov/jpov.h
-  include/jpov/interface/*.h        ← 21 个头的闭包，include 已改写为 "jpov/interface/..."
+  include/jpov/interface/*.h        ← 22 个头的闭包（含 ui.h），include 已改写为 "jpov/interface/..."
   lib/libjpov.a                     ← 合并后的单文件静态库（Linux ELF / Windows COFF）
   lib/pkgconfig/jpov.pc
   lib/cmake/jpov/jpovConfig.cmake
