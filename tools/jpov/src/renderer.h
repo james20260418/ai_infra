@@ -199,6 +199,9 @@ private:
     // 折射实验：背景 HDR 的拷贝（warp 的输入；原合成器之前一趟替换背景）。
     unsigned int fbo_hdr_bgcopy_ = 0, color_tex_hdr_bgcopy_ = 0;
     int fbo_hdr_bgcopy_w_ = 0, fbo_hdr_bgcopy_h_ = 0;
+    // 折射实验：warp 目标 FBO（color0=HDR 颜色，color1=折射后的场景深度）。
+    unsigned int fbo_refr_warp_ = 0, refr_depth_tex_ = 0;
+    int fbo_refr_warp_w_ = 0, fbo_refr_warp_h_ = 0;
 
     // ── 透明累积缓冲（TAB, Transparency Accumulation Buffer）──
     // 「TAB」= 一次 OIT 用的多附件透明累积缓冲（accum/reveal/additive），被粒子 / 体积火 /
@@ -230,6 +233,8 @@ private:
     // 折射实验的背景拷贝目标（color0 only）。懒创建，尺寸变化重建。
     void EnsureHdrBgCopy(int w, int h);
     void DestroyHdrBgCopy();
+    void EnsureRefrWarp(int w, int h);
+    void DestroyRefrWarp();
     // SSR 属性 pass 的目标（全分辨率 + 复用 HDR 的深度附件）。尺寸/深度句柄变化时重建。
     void EnsureSsrAttrFBO(int w, int h);
     // 把所有 object3d（+ 蒙皮反射体）再画一遍，写视空间法线 + reflector mask

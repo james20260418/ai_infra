@@ -25,17 +25,21 @@ namespace {
 constexpr const char* kFsWarp = R"glsl(
 #version 330 core
 in vec2 vTexCoord;
-uniform sampler2D uBg;     // 拷出来的背景 HDR（opaque + 实心 SSR）
-uniform sampler2D uRefr;   // 水皮 att4（RG16F）：(u,v)；x < 0 = 无效
-out vec4 oColor;
+uniform sampler2D uBgColor;  // 拷出来的背景 HDR（opaque + 实心 SSR）
+uniform sampler2D uBgDepth;  // 背景场景深度（R32F，1.0 = 背景）
+uniform sampler2D uRefr;     // 水皮 att4（RG16F）：(u,v)；x < 0 = 无效
+layout(location = 0) out vec4 oColor;
+layout(location = 1) out float oDepth;
 
 void main() {
     vec2 uv = vTexCoord;
     vec2 r = texture(uRefr, uv).rg;
     vec2 bg_uv = (r.x >= 0.0) ? r : uv;
-    vec3 rgb = texture(uBg, bg_uv).rgb;
+    vec3 rgb = texture(uBgColor, bg_uv).rgb;
     // alpha 保持本像素（老合成器的 dst alpha 语义不变）。
-    oColor = vec4(rgb, texture(uBg, uv).a);
+    oColor = vec4(rgb, texture(uBgColor, uv).a);
+    // 深度也必须跟着同一 uv 走：合成器的 T/S 闭合积分用的是它。
+    oDepth = texture(uBgDepth, bg_uv).r;
 }
 )glsl";
 
@@ -56,9 +60,11 @@ void WaterRefractionWarp::Finalize() {
     prog_ = 0;
 }
 
-void WaterRefractionWarp::Draw(unsigned int bg_tex, unsigned int refr_tex, int w, int h) {
+void WaterRefractionWarp::Draw(unsigned int bg_color_tex, unsigned int bg_depth_tex,
+                              unsigned int refr_tex, int w, int h) {
     CHECK(shader_mgr_ != nullptr) << "WaterRefractionWarp::Init 未调用";
-    CHECK_NE(bg_tex, 0u);
+    CHECK_NE(bg_color_tex, 0u);
+    CHECK_NE(bg_depth_tex, 0u);
     CHECK_NE(refr_tex, 0u);
     CHECK_GT(w, 0);
     CHECK_GT(h, 0);
@@ -69,11 +75,14 @@ void WaterRefractionWarp::Draw(unsigned int bg_tex, unsigned int refr_tex, int w
     GLint prev_active = GL_TEXTURE0;
     GLint prev_bind0 = 0;
     GLint prev_bind1 = 0;
+    GLint prev_bind2 = 0;
     glGetIntegerv(GL_ACTIVE_TEXTURE, &prev_active);
     glActiveTexture(GL_TEXTURE0);
     glGetIntegerv(GL_TEXTURE_BINDING_2D, &prev_bind0);
     glActiveTexture(GL_TEXTURE1);
     glGetIntegerv(GL_TEXTURE_BINDING_2D, &prev_bind1);
+    glActiveTexture(GL_TEXTURE2);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &prev_bind2);
     glActiveTexture(static_cast<GLenum>(prev_active));
 
     glViewport(0, 0, w, h);
@@ -82,11 +91,14 @@ void WaterRefractionWarp::Draw(unsigned int bg_tex, unsigned int refr_tex, int w
     glDisable(GL_CULL_FACE);
     glUseProgram(prog_);
     glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, bg_tex);
-    glUniform1i(shader_mgr_->GetUniform(prog_, "uBg"), 0);
+    glBindTexture(GL_TEXTURE_2D, bg_color_tex);
+    glUniform1i(shader_mgr_->GetUniform(prog_, "uBgColor"), 0);
     glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, bg_depth_tex);
+    glUniform1i(shader_mgr_->GetUniform(prog_, "uBgDepth"), 1);
+    glActiveTexture(GL_TEXTURE2);
     glBindTexture(GL_TEXTURE_2D, refr_tex);
-    glUniform1i(shader_mgr_->GetUniform(prog_, "uRefr"), 1);
+    glUniform1i(shader_mgr_->GetUniform(prog_, "uRefr"), 2);
     glDrawArrays(GL_TRIANGLES, 0, 3);
     glUseProgram(0);
 
@@ -94,6 +106,8 @@ void WaterRefractionWarp::Draw(unsigned int bg_tex, unsigned int refr_tex, int w
     glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(prev_bind0));
     glActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(prev_bind1));
+    glActiveTexture(GL_TEXTURE2);
+    glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(prev_bind2));
     glActiveTexture(static_cast<GLenum>(prev_active));
     if (prev_blend != 0) {
         glEnable(GL_BLEND);

@@ -28,10 +28,12 @@ public:
     void Init(ShaderManager* shader_mgr);
     void Finalize();
 
-    // 全屏 warp：bg_tex 的背景色在 refr_tex 给出的 uv 上采样；refr_tex 的 x<0 =
-    // 无有效查找（原样使用本像素 uv）。目标 FBO 的 color0 由调用方绑定。
-    // Pre-condition: Init 已调用；bg_tex/refr_tex 非 0；w/h 与目标视口一致。
-    void Draw(unsigned int bg_tex, unsigned int refr_tex, int w, int h);
+    // 全屏 warp：背景色/背景深度都在 refr_tex 给出的 uv 上采样；refr_tex 的 x<0 =
+    // 无有效查找（原样使用本像素 uv）。目标 FBO 由调用方绑定，color0=颜色、
+    // color1=折射后的场景深度（R32F），两个 draw buffer 都要开。
+    // Pre-condition: Init 已调用；三个纹理非 0；w/h 与目标视口一致。
+    void Draw(unsigned int bg_color_tex, unsigned int bg_depth_tex,
+              unsigned int refr_tex, int w, int h);
 
 private:
     ShaderManager* shader_mgr_ = nullptr;
