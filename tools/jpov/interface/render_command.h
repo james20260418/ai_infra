@@ -2662,6 +2662,50 @@ struct PickQuery {
     float screen_y = 0.0f;
 };
 
+// ── 云体积粒子（volumetric impostor）预实验 ──────────────────────────────
+//
+// 路线：Yusov 2014（HPG, "High-Performance Rendering of Realistic Cumulus
+// Clouds Using Pre-computed Lighting"）的「团状体积粒子」——不是 billboard：
+// 每个粒子是一个可旋转的椭球，fragment 里**解析 ray-ellipsoid 求交**，再沿弦
+// 少量采样累加。粒子之间**不做体积交叠修正**（本轮预实验靠拉开间距规避，
+// 先把「粒子内部的形状与光照」这一层看清）。
+//
+// 与 SkyCommand 的关系：照明复用同一帧由 SkyCommand 推导出的太阳色/环境色，
+// 所以天色变化时云跟着走；但粒子云本身不参与 Preetham 散射计算。
+enum class CloudParticleShape {
+    kSoft = 0,         // 软核 rho=(1-r²)：边界最柔，像一团雾
+    kDenseCore = 1,    // 密核 rho=(1-r²)³：中心更实、边缘仍圆
+    kFlatBottom = 2,   // 平底积云 rho=(1-r²)² × 底部窗口
+    kCauliflower = 3,  // 花椰菜：粒子内 3 个偏置球取 max，表面有团块感
+    kEroded = 4,       // 侵蚀：半径被 fbm 扭曲，边缘被撕碎（最像"卫生纸团"）
+    kLobedEroded = 5,  // 推荐组合：花椰菜的多瓣 + 侵蚀 + 平底（本轮"hero"档）
+};
+
+// 单个云粒子。local space = 单位球；世界尺寸由 radii 表达。
+struct CloudParticle {
+    Vec3f center = {0.0f, 0.0f, 0.0f};
+    Vec3f radii = {200.0f, 200.0f, 200.0f};  // 三个半轴（米，>0）
+    float yaw = 0.0f;                        // 绕 Y 轴旋转（弧度）
+    float tilt = 0.0f;                       // 绕 X 轴倾斜（弧度）
+    float density = 1.0f;                    // 密度倍率（乘到 sigma 上）
+    float seed = 0.0f;                       // 噪声/抖动种子（同一粒子每帧稳定）
+};
+
+// 一批云粒子。空 particles = 零开销（Renderer 直接跳过）。
+struct ParticleCloudCommand {
+    std::vector<CloudParticle> particles;
+    CloudParticleShape shape = CloudParticleShape::kSoft;
+    // 消光系数（1/m，density=1 时）。云 sigma_t 典型 0.04~0.12/m；
+    // 粒子内部是「归一密度 × sigma」，所以这个值决定云有多"实"。
+    float sigma = 0.03f;
+    // 每个粒子沿视线的采样数（解析求交后的弦内等分）。6~8 足够；<=0 用默认 6。
+    int view_steps = 6;
+    // 仅 kEroded 用：噪声振幅 [0,1] 与局部空间频率（单位：1/局部半径）。
+    float noise_amp = 0.55f;
+    float noise_scale = 2.5f;
+    float brightness = 1.0f;
+};
+
 // 一次拾取查询的结果（渲染时经 color-ID pass + glReadPixels 得到，
 // 落在 JPOV::last_pick()，供用户下帧 OneIteration 读取）。
 struct PickResult {
@@ -2805,6 +2849,10 @@ struct RenderCommandList {
     // 天球背景。有值时在 3D 物体之前绘制 HDR 环境贴图作为背景，
     // 姿态由 sun.direction 定死（无 sun 时用 HDRI 原方向）。
     std::optional<SkyCommand> sky;
+
+    // 云体积粒子（预实验）。未设置 = 零开销零回归（Renderer 不建 pass）。
+    // 在天空垫底之后、不透明 3D 之前绘制（深度测试关、不写深度）。
+    std::optional<ParticleCloudCommand> particle_cloud;
 
     // 水体（介质）。有值且 medium.enabled 时，合成趟（与雾同一个）沿视线积分
     // 「吸收 + 注入」。未设置 / enabled=false ⇒ 合成趟不因它而跑，零开销零回归。

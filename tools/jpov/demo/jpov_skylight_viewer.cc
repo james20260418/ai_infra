@@ -31,6 +31,8 @@
 //   ./tools/jpov/build_jpov_skylight_viewer.sh
 //   → output/jpov_skylight_viewer/jpov_skylight_viewer
 
+#include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -2662,6 +2664,216 @@ int RunCaptureOutlierLutPhoto(const std::string& out_dir, float mad_k, float lum
     return 0;
 }
 
+// ── 云体积粒子预实验（Yusov 路线）────────────────────────────────────────
+//
+// 用法：jpov_skylight_viewer --capture-particle-clouds <out_dir>
+//
+// 出图（每种剖面 4 张，共 5×4=20 张）：
+//   pc_<shape>_row           5 个**分离**粒子排一行：只看单个粒子的形状/边缘
+//   pc_<shape>_single        一个大粒子近景：看内部光照与细节
+//   pc_<shape>_cluster       14 个粒子组成一朵积云（正午侧逆光）
+//   pc_<shape>_cluster_sunset 同一朵云，太阳 9°（火烧云光感）
+//
+// 同时打印每档的耗时（同进程 baseline 相减，去掉 PNG 写盘固定开销），
+// 供「形状 / 成本」二维对比。
+namespace {
+
+struct CloudRng {
+    uint32_t state = 1;
+    float Next() {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        return static_cast<float>(state & 0xFFFFFFu) / static_cast<float>(0x1000000);
+    }
+    float Range(float lo, float hi) { return lo + (hi - lo) * Next(); }
+};
+
+const char* ShapeName(jpov::CloudParticleShape shape) {
+    switch (shape) {
+        case jpov::CloudParticleShape::kSoft:        return "soft";
+        case jpov::CloudParticleShape::kDenseCore:   return "dense";
+        case jpov::CloudParticleShape::kFlatBottom:  return "flat";
+        case jpov::CloudParticleShape::kCauliflower: return "cauli";
+        case jpov::CloudParticleShape::kEroded:      return "eroded";
+        case jpov::CloudParticleShape::kLobedEroded: return "hero";
+    }
+    return "unknown";
+}
+
+// layout: 0 = row（5 个分离）、1 = single（一个大粒子）、2 = cluster（14 个成云）
+jpov::ParticleCloudCommand BuildParticleCloud(jpov::CloudParticleShape shape,
+                                              int layout, uint32_t seed) {
+    jpov::ParticleCloudCommand cmd;
+    cmd.shape = shape;
+    // row/single 用较薄的消光（能看进粒子内部的结构）；cluster 用较实的消光（成云）。
+    cmd.sigma = (layout == 2) ? 0.030f : 0.012f;
+    // 细节档（eroded/hero）沿弦 12 拍；单粒子近景 16 拍（只有一个粒子，便宜）。
+    int steps = (shape == jpov::CloudParticleShape::kEroded ||
+                 shape == jpov::CloudParticleShape::kLobedEroded) ? 12 : 8;
+    if (layout == 1) { steps = 16; }
+    cmd.view_steps = steps;
+    cmd.noise_amp = 0.60f;    // 仅 eroded 用
+    cmd.noise_scale = 0.9f;
+    cmd.brightness = 1.0f;
+
+    CloudRng rng{seed};
+    if (layout == 0) {
+        for (int i = 0; i < 5; ++i) {
+            jpov::CloudParticle p;
+            p.center = {-2400.0f + 1200.0f * static_cast<float>(i),
+                        2200.0f, -5200.0f};
+            p.radii = {430.0f, 430.0f, 430.0f};
+            p.yaw = rng.Range(0.0f, 6.2831853f);
+            p.tilt = rng.Range(-0.25f, 0.25f);
+            p.density = 1.0f;
+            p.seed = rng.Next() * 97.0f;
+            cmd.particles.push_back(p);
+        }
+    } else if (layout == 1) {
+        jpov::CloudParticle p;
+        p.center = {0.0f, 2300.0f, -6000.0f};
+        p.radii = {900.0f, 760.0f, 900.0f};
+        p.yaw = 0.6f;
+        p.tilt = 0.10f;
+        p.density = 1.0f;
+        p.seed = 11.0f;
+        cmd.particles.push_back(p);
+    } else {
+        // 14 个主团 + 6 个小团（桥接缝隙）。小团是"不要一串独立球"的关键：
+        // 它们填在大团之间，把轮廓从"球串"读成连续体。
+        for (int i = 0; i < 20; ++i) {
+            jpov::CloudParticle p;
+            const bool small = (i >= 14);
+            const float a = rng.Range(0.0f, 6.2831853f);
+            const float r = std::sqrt(rng.Next()) * (small ? 560.0f : 480.0f);
+            p.center = {std::cos(a) * r,
+                        2350.0f + rng.Range(-240.0f, 420.0f),
+                        -6200.0f + std::sin(a) * r * 0.7f};
+            const float rad = small ? rng.Range(120.0f, 210.0f)
+                                    : rng.Range(320.0f, 480.0f);
+            p.radii = {rad, rad * rng.Range(0.62f, 0.85f), rad};
+            p.yaw = rng.Range(0.0f, 6.2831853f);
+            p.tilt = rng.Range(-0.40f, 0.40f);
+            p.density = rng.Range(0.75f, 1.15f);
+            p.seed = rng.Next() * 97.0f;
+            cmd.particles.push_back(p);
+        }
+    }
+    return cmd;
+}
+
+int RunCaptureParticleClouds(const std::string& out_dir) {
+    JPOV::Config cfg;
+    cfg.title  = "JPOV — 云体积粒子预实验（headless）";
+    cfg.width  = jpov_skylight::kViewerWidth;
+    cfg.height = jpov_skylight::kViewerHeight;
+    cfg.headless = true;
+    cfg.fonts = {
+        {"fonts/NotoSansCJK-Regular.ttc", 0, jpov::kFontBuiltinCJK},
+        {"fonts/DejaVuSans.ttf",            0, jpov::kFontBuiltinLatin},
+    };
+
+    jpov_skylight::SkylightApp app(cfg);
+    app.SetShowPanel(false);
+    app.SetShowScene(false);   // 只留天空 + 云（同上次解析云实验的机位约定）
+    app.Init();
+
+    jpov::WindowInfo winfo;
+    winfo.width  = jpov_skylight::kViewerWidth;
+    winfo.height = jpov_skylight::kViewerHeight;
+    jpov::InputSnapshot input{};
+
+    // 仰视 9°：云在 2.3 km 高、6 km 远 ⇒ 视线中心附近偏上，整朵云在画面里。
+    app.view_ = jpov_viewer::DefaultView();
+    app.view_.phi   = -0.16;
+    app.view_.theta = 0.0;
+    app.view_.R     = 9.5;
+
+    auto shoot = [&](const std::string& name) {
+        const std::string path = out_dir + "/" + name + ".png";
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, path.c_str());
+    };
+    // 侧前光（azim 65° = 相机右前方）：能同时看到受光面/明暗交界/背光面，
+    // 这是判断「有没有体积」最有效的机位。200° 的逆光只适合看银边。
+    auto set_noon = [&]() {
+        app.deg_.turbidity = 3.0f;
+        app.deg_.daylight_season = 0.0f;
+        app.deg_.sun_elev_deg = 38.0f;
+        app.deg_.sun_azim_deg = 65.0f;
+    };
+    auto set_sunset = [&]() {
+        app.deg_.turbidity = 4.5f;
+        app.deg_.daylight_season = 0.0f;
+        app.deg_.sun_elev_deg = 8.0f;
+        app.deg_.sun_azim_deg = 105.0f;
+    };
+
+    const jpov::CloudParticleShape kShapes[] = {
+        jpov::CloudParticleShape::kSoft,
+        jpov::CloudParticleShape::kDenseCore,
+        jpov::CloudParticleShape::kFlatBottom,
+        jpov::CloudParticleShape::kCauliflower,
+        jpov::CloudParticleShape::kEroded,
+        jpov::CloudParticleShape::kLobedEroded,
+    };
+
+    for (jpov::CloudParticleShape shape : kShapes) {
+        const std::string sn = ShapeName(shape);
+        set_noon();
+
+        app.SetParticleCloud(BuildParticleCloud(shape, /*layout=*/0, /*seed=*/1234u));
+        shoot("pc_" + sn + "_row");
+
+        app.SetParticleCloud(BuildParticleCloud(shape, /*layout=*/1, /*seed=*/1234u));
+        shoot("pc_" + sn + "_single");
+
+        app.SetParticleCloud(BuildParticleCloud(shape, /*layout=*/2, /*seed=*/1234u));
+        shoot("pc_" + sn + "_cluster");
+
+        set_sunset();
+        shoot("pc_" + sn + "_cluster_sunset");
+        LOG(INFO) << "particle cloud captured: " << sn;
+    }
+    app.ClearParticleCloud();
+
+    // ── 耗时（同进程 baseline 相减；llvmpipe 抖动大，取多次最小值）──
+    auto time_three = [&]() {
+        double best_ms = 1e9;
+        for (int i = 0; i < 3; ++i) {
+            const std::chrono::steady_clock::time_point t0 =
+                std::chrono::steady_clock::now();
+            shoot("pc_bench");
+            const std::chrono::steady_clock::time_point t1 =
+                std::chrono::steady_clock::now();
+            const double ms =
+                std::chrono::duration<double, std::milli>(t1 - t0).count();
+            best_ms = std::min(best_ms, ms);
+        }
+        return best_ms;
+    };
+
+    set_noon();
+    app.ClearParticleCloud();
+    const double baseline_ms = time_three();
+    LOG(INFO) << "particle cloud bench: baseline(no cloud) = " << baseline_ms << " ms";
+    for (jpov::CloudParticleShape shape : kShapes) {
+        app.SetParticleCloud(BuildParticleCloud(shape, /*layout=*/2, /*seed=*/1234u));
+        const double ms = time_three();
+        LOG(INFO) << "particle cloud bench: " << ShapeName(shape)
+                  << " cluster(20 particles) = " << ms << " ms, cloud cost = "
+                  << (ms - baseline_ms) << " ms";
+    }
+    app.ClearParticleCloud();
+
+    LOG(INFO) << "particle cloud capture done: " << out_dir
+              << " (6 shapes × row/single/cluster/cluster_sunset)";
+    app.Finalize();
+    return 0;
+}
+
+}  // namespace
+
 int main(int argc, char** argv) {
     // ── headless 拍摄分支：--capture <out_dir> ──
     // 用法：jpov_skylight_viewer --capture /tmp/sky_out
@@ -2712,6 +2924,7 @@ int main(int argc, char** argv) {
     int water_debug = 0;         // 水皮 debug 档（1=法线 2=法线方差 11=探针 LOD）
     float smaa_threshold = 0.1f;
     std::string outlier_out_dir;
+    std::string particle_cloud_out_dir;   // --capture-particle-clouds：云体积粒子预实验
     std::string outlier_photo_out_dir;
     float outlier_k = 3.0f;          // --outlier-k：MAD 倍数（小=激进）
     float outlier_floor = 0.04f;     // --outlier-floor：tol 的绝对下限（LDR luma）
@@ -2809,6 +3022,8 @@ int main(int argc, char** argv) {
             water_ssr_downscale_n = std::strtof(argv[i + 1], nullptr);
         } else if (std::strcmp(argv[i], "--smaa-threshold") == 0 && i + 1 < argc) {
             smaa_threshold = std::strtof(argv[i + 1], nullptr);
+        } else if (std::strcmp(argv[i], "--capture-particle-clouds") == 0 && i + 1 < argc) {
+            particle_cloud_out_dir = argv[i + 1];
         } else if (std::strcmp(argv[i], "--capture-outlier-lut") == 0 && i + 1 < argc) {
             outlier_out_dir = argv[i + 1];
         } else if (std::strcmp(argv[i], "--capture-outlier-lut-photo") == 0 && i + 1 < argc) {
@@ -2820,6 +3035,9 @@ int main(int argc, char** argv) {
         } else if (std::strcmp(argv[i], "--outlier-strength") == 0 && i + 1 < argc) {
             outlier_strength = std::strtof(argv[i + 1], nullptr);
         }
+    }
+    if (!particle_cloud_out_dir.empty()) {
+        return RunCaptureParticleClouds(particle_cloud_out_dir);
     }
     if (!env_out_dir.empty()) {
         return RunCaptureEnv(env_out_dir);

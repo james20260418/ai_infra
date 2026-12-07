@@ -260,6 +260,14 @@ public:
     // 排除方块遮挡与受光干扰，只留天光背景。
     void SetShowScene(bool show) { show_scene_ = show; }
 
+    // ── 云体积粒子（预实验）──
+    // 设置后本帧在天空之后、不透明 3D 之前画这批粒子（见 src/skydome/
+    // particle_cloud_renderer.h）。不设置 = 零开销零回归。
+    void SetParticleCloud(const jpov::ParticleCloudCommand& cmd) {
+        particle_cloud_ = cmd;
+    }
+    void ClearParticleCloud() { particle_cloud_.reset(); }
+
     // ── 场景 6 的贴图资源（由 demo 侧 InstallPhotoTest 装配；全 0 = 未装配）──
     //   photo_quad_mesh_：单位 quad（MakePhotoQuad）
     //   photo_tex_[0..3]：同一张照片的 4 个坏点档（0=干净，1/2/3 依次更密）
@@ -889,7 +897,9 @@ public:
         cmds->camera.up       = {0.0f, 1.0f, 0.0f};
         cmds->camera.fov      = 60.0f;
         cmds->camera.near     = 0.05f;
-        cmds->camera.far      = 3000.0f;   // R 最大 900（2026-11-26 ×3）
+        // 云体积粒子在 2~8 km 高度/距离上：有粒子云时把远平面放到 40 km。
+        // 否则整个云会被裁掉（相机 far=3 km 时云根本不在视锥里）。
+        cmds->camera.far      = particle_cloud_.has_value() ? 40000.0f : 3000.0f;
 
         // 天光 + 光照：全由五个自由度推导——sky 走 CreateDefaultSkyCommand，
         // 主平行光（白天太阳/夜间月亮）与 ambient 全由该 sky 推导（含夜色项）；
@@ -903,6 +913,9 @@ public:
         // 地平线以下的填充色与探针下半球**不在这里配**：Renderer 在有水面时统一按
         // 「深海渐近色 + 水面 Fresnel」自动填（单一出处，见 renderer.cc 的天空段）。
         cmds->sky     = sky;
+        if (particle_cloud_.has_value()) {
+            cmds->particle_cloud = *particle_cloud_;
+        }
         // 天球折射不再由场景配置：Renderer 在「有水面 + 相机在水下」时自动填
         // （折射率取 WaterCommand::ior，与水体/水皮同一份配置）。
         cmds->sun     = nl.dir_light;
@@ -1912,6 +1925,7 @@ private:
 
     bool show_panel_ = true;
     bool show_scene_ = true;
+    std::optional<jpov::ParticleCloudCommand> particle_cloud_;  // 未设 = 不画
     bool tricolor_ambient_ = false;   // 三色环境光开关（默认关=原单色，零回归）
     // 调试用光照覆盖（仅拍摄；见 SetAmbientOverride 的注释）。未设 = 用天际推导的默认值。
     std::optional<jpov::AmbientLight> ambient_override_;

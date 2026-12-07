@@ -291,6 +291,29 @@ cc_library(
     linkstatic = 1,
 )
 
+# ParticleCloudRenderer — 云体积粒子（volumetric impostor）预实验。
+# 每个粒子 = 可旋转椭球，FS 里解析 ray-ellipsoid 求交 + 弦内少量采样。
+cc_library(
+    name = "particle_cloud_renderer",
+    srcs = ["skydome/particle_cloud_renderer.cc"],
+    hdrs = ["skydome/particle_cloud_renderer.h"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":instance_buffer",
+        ":shader_manager",
+        "//tools/jpov/interface:camera",
+        "//tools/jpov/interface:render_command",
+        "@glog_static//:glog",
+    ] + select({
+        "@platforms//os:windows": [
+            "//third_party/gl_loader-mingw:gl_loader",
+        ],
+        "//conditions:default": [],
+    }),
+    copts = ["-std=c++20"],
+    linkstatic = 1,
+)
+
 # GltfSaver — CPU 资产（MeshData + 材质 + 可选骨架）→ 自洽 .glb（GL-free）
 cc_library(
     name = "gltf_saver",
@@ -399,6 +422,7 @@ cc_library(
         "//tools/jpov/src/fog:fog_composite_renderer",
         "//tools/jpov/src/fog:fog_renderer",
         "//tools/jpov/src/particles:particle_renderer",
+        ":particle_cloud_renderer",
         "//tools/jpov/src/water:water_medium_math",   # 水体介质（场的第二个来源）
         "//tools/jpov/src/water:water_skin_renderer",  # 水皮（界面层）
         "//tools/jpov/src/water:water_skin_v2_renderer",  # 水皮 V2（多法线采样），与 V1 二选一

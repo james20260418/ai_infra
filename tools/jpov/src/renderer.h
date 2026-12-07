@@ -22,6 +22,7 @@
 #include "tools/jpov/src/water/water_skin_renderer.h"
 #include "tools/jpov/src/water/water_skin_v2_renderer.h"
 #include "tools/jpov/src/particles/particle_renderer.h"
+#include "tools/jpov/src/skydome/particle_cloud_renderer.h"
 #include "tools/jpov/src/strip/strip_renderer.h"
 #include "tools/jpov/src/smaa/smaa_renderer.h"
 #include "tools/jpov/src/outlier_lut/outlier_lut_renderer.h"
@@ -401,6 +402,7 @@ private:
     WaterSkinRenderer water_skin_renderer_;
     WaterSkinV2Renderer water_skin_v2_renderer_;
     ParticleRenderer particle_renderer_;
+    ParticleCloudRenderer particle_cloud_renderer_;
     // 半透明条带（effect pass，与粒子平级）。
     StripRenderer strip_renderer_;
     // SMAA 后处理抗锯齿子渲染器（tone map 之后、2D 之前的最后一站）。见 src/smaa/。

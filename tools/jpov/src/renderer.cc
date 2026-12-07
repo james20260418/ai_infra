@@ -634,6 +634,7 @@ Renderer::~Renderer() {
     water_skin_v2_renderer_.Finalize();
     water_ssr_chain_.Finalize();
     particle_renderer_.Finalize();
+    particle_cloud_renderer_.Finalize();
     strip_renderer_.Finalize();
     smaa_renderer_.Finalize();
     outlier_lut_renderer_.Finalize();
@@ -1349,6 +1350,7 @@ void Renderer::Init(
     water_skin_renderer_.Init(&shader_mgr_);
     water_skin_v2_renderer_.Init(&shader_mgr_);
     particle_renderer_.Init(&shader_mgr_);
+    particle_cloud_renderer_.Init(&shader_mgr_);
     strip_renderer_.Init(&shader_mgr_);
     smaa_renderer_.Init(&shader_mgr_);
     outlier_lut_renderer_.Init(&shader_mgr_);
@@ -1810,6 +1812,38 @@ void Renderer::Render(const RenderCommandList& cmds,
 
             glBindFramebuffer(GL_FRAMEBUFFER, fbo_3d_target);
             glViewport(0, 0, fbo_3d_w, fbo_3d_h);
+
+            // 云体积粒子（预实验）：天空垫底之后、不透明 3D 之前。
+            // 深度测试关 / 不写深度（云永远在远处）；粒子按距离从远到近排序。
+            if (cmds.particle_cloud.has_value() &&
+                !cmds.particle_cloud->particles.empty()) {
+                jpov::Vec3f cloud_sun_dir = jpov::Vec3f(0.0f, 1.0f, 0.0f);
+                jpov::Color cloud_sun_color = {1.0f, 1.0f, 1.0f, 1.0f};
+                if (cmds.sun.has_value()) {
+                    cloud_sun_dir = jpov::Vec3f(-cmds.sun->direction.x(),
+                                                -cmds.sun->direction.y(),
+                                                -cmds.sun->direction.z());
+                    cloud_sun_color = jpov::Color{
+                        cmds.sun->color.r * cmds.sun->intensity,
+                        cmds.sun->color.g * cmds.sun->intensity,
+                        cmds.sun->color.b * cmds.sun->intensity,
+                        1.0f};
+                }
+                jpov::Color cloud_ambient = {0.35f, 0.45f, 0.60f, 1.0f};
+                if (cmds.ambient.has_value()) {
+                    cloud_ambient = jpov::Color{
+                        cmds.ambient->color.r * cmds.ambient->intensity,
+                        cmds.ambient->color.g * cmds.ambient->intensity,
+                        cmds.ambient->color.b * cmds.ambient->intensity,
+                        1.0f};
+                }
+                float cloud_mvp[16];
+                Primitives3DRenderer::BuildMVP(cmds.camera, fbo_3d_w, fbo_3d_h,
+                                               cloud_mvp);
+                particle_cloud_renderer_.Draw(*cmds.particle_cloud, cmds.camera,
+                                              cloud_mvp, cloud_sun_dir,
+                                              cloud_sun_color, cloud_ambient);
+            }
 
             // 恢复 3D 物体所需的深度状态
             glEnable(GL_DEPTH_TEST);
