@@ -32,7 +32,6 @@ genVolume 镜像（Mantaflow 重烘）      ─┘
 | GL 开发头 | libgl-dev / xrandr / xinerama / xcursor / xi / xrender-dev | 编译 GLFW 与渲染代码（**CI 装的是同一份清单**） | `dpkg -l libgl-dev` |
 | **ffmpeg** | 6.1.1 | 动捕抽帧、viewer 出 mp4 | `ffmpeg -version` |
 | ImageMagick | 6.9.12（`convert`） | 个别对比/拼图脚本 | `convert -version` |
-| osslsigncode | 2.8 | Windows exe 本地签名 | `osslsigncode --version` |
 | **Python** | 3.12.3 + numpy 1.26.4 / Pillow 12.3.0 / SciPy 1.11.4 | 离线出资产（genVolume 产线） | `python3 -V` |
 | CJK 字体 | `fonts-droid-fallback`（DroidSansFallbackFull.ttf） | 兜底；**UI 实际用 git 里的 NotoSans** | `fc-list :lang=zh` |
 | Blender | 4.0.2 | **当前管线不用**（仅 `legacy/vegetation/render_hero.py`） | `blender --version` |

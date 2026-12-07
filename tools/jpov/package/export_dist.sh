@@ -58,6 +58,13 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+# 版本号会拼进目录名并被 rm -rf/ tar/zip 使用：必须是单段安全字符，
+# 绝不允许路径分隔符或 ".."（否则 --version ../../.. 会删到 DIST_ROOT 之外）。
+if [[ ! "$VERSION" =~ ^[0-9A-Za-z][0-9A-Za-z._-]*$ ]] || [[ "$VERSION" == *".."* ]]; then
+    echo "非法 --version: $VERSION（只允许字母/数字/._-，且不能含 ..）" >&2
+    exit 2
+fi
+
 log()  { printf '\n==> %s\n' "$*"; }
 fail() { printf '错误: %s\n' "$*" >&2; exit 1; }
 
@@ -170,6 +177,7 @@ stage_headers() {
 
 package_linux() {
     local out="$DIST_ROOT/jpov-$VERSION-linux-x86_64"
+    case "$out" in "$DIST_ROOT"/*) ;; *) fail "输出路径越界: $out" ;; esac
     rm -rf "$out"
     mkdir -p "$out/lib"
 
@@ -207,6 +215,7 @@ package_linux() {
 
 package_windows() {
     local out="$DIST_ROOT/jpov-$VERSION-windows-x86_64"
+    case "$out" in "$DIST_ROOT"/*) ;; *) fail "输出路径越界: $out" ;; esac
     rm -rf "$out"
     mkdir -p "$out/lib"
 

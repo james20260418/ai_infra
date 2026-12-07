@@ -37,6 +37,11 @@ def main() -> None:
     seen = set()
 
     def walk(rel: str) -> None:
+        # 头文件里的 include 是仓库内相对路径；拒绝绝对路径与 .. 逃逸，
+        # 避免恶意/误写的头把文件铺到 dist 之外。
+        rel = os.path.normpath(rel)
+        if os.path.isabs(rel) or rel == ".." or rel.startswith("../"):
+            fail(f"非法头路径（逃逸出仓库）: {rel}")
         if rel in seen:
             return
         seen.add(rel)

@@ -72,44 +72,22 @@ GL: hardware | renderer=NVIDIA GeForce RTX … | vendor=NVIDIA Corporation | …
 
 或按 `F3` 打开 debug HUD（左上角显示 `gpu:` 一行）。
 
-## Windows 分发：代码签名 / SmartScreen（谁负责什么）
-
-**证书归发布者，工具归引擎。** 私钥一旦进了引擎仓库就等于公开（任何人都能签出
-"官方"exe），而且签名表达的是「谁发布」，所以：
-
-- **JPOV 提供工具**：`tools/jpov/sign_windows_exe.sh`（构建脚本已自动调用）——
-  生成自签名代码签名证书（10 年，`output/signing/`，私钥不进 git）→ 用
-  `osslsigncode` 签名并校验 → 往产物目录放 `jpov_codesign.crt` +
-  `install_cert.bat` / `uninstall_cert.bat`（一键装进「受信任的根证书颁发机构 +
-  受信任的发布者」，需管理员，只需一次）。
-- **发布者自己持有证书**：默认 CN 是 `JPOV Local Dev`（开发机够用），产品或团队
-  发布时用 `JPOV_SIGN_CN="Studio XYZ"` 覆盖；**不要**把某个人的证书/私钥提交进仓库。
-
-边界（别指望它解决一切）：
-
-| 场景 | 自签名证书够吗 | 说明 |
-|------|---------------|------|
-| 自己的开发机 / 内网工具 | ✅ | 装一次证书即可，不再弹「未查到此应用的发布信息」 |
-| 发给同事的机器 | ✅ | 对方跑一次 `install_cert.bat` |
-| 对外公开发布 | ❌ | 需要 CA 代码签名证书（OV/EV）或 MSIX / 商店分发；自签名在别人机器上仍是未知发布者 |
-
-另外：从网络复制来的 exe 带 **MOTW**（网络来源标记），即使签名也可能被拦 ——
-右键属性勾「解除锁定」或 `Unblock-File -Path <exe>`。
-
-## 运行日志（Windows 默认落盘）
+## 运行日志（标准 debug 通路）
 
 双击启动的进程没有可看的控制台（已用 `-mwindows` 做成 GUI 子系统），所以
 `JPOV::Init()` 一开始就把 stderr 重定向到文件：
 
-| `Config::log_file` | 行为 |
-|--------------------|------|
-| `nullptr`（默认） | **自动**：Windows → exe 同级 `jpov_YYYYMMDD-HHMMSS_<pid>_log.txt`；其他平台不落盘 |
-| `""` | 彻底关闭日志 |
-| 其他路径 | 写到该路径（相对路径按 **exe 目录**解析） |
+| `Config` | 行为 |
+|----------|------|
+| `log_file == nullptr`（默认） | **自动**：可见窗口 app → exe 同级 `jpov_debug.log`；headless 默认不落盘 |
+| `log_file == ""` | 彻底关闭日志 |
+| 其他路径 | 写到该路径（Windows 相对路径按 **exe 目录**解析） |
 
-- 截断写 + 无缓冲：`LOG(FATAL)` / 崩溃前的最后一行也一定在盘上。
-- exe 目录不可写（例如直接跑在 `\\wsl$` 共享上）→ 自动退到 `%TEMP%\jpov_run_log.txt`，
-  日志第一行会打印真实路径。
+- `debug_log_in_headless=true` 时 headless（`--capture`/测试）也落盘。
+- **每次 Init 截断重写**；`debug_log_max_bytes`（默认 8 MiB）每帧检查，超限自动截断。
+- 截断写 + `stderr` 无缓冲：`LOG(FATAL)` / 崩溃前的最后一行也一定在盘上。
+- 写不了（例如跑在 `\\wsl$` 共享上）→ Windows 退 `%TEMP%\jpov_debug.log`，
+  Linux 退 `/tmp/jpov_debug.<uid>.log`；日志第一行会打印真实路径。
 - Windows 另外装了 `SetUnhandledExceptionFilter`：访问违例这类崩溃会写异常码 / RIP /
   exe 内 rva / 栈扫描结果（没有符号表时定位调用点的唯一办法）。
 

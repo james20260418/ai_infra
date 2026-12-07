@@ -55,9 +55,15 @@ find_dist() {
         echo "$DIST_DIR"
         return
     fi
-    local candidate
-    candidate="$(ls -dt "$REPO_DIR"/output/jpov_dist/jpov-*-"$platform"-* 2>/dev/null \
-        | grep -v '\.tar\.gz$\|\.zip$' | sed -n '1p' || true)"
+    local candidate="" latest=0 d mtime
+    for d in "$REPO_DIR"/output/jpov_dist/jpov-*-"$platform"-*; do
+        [[ -d "$d" ]] || continue
+        mtime="$(stat -c %Y "$d" 2>/dev/null || echo 0)"
+        if (( mtime > latest )); then
+            latest="$mtime"
+            candidate="$d"
+        fi
+    done
     [[ -n "$candidate" ]] || fail "找不到 $platform dist 包；先跑 tools/jpov/package/export_dist.sh"
     echo "$candidate"
 }
@@ -134,11 +140,6 @@ build_windows() {
         -L"$dist/lib" -ljpov \
         -static -lopengl32 -lwinmm -lgdi32 -luser32 -lkernel32 -lws2_32 -lpthread -lm \
         -o "$out/minimal_skylight_viewer.exe"
-    # 可选本地签名：Windows 对「未签名 + 有网络来源标记」的 exe 会先 SmartScreen
-    # 扫描/拦截，表现成双击没反应或闪退，而且不会留下任何应用日志。
-    if [[ -x "$JPOV_DIR/sign_windows_exe.sh" ]]; then
-        "$JPOV_DIR/sign_windows_exe.sh" "$out/minimal_skylight_viewer.exe" || true
-    fi
     copy_runtime_assets "$out"
     file "$out/minimal_skylight_viewer.exe"
     # 确认没有动态依赖（-static + 静态库）

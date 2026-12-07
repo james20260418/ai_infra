@@ -77,15 +77,26 @@ def main() -> None:
                 index += 1
                 continue
 
-            # 归档：逐个成员抽出，各自起唯一名字。
-            members = subprocess.run([ar_tool, "t", src], check=True,
-                                     stdout=subprocess.PIPE,
-                                     text=True).stdout.split()
+            # 归档：先校验成员名，再解包（校验必须在 ar x 之前：
+            # 恶意成员名 ../../x 会在解包阶段就写到临时目录之外）。
+            members = [line for line in subprocess.run(
+                [ar_tool, "t", src], check=True, stdout=subprocess.PIPE,
+                text=True).stdout.splitlines() if line]
+            for member in members:
+                norm_member = os.path.normpath(member)
+                if (os.path.isabs(norm_member) or norm_member == ".." or
+                        norm_member.startswith("../")):
+                    fail(f"归档成员路径非法: {src} :: {member}")
             extract_dir = os.path.join(tmp, f"x{index:05d}")
             os.makedirs(extract_dir, exist_ok=True)
             subprocess.run([ar_tool, "x", src], cwd=extract_dir, check=True)
             for member in members:
-                member_path = os.path.join(extract_dir, member)
+                norm_member = os.path.normpath(member)
+                member_path = os.path.join(extract_dir, norm_member)
+                real = os.path.realpath(member_path)
+                base = os.path.realpath(extract_dir)
+                if real != base and not real.startswith(base + os.sep):
+                    fail(f"归档成员逃逸临时目录: {src} :: {member}")
                 if not os.path.exists(member_path):
                     fail(f"归档成员缺失: {src} :: {member}")
                 dst = os.path.join(tmp, f"{index:05d}_{member}")

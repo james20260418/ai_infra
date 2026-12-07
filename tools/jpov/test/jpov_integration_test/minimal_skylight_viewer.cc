@@ -34,7 +34,10 @@
 #include <windows.h>
 
 #include <csignal>
+#include <fcntl.h>
 #include <io.h>
+#include <share.h>
+#include <sys/stat.h>
 #else
 #include <unistd.h>
 #endif
@@ -61,8 +64,17 @@ void CrashWrite(const char* text) {
             (slash == std::string::npos) ? std::string() : exe.substr(0, slash + 1);
         std::snprintf(path, sizeof(path), "%sjpov_debug.log", dir.c_str());
     }
-    FILE* f = (path[0] != '\0') ? std::fopen(path, "a") : nullptr;
+    if (path[0] == '\0') {
+        return;
+    }
+    int fd = -1;
+    if (_sopen_s(&fd, path, _O_WRONLY | _O_CREAT | _O_APPEND | _O_BINARY,
+                 _SH_DENYNO, _S_IREAD | _S_IWRITE) != 0) {
+        return;
+    }
+    FILE* f = _fdopen(fd, "ab");
     if (f == nullptr) {
+        _close(fd);
         return;
     }
     std::fwrite(text, 1, std::strlen(text), f);
@@ -204,14 +216,15 @@ std::string FindAsset(const char* relative) {
         }
     }
     if (exe_dir.empty()) {
-        return FileExists(relative) ? std::string(relative) : std::string();
+        return std::string();
     }
 #endif
     const std::string candidate = exe_dir + relative;
     if (FileExists(candidate)) {
         return candidate;
     }
-    return FileExists(relative) ? std::string(relative) : std::string();
+    // 不回退到当前工作目录：CWD 可能被攻击者控制，避免加载任意字体文件。
+    return std::string();
 }
 
 class MinimalSkyViewer : public JPOV {

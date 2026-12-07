@@ -31,7 +31,10 @@
 #define GLOG_NO_ABBREVIATED_SEVERITIES
 #endif
 #include <windows.h>
+#include <fcntl.h>
 #include <io.h>
+#include <share.h>
+#include <sys/stat.h>
 #include <timeapi.h>   // timeBeginPeriod：把系统计时器粒度压到 1ms（帧率控制需要）
 // winuser.h 把 DrawText 定义成 DrawTextA（Win32 GDI 的绘制文本 API），会撞上
 // RenderCommandList::DrawText。本文件不用 GDI 画字，撤掉这个宏。
@@ -43,6 +46,7 @@
 #include <sys/stat.h>
 
 #if !defined(_WIN32)
+#include <fcntl.h>
 #include <unistd.h>
 #endif
 
@@ -160,6 +164,7 @@ namespace {
 
 int g_log_fd = -1;            // 当前日志文件 fd（stderr 已 dup 到它）
 int g_saved_stderr_fd = -1;   // 原始 stderr，Finalize 时恢复
+FILE* g_log_stream = nullptr; // 日志文件自己的 FILE（Finalize 时关闭）
 size_t g_log_max_bytes = 0;
 std::string g_log_path;
 
@@ -206,6 +211,53 @@ std::string DefaultDebugLogPath() {
     return dir.empty() ? std::string("jpov_debug.log") : dir + "jpov_debug.log";
 }
 
+// 安全打开日志：不跟随符号链接（避免 exe 目录被写时 jpov_debug.log -> /etc/passwd
+// 之类的截断攻击）、只接受普通文件、权限 0600（日志里可能有绝对路径/机位）。
+FILE* OpenSecureLogFile(const std::string& path) {
+#if defined(_WIN32)
+    int fd = -1;
+    if (_sopen_s(&fd, path.c_str(),
+                 _O_WRONLY | _O_CREAT | _O_TRUNC | _O_BINARY, _SH_DENYNO,
+                 _S_IREAD | _S_IWRITE) != 0) {
+        return nullptr;
+    }
+    struct _stat64 st;
+    if (_fstat64(fd, &st) != 0 || (st.st_mode & _S_IFREG) == 0) {
+        _close(fd);
+        return nullptr;
+    }
+    FILE* file = _fdopen(fd, "wb");
+    if (file == nullptr) {
+        _close(fd);
+    }
+    return file;
+#else
+    int flags = O_WRONLY | O_CREAT | O_TRUNC;
+#ifdef O_CLOEXEC
+    flags |= O_CLOEXEC;
+#endif
+#ifdef O_NOFOLLOW
+    flags |= O_NOFOLLOW;
+#endif
+    const int fd = open(path.c_str(), flags, 0600);
+    if (fd < 0) {
+        return nullptr;
+    }
+    struct stat st;
+    // 只接受普通文件、且没有其他硬链接：防止攻击者在可写目录里预置
+    // jpov_debug.log 的硬链接，让 O_TRUNC 截断到别的文件。
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_nlink != 1) {
+        close(fd);
+        return nullptr;
+    }
+    FILE* file = fdopen(fd, "wb");
+    if (file == nullptr) {
+        close(fd);
+    }
+    return file;
+#endif
+}
+
 void RestoreStderrAndClose() {
     if (g_log_fd < 0) {
         return;
@@ -220,6 +272,10 @@ void RestoreStderrAndClose() {
         close(g_saved_stderr_fd);
 #endif
     }
+    if (g_log_stream != nullptr) {
+        std::fclose(g_log_stream);
+        g_log_stream = nullptr;
+    }
     g_log_fd = -1;
     g_saved_stderr_fd = -1;
     g_log_max_bytes = 0;
@@ -228,20 +284,28 @@ void RestoreStderrAndClose() {
 
 // 打开日志并接管 stderr。返回实际路径（失败返回空串）。
 std::string OpenDebugLog(const char* requested, size_t max_bytes) {
+    // 一个进程只支持一份日志；重复 Init 时先把上一份收掉（避免 fd/偏移错乱）。
+    if (g_log_fd >= 0) {
+        RestoreStderrAndClose();
+    }
     std::string path = (requested != nullptr) ? ResolveLogPath(requested)
                                               : DefaultDebugLogPath();
-    FILE* file = std::fopen(path.c_str(), "w");
+    FILE* file = OpenSecureLogFile(path);
     if (file == nullptr) {
 #if defined(_WIN32)
         // exe 在 \\wsl$ / 网络盘 / 只读目录时落不了盘 ⇒ 退到 %TEMP%。
         char temp_dir[MAX_PATH] = {0};
         if (GetTempPathA(MAX_PATH, temp_dir) > 0) {
             path = std::string(temp_dir) + "jpov_debug.log";
-            file = std::fopen(path.c_str(), "w");
+            file = OpenSecureLogFile(path);
         }
 #else
-        path = "/tmp/jpov_debug.log";
-        file = std::fopen(path.c_str(), "w");
+        // 不用固定的 /tmp/jpov_debug.log：同名符号链接可被其他用户预先放置。
+        const char* tmp = std::getenv("TMPDIR");
+        path = std::string((tmp != nullptr && tmp[0] != '\0') ? tmp : "/tmp") +
+               "/jpov_debug." + std::to_string(static_cast<unsigned>(getuid())) +
+               ".log";
+        file = OpenSecureLogFile(path);
 #endif
     }
     if (file == nullptr) {
@@ -260,7 +324,8 @@ std::string OpenDebugLog(const char* requested, size_t max_bytes) {
     // 只给 file 设 _IONBF 不够：真正被 glog/fprintf 写的是 stderr 这个 FILE。
     // 不设的话 abort 时最后几 KB（含 Check failed 行）会丢。
     std::setvbuf(stderr, nullptr, _IONBF, 0);
-    g_log_fd = fileno(stderr);
+    g_log_stream = file;
+    g_log_fd = fileno(file);
     g_log_max_bytes = max_bytes;
     g_log_path = path;
     LOG(INFO) << "debug log: " << path

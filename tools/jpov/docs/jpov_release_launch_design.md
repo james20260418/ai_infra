@@ -285,7 +285,7 @@ G4 的场景矩阵：把所有发布的可执行体的 capture 开关列成一�
 
 | 层 | 内容 | 可复现性 |
 |---|---|---|
-| **镜像** | gcc 13.3 / MinGW 13.2 / **Mesa 25.2.8（llvmpipe，出 gold）** / ffmpeg / ImageMagick / osslsigncode / Blender / 字体包 | ❌ 靠人装，无 Dockerfile |
+| **镜像** | gcc 13.3 / MinGW 13.2 / **Mesa 25.2.8（llvmpipe，出 gold）** / ffmpeg / ImageMagick / Blender / 字体包 | ❌ 靠人装，无 Dockerfile |
 | **仓库** | third_party 全部（glog/glfw/protobuf/opencv/curl/ufbx/stb/tinygltf/distdir）+ fonts + assets | ✅ 断网可构建（CI 有 `verify.py` 把关） |
 | **venv** | mediapipe 1.2 + opencv 5 + numpy 2.5（与系统 numpy 1.26 **不能共存**） | ⚠️ 按需，版本写在 requirements.txt |
 | **Docker** | mantaflow 0.13 + Blender + pyopenvdb（体纹理重烘） | ✅ `genVolume/env/Dockerfile` |
@@ -298,7 +298,7 @@ G4 的场景矩阵：把所有发布的可执行体的 capture 开关列成一�
 | windows-build | `g++-mingw-w64-x86-64` | 交叉编 10 个 .exe |
 | genvolume | `python3-numpy python3-openvdb python3-pil` | 两个 Python 工具的单测 |
 
-**未被 CI 覆盖的（差集）**：ffmpeg、ImageMagick、osslsigncode、SciPy、Blender、mantaflow、mediapipe venv、字体包、**Mesa 版本**、30 MB 姿态模型。
+**未被 CI 覆盖的（差集）**：ffmpeg、ImageMagick、SciPy、Blender、mantaflow、mediapipe venv、字体包、**Mesa 版本**、30 MB 姿态模型。
 
 **两个真隐患：**
 
