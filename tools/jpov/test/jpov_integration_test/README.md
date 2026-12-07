@@ -29,12 +29,44 @@ tools/jpov/test/jpov_integration_test/build_and_run.sh --run
 tools/jpov/test/jpov_integration_test/build_and_run.sh --platform linux --run
 tools/jpov/test/jpov_integration_test/build_and_run.sh --platform windows
 
+# 定位闪退：可见窗口跑一帧（窗口/GL 路径） / 纯 headless 自检
+output/jpov_integration_test/windows/minimal_skylight_viewer.exe --smoke out.png
+output/jpov_integration_test/windows/minimal_skylight_viewer.exe --diag
+
 # 指定 dist（默认自动找 output/jpov_dist/ 下最新包）
 tools/jpov/test/jpov_integration_test/build_and_run.sh \
     --dist /path/to/jpov-0.0.0-dev-linux-x86_64 --run
 ```
 
 产物在 `output/jpov_integration_test/{linux,windows}/`。
+
+## Windows 闪退怎么定位（行车记录仪日志）
+
+exe 同级会生成 **固定文件名** `jpov_integration_log.txt`（不再是时间戳名）。
+这份日志在 **CRT 初始化阶段**就打开，所以能覆盖「main 之前就崩」的情况；
+如果 exe 放在 `\\wsl$` / 网络盘 / 只读目录，改落到
+`%TEMP%\jpov_integration_log.txt`，路径写在日志第一行。
+
+日志里会记录：
+- `[boot]`：CRT init / main 进入
+- `[stage]`：Init / Setup / RunOnce / Run 的前后
+- 未捕获异常：异常码、出错地址、**exe RVA**、栈上的返回地址
+  （可用 `x86_64-w64-mingw32-addr2line -e <exe> -f -C 0x<RVA>` 反查）
+
+建议的定位顺序：
+
+```powershell
+# 1) 纯 headless：只验证 GL/着色器/一帧渲染（不建可见窗口）
+.\minimal_skylight_viewer.exe --diag
+
+# 2) 可见窗口 + 一帧：验证窗口创建 + WGL context
+.\minimal_skylight_viewer.exe --smoke out.png
+
+# 3) 交互模式（真正的 Run 循环）
+.\minimal_skylight_viewer.exe
+```
+
+任何一步闪退，把同目录的 `jpov_integration_log.txt` 发出来即可。
 
 ## 为什么 Windows 要单独一个 Bazel output base
 

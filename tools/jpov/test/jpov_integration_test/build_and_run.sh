@@ -125,6 +125,11 @@ build_windows() {
         -L"$dist/lib" -ljpov \
         -static -lopengl32 -lwinmm -lgdi32 -luser32 -lkernel32 -lws2_32 -lpthread -lm \
         -o "$out/minimal_skylight_viewer.exe"
+    # 可选本地签名：Windows 对「未签名 + 有网络来源标记」的 exe 会先 SmartScreen
+    # 扫描/拦截，表现成双击没反应或闪退，而且不会留下任何应用日志。
+    if [[ -x "$JPOV_DIR/sign_windows_exe.sh" ]]; then
+        "$JPOV_DIR/sign_windows_exe.sh" "$out/minimal_skylight_viewer.exe" || true
+    fi
     file "$out/minimal_skylight_viewer.exe"
     # 确认没有动态依赖（-static + 静态库）
     if x86_64-w64-mingw32-objdump -p "$out/minimal_skylight_viewer.exe" 2>/dev/null \
