@@ -2909,11 +2909,13 @@ jpov::ParticleCloudCommand BuildRealScene(int scene, uint32_t seed) {
 jpov::ParticleCloudCommand BuildVolumeScene(int scene, uint32_t seed) {
     jpov::ParticleCloudCommand cmd;
     cmd.shape = jpov::CloudParticleShape::kVolumeBox;
-    cmd.sigma = 0.030f;
+    // 消光压低：内部仍然很快饱和，但**边缘**能保持半透明（塑料感的根因是 sigma 太大，
+    // 云在到达轮廓前就已经 alpha=1）。
+    cmd.sigma = 0.014f;
     cmd.view_steps = 56;   // 步长 ~1/56 盒厚：够看到 50 m 级的边缘细节
     cmd.noise_amp = 0.75f;
     cmd.feature_m = 750.0f;
-    cmd.brightness = 1.15f;
+    cmd.brightness = 1.75f;
 
     CloudRng rng{seed};
     auto add_box = [&](float x, float y, float z, float rx, float ry, float rz,
@@ -2951,6 +2953,141 @@ jpov::ParticleCloudCommand BuildVolumeScene(int scene, uint32_t seed) {
         }
     }
     return cmd;
+}
+
+// 数两张图有多少像素不同（用于测"云覆盖了多少屏幕像素"）。
+int CountDifferentPixels(const std::string& a, const std::string& b, int threshold) {
+    int wa = 0, ha = 0, na = 0;
+    int wb = 0, hb = 0, nb = 0;
+    unsigned char* pa = stbi_load(a.c_str(), &wa, &ha, &na, 4);
+    unsigned char* pb = stbi_load(b.c_str(), &wb, &hb, &nb, 4);
+    int count = 0;
+    if (pa != nullptr && pb != nullptr && wa == wb && ha == hb) {
+        for (int i = 0; i < wa * ha; ++i) {
+            const unsigned char* x = pa + i * 4;
+            const unsigned char* y = pb + i * 4;
+            if (std::abs(static_cast<int>(x[0]) - static_cast<int>(y[0])) > threshold ||
+                std::abs(static_cast<int>(x[1]) - static_cast<int>(y[1])) > threshold ||
+                std::abs(static_cast<int>(x[2]) - static_cast<int>(y[2])) > threshold) {
+                ++count;
+            }
+        }
+    }
+    if (pa != nullptr) { stbi_image_free(pa); }
+    if (pb != nullptr) { stbi_image_free(pb); }
+    return count;
+}
+
+// 成本实验：分辨率 × 步数 × 场景 的扫谱 + 覆盖率 / 每像素成本。
+int RunBenchVolumeClouds(const std::string& out_dir) {
+    struct Res { int w; int h; };
+    const Res kRes[] = {{1280, 720}, {640, 360}};
+    const int kSteps[] = {16, 28, 56};
+
+    for (const Res& res : kRes) {
+        JPOV::Config cfg;
+        cfg.title  = "JPOV — 体积云成本实验（headless）";
+        cfg.width  = res.w;
+        cfg.height = res.h;
+        cfg.headless = true;
+        cfg.fonts = {
+            {"fonts/NotoSansCJK-Regular.ttc", 0, jpov::kFontBuiltinCJK},
+            {"fonts/DejaVuSans.ttf",            0, jpov::kFontBuiltinLatin},
+        };
+        jpov_skylight::SkylightApp app(cfg);
+        app.SetShowPanel(false);
+        app.SetShowScene(false);
+        app.SetSmaa(false);          // 成本只测云本身
+        app.Init();
+
+        jpov::WindowInfo winfo;
+        winfo.width  = res.w;
+        winfo.height = res.h;
+        jpov::InputSnapshot input{};
+        app.view_ = jpov_viewer::DefaultView();
+        app.view_.phi   = -0.55;
+        app.view_.theta = 0.0;
+        app.view_.R     = 9.5;
+        app.deg_.turbidity = 2.6f;
+        app.deg_.sun_elev_deg = 44.0f;
+        app.deg_.sun_azim_deg = 68.0f;
+        const jpov::Vec3f sun_dir = jpov_skylight::DirFromAngles(44.0f, 68.0f);
+
+        auto shoot = [&](const std::string& name) {
+            app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                        (out_dir + "/" + name + ".png").c_str());
+        };
+        auto time_three = [&](const std::string& name) {
+            double best = 1e9;
+            for (int i = 0; i < 3; ++i) {
+                const auto t0 = std::chrono::steady_clock::now();
+                shoot(name);
+                const auto t1 = std::chrono::steady_clock::now();
+                best = std::min(best, std::chrono::duration<double, std::milli>(t1 - t0).count());
+            }
+            return best;
+        };
+
+        app.ClearParticleCloud();
+        const double baseline_ms = time_three("bench_base");
+        LOG(INFO) << "volume bench: res=" << res.w << "x" << res.h
+                  << " baseline=" << baseline_ms << " ms";
+
+        for (int scene : {0, 2}) {
+            for (int steps : kSteps) {
+                jpov::ParticleCloudCommand cmd = BuildVolumeScene(scene, 20261207u);
+                cmd.view_steps = steps;
+                ApplySunVisibility(&cmd, sun_dir, cmd.sigma);
+                // 交替测（无云/有云）5 对取各自 min：抵消 llvmpipe 的时漂。
+                double best_base = 1e9;
+                double best_with = 1e9;
+                for (int k = 0; k < 5; ++k) {
+                    app.ClearParticleCloud();
+                    {
+                        const auto t0 = std::chrono::steady_clock::now();
+                        shoot("bench_ping");
+                        const auto t1 = std::chrono::steady_clock::now();
+                        best_base = std::min(best_base,
+                            std::chrono::duration<double, std::milli>(t1 - t0).count());
+                    }
+                    app.SetParticleCloud(cmd);
+                    {
+                        const auto t0 = std::chrono::steady_clock::now();
+                        shoot("bench_pong");
+                        const auto t1 = std::chrono::steady_clock::now();
+                        best_with = std::min(best_with,
+                            std::chrono::duration<double, std::milli>(t1 - t0).count());
+                    }
+                }
+                const double cloud_ms = best_with - best_base;
+
+                shoot("bench_with_final");
+                app.ClearParticleCloud();
+                shoot("bench_without_final");
+
+                const std::string with_png = out_dir + "/bench_with_final.png";
+                const std::string without_png = out_dir + "/bench_without_final.png";
+                const int covered = CountDifferentPixels(with_png, without_png, /*threshold=*/4);
+                const double coverage = 100.0 * static_cast<double>(covered) /
+                                        static_cast<double>(res.w * res.h);
+                const double nsamples = static_cast<double>(covered) *
+                                        static_cast<double>(steps);
+                LOG(INFO) << "volume bench: scene" << scene << " steps=" << steps
+                          << " base=" << best_base << " with=" << best_with
+                          << " cloud=" << cloud_ms << " ms, covered=" << covered
+                          << " px (" << coverage << "%), samples~" << nsamples
+                          << " (density evals ~" << nsamples * 11.0
+                          << "), cost/covered-px="
+                          << (cloud_ms / std::max(covered, 1)) << " ms";
+
+                app.SetParticleCloud(cmd);   // 下一轮继续用它计时
+            }
+        }
+        app.ClearParticleCloud();
+        app.Finalize();
+    }
+    LOG(INFO) << "volume cloud bench done: " << out_dir;
+    return 0;
 }
 
 int RunCaptureVolumeClouds(const std::string& out_dir) {
@@ -3322,6 +3459,7 @@ int main(int argc, char** argv) {
     std::string particle_cloud_out_dir;   // --capture-particle-clouds：云体积粒子预实验
     std::string cloudscape_out_dir;       // --capture-cloudscape：真实档 3 组场景
     std::string volume_cloud_out_dir;     // --capture-volume-clouds：盒内连续场
+    std::string volume_bench_out_dir;     // --bench-volume-clouds：成本扫谱
     std::string outlier_photo_out_dir;
     float outlier_k = 3.0f;          // --outlier-k：MAD 倍数（小=激进）
     float outlier_floor = 0.04f;     // --outlier-floor：tol 的绝对下限（LDR luma）
@@ -3419,6 +3557,8 @@ int main(int argc, char** argv) {
             water_ssr_downscale_n = std::strtof(argv[i + 1], nullptr);
         } else if (std::strcmp(argv[i], "--smaa-threshold") == 0 && i + 1 < argc) {
             smaa_threshold = std::strtof(argv[i + 1], nullptr);
+        } else if (std::strcmp(argv[i], "--bench-volume-clouds") == 0 && i + 1 < argc) {
+            volume_bench_out_dir = argv[i + 1];
         } else if (std::strcmp(argv[i], "--capture-volume-clouds") == 0 && i + 1 < argc) {
             volume_cloud_out_dir = argv[i + 1];
         } else if (std::strcmp(argv[i], "--capture-cloudscape") == 0 && i + 1 < argc) {
@@ -3436,6 +3576,9 @@ int main(int argc, char** argv) {
         } else if (std::strcmp(argv[i], "--outlier-strength") == 0 && i + 1 < argc) {
             outlier_strength = std::strtof(argv[i + 1], nullptr);
         }
+    }
+    if (!volume_bench_out_dir.empty()) {
+        return RunBenchVolumeClouds(volume_bench_out_dir);
     }
     if (!volume_cloud_out_dir.empty()) {
         return RunCaptureVolumeClouds(volume_cloud_out_dir);

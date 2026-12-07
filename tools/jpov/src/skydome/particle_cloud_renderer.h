@@ -272,14 +272,22 @@ float VolumeDensity(vec3 wp, float fp) {
     // ① 低频域扭曲：让整体轮廓不是圆柱/椭球（这一条决定"像不像一朵"）。
     float warp = FbmLod(q * 1.1, fp * 1.1, 3) - 0.5;
     vec3 pw = p + vec3(warp * 0.60, 0.0, warp * 0.60);
+    // 两级径向扰动：轮廓要在**多个尺度**上不规则，否则永远是一圈均匀模糊边。
+    float rn = 1.0 + 0.22 * (FbmLod(q * 2.0 + 11.0, fp * 2.0, 3) - 0.5) * 2.0 +
+               0.10 * (FbmLod(q * 6.0 + 23.0, fp * 6.0, 2) - 0.5) * 2.0;
 
     // ② 水平截面：基底最宽、顶部收窄 ⇒ **平底 + 圆顶**（积云最强的形状线索）。
-    float rxz = length(pw.xz);
+    float rxz = length(pw.xz) / max(rn, 0.55);
     float seedf = fract(vSeed * 0.1373);
     float taper = mix(1.0, 0.34 + 0.16 * seedf,
                       smoothstep(0.50 + 0.12 * seedf, 1.0, h));
-    // 边界更"硬"：真实积云的受光边缘是锐的（软过渡=棉花糖感）。
-    float base = 1.0 - smoothstep(0.80 * taper, 1.0 * taper, rxz);
+    // 双层包络：core（实体）+ halo（低密度外裙）。
+    // 塑料感来自"alpha 在 1~2 px 内从 0 跳到 1"；halo 提供几十像素宽的
+    // 低密度过渡，边缘才会**渐薄成半透明**。
+    float core = 1.0 - smoothstep(0.58 * taper, 0.92 * taper, rxz);
+    float halo_w = 1.0 + 0.22 * (FbmLod(q * 3.0 + 31.0, fp * 3.0, 2) - 0.5) * 2.0;
+    float halo = 1.0 - smoothstep(0.84 * taper * halo_w,
+                                  1.12 * taper * halo_w, rxz);
 
     // ③ 垂直剖面：底部硬切（凝结面），顶部圆收。
     float prof = smoothstep(0.0, 0.040, h) * smoothstep(1.0, 0.68, h);
@@ -292,10 +300,14 @@ float VolumeDensity(vec3 wp, float fp) {
     // 底部侵蚀更强：真实积云的凝结底是被上升气流撕碎的，不是一块平板。
     // 底部保持"平"（凝结面是最强的形状线索），只保留少量撕裂。
     float erode_gain = mix(0.92, 1.05, smoothstep(0.0, 0.35, h));
-    float d = clamp(base * 1.32 - (erode - 0.28) * (1.55 * uNoiseAmp * erode_gain),
-                    0.0, 1.0);
-    // 密度地板：把低于 3% 的细丝全部抹掉（远看就是"白点"的来源）。
-    d = max(d - 0.030, 0.0) * 1.03;
+    // 侵蚀只调"覆盖率"，**不再从密度里硬减**：外缘必然 d→0（连续），
+    // 这样边缘是渐薄的半透明裙边，而不是等密度硬壳。
+    float cov = clamp(1.15 - erode * 1.35 * uNoiseAmp * erode_gain, 0.0, 1.0);
+    // 裙边也吃同一份噪声 ⇒ 不是"固定半径模糊"，而是有粗细变化的绒毛边。
+    float skirt = 0.10 * halo * (1.0 - core) * (0.45 + 0.90 * n2);
+    float d = core * cov + skirt;
+    // 内部密度起伏：让受光面有"团块"明暗，而不是一整块均匀白。
+    d *= 0.80 + 0.40 * n2;
     return d * prof;
 }
 
@@ -331,7 +343,7 @@ void VolumeMain() {
         float fp = max(dt, t * uPixelAngle) / max(uFeatureM, 1.0);
         float dens = VolumeDensity(wp, fp) * vDensity;
         // 孤立低密度体素在远看会变成"白点"；低于阈值直接当空。
-        if (dens <= 0.012) { continue; }
+        if (dens <= 1e-4) { continue; }
 
         // 太阳方向光程（10 个点，穿过本盒）——点太少会把凹凸采平 ⇒ 塑料感。
         const int kSunSteps = 10;
