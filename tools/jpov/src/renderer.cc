@@ -630,6 +630,7 @@ Renderer::~Renderer() {
     DestroySkyEnvCube();
     fog_renderer_.Finalize();
     fog_composite_.Finalize();
+    water_refraction_warp_.Finalize();
     water_skin_renderer_.Finalize();
     water_skin_v2_renderer_.Finalize();
     water_ssr_chain_.Finalize();
@@ -702,6 +703,7 @@ void Renderer::Destroy3DFBO() {
 }
 
 void Renderer::DestroyHDRFBO() {
+    DestroyHdrBgCopy();
     if (fbo_hdr_) {
         glDeleteFramebuffers(1, &fbo_hdr_);
         glDeleteTextures(1, &color_tex_hdr_);
@@ -1002,6 +1004,51 @@ void Renderer::EnsureHDRFBO(int width, int height) {
 
     fbo_hdr_w_ = width;
     fbo_hdr_h_ = height;
+}
+
+void Renderer::EnsureHdrBgCopy(int width, int height) {
+    if (fbo_hdr_bgcopy_ != 0 && fbo_hdr_bgcopy_w_ == width && fbo_hdr_bgcopy_h_ == height) {
+        return;
+    }
+    CHECK_GT(width, 0);
+    CHECK_GT(height, 0);
+    DestroyHdrBgCopy();
+
+    glGenTextures(1, &color_tex_hdr_bgcopy_);
+    glBindTexture(GL_TEXTURE_2D, color_tex_hdr_bgcopy_);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, width, height, 0,
+                 GL_RGBA, GL_FLOAT, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glBindTexture(GL_TEXTURE_2D, 0);
+
+    glGenFramebuffers(1, &fbo_hdr_bgcopy_);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo_hdr_bgcopy_);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                           color_tex_hdr_bgcopy_, 0);
+    const GLenum bufs[1] = {GL_COLOR_ATTACHMENT0};
+    glDrawBuffers(1, bufs);
+    CHECK_EQ(glCheckFramebufferStatus(GL_FRAMEBUFFER), GL_FRAMEBUFFER_COMPLETE)
+        << "HDR bgcopy FBO incomplete";
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+
+    fbo_hdr_bgcopy_w_ = width;
+    fbo_hdr_bgcopy_h_ = height;
+}
+
+void Renderer::DestroyHdrBgCopy() {
+    if (fbo_hdr_bgcopy_ != 0) {
+        glDeleteFramebuffers(1, &fbo_hdr_bgcopy_);
+        fbo_hdr_bgcopy_ = 0;
+    }
+    if (color_tex_hdr_bgcopy_ != 0) {
+        glDeleteTextures(1, &color_tex_hdr_bgcopy_);
+        color_tex_hdr_bgcopy_ = 0;
+    }
+    fbo_hdr_bgcopy_w_ = 0;
+    fbo_hdr_bgcopy_h_ = 0;
 }
 
 // ---- Shader program 访问器 ----
@@ -1346,6 +1393,7 @@ void Renderer::Init(
     CompileShaders();
     fog_renderer_.Init(&shader_mgr_);
     fog_composite_.Init(&shader_mgr_, water::kWaterMediumGlsl);
+    water_refraction_warp_.Init(&shader_mgr_);
     water_skin_renderer_.Init(&shader_mgr_);
     water_skin_v2_renderer_.Init(&shader_mgr_);
     particle_renderer_.Init(&shader_mgr_);
@@ -2335,6 +2383,26 @@ void Renderer::Render(const RenderCommandList& cmds,
             }
 
             if (run_medium_composite) {
+                // 折射实验：只替换「背景 HDR 的采样 uv」。拷一份背景 → warp 写回
+                // color0 → 原 V1 合成器照旧就地 over（L + dst·T）。
+                const unsigned int refr_tex = water_skin_v2_renderer_.refraction_tex();
+                if (cmds.water.has_value() && cmds.water->refraction &&
+                    water_layer_index >= 0 && refr_tex != 0) {
+                    EnsureHdrBgCopy(fbo_3d_w, fbo_3d_h);
+                    glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo_hdr_);
+                    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fbo_hdr_bgcopy_);
+                    glReadBuffer(GL_COLOR_ATTACHMENT0);
+                    glDrawBuffer(GL_COLOR_ATTACHMENT0);
+                    glBlitFramebuffer(0, 0, fbo_3d_w, fbo_3d_h,
+                                      0, 0, fbo_3d_w, fbo_3d_h,
+                                      GL_COLOR_BUFFER_BIT, GL_NEAREST);
+                    glBindFramebuffer(GL_FRAMEBUFFER, fbo_hdr_);
+                    glViewport(0, 0, fbo_3d_w, fbo_3d_h);
+                    const GLenum warp_buf[1] = {GL_COLOR_ATTACHMENT0};
+                    glDrawBuffers(1, warp_buf);
+                    water_refraction_warp_.Draw(color_tex_hdr_bgcopy_, refr_tex,
+                                                fbo_3d_w, fbo_3d_h);
+                }
                 glBindFramebuffer(GL_FRAMEBUFFER, fbo_hdr_);
                 glViewport(0, 0, fbo_3d_w, fbo_3d_h);
                 // 只写颜色附件0；不碰场景深度附件。

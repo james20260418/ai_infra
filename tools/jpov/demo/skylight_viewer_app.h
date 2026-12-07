@@ -438,6 +438,9 @@ public:
     // 默认都开（旧行为逐字节不变）。
     // 水皮 SSR 的整份配置（**独立**于实心场景的 ssr_；默认开，见 DefaultWaterSsrConfig）。
     jpov::SsrConfig water_ssr_ = jpov::DefaultWaterSsrConfig();
+    // 折射实验：只改背景 HDR 的采样 uv（原 V1 合成器之前一趟 warp）。
+    bool water_refraction_on_ = false;
+    void SetWaterRefraction(bool on) { water_refraction_on_ = on; }
     // query 法线钳位开关（与 WaterCommand::ssr_clamp_normal_above_horizon 同义）
     bool water_ssr_clamp_normal_ = true;
     // 降采样倍率**只存 N（1..4）**，`resolution_scale = 1/N` 在唯一的消费点算。
@@ -1226,6 +1229,7 @@ public:
             w.depth_m = lab_water ? water_cfg_.depth_m : jpov::water::kOceanDeepDepthM;
             w.ior = lab_water ? water_cfg_.ior : water_ior_;
             w.skin = water_skin_on_;
+            w.refraction = water_refraction_on_;
             // 面板允许把 σ 全拖到 0；那等价于「没有介质」，不能让它撞 renderer 的 CHECK
             //（CHECK 是给 API 误用准备的，UI 不该能触发）。全 0 ⇒ 按关闭处理。
             const jpov::Vec3f sa = lab_water ? water_cfg_.sigma_a
@@ -1385,7 +1389,7 @@ private:
         // 多给的行变成顶部一片空白。
         // ⚠️ 改某个面板的 row 索引时，只需改对应的那个常量。
         constexpr int kOceanLabPanelRows = 22;   // 场景4：row(0,0..13,14..21) + row(1,0..20)
-        constexpr int kWaterPanelRows    = 16;   // 场景3：row(0,0..13) + row(1,0..15)
+        constexpr int kWaterPanelRows    = 17;   // 场景3：row(0,0..14) + row(1,0..15) + row(0,16) 风速
         constexpr int kUnderwaterRows    = 10;   // 场景5：row(0,0..9)
         // 场景0/1/2/6：row(0,0..19) + row(1,0..15)；row(1,15) 是场景6 专用的坏点密度档
         constexpr int kDefaultPanelRows  = 20;
@@ -1751,6 +1755,10 @@ private:
                                 row(0, 10), 0.0f, 3.0f, 2);
                 ui_.Checkbox("波浪 真位移 (关=只改法线)", &water_waves_.displacement,
                              row(0, 13));
+                // 折射实验：勾上 = 原 V1 合成器之前把背景 HDR 的采样 uv 换成折射 uv。
+                ui_.Checkbox("折射（背景 uv 偏置）", &water_refraction_on_, row(0, 11));
+                // 水皮 pass 自己的 SSR 总闸（对照：重影是否来自倒影）。
+                ui_.Checkbox("水皮 SSR 倒影", &water_ssr_.enabled, row(0, 12));
                 // 左列最后一格：水皮开关（与 row(0,1) 的「水体介质」正交）。
                 //   水皮 = 界面层 WBO（反射 / 透射 / 水面高光 / Snell 窗）；
                 //   介质 = 水下体积（吸收 + 单次散射注入）。

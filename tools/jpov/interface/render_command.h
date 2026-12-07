@@ -1159,6 +1159,11 @@ struct WaterCommand {
     // 用途：把「水皮 / 介质 / 天球」拆开看对齐（地平线归谁、Snell 窗归谁）。
     bool skin = true;
 
+    // 实验：折射只改「背景 HDR 的采样 uv」——在**原 V1 合成器**之前插一趟
+    // 全屏 warp，把背景色从 `uv` 换成水皮写出的折射 uv；合成器的 L/T/介质/层
+    // 一律不动。默认 false（before）；viewer 面板可开（after）。
+    bool refraction = false;
+
     // 水的折射率。用于菲涅尔、全内反射临界角、太阳折射方向、界面增益。
     // 物理值：1.333（20°C 纯水）。取值必须 >= 1（1.0 = 无界面/调试值：不折弯、不反射）。
     float ior = 1.333f;

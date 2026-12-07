@@ -21,6 +21,7 @@
 #include "tools/jpov/src/fog/fog_renderer.h"
 #include "tools/jpov/src/water/water_skin_renderer.h"
 #include "tools/jpov/src/water/water_skin_v2_renderer.h"
+#include "tools/jpov/src/water/water_refraction_warp.h"
 #include "tools/jpov/src/particles/particle_renderer.h"
 #include "tools/jpov/src/strip/strip_renderer.h"
 #include "tools/jpov/src/smaa/smaa_renderer.h"
@@ -195,6 +196,10 @@ private:
     unsigned int scene_depth_tex_hdr_ = 0;   // MRT #1（普通单采样 R32F 纹理）
     int fbo_hdr_w_ = 0, fbo_hdr_h_ = 0;
 
+    // 折射实验：背景 HDR 的拷贝（warp 的输入；原合成器之前一趟替换背景）。
+    unsigned int fbo_hdr_bgcopy_ = 0, color_tex_hdr_bgcopy_ = 0;
+    int fbo_hdr_bgcopy_w_ = 0, fbo_hdr_bgcopy_h_ = 0;
+
     // ── 透明累积缓冲（TAB, Transparency Accumulation Buffer）──
     // 「TAB」= 一次 OIT 用的多附件透明累积缓冲（accum/reveal/additive），被粒子 / 体积火 /
     // 条带共用同一套代数（命名与各环节合法性见 docs/jpov_volumetric_fire_design.md §11–§12）。
@@ -222,6 +227,9 @@ private:
     void EnsureOutputFBO(int w, int h);
     void Ensure3DFBO(int w, int h);
     void EnsureHDRFBO(int w, int h);
+    // 折射实验的背景拷贝目标（color0 only）。懒创建，尺寸变化重建。
+    void EnsureHdrBgCopy(int w, int h);
+    void DestroyHdrBgCopy();
     // SSR 属性 pass 的目标（全分辨率 + 复用 HDR 的深度附件）。尺寸/深度句柄变化时重建。
     void EnsureSsrAttrFBO(int w, int h);
     // 把所有 object3d（+ 蒙皮反射体）再画一遍，写视空间法线 + reflector mask
@@ -396,6 +404,8 @@ private:
     // 雾的合成趟（雾场 + 0..N 个透明层交替积分）。与「烘场」分开两个类，
     // 见 src/fog/fog_composite_renderer.h。
     FogCompositeRenderer fog_composite_;
+    // 折射实验：原合成器之前的背景 uv warp（只改采样位置）。
+    WaterRefractionWarp water_refraction_warp_;
     // 水皮（界面层）：只产层，合成交给 fog_composite_ 的「场段 ↔ 层」交替积分。
     // V1 / V2 是**两份独立的 pass**，由 `WaterWaves::v2` 二选一（docs/jpov_water_skin_v2_design.md）。
     WaterSkinRenderer water_skin_renderer_;

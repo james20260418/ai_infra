@@ -175,3 +175,23 @@ cc_library(
     copts = ["-std=c++20"],
     linkstatic = 1,
 )
+
+# WaterRefractionWarp —— 折射实验：只把背景 HDR 的采样 uv 换掉（原 V1 合成器前的一趟）。
+cc_library(
+    name = "water_refraction_warp",
+    srcs = ["water_refraction_warp.cc"],
+    hdrs = ["water_refraction_warp.h"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "//tools/jpov/src:shader_manager",
+        "//tools/jpov/src/fog:fog_shader",
+        "@glog_static//:glog",
+    ] + select({
+        "@platforms//os:windows": [
+            "//third_party/gl_loader-mingw:gl_loader",
+        ],
+        "//conditions:default": [],
+    }),
+    copts = ["-std=c++20"],
+    linkstatic = 1,
+)
