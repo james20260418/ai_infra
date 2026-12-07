@@ -62,6 +62,13 @@ find_dist() {
     echo "$candidate"
 }
 
+copy_runtime_assets() {
+    local out="$1"
+    mkdir -p "$out/fonts"
+    cp -f "$JPOV_DIR/fonts/DejaVuSans.ttf" "$out/fonts/" 2>/dev/null || true
+    cp -f "$JPOV_DIR/fonts/NotoSansCJK-Regular.ttc" "$out/fonts/" 2>/dev/null || true
+}
+
 verify_png() {
     python3 - "$1" <<'PY'
 import struct, sys
@@ -95,6 +102,7 @@ build_linux() {
     if ldd "$out/minimal_skylight_viewer" | grep -q 'libjpov'; then
         fail "产物仍依赖 libjpov.so，静态集成失败"
     fi
+    copy_runtime_assets "$out"
     ls -lh "$out/minimal_skylight_viewer"
 
     if [[ "$DO_RUN" == 1 ]]; then
@@ -120,6 +128,7 @@ build_windows() {
     # MinGW + -std=c++20 打开 __STRICT_ANSI__：M_PI 只有在 <cmath> 之前定义
     # _USE_MATH_DEFINES 才可见（与 .bazelrc 的 build:windows 同一约定）。
     x86_64-w64-mingw32-g++ -std=c++20 -O2 -Wall -Wextra -D_USE_MATH_DEFINES= \
+        -mwindows \
         -I"$dist/include" \
         "$HERE/minimal_skylight_viewer.cc" \
         -L"$dist/lib" -ljpov \
@@ -130,6 +139,7 @@ build_windows() {
     if [[ -x "$JPOV_DIR/sign_windows_exe.sh" ]]; then
         "$JPOV_DIR/sign_windows_exe.sh" "$out/minimal_skylight_viewer.exe" || true
     fi
+    copy_runtime_assets "$out"
     file "$out/minimal_skylight_viewer.exe"
     # 确认没有动态依赖（-static + 静态库）
     if x86_64-w64-mingw32-objdump -p "$out/minimal_skylight_viewer.exe" 2>/dev/null \

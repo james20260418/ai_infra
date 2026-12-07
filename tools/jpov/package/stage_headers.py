@@ -48,7 +48,10 @@ def main() -> None:
             if inc.startswith("tools/jpov/"):
                 walk(inc[len("tools/jpov/"):])
 
+    # 入口 1：框架门面。
     walk("include/jpov/jpov.h")
+    # 入口 2：即时模式 UI（demo 面板要用；jpov.h 不 include 它，但它是公共接口）。
+    walk("interface/ui.h")
 
     for rel in closure:
         src = os.path.join(root, rel)

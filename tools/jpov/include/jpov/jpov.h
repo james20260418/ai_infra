@@ -154,18 +154,37 @@ public:
         // 窗口更窄时右侧被裁，不会崩也不会缩字）。
         bool        debug_overlay = false;
 
-        // 日志落盘路径（默认空 = 不落盘，行为与老版本一致）。
+        // ---- 标准 debug 日志（"行车记录仪"）----
         //
-        // 为什么要它：Windows 下双击启动的进程**没有可看的控制台** —— 控制台窗口
+        // 每个可见窗口的 JPOV app **默认**把 stderr 重定向到 exe 同级
+        // `jpov_debug.log`（每次 Init 截断重写，运行中超过上限自动截断）。
+        // 所有 `JPOV_LOG_*` / glog / 第三方库输出 / CHECK 崩溃栈 / 未捕获异常
+        // 都走同一条通路 —— 这是发布后定位闪退的第一入口。
+        //
+        // 为什么要它：Windows 双击启动的进程没有可看的控制台 —— 控制台窗口
         // 随进程退出（尤其是 CHECK/LOG(FATAL) 崩溃）瞬间关闭，关键错误行看不到。
-        //   nullptr（默认）→ **自动**：Windows 落盘到 exe 同级的 jpov_run_log.txt
-        //                    （目录不可写时退到 %TEMP%）；其他平台不落盘
-        //                    （CI 一次跑几百个测试二进制，不该到处留文件）
-        //   ""             → 显式关闭落盘
-        //   其他           → 该路径（相对路径按 **exe 所在目录**解析）
+        //
+        //   log_file == nullptr（默认）→ 自动，见 debug_log / debug_log_in_headless
+        //   log_file == ""             → 显式关闭落盘
+        //   其他                        → 该路径（Windows 相对路径按 exe 目录解析）
         //
         // Init 一开始就把 stderr 重定向过去（截断写 + 无缓冲 ⇒ 崩溃前最后一行也落盘）。
         const char* log_file = nullptr;
+
+        // 是否启用自动 debug 日志（仅 log_file == nullptr 时生效）。
+        // 默认 true：可见窗口的 app 一律落盘。
+        // headless 测试/拍摄默认不落盘（见下一项），避免 CI 几百个测试二进制到处留文件。
+        bool debug_log = true;
+
+        // headless（--capture / 测试）时是否也落盘。默认 false；
+        // 需要在无头拍摄里保留日志的 app 显式置 true。
+        bool debug_log_in_headless = false;
+
+        // 自动日志的单文件大小上限（字节，默认 8 MiB）。
+        // 运行中每帧检查一次，超过就截断并写入一行 marker——
+        // 保证长时间运行时文件体积可控，而不是一直上涨。
+        // 0 = 不限制。
+        size_t debug_log_max_bytes = 8u * 1024u * 1024u;
 
         // debug HUD 的字形放大倍数（整数倍字节点阵缩放，1 = 8x8 原生像素）。
         // 1 是「还能看清」的下限（点阵字体再小就得换 5x7 字模，中文更不可能），
@@ -253,6 +272,10 @@ public:
     //   * Init() 之前 / 从未渲染过一帧时返回默认构造的快照
     //     （帧号、dt、elapsed 均为 0，tsn 为 {0, 0}）。
     const jpov::FrameTime& GetJPOVTime() const { return frame_time_; }
+
+    // 本次 Init 实际使用的 debug 日志路径（空 = 未落盘）。
+    // 用于 HUD / 启动日志 / 用户报告里直接给出"日志在哪"。
+    const std::string& debug_log_path() const { return debug_log_path_; }
 
     // 测量文本以指定字号的绘制宽度（像素），语义与 DrawText2D 的布局推进
     // 完全一致（pen 水平终点 = 光标 X）。委托 Renderer/FontRenderer，用真实
@@ -528,6 +551,9 @@ private:
     // frame_time_ 在每帧开头写入，帧内恒定 ⇒ GetJPOVTime() 返回的引用在本帧内稳定。
     jpov::FrameClock frame_clock_;
     jpov::FrameTime frame_time_;
+
+    // 本次 Init 实际落盘的 debug 日志路径（空 = 未落盘）。
+    std::string debug_log_path_;
 
     // ---- Debug HUD 状态 ----
     // DebugInfo 是**引擎自己的一份状态**（不是渲染指令）：Init 填 gpu，每帧填相机/fps。

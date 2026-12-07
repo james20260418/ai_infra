@@ -40,6 +40,12 @@
 #endif
 #endif
 
+#include <sys/stat.h>
+
+#if !defined(_WIN32)
+#include <unistd.h>
+#endif
+
 #include <glog/logging.h>
 
 #include <GLFW/glfw3.h>
@@ -143,93 +149,162 @@ void SleepUntilSeconds(double deadline, bool spin_tail) {
     }
 }
 
-// 相对日志路径 → exe 所在目录下的路径（Windows 双击启动时 CWD 不保证是 exe 目录）。
-// 绝对路径原样返回。
+// ───────────────────────── 标准 debug 日志（行车记录仪）─────────────────────────
+//
+// 设计目标（2026-12-07 Danis 定）：
+//   · 每个可见窗口的 JPOV app 默认就有 exe 同级的 jpov_debug.log；
+//   · 每次 Init 截断重写（不会跨启动累积）；
+//   · 运行中超过上限自动截断（体积可控，而不是一直上涨）；
+//   · JPOV_LOG_* / glog / 第三方库 / CHECK 栈 / 未捕获异常走同一条 stderr 通路。
+namespace {
+
+int g_log_fd = -1;            // 当前日志文件 fd（stderr 已 dup 到它）
+int g_saved_stderr_fd = -1;   // 原始 stderr，Finalize 时恢复
+size_t g_log_max_bytes = 0;
+std::string g_log_path;
+
+std::string ExeDir() {
+#if defined(_WIN32)
+    char exe_path[MAX_PATH] = {0};
+    if (GetModuleFileNameA(nullptr, exe_path, MAX_PATH) > 0) {
+        std::string exe(exe_path);
+        const size_t slash = exe.find_last_of("\\/");
+        if (slash != std::string::npos) {
+            return exe.substr(0, slash + 1);
+        }
+    }
+#else
+    char buf[4096] = {0};
+    const ssize_t n = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
+    if (n > 0) {
+        std::string exe(buf, static_cast<size_t>(n));
+        const size_t slash = exe.find_last_of('/');
+        if (slash != std::string::npos) {
+            return exe.substr(0, slash + 1);
+        }
+    }
+#endif
+    return std::string();
+}
+
+// 显式路径：Windows 相对路径按 exe 目录解析；其他平台保持 CWD 语义。
 std::string ResolveLogPath(const char* log_file) {
     std::string path(log_file);
 #if defined(_WIN32)
-    // "C:\\..." / "\\\\server\\share..." 视为绝对路径，其余按 exe 目录解析。
     const bool is_absolute =
         (path.size() >= 3 && path[1] == ':' && (path[2] == '\\' || path[2] == '/')) ||
         (path.size() >= 2 && path[0] == '\\' && path[1] == '\\');
     if (!is_absolute) {
-        char exe_path[MAX_PATH] = {0};
-        if (GetModuleFileNameA(nullptr, exe_path, MAX_PATH) > 0) {
-            std::string exe(exe_path);
-            const size_t slash = exe.find_last_of("\\/");
-            if (slash != std::string::npos) {
-                path = exe.substr(0, slash + 1) + path;
-            }
-        }
+        path = ExeDir() + path;
     }
 #endif
     return path;
 }
 
-// Config::log_file 非空时把 stderr 重定向到该文件。
-//
-// 为什么用「重定向 stderr」而不是给日志加一个文件 sink：glog 默认就写 stderr，
-// 重定向是唯一一处改动、覆盖所有日志来源（含第三方库与崩溃时的 CHECK 输出）。
-// 无缓冲是必须的：LOG(FATAL) 之后进程立刻 abort，缓冲区里没刷出去的行就永远丢了。
-void RedirectStderrToLogFile(const char* log_file) {
-    // 默认名带时间戳：双击跑好几次也不会互相覆盖（出事时拿最近那份就是）。
-    std::string auto_name;
-    const char* chosen = log_file;
-#if defined(_WIN32)
-    if (chosen == nullptr) {
-        SYSTEMTIME st;
-        GetLocalTime(&st);
-        char name[64];
-        std::snprintf(name, sizeof(name), "jpov_%04u%02u%02u-%02u%02u%02u_%lu_log.txt",
-                      static_cast<unsigned>(st.wYear), static_cast<unsigned>(st.wMonth),
-                      static_cast<unsigned>(st.wDay), static_cast<unsigned>(st.wHour),
-                      static_cast<unsigned>(st.wMinute), static_cast<unsigned>(st.wSecond),
-                      static_cast<unsigned long>(GetCurrentProcessId()));
-        auto_name = name;
-        chosen = auto_name.c_str();
-    }
-#else
-    if (chosen == nullptr) {
-        return;   // 其他平台默认不落盘（CI 不该到处留文件）
-    }
-#endif
-    if (chosen[0] == '\0') {
+std::string DefaultDebugLogPath() {
+    const std::string dir = ExeDir();
+    return dir.empty() ? std::string("jpov_debug.log") : dir + "jpov_debug.log";
+}
+
+void RestoreStderrAndClose() {
+    if (g_log_fd < 0) {
         return;
     }
-    std::string path = ResolveLogPath(chosen);
-    FILE* file = std::fopen(path.c_str(), "w");
+    std::fflush(stderr);
+    if (g_saved_stderr_fd >= 0) {
 #if defined(_WIN32)
-    // exe 放在 \\wsl$ / 网络共享 / 只读目录时这里打不开（实测：从 WSL 盘直接运行）
-    // ⇒ 退到 %TEMP%：总比完全没有日志强，实际路径会打在日志第一行。
+        _dup2(g_saved_stderr_fd, _fileno(stderr));
+        _close(g_saved_stderr_fd);
+#else
+        dup2(g_saved_stderr_fd, fileno(stderr));
+        close(g_saved_stderr_fd);
+#endif
+    }
+    g_log_fd = -1;
+    g_saved_stderr_fd = -1;
+    g_log_max_bytes = 0;
+    g_log_path.clear();
+}
+
+// 打开日志并接管 stderr。返回实际路径（失败返回空串）。
+std::string OpenDebugLog(const char* requested, size_t max_bytes) {
+    std::string path = (requested != nullptr) ? ResolveLogPath(requested)
+                                              : DefaultDebugLogPath();
+    FILE* file = std::fopen(path.c_str(), "w");
     if (file == nullptr) {
+#if defined(_WIN32)
+        // exe 在 \\wsl$ / 网络盘 / 只读目录时落不了盘 ⇒ 退到 %TEMP%。
         char temp_dir[MAX_PATH] = {0};
         if (GetTempPathA(MAX_PATH, temp_dir) > 0) {
-            std::string fallback(temp_dir);
-            fallback += "jpov_run_log.txt";
-            FILE* alt = std::fopen(fallback.c_str(), "w");
-            if (alt != nullptr) {
-                path = fallback;
-                file = alt;
-            }
+            path = std::string(temp_dir) + "jpov_debug.log";
+            file = std::fopen(path.c_str(), "w");
         }
-    }
+#else
+        path = "/tmp/jpov_debug.log";
+        file = std::fopen(path.c_str(), "w");
 #endif
-    if (file == nullptr) {
-        LOG(WARNING) << "日志文件打开失败：" << path << "（日志仍然只写 stderr）";
-        return;
     }
+    if (file == nullptr) {
+        LOG(WARNING) << "debug 日志文件打开失败（保持只写 stderr）";
+        return std::string();
+    }
+
     std::setvbuf(file, nullptr, _IONBF, 0);
 #if defined(_WIN32)
+    g_saved_stderr_fd = _dup(_fileno(stderr));
     _dup2(_fileno(file), _fileno(stderr));
-    // 只给 file 设 _IONBF 不够：真正被 glog/fprintf 写的是 stderr 这个 FILE。
-    // 若不设，MSVCRT 会把 stderr 当块缓冲，进程 abort 时最后几 KB 直接丢 ——
-    // 表现为日志停在半行、CHECK failed 那一行永远看不到（2026-12-07 实测）。
-    std::setvbuf(stderr, nullptr, _IONBF, 0);
 #else
+    g_saved_stderr_fd = dup(fileno(stderr));
     dup2(fileno(file), fileno(stderr));
 #endif
-    LOG(INFO) << "日志已重定向到 " << path;
+    // 只给 file 设 _IONBF 不够：真正被 glog/fprintf 写的是 stderr 这个 FILE。
+    // 不设的话 abort 时最后几 KB（含 Check failed 行）会丢。
+    std::setvbuf(stderr, nullptr, _IONBF, 0);
+    g_log_fd = fileno(stderr);
+    g_log_max_bytes = max_bytes;
+    g_log_path = path;
+    LOG(INFO) << "debug log: " << path
+              << (max_bytes == 0 ? "（不限制大小）" : "（超限自动截断）");
+    return path;
 }
+
+// 每帧检查一次：超过上限就截断并写一行 marker。
+void MaybeRotateDebugLog() {
+    if (g_log_fd < 0 || g_log_max_bytes == 0) {
+        return;
+    }
+#if defined(_WIN32)
+    struct _stat64 st;
+    if (_fstat64(g_log_fd, &st) != 0) {
+        return;
+    }
+    if (static_cast<unsigned long long>(st.st_size) <= g_log_max_bytes) {
+        return;
+    }
+    _chsize_s(g_log_fd, 0);
+    _lseeki64(g_log_fd, 0, SEEK_SET);
+#else
+    struct stat st;
+    if (fstat(g_log_fd, &st) != 0) {
+        return;
+    }
+    if (static_cast<unsigned long long>(st.st_size) <= g_log_max_bytes) {
+        return;
+    }
+    ftruncate(g_log_fd, 0);
+    lseek(g_log_fd, 0, SEEK_SET);
+#endif
+    const char* msg =
+        "\n*** debug log 超过上限，已截断（后续日志继续写入本文件）***\n";
+#if defined(_WIN32)
+    _write(g_log_fd, msg, static_cast<unsigned>(std::strlen(msg)));
+#else
+    const ssize_t ignored = write(g_log_fd, msg, std::strlen(msg));
+    (void)ignored;
+#endif
+}
+
+}  // namespace
 
 #if defined(_WIN32)
 // 未捕获异常兜底：把异常码 / 出错地址 / 模块内偏移 / 调用栈写进日志（= 日志文件）。
@@ -359,7 +434,27 @@ void JPOV::Init() {
 
     // 日志落盘必须排在所有 LOG 之前：Windows 双击运行时没有可看的控制台，
     // 崩溃（LOG(FATAL)/CHECK）时控制台窗口会立刻关闭，后面这些行就是唯一线索。
-    RedirectStderrToLogFile(config_.log_file);
+    //
+    // 是否落盘：
+    //   · log_file 非空 → 显式路径（"" = 关闭，兼容旧语义）；
+    //   · log_file 为空 → debug_log 且（可见窗口 或 显式允许 headless）。
+    const bool want_file_log =
+        (config_.log_file != nullptr)
+            ? (config_.log_file[0] != '\0')
+            : (config_.debug_log &&
+               (!config_.headless || config_.debug_log_in_headless));
+    if (want_file_log) {
+        size_t max_bytes = config_.debug_log_max_bytes;
+        // 调试/测试用：临时压小上限，验证"超限截断"这条通路。
+        if (const char* env = std::getenv("JPOV_DEBUG_LOG_MAX_BYTES")) {
+            char* end = nullptr;
+            const unsigned long long v = std::strtoull(env, &end, 10);
+            if (end != nullptr && *end == '\0') {
+                max_bytes = static_cast<size_t>(v);
+            }
+        }
+        debug_log_path_ = OpenDebugLog(config_.log_file, max_bytes);
+    }
 #if defined(_WIN32)
     // 紧挨着装：Init 内部也可能崩（GL context / 着色器 / 字体）。
     SetUnhandledExceptionFilter(JpovUnhandledExceptionFilter);
@@ -557,6 +652,7 @@ void JPOV::Finalize() {
 
     initialized_ = false;
     LOG(INFO) << "JPOV::Finalize()";
+    RestoreStderrAndClose();
 }
 
 // ========== 纹理管理 ==========
@@ -693,6 +789,8 @@ float JPOV::MeasureTextWidth(const std::string& alias, const std::string& text,
 void JPOV::RunOnceInternal(const jpov::FrameTime& time,
                             const jpov::InputSnapshot& input,
                             const jpov::WindowInfo& winfo) {
+    // 日志体积上限：每帧检查一次（长跑 app 不会无限涨）。
+    MaybeRotateDebugLog();
     CHECK(initialized_);
     CHECK_GE(time.frame_index, 0);
 
