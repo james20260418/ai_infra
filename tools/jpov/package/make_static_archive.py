@@ -2,7 +2,7 @@
 """把 Bazel 链接参数里的目标文件/静态库合并成单个静态库。
 
 用法:
-  make_static_archive.py <params-file> <output.a> <execroot> <ar-tool>
+  make_static_archive.py <params-file> <output.a> <execroot> <ar-tool> [exclude-substr...]
 
 背景:
   Bazel 的 cc_library 产物默认是一堆 .pic.o + 少量第三方 .a，靠链接命令行
@@ -30,9 +30,10 @@ def fail(msg: str) -> None:
 
 
 def main() -> None:
-    if len(sys.argv) != 5:
-        fail("usage: make_static_archive.py <params> <out.a> <execroot> <ar>")
+    if len(sys.argv) < 5:
+        fail("usage: make_static_archive.py <params> <out.a> <execroot> <ar> [exclude...]")
     params_path, out_a, execroot, ar_tool = sys.argv[1:5]
+    excludes = sys.argv[5:]
 
     tokens = [line.strip() for line in open(params_path, encoding="utf-8")
               if line.strip()]
@@ -58,6 +59,8 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="jpov_ar_") as tmp:
         index = 0
         for kind, rel in inputs:
+            if any(x in rel for x in excludes):
+                continue
             src = rel if os.path.isabs(rel) else os.path.join(execroot, rel)
             if not os.path.exists(src):
                 missing.append(rel)

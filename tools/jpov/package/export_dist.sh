@@ -187,7 +187,7 @@ package_linux() {
     stage_headers "$out/include"
     log "合并 Linux 静态库"
     python3 "$SCRIPT_DIR/make_static_archive.py" "$params" "$out/lib/libjpov.a" \
-        "$exec_root" "$ar_tool"
+        "$exec_root" "$ar_tool" "/_objs/jpov_skylight_viewer.exe/" "/_objs/jpov_skylight_viewer/"
 
     # 防混产：Linux 归档里必须是 ELF 目标文件（magic 7f 45 4c 46）。
     local first_member magic
@@ -226,7 +226,7 @@ package_windows() {
     stage_headers "$out/include"
     log "合并 Windows 静态库"
     python3 "$SCRIPT_DIR/make_static_archive.py" "$params" "$out/lib/libjpov.a" \
-        "$exec_root" "$ar_tool"
+        "$exec_root" "$ar_tool" "/_objs/jpov_skylight_viewer.exe/" "/_objs/jpov_skylight_viewer/"
 
     # MinGW x86_64 COFF 的 machine 字段 = 0x8664（小端 64 86）。
     local first_member magic
