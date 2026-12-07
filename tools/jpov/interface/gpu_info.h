@@ -76,6 +76,10 @@ struct GpuInfo {
     int max_texture_size        = 0;   // GL_MAX_TEXTURE_SIZE
     int max_vertex_attribs      = 0;   // GL_MAX_VERTEX_ATTRIBS
     int max_color_attachments   = 0;   // GL_MAX_COLOR_ATTACHMENTS（MRT 上限）
+    // 片元着色器能用的纹理单元数（GL_MAX_TEXTURE_IMAGE_UNITS）。
+    // 雾/介质合成趟要 18 个（见 fog_composite_renderer.cc），而 GL 3.3 规范
+    // 只保证 16 —— 这条数字是「为什么启动即 CHECK」的第一诊断信息。
+    int max_texture_image_units = 0;
 };
 
 }  // namespace jpov

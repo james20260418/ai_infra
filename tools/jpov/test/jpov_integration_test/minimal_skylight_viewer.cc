@@ -254,9 +254,10 @@ void PrintGpu(const JPOV& app) {
     std::printf("      vendor=%s\n", gpu.vendor.c_str());
     std::printf("      version=%s\n", gpu.version.c_str());
     std::printf("      glsl=%s\n", gpu.glsl_version.c_str());
-    std::printf("      kind=%d max_tex=%d max_attribs=%d max_color_attach=%d\n",
+    std::printf("      kind=%d max_tex=%d max_fs_tex_units=%d max_attribs=%d max_color_attach=%d\n",
                 static_cast<int>(gpu.kind), gpu.max_texture_size,
-                gpu.max_vertex_attribs, gpu.max_color_attachments);
+                gpu.max_texture_image_units, gpu.max_vertex_attribs,
+                gpu.max_color_attachments);
 #if defined(_WIN32)
     std::printf("LOG   %s\n", (g_log_path[0] != '\0') ? g_log_path : "(未落盘)");
 #endif

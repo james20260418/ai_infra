@@ -481,14 +481,20 @@ void JPOV::Init() {
         debug_overlay_scale_ = rounded;
     }
 
+    // 先采一次 GPU/驱动信息（**必须在 Renderer::Init 之前**）：
+    // Renderer::Init 里的 CHECK（例如雾合成趟要求 ≥18 个片元纹理单元）一旦失败，
+    // 日志里至少要有 GL_RENDERER / GL_VERSION / 实际纹理单元数，否则只剩一句
+    // "Check failure stack trace"，无法判断是驱动能力不足还是代码 bug。
+    // 这也是**“卡不卡”的第一信息**：WSLg / 容器里很容易静默落到 llvmpipe。
+    debug_.gpu = jpov::QueryGpuInfo();
+    LOG(INFO) << "GL init: renderer=" << debug_.gpu.renderer
+              << " | vendor=" << debug_.gpu.vendor
+              << " | version=" << debug_.gpu.version
+              << " | max_fs_tex_units=" << debug_.gpu.max_texture_image_units
+              << " (雾合成趟需要 18)";
+
     renderer_ = std::make_unique<jpov::Renderer>();
     renderer_->Init(font_tuples, kDefaultFonts, config_.shadow);
-
-    // 采一次 GPU/驱动信息，存成引擎自己的状态（此后不变）。
-    // 这是**“卡不卡”的第一信息**：WSLg / 容器里很容易静默落到 llvmpipe（纯软
-    // 光栅）—— 此时再优化 shader 也只能改善一部分，真正的差别在有没有硬件光栅。
-    // kind == kCpuRaster 就是软件在跑。
-    debug_.gpu = jpov::QueryGpuInfo();
 
     // 偏好核对：用 glGetString 的真话判定；不满足只告警（“偏好”不是“要求”）。
     ReportRenderPreference(config_.render_preference, debug_.gpu);

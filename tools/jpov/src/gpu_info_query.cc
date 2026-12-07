@@ -50,6 +50,7 @@ GpuInfo QueryGpuInfo() {
     info.max_texture_size      = ReadGlInt(GL_MAX_TEXTURE_SIZE);
     info.max_vertex_attribs    = ReadGlInt(GL_MAX_VERTEX_ATTRIBS);
     info.max_color_attachments = ReadGlInt(GL_MAX_COLOR_ATTACHMENTS);
+    info.max_texture_image_units = ReadGlInt(GL_MAX_TEXTURE_IMAGE_UNITS);
     return info;
 }
 
