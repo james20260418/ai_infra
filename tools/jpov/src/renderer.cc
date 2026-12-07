@@ -2344,36 +2344,8 @@ void Renderer::Render(const RenderCommandList& cmds,
                             wqry.normal_tex = q.normal_tex;
                             wqry.rough_tex = q.rough_tex;
 
-                            // 水面 SSR：**拒绝命中点在水平面以下**的源（水下 box/海底不是
-                            // 水面的反射内容；不拒的话水面会把水下 box 反射到另一个位置，
-                            // 与它的折射像并排 ⇒ 看成像“重影的两个 box”）。
-                            // 平面用**视空间** (n.xyz, d)，与 SSR 的 Qv 同一空间；实心 SSR 不开。
-                            SsrParams water_ssr_params =
-                                BuildSsrParams(cmds.water->ssr, ssr_cam);
-                            {
-                                Vec3f fwd = cmds.camera.target - cmds.camera.position;
-                                fwd.Normalize();
-                                Vec3f right = fwd.Cross(cmds.camera.up);
-                                right.Normalize();
-                                Vec3f up = right.Cross(fwd);
-                                const Vec3f world_up(0.0f, 1.0f, 0.0f);
-                                const Vec3f n_view(world_up.Dot(right), world_up.Dot(up),
-                                                   -world_up.Dot(fwd));
-                                const Vec3f plane_point(0.0f, cmds.water->level_y, 0.0f);
-                                const Vec3f rel = plane_point - cmds.camera.position;
-                                const Vec3f p_view(rel.Dot(right), rel.Dot(up),
-                                                   -rel.Dot(fwd));
-                                // 视空间平面的**法线朝上**（负号把当前测试出的方向翻回来）：
-                                // 点在水平面以下 ⇒ n·Q + d < 0（着色器用 < 0 拒绝）。
-                                water_ssr_params.reject_below_water_plane =
-                                    cmds.water->ssr_reject_below_water_plane;
-                                water_ssr_params.water_plane_view[0] = -n_view.x();
-                                water_ssr_params.water_plane_view[1] = -n_view.y();
-                                water_ssr_params.water_plane_view[2] = -n_view.z();
-                                water_ssr_params.water_plane_view[3] = n_view.Dot(p_view);
-                            }
-                            const SsrChainResult& ref =
-                                water_ssr_chain_.Render(wsrc, wqry, water_ssr_params);
+                            const SsrChainResult& ref = water_ssr_chain_.Render(
+                                wsrc, wqry, BuildSsrParams(cmds.water->ssr, ssr_cam));
                             wsi.ssr_reflection_tex = ref.reflection_tex;
                             // 横向拉丝的依据 = query 的**法线**纹理（着色趟按样本算残差）。
                             // 只在开关打开时挂：关 = 着色趟不采样它 ⇒ 逐字节等于旧行为。

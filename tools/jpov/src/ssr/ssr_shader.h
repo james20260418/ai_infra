@@ -97,10 +97,6 @@ uniform sampler2D uQueryNormal; // 查询像素法线（反射方向）
 // 不再有"全场景一套粗糙度"；这里只用于一件事：超过 uRoughnessCutoff 的像素**不发射线**。
 uniform sampler2D uQueryRough;
 uniform float uRoughnessCutoff;   // [0,1]；1 = 永不跳过（等价于旧行为）
-// 水面 SSR：命中点在视空间水平面以下 ⇒ 水下几何，不是水面的反射内容。
-// water_plane_view = (n.xyz, d)；n·Q + d < 0 = 平面以下。
-uniform vec4  uWaterPlaneView;
-uniform int   uRejectBelowWaterPlane;
 uniform vec2  uRes;           // 镜面像素栅格 (W, H)
 uniform float uNear;
 uniform float uFar;
@@ -585,21 +581,6 @@ void main() {
             type = 1u;                     // kHit
             // A 的三个淡出（预算 / P 贴边 / Q 贴边）在这一行定稿：s 就是 P→Q 的像素距离。
             a_out = SsrHitConfidence(ray, s);
-
-            // 水面 SSR：命中点在水平面以下 = 水下几何（box/海底）。它不是水面的反射内容；
-            // 不拒会把水下 box 反射到水面上，而水皮又把它的折射像画到另一个位置 ⇒ 双 box。
-            if (uRejectBelowWaterPlane != 0) {
-                float w_hit_plane = SsrWAt(ray, s);
-                if (w_hit_plane > 0.0) {
-                    vec2 ndc_h = pos / uRes * 2.0 - 1.0;
-                    vec3 Qv = vec3(ndc_h.x * uAspect * uTanHalf, ndc_h.y * uTanHalf, -1.0) *
-                              (1.0 / w_hit_plane);
-                    if (dot(uWaterPlaneView.xyz, Qv) + uWaterPlaneView.w < 0.0) {
-                        rgb = vec3(0.0);
-                        a_out = 0.0;   // 交回 env 探针
-                    }
-                }
-            }
 
             // ── 掠射淡出（2026-11-13）──
             // kappa = cos(θ_m)/cos(θ_p)：镜像视图看 Q 有多正 vs 主视图看 Q 有多掠射

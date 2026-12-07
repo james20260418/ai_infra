@@ -195,10 +195,6 @@ struct SsrInputs {
     // 粗糙表面的正确结果是宽积分，单条镜面射线表达不了）。
     unsigned int query_rough_tex = 0;
 
-    // 水面 SSR：拒绝视空间命中点在水平面以下（见 SsrParams 同名注释）。
-    bool reject_below_water_plane = false;
-    float water_plane_view[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-
     // 可选的**同面并集柱体**（2026-11-12 实验）：SSR 分辨率的 R32F，存每格的 back（w 空间）。
     // use_slab = true 时判据改成"射线区间 [w_min,w_max] 与柱体 [back, w_cell] 相交"，
     // 不再用 c·T 厚度。0 / false = 旧行为（逐字不变）。

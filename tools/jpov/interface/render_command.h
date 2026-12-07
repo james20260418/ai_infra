@@ -1166,11 +1166,6 @@ struct WaterCommand {
     // 默认 true：V2 打开时就是折射；V1 不受影响。
     bool refraction = true;
 
-    // 水面 SSR 是否拒绝「命中点在水平面以下」的源。默认 true = 物理正确：
-    // 水下 box / 船体（吃水）不是水面的反射内容。false = 旧行为（屏幕空间 SSR 会把
-    // 水下几何反射到水面），仅供 A/B / 复现旧重影。
-    bool ssr_reject_below_water_plane = true;
-
     // 水的折射率。用于菲涅尔、全内反射临界角、太阳折射方向、界面增益。
     // 物理值：1.333（20°C 纯水）。取值必须 >= 1（1.0 = 无界面/调试值：不折弯、不反射）。
     float ior = 1.333f;
