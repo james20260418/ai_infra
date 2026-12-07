@@ -324,6 +324,38 @@ dist/
   sbom.spdx.json         ← 生成物：第三方清单 + 许可（SPDX 标准）
 ```
 
+#### 2026-12-07 落地：布局 B + 单文件静态库（Danis 拍板 B）
+
+发布包按 **布局 B** 铺公共头 —— **保留 `interface/` 层级**，不拍平：
+
+```
+jpov-<version>-<platform>-x86_64/
+  include/jpov/jpov.h
+  include/jpov/interface/*.h        ← 21 个头的闭包，include 已改写为 "jpov/interface/..."
+  lib/libjpov.a                     ← 合并后的单文件静态库（Linux ELF / Windows COFF）
+  lib/pkgconfig/jpov.pc
+  lib/cmake/jpov/jpovConfig.cmake
+  VERSION  README.md
+```
+
+三个产物（2026-12-07 实测通过）：
+
+| 路径 | 作用 |
+|---|---|
+| `tools/jpov/package/export_dist.sh` | 构建 Linux + Windows，铺头、合并静态库、写 pc/cmake、出 tar.gz/zip |
+| `tools/jpov/package/make_static_archive.py` | 按 cc_binary 的真实链接参数抽取全部 `.o` + 第三方 `.a`，成员重命名去重后合并 |
+| `tools/jpov/test/jpov_integration_test/` | **纯 g++ / MinGW** 的消费者验收（简版天光查看器 + `build_and_run.sh`） |
+
+实测：Linux `libjpov.a` 181.2 MiB / 175 members，Windows 129.6 MiB / 176 members；
+两平台都用 dist 编出可执行体，Linux `xvfb-run` 出 1280×720 PNG（53,574 bytes），
+Windows 产物只依赖系统 DLL（无 libstdc++/libgcc/libjpov.dll）。干净目录解包后重编结果相同。
+
+⚠️ **Bazel 输出基座必须隔离**：`--config=windows` 不会换输出目录，同一个 `bazel-bin`
+里的 COFF 会覆盖 ELF，而 Bazel 只按 action 缓存判「最新」。`export_dist.sh` 的 Windows
+侧固定 `--output_base=/tmp/bazel_win_jpov`，并在合并后检查归档成员 magic
+（Linux `7f454c46` / COFF `6486`）——不匹配直接失败。
+
+
 为什么用 `INSTALL-*` 而不是 `requirements-*`：**`requirements.txt` 在 Python 圈专指 pip 依赖，名字一撞就歧义**；`INSTALL` 是老牌约定，语义就是「用之前先读我」。
 
 **A（库使用者）的准确条文**：
