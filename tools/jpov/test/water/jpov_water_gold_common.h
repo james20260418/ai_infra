@@ -78,6 +78,10 @@ inline void AssembleOcean(jpov_skylight::SkylightApp& app) {
     app.water_ssr_clamp_normal_ = true;        // query 法线钳到地平线
     app.SetWaterSsrDownscaleN(2.0f);           // 1/2 分辨率
     app.SetWaterSsr(true);
+    // 这份 gold 是「水皮 + SSR」的基线：钉在 V1 合成器 / 关折射。
+    // （viewer 的交互默认已改成 V2 + 折射，测试不能跟着漂。）
+    app.SetCompositeV2(false);
+    app.SetWaterRefraction(false);
 }
 
 // 设机位（方位沿用"朝帆船/朝太阳"的默认方位，只改俯角与距离）。
