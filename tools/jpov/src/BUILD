@@ -291,6 +291,36 @@ cc_library(
     linkstatic = 1,
 )
 
+# 云密度 GLSL（云渲染与 BSM 生成共用，单一真相）。
+cc_library(
+    name = "cloud_volume_glsl",
+    hdrs = ["skydome/cloud_volume_glsl.h"],
+    visibility = ["//visibility:public"],
+    copts = ["-std=c++20"],
+    linkstatic = 1,
+)
+
+# CloudBsm — 云的 Beer Shadow Map（光空间 2 级级联，两段云）。
+cc_library(
+    name = "cloud_bsm",
+    srcs = ["skydome/cloud_bsm.cc"],
+    hdrs = ["skydome/cloud_bsm.h"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":cloud_volume_glsl",
+        ":shader_manager",
+        "//tools/jpov/interface:render_command",
+        "@glog_static//:glog",
+    ] + select({
+        "@platforms//os:windows": [
+            "//third_party/gl_loader-mingw:gl_loader",
+        ],
+        "//conditions:default": [],
+    }),
+    copts = ["-std=c++20"],
+    linkstatic = 1,
+)
+
 # ParticleCloudRenderer — 云体积粒子（volumetric impostor）预实验。
 # 每个粒子 = 可旋转椭球，FS 里解析 ray-ellipsoid 求交 + 弦内少量采样。
 cc_library(
@@ -301,6 +331,8 @@ cc_library(
     deps = [
         ":instance_buffer",
         ":shader_manager",
+        ":cloud_bsm",
+        ":cloud_volume_glsl",
         "//tools/jpov/interface:camera",
         "//tools/jpov/interface:render_command",
         "@glog_static//:glog",

@@ -2710,6 +2710,10 @@ struct ParticleCloudCommand {
     float noise_scale = 2.5f;
     float feature_m = 900.0f;   // 仅 kVolumeBox：噪声基频特征尺度（米）
     float brightness = 1.0f;
+    // BSM（Beer Shadow Map）：光空间 2 级级联，把"每步 10 次太阳采样"换成 1 次查表。
+    bool use_bsm = false;
+    float bsm_extent0 = 14000.0f;  // 级联 0 边长（米）；级联 1 = ×10
+    float bsm_depth_range = 9000.0f;  // 沿太阳方向的扫描范围
 };
 
 // 一次拾取查询的结果（渲染时经 color-ID pass + glReadPixels 得到，

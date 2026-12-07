@@ -3090,6 +3090,154 @@ int RunBenchVolumeClouds(const std::string& out_dir) {
     return 0;
 }
 
+// 层叠扁长层云：3 层，层间留空隙 —— 专门用来体现 BSM 的 before/after。
+// 局部 10 点光程采样看不到上层（每层只有 440 m 厚）；BSM 会沿太阳方向
+// 穿过**所有**层，把上层的光学厚度压到下层上。
+jpov::ParticleCloudCommand BuildStratusStackScene(uint32_t seed) {
+    jpov::ParticleCloudCommand cmd;
+    cmd.shape = jpov::CloudParticleShape::kVolumeBox;
+    cmd.sigma = 0.030f;
+    cmd.view_steps = 48;
+    cmd.noise_amp = 0.55f;
+    cmd.feature_m = 320.0f;
+    cmd.brightness = 1.55f;
+
+    CloudRng rng{seed};
+    struct Layer { float y; float rx; float ry; float rz; float density; };
+    const Layer layers[] = {
+        {1800.0f, 7200.0f, 240.0f, 7200.0f, 1.00f},
+        {2350.0f, 6800.0f, 210.0f, 6800.0f, 0.95f},
+        {2900.0f, 6400.0f, 250.0f, 6400.0f, 0.90f},
+    };
+    for (const Layer& l : layers) {
+        jpov::CloudParticle p;
+        p.center = {0.0f, l.y, -6200.0f};
+        p.radii = {l.rx, l.ry, l.rz};
+        p.density = l.density;
+        p.seed = rng.Next() * 97.0f;
+        cmd.particles.push_back(p);
+    }
+    return cmd;
+}
+
+int RunCaptureBsm(const std::string& out_dir) {
+    JPOV::Config cfg;
+    cfg.title  = "JPOV — 云 BSM before/after（headless）";
+    cfg.width  = jpov_skylight::kViewerWidth;
+    cfg.height = jpov_skylight::kViewerHeight;
+    cfg.headless = true;
+    cfg.fonts = {
+        {"fonts/NotoSansCJK-Regular.ttc", 0, jpov::kFontBuiltinCJK},
+        {"fonts/DejaVuSans.ttf",            0, jpov::kFontBuiltinLatin},
+    };
+    jpov_skylight::SkylightApp app(cfg);
+    app.SetShowPanel(false);
+    app.SetShowScene(false);
+    app.SetSmaa(true, 0.08f);
+    app.Init();
+
+    jpov::WindowInfo winfo;
+    winfo.width  = jpov_skylight::kViewerWidth;
+    winfo.height = jpov_skylight::kViewerHeight;
+    jpov::InputSnapshot input{};
+    app.view_ = jpov_viewer::DefaultView();
+    app.view_.phi   = -0.40;
+    app.view_.theta = 0.0;
+    app.view_.R     = 9.5;
+
+    auto shoot = [&](const std::string& name) {
+        const std::string path = out_dir + "/" + name + ".png";
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, path.c_str());
+    };
+    auto set_light = [&](float elev, float azim, float turb) {
+        app.deg_.turbidity = turb;
+        app.deg_.daylight_season = 0.0f;
+        app.deg_.sun_elev_deg = elev;
+        app.deg_.sun_azim_deg = azim;
+    };
+
+    // ① 层叠层云：低太阳（长影） + 高太阳（对照）
+    // 层云横跨 ±7.2 km：级联 0 必须整片覆盖（否则边缘落到 10× 粗的级联 1，
+    // 会出现"扇形/台阶"阴影——那不是 BSM 的固有精度，是级联选错了）。
+    set_light(24.0f, 90.0f, 3.0f);
+    jpov::ParticleCloudCommand stratus = BuildStratusStackScene(20261207u);
+    stratus.bsm_extent0 = 16000.0f;
+    stratus.use_bsm = false;
+    app.SetParticleCloud(stratus);
+    shoot("bsm_stratus_off");
+    stratus.use_bsm = true;
+    app.SetParticleCloud(stratus);
+    shoot("bsm_stratus_on");
+
+    set_light(12.0f, 90.0f, 3.4f);
+    stratus.use_bsm = false;
+    app.SetParticleCloud(stratus);
+    shoot("bsm_stratus_off_lowsun");
+    stratus.use_bsm = true;
+    app.SetParticleCloud(stratus);
+    shoot("bsm_stratus_on_lowsun");
+
+    set_light(36.0f, 70.0f, 2.6f);
+    stratus.use_bsm = false;
+    app.SetParticleCloud(stratus);
+    shoot("bsm_stratus_off_high");
+    stratus.use_bsm = true;
+    app.SetParticleCloud(stratus);
+    shoot("bsm_stratus_on_high");
+
+    // ② 单朵积云：确认 BSM 没有把普通云画坏
+    set_light(30.0f, 70.0f, 2.6f);
+    jpov::ParticleCloudCommand cumulus = BuildVolumeScene(0, 20261207u);
+    cumulus.use_bsm = false;
+    app.SetParticleCloud(cumulus);
+    shoot("bsm_cumulus_off");
+    cumulus.use_bsm = true;
+    app.SetParticleCloud(cumulus);
+    shoot("bsm_cumulus_on");
+
+    // diff 像素数（off vs on）
+    auto diff = [&](const std::string& a, const std::string& b) {
+        return CountDifferentPixels(out_dir + "/" + a + ".png",
+                                    out_dir + "/" + b + ".png", /*threshold=*/4);
+    };
+    LOG(INFO) << "bsm diff stratus (low sun): " << diff("bsm_stratus_off", "bsm_stratus_on")
+              << " px";
+    LOG(INFO) << "bsm diff stratus (high sun): " << diff("bsm_stratus_off_high",
+                                                         "bsm_stratus_on_high")
+              << " px";
+    LOG(INFO) << "bsm diff cumulus: " << diff("bsm_cumulus_off", "bsm_cumulus_on")
+              << " px";
+
+    // ③ 成本：off（每步 10 次太阳采样）vs on（BSM 构建 + 每步 1 次查表）
+    auto time_three = [&](const std::string& name) {
+        double best = 1e9;
+        for (int i = 0; i < 3; ++i) {
+            const auto t0 = std::chrono::steady_clock::now();
+            shoot(name);
+            const auto t1 = std::chrono::steady_clock::now();
+            best = std::min(best, std::chrono::duration<double, std::milli>(t1 - t0).count());
+        }
+        return best;
+    };
+    set_light(16.0f, 90.0f, 3.0f);
+    app.ClearParticleCloud();
+    const double base = time_three("bsm_bench_base");
+    stratus.use_bsm = false;
+    app.SetParticleCloud(stratus);
+    const double off = time_three("bsm_bench_off");
+    stratus.use_bsm = true;
+    app.SetParticleCloud(stratus);
+    const double on = time_three("bsm_bench_on");
+    LOG(INFO) << "bsm bench: base=" << base << " ms, off=" << off
+              << " (cloud " << (off - base) << "), on=" << on
+              << " (cloud+bsm " << (on - base) << ")";
+    app.ClearParticleCloud();
+
+    LOG(INFO) << "bsm capture done: " << out_dir;
+    app.Finalize();
+    return 0;
+}
+
 int RunCaptureVolumeClouds(const std::string& out_dir) {
     JPOV::Config cfg;
     cfg.title  = "JPOV — 体积云 · 盒内连续场（headless）";
@@ -3460,6 +3608,7 @@ int main(int argc, char** argv) {
     std::string cloudscape_out_dir;       // --capture-cloudscape：真实档 3 组场景
     std::string volume_cloud_out_dir;     // --capture-volume-clouds：盒内连续场
     std::string volume_bench_out_dir;     // --bench-volume-clouds：成本扫谱
+    std::string bsm_out_dir;              // --capture-bsm：层叠层云 before/after
     std::string outlier_photo_out_dir;
     float outlier_k = 3.0f;          // --outlier-k：MAD 倍数（小=激进）
     float outlier_floor = 0.04f;     // --outlier-floor：tol 的绝对下限（LDR luma）
@@ -3557,6 +3706,8 @@ int main(int argc, char** argv) {
             water_ssr_downscale_n = std::strtof(argv[i + 1], nullptr);
         } else if (std::strcmp(argv[i], "--smaa-threshold") == 0 && i + 1 < argc) {
             smaa_threshold = std::strtof(argv[i + 1], nullptr);
+        } else if (std::strcmp(argv[i], "--capture-bsm") == 0 && i + 1 < argc) {
+            bsm_out_dir = argv[i + 1];
         } else if (std::strcmp(argv[i], "--bench-volume-clouds") == 0 && i + 1 < argc) {
             volume_bench_out_dir = argv[i + 1];
         } else if (std::strcmp(argv[i], "--capture-volume-clouds") == 0 && i + 1 < argc) {
@@ -3576,6 +3727,9 @@ int main(int argc, char** argv) {
         } else if (std::strcmp(argv[i], "--outlier-strength") == 0 && i + 1 < argc) {
             outlier_strength = std::strtof(argv[i + 1], nullptr);
         }
+    }
+    if (!bsm_out_dir.empty()) {
+        return RunCaptureBsm(bsm_out_dir);
     }
     if (!volume_bench_out_dir.empty()) {
         return RunBenchVolumeClouds(volume_bench_out_dir);
