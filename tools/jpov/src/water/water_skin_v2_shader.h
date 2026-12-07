@@ -99,6 +99,7 @@ uniform float uRefrThicknessM;
 uniform float uRefrEdgeFadePx;
 uniform float uRefrMaxOffsetPx;   // ≤0 = 不限
 uniform float uRefrSilhouetteRel; // ≤0 = 关；跨轮廓深度差阈值（相对背景深度）
+uniform int   uRefrDebugOffset;   // 1 = 用连续全局场 + 采样抖动的调试偏移图
 uniform sampler2D   uSceneDepth; // MRT#1 场景深度（gl_FragCoord.z，1.0 = 背景/远平面）
 
 // ── 太阳（解析 GGX，盘状光源）──
@@ -336,6 +337,16 @@ void RejectOccludedV2(WaterSurfaceV2 s, bool skip_depth) {
 // 边界：uv_hit 出屏 ⇒ conf=0，退回本像素 uv（不采样屏外/不 clamp 拉边）。
 // 近屏边 24 px 内 conf 平滑降为 0，避免硬切。
 vec2 RefractionLookupV2(WaterSurfaceV2 s) {
+    // 调试偏移图：连续低频全局场（像素），边缘 48 px 归零；采样抖动在 warp 里加。
+    if (uRefrDebugOffset != 0) {
+        vec2 uv = gl_FragCoord.xy / uViewport;
+        vec2 edgev = min(uv, vec2(1.0) - uv) * uViewport;
+        float fade = smoothstep(0.0, 48.0, min(edgev.x, edgev.y));
+        vec2 base = vec2(
+            26.0 * sin(6.2831853 * uv.x + 0.6) * cos(6.2831853 * uv.y * 0.7),
+            20.0 * cos(6.2831853 * uv.x * 0.8 - 0.4) * sin(6.2831853 * uv.y + 0.2));
+        return uv + base * fade / uViewport;
+    }
     if (s.horizon_clamped) {
         return vec2(-1.0);
     }

@@ -33,7 +33,7 @@ public:
     // color1=折射后的场景深度（R32F），两个 draw buffer 都要开。
     // Pre-condition: Init 已调用；三个纹理非 0；w/h 与目标视口一致。
     void Draw(unsigned int bg_color_tex, unsigned int bg_depth_tex,
-              unsigned int refr_tex, int w, int h);
+              unsigned int refr_tex, int w, int h, float jitter_px = 0.0f);
 
 private:
     ShaderManager* shader_mgr_ = nullptr;

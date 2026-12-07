@@ -1169,6 +1169,9 @@ struct WaterCommand {
     float refraction_max_offset_px = 64.0f;   // 单像素最大偏移（防掠射/大 T 拉飞）
     // >0：命中点与当前像素背景深度的相对差超过它 ⇒ 视为跨轮廓采样，淡回未折射。
     float refraction_silhouette_rel = 0.0f;
+    // 调试：不跑物理折射，改用「连续全局场 + 采样抖动」的偏移图（背景 uv 偏移）。
+    bool refraction_debug_offset = false;
+    float refraction_debug_jitter_px = 0.0f;
 
     // 水的折射率。用于菲涅尔、全内反射临界角、太阳折射方向、界面增益。
     // 物理值：1.333（20°C 纯水）。取值必须 >= 1（1.0 = 无界面/调试值：不折弯、不反射）。

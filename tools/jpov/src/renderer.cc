@@ -2289,6 +2289,8 @@ void Renderer::Render(const RenderCommandList& cmds,
                 wsi.refraction_edge_fade_px = cmds.water->refraction_edge_fade_px;
                 wsi.refraction_max_offset_px = cmds.water->refraction_max_offset_px;
                 wsi.refraction_silhouette_rel = cmds.water->refraction_silhouette_rel;
+                wsi.refraction_debug_offset = cmds.water->refraction_debug_offset;
+                wsi.refraction_debug_jitter_px = cmds.water->refraction_debug_jitter_px;
                 wsi.medium = water_medium_ptr;
                 // 波浪（法线扰动/高度置换）：enabled=false 或 num_waves=0 ⇒ 纯平面（零回归）。
                 wsi.waves = cmds.water->waves.enabled ? &cmds.water->waves : nullptr;
@@ -2457,9 +2459,11 @@ void Renderer::Render(const RenderCommandList& cmds,
                     const GLenum warp_buf[2] = {GL_COLOR_ATTACHMENT0,
                                                 GL_COLOR_ATTACHMENT1};
                     glDrawBuffers(2, warp_buf);
+                    const float refr_jitter_px =
+                        cmds.water.has_value() ? cmds.water->refraction_debug_jitter_px : 0.0f;
                     water_refraction_warp_.Draw(color_tex_hdr_bgcopy_,
                                                 hdr_scene_depth_tex, refr_tex,
-                                                fbo_3d_w, fbo_3d_h);
+                                                fbo_3d_w, fbo_3d_h, refr_jitter_px);
                 }
                 glBindFramebuffer(GL_FRAMEBUFFER, fbo_hdr_);
                 glViewport(0, 0, fbo_3d_w, fbo_3d_h);

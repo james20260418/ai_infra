@@ -28,13 +28,28 @@ in vec2 vTexCoord;
 uniform sampler2D uBgColor;  // 拷出来的背景 HDR（opaque + 实心 SSR）
 uniform sampler2D uBgDepth;  // 背景场景深度（R32F，1.0 = 背景）
 uniform sampler2D uRefr;     // 水皮 att4（RG16F）：(u,v)；x < 0 = 无效
+uniform vec2  uViewport;
+uniform float uJitterPx;     // 调试：采样时的随机像素扰动（0 = 关）
 layout(location = 0) out vec4 oColor;
 layout(location = 1) out float oDepth;
+
+float Hash12(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+}
 
 void main() {
     vec2 uv = vTexCoord;
     vec2 r = texture(uRefr, uv).rg;
     vec2 bg_uv = (r.x >= 0.0) ? r : uv;
+    if (r.x >= 0.0 && uJitterPx > 0.0) {
+        // 调试抖动只加在采样上；偏移图本身仍是连续场。图像边 48 px 归零。
+        vec2 edgev = min(uv, vec2(1.0) - uv) * uViewport;
+        float fade = smoothstep(0.0, 48.0, min(edgev.x, edgev.y));
+        vec2 j = vec2(Hash12(gl_FragCoord.xy), Hash12(gl_FragCoord.xy + 19.19)) - 0.5;
+        bg_uv += (2.0 * j * uJitterPx * fade) / uViewport;
+    }
     vec3 rgb = texture(uBgColor, bg_uv).rgb;
     // alpha 保持本像素（老合成器的 dst alpha 语义不变）。
     oColor = vec4(rgb, texture(uBgColor, uv).a);
@@ -61,7 +76,7 @@ void WaterRefractionWarp::Finalize() {
 }
 
 void WaterRefractionWarp::Draw(unsigned int bg_color_tex, unsigned int bg_depth_tex,
-                              unsigned int refr_tex, int w, int h) {
+                              unsigned int refr_tex, int w, int h, float jitter_px) {
     CHECK(shader_mgr_ != nullptr) << "WaterRefractionWarp::Init 未调用";
     CHECK_NE(bg_color_tex, 0u);
     CHECK_NE(bg_depth_tex, 0u);
@@ -99,6 +114,9 @@ void WaterRefractionWarp::Draw(unsigned int bg_color_tex, unsigned int bg_depth_
     glActiveTexture(GL_TEXTURE2);
     glBindTexture(GL_TEXTURE_2D, refr_tex);
     glUniform1i(shader_mgr_->GetUniform(prog_, "uRefr"), 2);
+    glUniform2f(shader_mgr_->GetUniform(prog_, "uViewport"),
+                static_cast<float>(w), static_cast<float>(h));
+    glUniform1f(shader_mgr_->GetUniform(prog_, "uJitterPx"), jitter_px);
     glDrawArrays(GL_TRIANGLES, 0, 3);
     glUseProgram(0);
 
