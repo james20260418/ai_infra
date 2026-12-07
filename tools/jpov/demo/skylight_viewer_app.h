@@ -572,7 +572,7 @@ public:
     //   composite_v2_    : V1（就地 over）/ V2（读背景 + 写输出）
     //   water_refraction_: V2 的背景折射（V1 忽略）
     //   sky_refract_hack_: 水下时天球在天空 pass 里自己弯方向（V1 时代的 hack）
-    bool composite_v2_ = false;
+    bool composite_v2_ = true;    // 交互验收默认进 V2；取消勾选回 V1
     bool water_refraction_on_ = true;
     bool sky_refract_hack_ = true;
     void SetCompositeV2(bool on) { composite_v2_ = on; }
@@ -1398,7 +1398,7 @@ private:
         // 多给的行变成顶部一片空白。
         // ⚠️ 改某个面板的 row 索引时，只需改对应的那个常量。
         constexpr int kOceanLabPanelRows = 22;   // 场景4：row(0,0..13,14..21) + row(1,0..20)
-        constexpr int kWaterPanelRows    = 16;   // 场景3：row(0,0..13) + row(1,0..15)
+        constexpr int kWaterPanelRows    = 17;   // 场景3：row(0,0..14) + row(1,0..15) + row(0,16) 风速
         constexpr int kUnderwaterRows    = 10;   // 场景5：row(0,0..9)
         // 场景0/1/2/6：row(0,0..19) + row(1,0..15)；row(1,15) 是场景6 专用的坏点密度档
         constexpr int kDefaultPanelRows  = 20;
@@ -1589,9 +1589,9 @@ private:
                 ui_.Checkbox("水皮 SSR 小波遮丑 (à-trous)", &water_ssr_.filter_atrous,
                              row(1, 16));
 
-                // ── 水皮 SSR（2026-11-27）：倒影 = SSR + 探针兜底 ──
-                // 关掉 = 逐字节回到纯探针；这是验收"单调改进"的 A/B 基线。
-                ui_.Checkbox("水皮 SSR 倒影", &water_ssr_.enabled, row(0, 14));
+                // 水皮 SSR 倒影（水皮 pass 的 query/chain 总闸）。
+                // 放在 row(0,17)：避开上面的 V2 / 折射 / hack 三个开关。
+                ui_.Checkbox("水皮 SSR 倒影", &water_ssr_.enabled, row(0, 17));
                 {
                     // 降采样倍率 1/N。装置的约定是**只支持 1/N（N = 1..4）**。
                     // ⚠️ SliderFloat 即使 decimals=0 也会在拖动中途给出 1.1473 这种值
@@ -1774,6 +1774,10 @@ private:
                                 row(0, 10), 0.0f, 3.0f, 2);
                 ui_.Checkbox("波浪 真位移 (关=只改法线)", &water_waves_.displacement,
                              row(0, 13));
+                // 交互验收：合成器 V1/V2、水皮 pass 自己的 SSR 开关、V2 折射。
+                ui_.Checkbox("合成器 V2（读背景）", &composite_v2_, row(0, 11));
+                ui_.Checkbox("水皮 SSR 倒影", &water_ssr_.enabled, row(0, 12));
+                ui_.Checkbox("水皮折射（V2）", &water_refraction_on_, row(0, 14));
                 // 左列最后一格：水皮开关（与 row(0,1) 的「水体介质」正交）。
                 //   水皮 = 界面层 WBO（反射 / 透射 / 水面高光 / Snell 窗）；
                 //   介质 = 水下体积（吸收 + 单次散射注入）。

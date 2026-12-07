@@ -2690,6 +2690,51 @@ int RunCaptureCompositeV2(const std::string& out_dir) {
     return 0;
 }
 
+// 场景 3（水凝胶）面板截图：给交互验收做布局参考（V2 / 水皮 SSR / 折射开关）。
+// 用法：jpov_skylight_viewer --capture-water-ui <out_dir>
+int RunCaptureWaterUi(const std::string& out_dir) {
+    JPOV::Config cfg;
+    cfg.title = "JPOV — 水凝胶场景 UI（headless）";
+    cfg.width  = jpov_skylight::kViewerWidth;
+    cfg.height = jpov_skylight::kViewerHeight;
+    cfg.headless = true;
+    cfg.fonts = {
+        {"fonts/NotoSansCJK-Regular.ttc", 0, jpov::kFontBuiltinCJK},
+        {"fonts/DejaVuSans.ttf",            0, jpov::kFontBuiltinLatin},
+    };
+
+    jpov_skylight::SkylightApp app(cfg);
+    app.SetShowPanel(true);
+    app.SetWaterScene(true);
+    app.Init();
+    InstallScene(app);
+    InstallModels(app);
+    InstallPerson(app);
+    app.BuildWaterPeople();
+    app.InstallTextMeasure();
+    app.view_ = jpov_viewer::DefaultView();
+    app.view_.phi   = 0.62;
+    app.view_.theta = 0.6;
+    app.view_.R     = 26.0;
+    app.deg_.turbidity       = jpov_skylight::kTurbidityDef;
+    app.deg_.daylight_season = 0.0f;
+    app.deg_.sun_elev_deg    = 45.0f;
+    app.deg_.sun_azim_deg    = 40.0f;
+    app.SetWaterMedium(true);
+    app.SetSlabDepth(5.0f);
+    app.SetWaterWaveTime(6.0f);
+
+    jpov::WindowInfo winfo;
+    winfo.width  = jpov_skylight::kViewerWidth;
+    winfo.height = jpov_skylight::kViewerHeight;
+    jpov::InputSnapshot input{};
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                (out_dir + "/water_scene_ui.png").c_str());
+    LOG(INFO) << "water scene UI captured to " << out_dir;
+    app.Finalize();
+    return 0;
+}
+
 // 贴图坏点 A/B 拍摄（场景 6）：把一张真实照片贴在正对相机的 quad 上，注入椒盐坏点，
 // 同一张坏点图分别「关 / 开」LUT ⇒ 能直接看出修掉了什么、以及有没有误杀结构。
 //
@@ -2794,6 +2839,7 @@ int main(int argc, char** argv) {
     std::string water_ssr_out_dir;   // --capture-water-ssr：水皮 SSR 的 A/B（场景 4）
     std::string ocean_lab_out_dir;
     std::string ocean_lab_ui_out_dir;
+    std::string water_ui_out_dir;   // --capture-water-ui：场景 3 面板布局参考
     bool start_ocean_lab = false;   // --ocean-lab：直接进海面选型场（交互）
     float water_ssr_truncate_px = -1.0f;        // --water-ssr-truncate：两族同值（<0 = 用默认）
     float water_ssr_truncate_main_px = -1.0f;   // --water-ssr-truncate-main：只主波
@@ -2885,6 +2931,8 @@ int main(int argc, char** argv) {
             water_ssr_out_dir = argv[i + 1];
         } else if (std::strcmp(argv[i], "--capture-ocean-lab-ui") == 0 && i + 1 < argc) {
             ocean_lab_ui_out_dir = argv[i + 1];
+        } else if (std::strcmp(argv[i], "--capture-water-ui") == 0 && i + 1 < argc) {
+            water_ui_out_dir = argv[i + 1];
         } else if (std::strcmp(argv[i], "--ocean-config") == 0 && i + 1 < argc) {
             ocean_config_path = argv[i + 1];
         } else if (std::strcmp(argv[i], "--ocean-time") == 0 && i + 1 < argc) {
@@ -2933,6 +2981,9 @@ int main(int argc, char** argv) {
         opt.ship_distance_m = ship_distance_m;
         opt.downscale_n = water_ssr_downscale_n;
         return RunCaptureWaterSsr(water_ssr_out_dir, opt);
+    }
+    if (!water_ui_out_dir.empty()) {
+        return RunCaptureWaterUi(water_ui_out_dir);
     }
     if (!ocean_lab_ui_out_dir.empty()) {
         return RunCaptureOceanLab(ocean_lab_ui_out_dir, /*show_ui=*/true, ocean_time_s,
