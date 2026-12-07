@@ -24,6 +24,7 @@
 #include "tools/jpov/include/jpov/jpov.h"
 #include "tools/jpov/interface/gltf_object.h"
 #include "tools/common/utils.h"
+#include <glog/logging.h>
 
 namespace jpov_scene_in_sun {
 

@@ -22,16 +22,17 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <string>
 
-#include <glog/logging.h>
+#include "tools/jpov/interface/log.h"
 
 namespace jpov {
 
 // ==================== UiTheme ====================
 
 UiTheme UiTheme::Default(float font_size) {
-    CHECK_GT(font_size, 0.0f) << "UiTheme font_size must be > 0";
+    JPOV_CHECK_GT(font_size, 0.0f) << "UiTheme font_size must be > 0";
     UiTheme t;
     t.font_size = font_size;
 
@@ -55,9 +56,9 @@ UiTheme UiTheme::Default(float font_size) {
 
 void Ui::Begin(const InputSnapshot& input, const UiTheme& theme,
                float width, float height, float frame_dt_ms) {
-    CHECK_GE(width, 0.0f) << "Ui viewport width must be >= 0";
-    CHECK_GE(height, 0.0f) << "Ui viewport height must be >= 0";
-    CHECK_GE(frame_dt_ms, 0.0f) << "Ui frame_dt_ms must be >= 0";
+    JPOV_CHECK_GE(width, 0.0f) << "Ui viewport width must be >= 0";
+    JPOV_CHECK_GE(height, 0.0f) << "Ui viewport height must be >= 0";
+    JPOV_CHECK_GE(frame_dt_ms, 0.0f) << "Ui frame_dt_ms must be >= 0";
     input_ = &input;
     theme_ = theme;
     width_ = width;
@@ -82,7 +83,7 @@ void Ui::End() {
 }
 
 void Ui::Emit(RenderCommandList* cmd /*output*/) {
-    CHECK(cmd != nullptr);
+    JPOV_CHECK(cmd != nullptr);
     // 把本帧内部缓冲一次性追加到外部 RenderCommandList（不清空外部已有内容）。
     for (const FillRect2DCommand& r : fill_rects_) {
         cmd->DrawFillRect(r.pos, r.size, r.fill_color, r.border_color,
@@ -272,7 +273,7 @@ bool Ui::Button(const char* label, const UiRect& box, bool stretch_w,
 bool Ui::Checkbox(const char* label, bool* value, const UiRect& box,
                  bool stretch_w, bool stretch_h) {
     // 状态外置：value 必须由调用方提供（本接口不跨帧记忆）。
-    CHECK(value != nullptr) << "Checkbox value pointer must not be null";
+    JPOV_CHECK(value != nullptr) << "Checkbox value pointer must not be null";
     const UiRect raw = SanitizeBox(box);
     if (raw.size.x() <= 0.0f || raw.size.y() <= 0.0f) {
         return false;  // 越界/零尺寸：不画、不命中。
@@ -374,10 +375,10 @@ bool Ui::SliderFloat(const char* label, float* value, const UiRect& box,
                      bool stretch_w, bool stretch_h) {
     // min < max 是前置条件；不满足则无法定义归一化映射，直接 crash 暴露问题
     // （不做 fallback 隐藏配置错误，遵循仓库 crash-early 原则）。
-    CHECK(value != nullptr) << "SliderFloat value pointer must not be null";
-    CHECK_LT(min, max) << "SliderFloat requires min < max, got (" << min
+    JPOV_CHECK(value != nullptr) << "SliderFloat value pointer must not be null";
+    JPOV_CHECK_LT(min, max) << "SliderFloat requires min < max, got (" << min
                        << ", " << max << ")";
-    CHECK_GE(decimal_places, 0) << "SliderFloat decimal_places must be >= 0, got "
+    JPOV_CHECK_GE(decimal_places, 0) << "SliderFloat decimal_places must be >= 0, got "
                                 << decimal_places;
     // 小数位数上限（防御）：超限会拼出巨长的数值文本，UI 面板无意义。
     // 上限 10 足够覆盖任意浮点精度的可视化，超出即截断为 10。
@@ -648,8 +649,8 @@ int Ui::AdvanceKeyHold(KeyCode key) {
 bool Ui::InputText(const char* label, char* buffer, size_t buffer_size,
                    const UiRect& box, bool stretch_w, bool stretch_h) {
     // buffer 必须非空且至少留 1 字节存 '\0'（容量下限 2：1 字符 + 终止符）。
-    CHECK(buffer != nullptr) << "InputText buffer must not be null";
-    CHECK_GE(buffer_size, 2u) << "InputText requires buffer_size >= 2 "
+    JPOV_CHECK(buffer != nullptr) << "InputText buffer must not be null";
+    JPOV_CHECK_GE(buffer_size, 2u) << "InputText requires buffer_size >= 2 "
                               << "(1 char + null terminator), got " << buffer_size;
     const UiRect raw = SanitizeBox(box);
     if (raw.size.x() <= 0.0f || raw.size.y() <= 0.0f) {
@@ -913,7 +914,7 @@ bool Ui::Combo(const char* label, int* selected,
                const std::vector<const char*>& items, const UiRect& box,
                bool stretch_w, bool stretch_h) {
     // selected 为 in/out，合法范围 [0, items.size()-1]（任务验收备注）。
-    CHECK(selected != nullptr) << "Combo selected pointer must not be null";
+    JPOV_CHECK(selected != nullptr) << "Combo selected pointer must not be null";
     const UiRect raw = SanitizeBox(box);
     if (raw.size.x() <= 0.0f || raw.size.y() <= 0.0f) {
         return false;  // 越界/零尺寸：不画、不展开、不改值。
@@ -1112,7 +1113,7 @@ bool Ui::Combo(const char* label, int* selected,
 bool Ui::AccordionHeader(const char* label, bool* open, const UiRect& box,
                          bool stretch_w, bool stretch_h) {
     // 状态外置：展开态由调用方跨帧持有（本接口不跨帧记忆）。
-    CHECK(open != nullptr) << "AccordionHeader open pointer must not be null";
+    JPOV_CHECK(open != nullptr) << "AccordionHeader open pointer must not be null";
     const UiRect raw = SanitizeBox(box);
     if (raw.size.x() <= 0.0f || raw.size.y() <= 0.0f) {
         return *open;  // 越界/零尺寸：不画、不命中，照常回传展开态。

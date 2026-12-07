@@ -8,6 +8,8 @@ cc_library(
     hdrs = ["particle_system.h"],
     visibility = ["//visibility:public"],
     deps = [
+        "//tools/jpov/interface:geom",
+
         "//geom/common:vec",
         "//tools/jpov/interface:particle_types",
         "//tools/jpov/interface:pbr_material",

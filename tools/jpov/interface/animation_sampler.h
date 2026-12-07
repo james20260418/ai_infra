@@ -10,7 +10,7 @@
 //   1. 帧网格：f = t · fps（0 起）。源文件以 fps 等间隔落 key，loader 已逐帧在帧网格点上取满，
 //      故"t 落在哪两帧之间"是纯算术（floor），不涉及 key 时间戳查询。
 //      k = floor(f) 为起始帧下标，ratio = f − k ∈ [0,1) 为其间权重。
-//   2. 插值（"合理的 pose 差值"）：每骨旋转用**球面线性插值** geom::Slerp —— 单位四元数姿态的
+//   2. 插值（"合理的 pose 差值"）：每骨旋转用**球面线性插值** jpov::Slerp —— 单位四元数姿态的
 //      标准插值：等角速度、结果仍是单位四元数（若改用矩阵/四元数的线性插值，会引入非旋转的
 //      收缩分量，姿态在被插值时"变短"）。根位移 root_offset 是纯平移量，用线性插值即可。
 //   3. 循环：时域 = [0, LoopDuration)，时长 = 帧数 / fps（第 i 帧位于 t = i/fps）。t 先按 fmod
@@ -21,7 +21,7 @@
 //      t·fps 的浮点往返会有±1e-16 量级的残差（如 250/30×30 = 250.00000000000003），
 //      故阈值内（kFrameEpsilon）一律判为“就在帧上”。
 //
-// 边界（不 fallback，直接 LOG(FATAL)）：frames 为空 / fps ≤ 0 / 帧 bone_count ≤ 0 /
+// 边界（不 fallback，直接 JPOV_LOG_FATAL()）：frames 为空 / fps ≤ 0 / 帧 bone_count ≤ 0 /
 //   帧内 joint_rotation 尺寸与 bone_count 不符。
 //
 // 职责边界：本文件只做"容器 → 某一时刻的位姿"的纯计算，不碰 GL、不做重定向、不改容器内容。
@@ -32,9 +32,8 @@
 #include <cmath>
 #include <cstddef>
 
-#include <glog/logging.h>
-#include "geom/common/quaternion.h"
-#include "geom/common/vec.h"
+#include "tools/jpov/interface/log.h"
+#include "tools/jpov/interface/geom.h"
 
 #include "tools/jpov/interface/animation_clip.h"
 #include "tools/jpov/interface/skeleton_types.h"
@@ -43,11 +42,11 @@ namespace jpov {
 
 // 一段 clip 的循环时长（秒）= 帧数 / 帧频。
 // 第 i 帧位于 t = i / fps，故首帧(t=0)到"再回到首帧"的周期 = 帧数 / fps。
-// Pre-condition: clip.frames 非空且 clip.frames_per_second > 0（违反 → LOG(FATAL)）。
+// Pre-condition: clip.frames 非空且 clip.frames_per_second > 0（违反 → JPOV_LOG_FATAL()）。
 inline double ClipLoopDurationSeconds(const FBXClip& clip) {
-    CHECK(!clip.frames.empty())
+    JPOV_CHECK(!clip.frames.empty())
         << "ClipLoopDurationSeconds: clip.frames 为空（无帧可采样的容器）";
-    CHECK_GT(clip.frames_per_second, 0.0)
+    JPOV_CHECK_GT(clip.frames_per_second, 0.0)
         << "ClipLoopDurationSeconds: frames_per_second 必须 > 0，收到 "
         << clip.frames_per_second;
     return static_cast<double>(clip.frames.size()) / clip.frames_per_second;
@@ -69,10 +68,10 @@ inline constexpr float kFrameEpsilon = 4e-6f;
 //                  日志用（"当前在第几帧"），采样结果本身与返回值无关。
 //
 // Pre-condition: out != nullptr；clip 非空且 fps > 0；帧 bone_count > 0 且 joint_rotation
-//   尺寸 == bone_count（违反 → LOG(FATAL)）。
+//   尺寸 == bone_count（违反 → JPOV_LOG_FATAL()）。
 inline int SampleClipPose(const FBXClip& clip, double time_seconds,
                           SkeletonPose* out /*output*/) {
-    CHECK(out != nullptr) << "SampleClipPose: out 不能为空";
+    JPOV_CHECK(out != nullptr) << "SampleClipPose: out 不能为空";
 
     const double fps = clip.frames_per_second;
     const double duration = ClipLoopDurationSeconds(clip);  // 含非空/fps>0 的 CHECK
@@ -96,15 +95,15 @@ inline int SampleClipPose(const FBXClip& clip, double time_seconds,
 
     const SkeletonPose& a = clip.frames[k];
     const SkeletonPose& b = clip.frames[k_next];
-    CHECK_GT(a.bone_count, 0)
+    JPOV_CHECK_GT(a.bone_count, 0)
         << "SampleClipPose: frame[" << k << "].bone_count 必须 > 0";
-    CHECK_EQ(a.joint_rotation.size(), static_cast<size_t>(a.bone_count))
+    JPOV_CHECK_EQ(a.joint_rotation.size(), static_cast<size_t>(a.bone_count))
         << "SampleClipPose: frame[" << k << "] joint_rotation 尺寸 "
         << a.joint_rotation.size() << " 应 == bone_count " << a.bone_count;
-    CHECK_EQ(b.bone_count, a.bone_count)
+    JPOV_CHECK_EQ(b.bone_count, a.bone_count)
         << "SampleClipPose: frame[" << k_next << "].bone_count "
         << b.bone_count << " 与 frame[" << k << "] 不一致（同一段 clip 的帧须同构）";
-    CHECK_EQ(b.joint_rotation.size(), static_cast<size_t>(a.bone_count))
+    JPOV_CHECK_EQ(b.joint_rotation.size(), static_cast<size_t>(a.bone_count))
         << "SampleClipPose: frame[" << k_next << "] joint_rotation 尺寸与 bone_count 不符";
 
     const size_t nb = static_cast<size_t>(a.bone_count);
@@ -122,7 +121,7 @@ inline int SampleClipPose(const FBXClip& clip, double time_seconds,
 
     for (size_t i = 0; i < nb; ++i) {
         out->joint_rotation[i] =
-            geom::Slerp(a.joint_rotation[i], b.joint_rotation[i], ratio);
+            jpov::Slerp(a.joint_rotation[i], b.joint_rotation[i], ratio);
     }
     // 根位移：纯平移量，线性插值。
     const Vec3f& pa = a.root_offset;
@@ -147,7 +146,7 @@ inline int SampleClipPose(const FBXClip& clip, double time_seconds,
 inline int LocateClipFrame(const FBXClip& clip, double time_seconds,
                            int* out_frame_index /*output*/,
                            float* out_ratio /*output*/) {
-    CHECK(out_frame_index != nullptr && out_ratio != nullptr)
+    JPOV_CHECK(out_frame_index != nullptr && out_ratio != nullptr)
         << "LocateClipFrame: 输出指针不能为空";
     const double fps = clip.frames_per_second;
     const double duration = ClipLoopDurationSeconds(clip);  // 含非空/fps>0 的 CHECK

@@ -14,7 +14,8 @@
 
 #include <glog/logging.h>
 
-#include "geom/common/quaternion.h"
+#include "tools/jpov/interface/geom.h"
+#include "tools/jpov/src/geom_bridge.h"
 
 namespace jpov {
 namespace soft_mesh_simulator {
@@ -22,17 +23,17 @@ namespace soft_mesh_simulator {
 namespace {
 
 // 旋转轴的单位方向（见 Axis）。非法值 LOG(FATAL)。
-geom::Vec3<float> AxisUnit(Axis axis) {
+jpov::Vec3<float> AxisUnit(Axis axis) {
     switch (axis) {
         case Axis::kX:
-            return geom::Vec3<float>(1.0f, 0.0f, 0.0f);
+            return jpov::Vec3<float>(1.0f, 0.0f, 0.0f);
         case Axis::kY:
-            return geom::Vec3<float>(0.0f, 1.0f, 0.0f);
+            return jpov::Vec3<float>(0.0f, 1.0f, 0.0f);
         case Axis::kZ:
-            return geom::Vec3<float>(0.0f, 0.0f, 1.0f);
+            return jpov::Vec3<float>(0.0f, 0.0f, 1.0f);
     }
     LOG(FATAL) << "AxisUnit: 非法 axis " << static_cast<int>(axis);
-    return geom::Vec3<float>(0.0f, 0.0f, 0.0f);  // 不可达（LOG(FATAL) 已终止）
+    return jpov::Vec3<float>(0.0f, 0.0f, 0.0f);  // 不可达（LOG(FATAL) 已终止）
 }
 
 // 度 → 弧度。
@@ -106,9 +107,9 @@ void Simulator::Init(const jpov::MeshData& mesh, float bind_distance,
 
     // 速度数组与位置同长同序，初始全 0（绑定姿态静止）。
     sim_velocities_.assign(sim_positions_.size(),
-                           geom::Vec3<float>(0.0f, 0.0f, 0.0f));
+                           jpov::Vec3<float>(0.0f, 0.0f, 0.0f));
     body_outward_buf_.assign(sim_positions_.size(),
-                             geom::Vec3<float>(0.0f, 0.0f, 0.0f));
+                             jpov::Vec3<float>(0.0f, 0.0f, 0.0f));
 
     time_ = 0.0;
     step_count_ = 0;
@@ -160,8 +161,8 @@ jpov::MeshData Simulator::Step(double dt) {
 // 该点自己的**（可能是未回写的 x_new）——二者一致：调用方在第二趟里 x==sim_positions_[idx]。
 // 之所以仍把 x 传进来，是为了让「a 依赖位置」这件事在签名上显式（将来若有单点扰动
 // 测试可直接传任意位置）。
-geom::Vec3<float> Simulator::ComputeAccel(size_t idx,
-                                          const geom::Vec3<float>& x) const {
+jpov::Vec3<float> Simulator::ComputeAccel(size_t idx,
+                                          const jpov::Vec3<float>& x) const {
     // a = F_total / m（质量只在末尾除；力公式本身不含质量）。
     const float m = point_mass();
     // m 应为正（Init/SetTotalMass 已保证 M_total >= kMinTotalMass 且 N >= 1）。
@@ -170,7 +171,7 @@ geom::Vec3<float> Simulator::ComputeAccel(size_t idx,
     // 重力：作为**力**参与总力（F_grav = m·g），最后统一除 m → 加速度恰为 (0,-g,0)。
     // （本阶段 m 对所有点相同，故重力对加速度的贡献与 m 无关；写成力是为了
     //   将来若引入逐点质量时能自然融合，也保证单位一致：F_total 是力、除以 m 得 a。）
-    geom::Vec3<float> f_total(0.0f, -gravity_ * m, 0.0f);
+    jpov::Vec3<float> f_total(0.0f, -gravity_ * m, 0.0f);
 
     // 弹簧力部分：F_i = Σ_j Fij。无关联点时该项为零（孤点只受重力）。
     // 力场总开关关闭时整段跳过（与 M2 的“只重力”行为一致）。
@@ -185,18 +186,18 @@ geom::Vec3<float> Simulator::ComputeAccel(size_t idx,
         for (size_t k = 0; k < nbrs.size(); ++k) {
             const size_t j = nbrs[k];
             // pij(0) 分量 = 绑定姿态下 v_j(0) - v_i(0)（方向敏感，§2.3）。
-            const geom::Vec3<float> p0 =
+            const jpov::Vec3<float> p0 =
                 bind_positions_[j] - bind_positions_[idx];
             // pij(t) = 当前 v_j(t) - v_i(t)。
-            const geom::Vec3<float> px = sim_positions_[j] - x;
+            const jpov::Vec3<float> px = sim_positions_[j] - x;
             // Δp = pij(t) - pij(0)（位移变化量，矢量 ⇒ 隐含抗扭转，§2.4）。
-            const geom::Vec3<float> dp = px - p0;
+            const jpov::Vec3<float> dp = px - p0;
             // 分母 = max(|pij(0)|, d/10)。
             const float denom = std::max(init_dists[k], dist_floor);
             // Fij = +Δp * F / denom（逐分量）。
             // ⚠️ 正号（非 DESIGN §2.3 字面的负号）：按 pij = v_j - v_i 的定义，
             //   负号会给出**反恢复（排斥）**力、导致发散；详见 DESIGN §2.3 的符号修正说明。
-            geom::Vec3<float> fij(dp[0] * F / denom,
+            jpov::Vec3<float> fij(dp[0] * F / denom,
                                   dp[1] * F / denom,
                                   dp[2] * F / denom);
             // 逐分量 clamp 到 ±F_max（§2.5）。
@@ -259,21 +260,21 @@ void Simulator::IntegrateSubstep(double dt_sub) {
     //   否则（若边算边写位置）后算的点会读到**已推进**的邻居位置——即“半新半旧”，
     //   使结果依赖遍历顺序，破坏辛性/对称性。弹簧力是点间耦合量，此处尤须注意。
     for (size_t i = 0; i < n; ++i) {
-        const geom::Vec3<float> x_old = sim_positions_[i];
-        const geom::Vec3<float> a_old = ComputeAccel(i, x_old);
+        const jpov::Vec3<float> x_old = sim_positions_[i];
+        const jpov::Vec3<float> a_old = ComputeAccel(i, x_old);
         // v_half = v(t)*exp(-k*dt/2) + a(x_old)*dt/2
-        geom::Vec3<float> v_half = sim_velocities_[i] * damp_half + a_old * half_dt;
+        jpov::Vec3<float> v_half = sim_velocities_[i] * damp_half + a_old * half_dt;
 
         // ── 人体接触的**预速度约束**（关键，见 .h 的 body_outward_buf_ 说明）──
         // 用**上一子步**记下的接触外方向，把 v_half 里指向体内的分量去掉。
         // 这样下面的 drift 就**不会**把接触点往体内飘，从而消除“硬位置投影×硬弹簧
         // ⇒ 每子步位置锯齿（阻尼无效）”的持续抖动（初始那一子步仍靠第二趟兼底）。
-        const geom::Vec3<float>& own = body_outward_buf_[i];
+        const jpov::Vec3<float>& own = body_outward_buf_[i];
         if (own.Sqr() > 0.0f) {
             const float vn = v_half[0] * own[0] + v_half[1] * own[1] +
                              v_half[2] * own[2];
             if (vn < 0.0f) {
-                v_half = geom::Vec3<float>(v_half[0] - own[0] * vn,
+                v_half = jpov::Vec3<float>(v_half[0] - own[0] * vn,
                                            v_half[1] - own[1] * vn,
                                            v_half[2] - own[2] * vn);
             }
@@ -291,15 +292,15 @@ void Simulator::IntegrateSubstep(double dt_sub) {
     // ★ 关键：弹簧力是点间耦合量，ComputeAccel 会读**全部点**的当前位置；
     //   故必须等第一趟把**所有**点都推进到 x_new 后才能跑这一趟（不能合并）。
     for (size_t i = 0; i < n; ++i) {
-        geom::Vec3<float> x_new = sim_positions_[i];
+        jpov::Vec3<float> x_new = sim_positions_[i];
         // 本子步 drift **前**的位置 x(t) = x_new − v_half·dt（drift 只为每点自身加
         // v_half·dt）。人体排斥二分求“本子步新穿入”的逃逸点需要它；须在下面地面投影/
         // 排斥改动 x_new 之前先算好（见 ApplyBodyRepulsion）。
-        const geom::Vec3<float> x_pre = x_new - v_half_buf_[i] * dt_sub_f;
+        const jpov::Vec3<float> x_pre = x_new - v_half_buf_[i] * dt_sub_f;
         // a(t+dt) = a(x_new)：用新位置求第二个加速度（含弹簧力，§2）。
-        const geom::Vec3<float> a_new = ComputeAccel(i, x_new);
+        const jpov::Vec3<float> a_new = ComputeAccel(i, x_new);
         // v(t+dt) = (v_half + a(x_new)*dt/2) * exp(-k*dt/2)
-        geom::Vec3<float> v_new =
+        jpov::Vec3<float> v_new =
             (v_half_buf_[i] + a_new * half_dt) * damp_half;
 
         // ── 地面投影（非穿透，DESIGN.md §1.2 机制 1 的平面简化版；M4）──
@@ -336,7 +337,7 @@ void Simulator::ClampMaxSpeed() {
         return;
     }
     const float v_max_sq = max_speed_ * max_speed_;
-    for (geom::Vec3<float>& v : sim_velocities_) {
+    for (jpov::Vec3<float>& v : sim_velocities_) {
         const float sp_sq = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
         if (sp_sq > v_max_sq) {
             const float scale = max_speed_ / std::sqrt(sp_sq);
@@ -346,12 +347,12 @@ void Simulator::ClampMaxSpeed() {
 }
 
 // ── 人体最近三角形查询 ──
-Simulator::BodyHit Simulator::QueryBody(const geom::Vec3<double>& p) const {
+Simulator::BodyHit Simulator::QueryBody(const jpov::Vec3<double>& p) const {
     BodyHit hit;
     if (body_matcher_ == nullptr) {
         return hit;  // 无匹配器 = 未命中
     }
-    const std::vector<int>& candidates = body_matcher_->FindNearestTriangles(p);
+    const std::vector<int>& candidates = body_matcher_->FindNearestTriangles(jpov::geom_bridge::ToGeom(p));
     if (candidates.empty()) {
         return hit;  // 逃出体表查询半径（未命中）
     }
@@ -359,11 +360,12 @@ Simulator::BodyHit Simulator::QueryBody(const geom::Vec3<double>& p) const {
     // 在候选里找**真正最近**的三角形（体素淘汰表保证真最近邻在其中）。
     double best_sq = std::numeric_limits<double>::infinity();
     int best_tri = -1;
-    geom::Vec3<double> best_cp(0.0, 0.0, 0.0);
+    jpov::Vec3<double> best_cp(0.0, 0.0, 0.0);
     for (int tri_index : candidates) {
         CHECK_GE(tri_index, 0);
         CHECK_LT(tri_index, static_cast<int>(tris.size()));
-        const geom::Vec3<double> cp = tris[tri_index].ClosestPointTo(p);
+        const jpov::Vec3<double> cp = jpov::geom_bridge::ToJpov(
+            tris[tri_index].ClosestPointTo(jpov::geom_bridge::ToGeom(p)));
         const double dsq = (p - cp).Sqr();
         if (dsq < best_sq) {
             best_sq = dsq;
@@ -376,13 +378,13 @@ Simulator::BodyHit Simulator::QueryBody(const geom::Vec3<double>& p) const {
     }
     hit.ok = true;
     hit.closest = best_cp;
-    hit.normal = tris[best_tri].normal();  // 最近三角形朝外法线（假定资产绕序朝外）
+    hit.normal = jpov::geom_bridge::ToJpov(tris[best_tri].normal());  // 最近三角形朝外法线（假定资产绕序朝外）
     hit.signed_dist = (p - best_cp).Dot(hit.normal);
     return hit;
 }
 
 // 「带 buffer 的体内」：命中且点到体表的有符号距离 < buffer（buffer=0 即严格体内）。
-bool Simulator::IsInsideBodyWithBuffer(const geom::Vec3<double>& p) const {
+bool Simulator::IsInsideBodyWithBuffer(const jpov::Vec3<double>& p) const {
     const BodyHit hit = QueryBody(p);
     return hit.ok && hit.signed_dist < static_cast<double>(body_buffer_);
 }
@@ -390,14 +392,14 @@ bool Simulator::IsInsideBodyWithBuffer(const geom::Vec3<double>& p) const {
 // 二分求逃逸点：[outside, inside] 上二分 rounds 轮，返回**离 inside 最近**的“不在体内”点。
 // 不变量：outside 端始终“不在体内”、inside 端始终“在体内”；每轮取中点重判、收缩区间。
 // 返回 outside 端（最后一次确认在体外的点）——它到 inside 的距离 ≈ |线段| / 2^rounds。
-geom::Vec3<double> Simulator::BisectEscapeBoundary(
-    const geom::Vec3<double>& outside, const geom::Vec3<double>& inside,
+jpov::Vec3<double> Simulator::BisectEscapeBoundary(
+    const jpov::Vec3<double>& outside, const jpov::Vec3<double>& inside,
     int rounds) const {
     CHECK(rounds > 0) << "BisectEscapeBoundary: rounds 必须 > 0，got " << rounds;
-    geom::Vec3<double> lo = outside;  // 已知在体外
-    geom::Vec3<double> hi = inside;   // 已知在体内
+    jpov::Vec3<double> lo = outside;  // 已知在体外
+    jpov::Vec3<double> hi = inside;   // 已知在体内
     for (int r = 0; r < rounds; ++r) {
-        const geom::Vec3<double> mid = (lo + hi) * 0.5;
+        const jpov::Vec3<double> mid = (lo + hi) * 0.5;
         if (IsInsideBodyWithBuffer(mid)) {
             hi = mid;
         } else {
@@ -408,21 +410,21 @@ geom::Vec3<double> Simulator::BisectEscapeBoundary(
 }
 
 // 人体排斥（见 .h 的语义与前提）。每子步逐点调用；新逃逸算法 + 速度投影，并刷新接触缓存。
-void Simulator::ApplyBodyRepulsion(size_t idx, const geom::Vec3<float>& x_pre_f,
-                                   geom::Vec3<float>* x /*inout*/,
-                                   geom::Vec3<float>* v /*inout*/) const {
+void Simulator::ApplyBodyRepulsion(size_t idx, const jpov::Vec3<float>& x_pre_f,
+                                   jpov::Vec3<float>* x /*inout*/,
+                                   jpov::Vec3<float>* v /*inout*/) const {
     CHECK(x != nullptr);
     CHECK(v != nullptr);
     CHECK_LT(idx, body_outward_buf_.size());
     // 本子步默认“无接触”，查到后再写（供下一子步第一趟的预速度约束）。
-    body_outward_buf_[idx] = geom::Vec3<float>(0.0f, 0.0f, 0.0f);
+    body_outward_buf_[idx] = jpov::Vec3<float>(0.0f, 0.0f, 0.0f);
     if (!body_repulsion_enabled_ || body_matcher_ == nullptr) {
         return;
     }
-    const geom::Vec3<double> x_new(static_cast<double>((*x)[0]),
+    const jpov::Vec3<double> x_new(static_cast<double>((*x)[0]),
                                    static_cast<double>((*x)[1]),
                                    static_cast<double>((*x)[2]));
-    const geom::Vec3<double> x_pre(static_cast<double>(x_pre_f[0]),
+    const jpov::Vec3<double> x_pre(static_cast<double>(x_pre_f[0]),
                                    static_cast<double>(x_pre_f[1]),
                                    static_cast<double>(x_pre_f[2]));
 
@@ -437,11 +439,11 @@ void Simulator::ApplyBodyRepulsion(size_t idx, const geom::Vec3<float>& x_pre_f,
     }
 
     // ── 求 clamp（逃逸）点 ──
-    geom::Vec3<double> x_clamp;
+    jpov::Vec3<double> x_clamp;
     if (IsInsideBodyWithBuffer(x_pre)) {
         // 旧方式：仿真前点也在体内 ⇒ 投影到「最近点 + buffer·外向几何方向」。
         // 外向用**几何方向**（体外 p−cp / 体内 cp−p），在棱/顶点处连续、不随最近三角形翻面跳变。
-        geom::Vec3<double> outward = (hit_new.signed_dist >= 0.0)
+        jpov::Vec3<double> outward = (hit_new.signed_dist >= 0.0)
                                          ? (x_new - hit_new.closest)
                                          : (hit_new.closest - x_new);
         const double len = outward.Norm();
@@ -451,29 +453,29 @@ void Simulator::ApplyBodyRepulsion(size_t idx, const geom::Vec3<float>& x_pre_f,
         // 本子步**新穿入**：在 [x(t), x(t+dt)] 上二分 10 轮，取离 x(t+dt) 最近的“不在体内”点。
         x_clamp = BisectEscapeBoundary(x_pre, x_new, /*rounds=*/10);
     }
-    *x = geom::Vec3<float>(static_cast<float>(x_clamp.x()),
+    *x = jpov::Vec3<float>(static_cast<float>(x_clamp.x()),
                            static_cast<float>(x_clamp.y()),
                            static_cast<float>(x_clamp.z()));
 
     // ── clamp 点的法线 = 它最近邻三角形的**朝外**法线 ──
     const BodyHit hit_clamp = QueryBody(x_clamp);
-    const geom::Vec3<double> n = hit_clamp.ok ? hit_clamp.normal : hit_new.normal;
+    const jpov::Vec3<double> n = hit_clamp.ok ? hit_clamp.normal : hit_new.normal;
 
     // ── 速度：消除沿 n 的分量（含向外/向内），平行分量乘 body_parallel_damping_ ──
-    const geom::Vec3<double> vv(static_cast<double>((*v)[0]),
+    const jpov::Vec3<double> vv(static_cast<double>((*v)[0]),
                                 static_cast<double>((*v)[1]),
                                 static_cast<double>((*v)[2]));
     const double vn = vv.Dot(n);
-    const geom::Vec3<double> v_tangent = vv - n * vn;  // 去掉法向分量
-    const geom::Vec3<double> v_out =
+    const jpov::Vec3<double> v_tangent = vv - n * vn;  // 去掉法向分量
+    const jpov::Vec3<double> v_out =
         v_tangent * static_cast<double>(body_parallel_damping_);
-    *v = geom::Vec3<float>(static_cast<float>(v_out.x()),
+    *v = jpov::Vec3<float>(static_cast<float>(v_out.x()),
                            static_cast<float>(v_out.y()),
                            static_cast<float>(v_out.z()));
 
     // ── 记录接触外方向（供下一子步第一趟的预速度约束）──
     // 仍用**几何方向**：clamp 点相对于它的最近点（与 9436e19“修棱/顶点抖动”一致）。
-    geom::Vec3<double> contact_dir;
+    jpov::Vec3<double> contact_dir;
     if (hit_clamp.ok) {
         contact_dir = (hit_clamp.signed_dist >= 0.0)
                           ? (x_clamp - hit_clamp.closest)
@@ -483,7 +485,7 @@ void Simulator::ApplyBodyRepulsion(size_t idx, const geom::Vec3<float>& x_pre_f,
     } else {
         contact_dir = n;
     }
-    body_outward_buf_[idx] = geom::Vec3<float>(
+    body_outward_buf_[idx] = jpov::Vec3<float>(
         static_cast<float>(contact_dir.x()), static_cast<float>(contact_dir.y()),
         static_cast<float>(contact_dir.z()));
 }
@@ -512,9 +514,9 @@ void Simulator::BuildNeighborTable(float d) {
     // 先无差别收集每个点在 d 内的**所有**关联（含距离），最后再按最近 kMaxNeighbors
     // 截断（每一头独立截断——即“每点最多 20 个最近邻”）。
     for (size_t i = 0; i < n; ++i) {
-        const geom::Vec3<float>& pi = sim_positions_[i];
+        const jpov::Vec3<float>& pi = sim_positions_[i];
         for (size_t j = i + 1; j < n; ++j) {
-            const geom::Vec3<float>& pj = sim_positions_[j];
+            const jpov::Vec3<float>& pj = sim_positions_[j];
             const float dx = pj[0] - pi[0];
             const float dy = pj[1] - pi[1];
             const float dz = pj[2] - pi[2];
@@ -685,9 +687,9 @@ void Simulator::EnsureNeighborGraphConnected(float d) {
                                      uint32_t* a_out, uint32_t* b_out) {
         double best = std::numeric_limits<double>::infinity();
         for (uint32_t a : A) {
-            const geom::Vec3<float>& pa = sim_positions_[a];
+            const jpov::Vec3<float>& pa = sim_positions_[a];
             for (uint32_t b : B) {
-                const geom::Vec3<float>& pb = sim_positions_[b];
+                const jpov::Vec3<float>& pb = sim_positions_[b];
                 const double dx = static_cast<double>(pa[0]) - pb[0];
                 const double dy = static_cast<double>(pa[1]) - pb[1];
                 const double dz = static_cast<double>(pa[2]) - pb[2];
@@ -716,7 +718,7 @@ void Simulator::EnsureNeighborGraphConnected(float d) {
                 main = c;
             }
         }
-        std::vector<geom::Vec3<float>> new_pts;
+        std::vector<jpov::Vec3<float>> new_pts;
         for (uint32_t c = 0; c < num; ++c) {
             if (c == main) {
                 continue;
@@ -728,13 +730,13 @@ void Simulator::EnsureNeighborGraphConnected(float d) {
             if (!(length > kBridgeSpacing)) {
                 continue;  // ≤ 0.95d：留给阶段②（被截断砍的边，插点无用）
             }
-            const geom::Vec3<float>& qp = sim_positions_[q];
-            const geom::Vec3<float>& pp = sim_positions_[p];
+            const jpov::Vec3<float>& qp = sim_positions_[q];
+            const jpov::Vec3<float>& pp = sim_positions_[p];
             // 内点数 k 使每段长 = length/(k+1) ≤ kBridgeSpacing。
             const int k = static_cast<int>(std::ceil(length / kBridgeSpacing)) - 1;
             for (int t = 1; t <= k; ++t) {
                 const float u = static_cast<float>(t) / static_cast<float>(k + 1);
-                new_pts.push_back(geom::Vec3<float>(
+                new_pts.push_back(jpov::Vec3<float>(
                     qp[0] + (pp[0] - qp[0]) * u, qp[1] + (pp[1] - qp[1]) * u,
                     qp[2] + (pp[2] - qp[2]) * u));
             }
@@ -743,7 +745,7 @@ void Simulator::EnsureNeighborGraphConnected(float d) {
             break;  // 没有“真间隙”→ 交给阶段②
         }
         const size_t added = new_pts.size();
-        for (const geom::Vec3<float>& pt : new_pts) {
+        for (const jpov::Vec3<float>& pt : new_pts) {
             sim_positions_.push_back(pt);
             bind_positions_.push_back(pt);  // 桥接点绑定姿态 = 初始位置
         }
@@ -779,8 +781,8 @@ void Simulator::EnsureNeighborGraphConnected(float d) {
             if (std::find(nq.begin(), nq.end(), p) != nq.end()) {
                 continue;  // 边已存在（理论上不会：存在就同分量了）
             }
-            const geom::Vec3<float>& qp = sim_positions_[q];
-            const geom::Vec3<float>& pp = sim_positions_[p];
+            const jpov::Vec3<float>& qp = sim_positions_[q];
+            const jpov::Vec3<float>& pp = sim_positions_[p];
             const float dist = std::sqrt((qp[0] - pp[0]) * (qp[0] - pp[0]) +
                                          (qp[1] - pp[1]) * (qp[1] - pp[1]) +
                                          (qp[2] - pp[2]) * (qp[2] - pp[2]));
@@ -846,13 +848,13 @@ void Simulator::SetBodyParallelDamping(float factor) {
 // 位置与绑定姿态**同步变换**（避免弹簧把顶点拽回旧形状、产生炸掉的恢复力）；速度只在
 // 旋转时参与。变换后立即把位置写回 mesh_（ExtractMesh）；法线/切线不在此处更新。
 
-void Simulator::ApplyTranslation(const geom::Vec3<float>& delta) {
+void Simulator::ApplyTranslation(const jpov::Vec3<float>& delta) {
     CHECK(inited_) << "ApplyTranslation 调用前必须先 Init(mesh)";
     CHECK(delta.IsFinite()) << "ApplyTranslation 要求 delta 有限";
-    for (geom::Vec3<float>& p : sim_positions_) {
+    for (jpov::Vec3<float>& p : sim_positions_) {
         p = p + delta;
     }
-    for (geom::Vec3<float>& p : bind_positions_) {
+    for (jpov::Vec3<float>& p : bind_positions_) {
         p = p + delta;
     }
     // 速度不参与平移。
@@ -860,45 +862,45 @@ void Simulator::ApplyTranslation(const geom::Vec3<float>& delta) {
 }
 
 void Simulator::ApplyRotation(Axis axis, float degrees,
-                              const geom::Vec3<float>& pivot) {
+                              const jpov::Vec3<float>& pivot) {
     CHECK(inited_) << "ApplyRotation 调用前必须先 Init(mesh)";
     CHECK(std::isfinite(degrees)) << "ApplyRotation 要求 degrees 有限";
     CHECK(pivot.IsFinite()) << "ApplyRotation 要求 pivot 有限，got "
                             << pivot.DebugString();
 
-    const geom::Vec3<float> axis_dir = AxisUnit(axis);
-    const geom::Quaternion<float> q =
-        geom::Quaternion<float>::FromAxisAngle(axis_dir, degrees * kDegToRad);
-    auto rotate = [&q, &pivot](const geom::Vec3<float>& v) {
-        return pivot + geom::RotateVector(q, v - pivot);
+    const jpov::Vec3<float> axis_dir = AxisUnit(axis);
+    const jpov::Quaternion<float> q =
+        jpov::Quaternion<float>::FromAxisAngle(axis_dir, degrees * kDegToRad);
+    auto rotate = [&q, &pivot](const jpov::Vec3<float>& v) {
+        return pivot + jpov::RotateVector(q, v - pivot);
     };
 
-    for (geom::Vec3<float>& p : sim_positions_) {
+    for (jpov::Vec3<float>& p : sim_positions_) {
         p = rotate(p);
     }
     // **速度参与旋转**（旋转 => 角速度）。
-    for (geom::Vec3<float>& v : sim_velocities_) {
-        v = geom::RotateVector(q, v);
+    for (jpov::Vec3<float>& v : sim_velocities_) {
+        v = jpov::RotateVector(q, v);
     }
-    for (geom::Vec3<float>& p : bind_positions_) {
+    for (jpov::Vec3<float>& p : bind_positions_) {
         p = rotate(p);
     }
     ExtractMesh();
 }
 
-void Simulator::ApplyScaling(float factor, const geom::Vec3<float>& pivot) {
+void Simulator::ApplyScaling(float factor, const jpov::Vec3<float>& pivot) {
     CHECK(inited_) << "ApplyScaling 调用前必须先 Init(mesh)";
     CHECK(std::isfinite(factor)) << "ApplyScaling 要求 factor 有限";
     CHECK_GT(factor, 0.0f) << "ApplyScaling 要求 factor > 0，got " << factor;
     CHECK(pivot.IsFinite()) << "ApplyScaling 要求 pivot 有限，got "
                             << pivot.DebugString();
-    auto scale = [factor, &pivot](const geom::Vec3<float>& v) {
+    auto scale = [factor, &pivot](const jpov::Vec3<float>& v) {
         return pivot + (v - pivot) * factor;
     };
-    for (geom::Vec3<float>& p : sim_positions_) {
+    for (jpov::Vec3<float>& p : sim_positions_) {
         p = scale(p);
     }
-    for (geom::Vec3<float>& p : bind_positions_) {
+    for (jpov::Vec3<float>& p : bind_positions_) {
         p = scale(p);
     }
     // 绑定 offset 的**模长缓存**（= 力的分母 |pij(0)|）同步缩放：它是绑定的 offset 的模长，
@@ -913,7 +915,7 @@ void Simulator::ApplyScaling(float factor, const geom::Vec3<float>& pivot) {
 }
 
 void Simulator::ApplyPartialTranslation(const std::vector<uint32_t>& vertex_indices,
-                                        const geom::Vec3<float>& delta) {
+                                        const jpov::Vec3<float>& delta) {
     CHECK(inited_) << "ApplyPartialTranslation 调用前必须先 Init(mesh)";
     CHECK(delta.IsFinite()) << "ApplyPartialTranslation 要求 delta 有限";
     const std::vector<uint32_t> groups =
@@ -927,34 +929,34 @@ void Simulator::ApplyPartialTranslation(const std::vector<uint32_t>& vertex_indi
 
 void Simulator::ApplyPartialRotation(const std::vector<uint32_t>& vertex_indices,
                                      Axis axis, float degrees,
-                                     const geom::Vec3<float>& pivot) {
+                                     const jpov::Vec3<float>& pivot) {
     CHECK(inited_) << "ApplyPartialRotation 调用前必须先 Init(mesh)";
     CHECK(std::isfinite(degrees)) << "ApplyPartialRotation 要求 degrees 有限";
     CHECK(pivot.IsFinite()) << "ApplyPartialRotation 要求 pivot 有限，got "
                             << pivot.DebugString();
-    const geom::Vec3<float> axis_dir = AxisUnit(axis);
-    const geom::Quaternion<float> q =
-        geom::Quaternion<float>::FromAxisAngle(axis_dir, degrees * kDegToRad);
-    auto rotate = [&q, &pivot](const geom::Vec3<float>& v) {
-        return pivot + geom::RotateVector(q, v - pivot);
+    const jpov::Vec3<float> axis_dir = AxisUnit(axis);
+    const jpov::Quaternion<float> q =
+        jpov::Quaternion<float>::FromAxisAngle(axis_dir, degrees * kDegToRad);
+    auto rotate = [&q, &pivot](const jpov::Vec3<float>& v) {
+        return pivot + jpov::RotateVector(q, v - pivot);
     };
     for (uint32_t g : GroupsOf(vertex_indices, vertex_to_group_, vertex_count_)) {
         sim_positions_[g] = rotate(sim_positions_[g]);
         // 速度参与旋转（旋转 ⇒ 角速度），与全体 ApplyRotation 一致。
-        sim_velocities_[g] = geom::RotateVector(q, sim_velocities_[g]);
+        sim_velocities_[g] = jpov::RotateVector(q, sim_velocities_[g]);
     }
     // 绑定姿态（力学参照）/ 关联邻居表**均不**更新（见 .h 说明）。
     ExtractMesh();
 }
 
 void Simulator::ApplyPartialScaling(const std::vector<uint32_t>& vertex_indices,
-                                    float factor, const geom::Vec3<float>& pivot) {
+                                    float factor, const jpov::Vec3<float>& pivot) {
     CHECK(inited_) << "ApplyPartialScaling 调用前必须先 Init(mesh)";
     CHECK(std::isfinite(factor)) << "ApplyPartialScaling 要求 factor 有限";
     CHECK_GT(factor, 0.0f) << "ApplyPartialScaling 要求 factor > 0，got " << factor;
     CHECK(pivot.IsFinite()) << "ApplyPartialScaling 要求 pivot 有限，got "
                             << pivot.DebugString();
-    auto scale = [factor, &pivot](const geom::Vec3<float>& v) {
+    auto scale = [factor, &pivot](const jpov::Vec3<float>& v) {
         return pivot + (v - pivot) * factor;
     };
     for (uint32_t g : GroupsOf(vertex_indices, vertex_to_group_, vertex_count_)) {
@@ -989,15 +991,16 @@ SimBounds Simulator::Bounds() const {
     if (mesh_.positions.empty()) return b;  // valid = false
 
     constexpr float kBig = std::numeric_limits<float>::max();
-    geom::Vec3<float> lo(kBig, kBig, kBig);
-    geom::Vec3<float> hi(-kBig, -kBig, -kBig);
-    for (const geom::Vec3<float>& p : mesh_.positions) {
-        lo[0] = std::min(lo[0], p[0]);
-        lo[1] = std::min(lo[1], p[1]);
-        lo[2] = std::min(lo[2], p[2]);
-        hi[0] = std::max(hi[0], p[0]);
-        hi[1] = std::max(hi[1], p[1]);
-        hi[2] = std::max(hi[2], p[2]);
+    jpov::Vec3<float> lo(kBig, kBig, kBig);
+    jpov::Vec3<float> hi(-kBig, -kBig, -kBig);
+    for (const jpov::Vec3f& p : mesh_.positions) {
+        const jpov::Vec3<float>& gp = p;
+        lo[0] = std::min(lo[0], gp[0]);
+        lo[1] = std::min(lo[1], gp[1]);
+        lo[2] = std::min(lo[2], gp[2]);
+        hi[0] = std::max(hi[0], gp[0]);
+        hi[1] = std::max(hi[1], gp[1]);
+        hi[2] = std::max(hi[2], gp[2]);
     }
     b.min = lo;
     b.max = hi;
@@ -1010,6 +1013,14 @@ size_t Simulator::BuildSimulationPoints(const jpov::MeshData& mesh, float d,
     sim_positions_.clear();
     const size_t vcount = mesh.positions.size();
     vertex_to_group_.assign(vcount, 0);
+
+    // 公开 MeshData 用 jpov::Vec3f；仿真内核（TriangleMatcher / 网格哈希 / 向量运算）
+    // 用仓库 geom 类型。入口把位置转成 geom 局部缓冲，本函数内部统一走 geom，
+    // 避免到处隐式转换。输出（ExtractMesh / sim_positions()）再转回 jpov。
+    std::vector<jpov::Vec3<float>> positions(vcount);
+    for (size_t i = 0; i < vcount; ++i) {
+        positions[i] = mesh.positions[i];
+    }
 
     // 1) 焊接：把位置相距 ≤ weld_tolerance 的原始顶点并成一组（一条缝 = 一个质点）。
     //    仿真点位置 = 组质心；组内所有原始顶点共用该仿真点（ExtractMesh 写回）。
@@ -1028,7 +1039,7 @@ size_t Simulator::BuildSimulationPoints(const jpov::MeshData& mesh, float d,
             return x;
         };
         const float tol_sq = weld_tolerance * weld_tolerance;
-        auto cell_of = [weld_tolerance](const geom::Vec3<float>& p) {
+        auto cell_of = [weld_tolerance](const jpov::Vec3<float>& p) {
             return std::array<long long, 3>{
                 static_cast<long long>(std::floor(p[0] / weld_tolerance)),
                 static_cast<long long>(std::floor(p[1] / weld_tolerance)),
@@ -1036,7 +1047,7 @@ size_t Simulator::BuildSimulationPoints(const jpov::MeshData& mesh, float d,
         };
         std::map<std::array<long long, 3>, std::vector<uint32_t>> grid;
         for (size_t i = 0; i < vcount; ++i) {
-            grid[cell_of(mesh.positions[i])].push_back(static_cast<uint32_t>(i));
+            grid[cell_of(positions[i])].push_back(static_cast<uint32_t>(i));
         }
         for (const auto& kv : grid) {
             const std::array<long long, 3>& c = kv.first;
@@ -1048,12 +1059,12 @@ size_t Simulator::BuildSimulationPoints(const jpov::MeshData& mesh, float d,
                             continue;
                         }
                         for (uint32_t i : kv.second) {
-                            const geom::Vec3<float>& pi = mesh.positions[i];
+                            const jpov::Vec3<float>& pi = positions[i];
                             for (uint32_t j : it->second) {
                                 if (j <= i) {
                                     continue;  // 每对只处理一次
                                 }
-                                const geom::Vec3<float>& pj = mesh.positions[j];
+                                const jpov::Vec3<float>& pj = positions[j];
                                 const float e0 = pi[0] - pj[0];
                                 const float e1 = pi[1] - pj[1];
                                 const float e2 = pi[2] - pj[2];
@@ -1072,18 +1083,18 @@ size_t Simulator::BuildSimulationPoints(const jpov::MeshData& mesh, float d,
         }
         // 组编号（按首次出现顺序，确定性）+ 组质心。
         std::vector<uint32_t> root_group(vcount, 0xffffffffu);
-        std::vector<geom::Vec3<float>> sums;
+        std::vector<jpov::Vec3<float>> sums;
         std::vector<size_t> counts;
         for (size_t i = 0; i < vcount; ++i) {
             const uint32_t r = find_root(static_cast<uint32_t>(i));
             if (root_group[r] == 0xffffffffu) {
                 root_group[r] = static_cast<uint32_t>(sums.size());
-                sums.push_back(geom::Vec3<float>(0.0f, 0.0f, 0.0f));
+                sums.push_back(jpov::Vec3<float>(0.0f, 0.0f, 0.0f));
                 counts.push_back(0);
             }
             const uint32_t g = root_group[r];
             vertex_to_group_[i] = g;
-            sums[g] = sums[g] + mesh.positions[i];
+            sums[g] = sums[g] + positions[i];
             counts[g] += 1;
         }
         group_count = sums.size();
@@ -1097,7 +1108,7 @@ size_t Simulator::BuildSimulationPoints(const jpov::MeshData& mesh, float d,
         sim_positions_.reserve(vcount);
         for (size_t i = 0; i < vcount; ++i) {
             vertex_to_group_[i] = static_cast<uint32_t>(i);
-            sim_positions_.push_back(mesh.positions[i]);
+            sim_positions_.push_back(positions[i]);
         }
     }
 
@@ -1125,9 +1136,9 @@ size_t Simulator::BuildSimulationPoints(const jpov::MeshData& mesh, float d,
             return;  // 已处理过
         }
         // ⚠️ 必须**拷值**（不能引用）：push_back(sim_positions_) 可能重分配使引用悬空。
-        const geom::Vec3<float> pa = sim_positions_[ga];
-        const geom::Vec3<float> pb = sim_positions_[gb];
-        const geom::Vec3<float> delta = pb - pa;
+        const jpov::Vec3<float> pa = sim_positions_[ga];
+        const jpov::Vec3<float> pb = sim_positions_[gb];
+        const jpov::Vec3<float> delta = pb - pa;
         const float len_sq = delta[0] * delta[0] + delta[1] * delta[1] +
                              delta[2] * delta[2];
         if (len_sq <= max_len_sq) {
@@ -1183,9 +1194,9 @@ void Simulator::Reset() {
     // 关联表按启动几何重建（nb_init_dist_ 也回到初始；清掉 ApplyScaling 对它的缩放）。
     BuildNeighborTable(bind_distance_);
     sim_velocities_.assign(sim_positions_.size(),
-                           geom::Vec3<float>(0.0f, 0.0f, 0.0f));
+                           jpov::Vec3<float>(0.0f, 0.0f, 0.0f));
     body_outward_buf_.assign(sim_positions_.size(),
-                             geom::Vec3<float>(0.0f, 0.0f, 0.0f));
+                             jpov::Vec3<float>(0.0f, 0.0f, 0.0f));
     time_ = 0.0;
     step_count_ = 0;
 

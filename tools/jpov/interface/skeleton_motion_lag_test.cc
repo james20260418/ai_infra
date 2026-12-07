@@ -10,14 +10,13 @@
 
 #include <gtest/gtest.h>
 
-#include "geom/common/quaternion.h"
-#include "geom/common/vec.h"
+#include "tools/jpov/interface/geom.h"
 #include "tools/jpov/interface/skeleton_types.h"
 
 namespace jpov {
 namespace {
 
-using geom::Quaternion;
+using jpov::Quaternion;
 // Vec3f = jpov::Vec3f（skeleton_types.h 已在本命名空间定义）
 
 // 单关节绕 Y 转 angleY（rad），root_offset = root 的姿态。

@@ -12,8 +12,7 @@
 #include <string>
 
 #include <glog/logging.h>
-#include "geom/common/quaternion.h"
-#include "geom/common/vec.h"
+#include "tools/jpov/interface/geom.h"
 #include "tools/jpov/mocap/algo/mocap_landmarks.h"
 #include "tools/jpov/mocap/algo/mocap_math.h"
 
@@ -99,7 +98,7 @@ void SolveLocalPoses(const SkeletonType& skeleton,
         const int p = skeleton.joints[j].parent;
         CHECK_GE(p, 0);
         const Quatf bind = BindOf(skeleton, static_cast<int>(j));
-        const Vec3f rest_dir = geom::RotateVector(rb[j], Vec3f{0.0f, 1.0f, 0.0f});
+        const Vec3f rest_dir = jpov::RotateVector(rb[j], Vec3f{0.0f, 1.0f, 0.0f});
         Vec3f target = dirs[j];
         const bool usable = valid[j] && internal::NormalizeVec3(&target);
         world[j] = usable ? (Swing(rest_dir, target) * rb[j]).Normalized()
@@ -219,7 +218,7 @@ std::vector<Vec3f> ForwardKinematics(const SkeletonType& skeleton,
             positions[j] = offset;
         } else {
             const Quatf& parent_rot = world[static_cast<size_t>(p)];
-            positions[j] = positions[static_cast<size_t>(p)] + geom::RotateVector(parent_rot, offset);
+            positions[j] = positions[static_cast<size_t>(p)] + jpov::RotateVector(parent_rot, offset);
         }
     }
     return positions;
@@ -357,7 +356,7 @@ FitSequence FitFromDirections(const SkeletonType& skeleton,
                 continue;
             }
             body_dirs[static_cast<size_t>(j)] =
-                geom::RotateVector(q_yaw_inv, body_dirs[static_cast<size_t>(j)]);
+                jpov::RotateVector(q_yaw_inv, body_dirs[static_cast<size_t>(j)]);
         }
         std::vector<Quatf> local;
         SolveLocalPoses(skeleton, body_dirs, filled_valid[i], &local);
@@ -460,7 +459,7 @@ FitMetrics EvaluateFit(const MocapTrack& track, const SkeletonType& skeleton,
         const float min_foot = MinFootY(skeleton, positions[i]);
         penetration = std::max(penetration, -min_foot);
 
-        geom::Vec2<float> observed;
+        jpov::Vec2<float> observed;
         for (int j = 1; j < kMixamo23BoneCount; ++j) {
             if (!RawBoneVector2D(track.frames[i], j, &observed)) {
                 continue;
@@ -468,7 +467,7 @@ FitMetrics EvaluateFit(const MocapTrack& track, const SkeletonType& skeleton,
             if (observed.Norm() < 8.0f) {
                 continue;
             }
-            const Vec3f fk_dir = geom::RotateVector(world[static_cast<size_t>(j)],
+            const Vec3f fk_dir = jpov::RotateVector(world[static_cast<size_t>(j)],
                                                     Vec3f{0.0f, 1.0f, 0.0f});
             const float fk_len = std::sqrt(fk_dir.x() * fk_dir.x() + fk_dir.y() * fk_dir.y());
             if (fk_len < 1e-6f) {

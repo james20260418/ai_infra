@@ -25,6 +25,7 @@
 #include "tools/jpov/interface/gltf_object.h"
 #include "tools/jpov/test/object3d/skydome/jpov_standard_sunny_day_common.h"
 #include "tools/common/utils.h"
+#include <glog/logging.h>
 
 namespace jpov_sun_path {
 

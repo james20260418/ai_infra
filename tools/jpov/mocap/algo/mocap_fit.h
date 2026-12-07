@@ -36,15 +36,14 @@
 #include <vector>
 
 #include <glog/logging.h>
-#include "geom/common/quaternion.h"
-#include "geom/common/vec.h"
+#include "tools/jpov/interface/geom.h"
 #include "tools/jpov/interface/skeleton_types.h"
 #include "tools/jpov/mocap/algo/mocap_types.h"
 
 namespace jpov {
 namespace mocap {
 
-using Quatf = geom::Quaternion<float>;
+using Quatf = jpov::Quaternion<float>;
 
 // 骨架空间下每关节的世界位置（含 pose.root_offset）。索引与骨架 joints 对齐。
 // Pre-condition: skeleton.Validate() 通过；pose.bone_count == skeleton.bone_count()。

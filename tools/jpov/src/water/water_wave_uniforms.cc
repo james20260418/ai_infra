@@ -12,6 +12,9 @@
 #include <algorithm>
 #include <cmath>
 
+#ifndef GLOG_NO_ABBREVIATED_SEVERITIES
+#define GLOG_NO_ABBREVIATED_SEVERITIES
+#endif
 #include <glog/logging.h>
 
 #include "tools/jpov/src/shader_manager.h"

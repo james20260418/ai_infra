@@ -34,6 +34,7 @@
 #include "geom/3d/triangle_3.h"
 #include "geom/3d/triangle_matcher_3d.h"
 #include "tools/jpov/interface/mesh.h"
+#include "tools/jpov/src/geom_bridge.h"
 
 namespace jpov {
 namespace clothing {
@@ -142,10 +143,10 @@ void AppendMeshTriangles(const MeshData& mesh,
 // 点 p 在三角形 (a,b,c) 上的重心坐标 (wa, wb, wc)（分别对应 a/b/c），三者之和 == 1。
 // p 应≈位于三角形所在平面（本模块传入的是 ClosestPointTo 的投影点，天然满足）。
 // Pre-condition: (a,b,c) 非退化（Create 已保证）⇒ 分母 > 0。
-std::array<double, 3> BarycentricOnTriangle(const geom::Vec3<double>& a,
-                                            const geom::Vec3<double>& b,
-                                            const geom::Vec3<double>& c,
-                                            const geom::Vec3<double>& p);
+std::array<double, 3> BarycentricOnTriangle(const jpov::Vec3<double>& a,
+                                            const jpov::Vec3<double>& b,
+                                            const jpov::Vec3<double>& c,
+                                            const jpov::Vec3<double>& p);
 
 // 一次自动蒙皮的统计（供面板回显 / 单测断言）。
 struct SkinTransferStats {
@@ -242,10 +243,11 @@ inline void AppendMeshTriangles(const MeshData& mesh,
         CHECK_LT(i0, pos.size());
         CHECK_LT(i1, pos.size());
         CHECK_LT(i2, pos.size());
-        const geom::Vec3<double> a(pos[i0].x(), pos[i0].y(), pos[i0].z());
-        const geom::Vec3<double> b(pos[i1].x(), pos[i1].y(), pos[i1].z());
-        const geom::Vec3<double> c(pos[i2].x(), pos[i2].y(), pos[i2].z());
-        std::optional<Triangle3d> tri = Triangle3d::Create(a, b, c);
+        const jpov::Vec3<double> a(pos[i0].x(), pos[i0].y(), pos[i0].z());
+        const jpov::Vec3<double> b(pos[i1].x(), pos[i1].y(), pos[i1].z());
+        const jpov::Vec3<double> c(pos[i2].x(), pos[i2].y(), pos[i2].z());
+        std::optional<Triangle3d> tri = Triangle3d::Create(
+            geom_bridge::ToGeom(a), geom_bridge::ToGeom(b), geom_bridge::ToGeom(c));
         if (!tri.has_value()) {
             return;  // 退化：两侧一起跳过，保持下表对齐
         }
@@ -498,13 +500,13 @@ inline std::vector<int> WeldVerticesByLocalEdgeRatio(
     return weld_detail::WeldUnionFind(positions, thr, cell);
 }
 
-inline std::array<double, 3> BarycentricOnTriangle(const geom::Vec3<double>& a,
-                                                   const geom::Vec3<double>& b,
-                                                   const geom::Vec3<double>& c,
-                                                   const geom::Vec3<double>& p) {
-    const geom::Vec3<double> v0 = b - a;
-    const geom::Vec3<double> v1 = c - a;
-    const geom::Vec3<double> v2 = p - a;
+inline std::array<double, 3> BarycentricOnTriangle(const jpov::Vec3<double>& a,
+                                                   const jpov::Vec3<double>& b,
+                                                   const jpov::Vec3<double>& c,
+                                                   const jpov::Vec3<double>& p) {
+    const jpov::Vec3<double> v0 = b - a;
+    const jpov::Vec3<double> v1 = c - a;
+    const jpov::Vec3<double> v2 = p - a;
     const double d00 = v0.Dot(v0);
     const double d01 = v0.Dot(v1);
     const double d11 = v1.Dot(v1);
@@ -582,8 +584,10 @@ inline bool PickTopKNormalized(const JointAccumBuf& acc, int n, int k,
 
 // 三角形 3 角里离点 v 最近的角下标（仅「权重全零」兜底路径用）。
 // Pre-condition: v 有限。
-inline int NearestCornerIndex(const Triangle3d& tri, const geom::Vec3<double>& v) {
-    const geom::Vec3<double> cs[3] = {tri.a(), tri.b(), tri.c()};
+inline int NearestCornerIndex(const Triangle3d& tri, const jpov::Vec3<double>& v) {
+    const jpov::Vec3<double> cs[3] = {geom_bridge::ToJpov(tri.a()),
+                                      geom_bridge::ToJpov(tri.b()),
+                                      geom_bridge::ToJpov(tri.c())};
     int best = 0;
     double best_d = std::numeric_limits<double>::max();
     for (int k = 0; k < 3; ++k) {
@@ -657,16 +661,17 @@ inline SkinTransferStats TransferSkinWeights(
     //    种子权重与「生长不到的兜底」。种子 = 到身体距离 <= seed_eps_m 的顶点。
     for (size_t vi = 0; vi < vcount; ++vi) {
         const Vec3f& pv = cloth->positions[vi];
-        const geom::Vec3<double> v(pv.x(), pv.y(), pv.z());
+        const jpov::Vec3<double> v(pv.x(), pv.y(), pv.z());
 
         // 候选 → 真正最近三角形。
-        const std::vector<int>& candidates = body_matcher.FindNearestTriangles(v);
+        const std::vector<int>& candidates = body_matcher.FindNearestTriangles(geom_bridge::ToGeom(v));
         int nearest = -1;
         double nearest_sqr = std::numeric_limits<double>::max();
         for (int ti : candidates) {
             CHECK_GE(ti, 0);
             CHECK_LT(ti, static_cast<int>(tris.size()));
-            const double d2 = tris[static_cast<size_t>(ti)].DistanceSquareTo(v);
+            const double d2 = tris[static_cast<size_t>(ti)].DistanceSquareTo(
+                    geom_bridge::ToGeom(v));
             if (d2 < nearest_sqr) {
                 nearest_sqr = d2;
                 nearest = ti;
@@ -678,7 +683,8 @@ inline SkinTransferStats TransferSkinWeights(
             LOG_FIRST_N(WARNING, 1)
                 << "TransferSkinWeights: 衣物顶点最近三角形候选为空，走全表线性兜底";
             for (int ti = 0; ti < static_cast<int>(tris.size()); ++ti) {
-                const double d2 = tris[static_cast<size_t>(ti)].DistanceSquareTo(v);
+                const double d2 = tris[static_cast<size_t>(ti)].DistanceSquareTo(
+                    geom_bridge::ToGeom(v));
                 if (d2 < nearest_sqr) {
                     nearest_sqr = d2;
                     nearest = ti;
@@ -701,9 +707,12 @@ inline SkinTransferStats TransferSkinWeights(
         }
 
         // 直接投影权重：投影点重心插值（种子用；生长不到的顶点保留它作兜底）。
-        const geom::Vec3<double> cp = tri.ClosestPointTo(v);
+        const jpov::Vec3<double> cp =
+            geom_bridge::ToJpov(tri.ClosestPointTo(geom_bridge::ToGeom(v)));
         const std::array<double, 3> bary =
-            BarycentricOnTriangle(tri.a(), tri.b(), tri.c(), cp);
+            BarycentricOnTriangle(geom_bridge::ToJpov(tri.a()),
+                                  geom_bridge::ToJpov(tri.b()),
+                                  geom_bridge::ToJpov(tri.c()), cp);
         internal::JointAccumBuf acc;
         int n = 0;
         for (int k = 0; k < 3; ++k) {

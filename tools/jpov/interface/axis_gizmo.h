@@ -47,7 +47,7 @@
 
 #include <array>
 
-#include <glog/logging.h>
+#include "tools/jpov/interface/log.h"
 
 #include "tools/jpov/interface/pbr_material.h"   // Color
 #include "tools/jpov/interface/render_command.h" // Vec3f
@@ -96,11 +96,11 @@ inline std::array<Vec3f, 4> MakeAxisStripVertices(
     const Vec3f& origin, const Vec3f& axis, const Vec3f& side,
     float length = kAxisGizmoLength, float width = kAxisGizmoWidth,
     bool normal_toward_side = true) {
-    CHECK_GT(length, 0.0f) << "MakeAxisStripVertices: length 必须 > 0";
-    CHECK_GT(width, 0.0f) << "MakeAxisStripVertices: width 必须 > 0";
-    CHECK(axis.x() != 0.0f || axis.y() != 0.0f || axis.z() != 0.0f)
+    JPOV_CHECK_GT(length, 0.0f) << "MakeAxisStripVertices: length 必须 > 0";
+    JPOV_CHECK_GT(width, 0.0f) << "MakeAxisStripVertices: width 必须 > 0";
+    JPOV_CHECK(axis.x() != 0.0f || axis.y() != 0.0f || axis.z() != 0.0f)
         << "MakeAxisStripVertices: axis 不能为零向量";
-    CHECK(side.x() != 0.0f || side.y() != 0.0f || side.z() != 0.0f)
+    JPOV_CHECK(side.x() != 0.0f || side.y() != 0.0f || side.z() != 0.0f)
         << "MakeAxisStripVertices: side 不能为零向量";
 
     const float half = 0.5f * width;
@@ -174,8 +174,8 @@ inline AxisGizmoStrips MakeAxisGizmoStrips(
 
 // 三轴颜色（索引 0/1/2 = X/Y/Z）。
 inline Color AxisGizmoColor(int axis_index) {
-    CHECK_GE(axis_index, 0);
-    CHECK_LT(axis_index, 3);
+    JPOV_CHECK_GE(axis_index, 0);
+    JPOV_CHECK_LT(axis_index, 3);
     switch (axis_index) {
         case 0: return kAxisGizmoColorX;
         case 1: return kAxisGizmoColorY;
@@ -185,8 +185,8 @@ inline Color AxisGizmoColor(int axis_index) {
 
 // 轴名（索引 0/1/2 = X/Y/Z）—— 供编辑器在说明文字里标"什么颜色是什么轴"。
 inline const char* AxisGizmoName(int axis_index) {
-    CHECK_GE(axis_index, 0);
-    CHECK_LT(axis_index, 3);
+    JPOV_CHECK_GE(axis_index, 0);
+    JPOV_CHECK_LT(axis_index, 3);
     switch (axis_index) {
         case 0: return "X";
         case 1: return "Y";

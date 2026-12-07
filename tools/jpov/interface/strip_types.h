@@ -37,12 +37,12 @@
 #include <type_traits>
 #include <vector>
 
-#include "geom/common/vec.h"
+#include "tools/jpov/interface/geom.h"
 #include "tools/jpov/interface/pbr_material.h"
 
 namespace jpov {
 
-using Vec3f = geom::Vec3<float>;
+using Vec3f = jpov::Vec3<float>;
 
 // 条带的**段间插值方式**（2026-10-22 从 StripStyle 改名：名字要说明它控制的是几何）。
 //

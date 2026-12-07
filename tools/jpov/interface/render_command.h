@@ -29,9 +29,8 @@
 #define _USE_MATH_DEFINES
 #include <cmath>
 
-#include <glog/logging.h>
-#include "geom/common/vec.h"
-#include "geom/math/piecewise_linear_function.h"
+#include "tools/jpov/interface/log.h"
+#include "tools/jpov/interface/geom.h"
 
 #include "tools/jpov/interface/camera.h"
 #include "tools/jpov/interface/flipbook.h"
@@ -51,8 +50,8 @@ struct GltfObject;
 
 // 复用 geom 库的向量类型
 // Vec2f 用于屏幕空间（像素坐标），Vec3f 用于世界空间
-using Vec2f = geom::Vec2<float>;
-using Vec3f = geom::Vec3<float>;
+using Vec2f = jpov::Vec2<float>;
+using Vec3f = jpov::Vec3<float>;
 
 // ==================== 字体别名常量 ====================
 
@@ -258,7 +257,7 @@ struct Strip3DCommand {
 //   文字从锚点沿 +r 排布、沿 +u 向上排布，quad 位于垂直于 n 的平面内。
 //
 //   退化处理：若 up_direction 与 face_direction 共线（垂直分量长度 < 1e-8），
-//   无法定义滚动 → LOG(FATAL) crash（不静默猜一个 up，违背 minimal surprise）。
+//   无法定义滚动 → JPOV_LOG_FATAL() crash（不静默猜一个 up，违背 minimal surprise）。
 //
 // ---- 尺寸 ----
 //   font_height_world 文字的**世界高度**（米），指字形 em 框（ascent 顶到
@@ -718,7 +717,7 @@ struct AmbientLight {
 // 并用 mip 级近似粗糙度带来的模糊。
 //
 // Pre-condition: 本帧必须设置 `cmds.sky`（环境镜面的光就是天光，没有天光就没有反射源）。
-//   缺失时 Renderer 直接 LOG(FATAL)，不静默退化 —— 静默会让“为什么金属是黑的”
+//   缺失时 Renderer 直接 JPOV_LOG_FATAL()，不静默退化 —— 静默会让“为什么金属是黑的”
 //   这个问题重新变成一个要查代码才能回答的问题。
 struct EnvSpecular {
     // 天光消费量 [0,1]：1 = 全部消费天光（物理值），0 = 完全不消费（**完全关闭**：
@@ -758,7 +757,7 @@ struct EnvSpecular {
 //
 // ── Pre-condition ──
 //   · 必须同时设置 `env_specular`（SSR 要重算"被替换掉的那一份"，没有 env 就无从替换，
-//     Renderer 会 LOG(FATAL)）；
+//     Renderer 会 JPOV_LOG_FATAL()）；
 //   · 只有 `ssr_reflector = true` 的物体参与反射（其余像素照常走 env，A=0）；
 //   · 反射体材质**逐像素**（属性纹理附件 1：F0 + roughness），同屏可以混搭。
 struct SsrConfig {
@@ -1490,7 +1489,7 @@ struct WindCommand {
 // 小场景用默认值即可：近段覆盖全场景，效果等价单张 shadow map。
 //
 // Pre-condition: 由 JPOV::Init() → Renderer::Init 时校验（ValidateShadowConfig），
-// 非法参数 LOG(FATAL) crash。
+// 非法参数 JPOV_LOG_FATAL() crash。
 struct ShadowConfig {
     static constexpr int kMaxCascades = 5;   // shader uniform 数组长度上限
 
@@ -1873,7 +1872,7 @@ struct SkyCommand {
 
     // 夜色亮度 → 夜间 ambient 强度（标定表；分段线性，越界夹断到端点）。
     static float NightTermFromLum(float night_lum) {
-        static const geom::math::PiecewiseLinearFunction<double> kCurve(
+        static const jpov::math::PiecewiseLinearFunction<double> kCurve(
             std::vector<double>{0.02, 0.035, 0.05, 0.10, 0.33},
             std::vector<double>{0.10, 0.17, 0.20, 0.25, 0.40});
         return static_cast<float>(kCurve(night_lum));
@@ -1981,7 +1980,7 @@ struct SkyCommand {
     //（exp(−tau·AM)，tau≈0.39 晴空，Kasten-Young 空气质量）。20°~90° 相当平缓，
     // 只在 <10° 贴地时快速趋零——这正是“直射光黄昏基本不衰减、只有贴地才消失”的原因。
     static float DniFactorFromElevDeg(float elev_deg) {
-        static const geom::math::PiecewiseLinearFunction<double> kDniCurve(
+        static const jpov::math::PiecewiseLinearFunction<double> kDniCurve(
             std::vector<double>{1,  2,  5,  10,  30, 45,  90},
             std::vector<double>{0,  0.23,0.77,0.77, 0.91,  1.0, 1.0});
         return static_cast<float>(kDniCurve(elev_deg));
@@ -2067,7 +2066,7 @@ struct SkyCommand {
     //   light.color = sky.AmbientColor();
     //   light.intensity = sky.AmbientIntensity();   // 正午最亮，黄昏转暖，入夜接夜色
     float AmbientIntensity(float base_intensity = 1.0f) const {
-        static const geom::math::PiecewiseLinearFunction<double> kSkyIntensityCurve(
+        static const jpov::math::PiecewiseLinearFunction<double> kSkyIntensityCurve(
             std::vector<double>{1,  2,   5,   10,  30, 45,  90},
             std::vector<double>{0.1,0.15,0.25,0.25,0.3,0.38,0.4});
         const Vec3f d = sun_dir.Unit();
@@ -2101,7 +2100,7 @@ struct SkyCommand {
     //   {2, 3, 4, 5, 6, 8} → {1.00, 0.80, 0.60, 0.40, 0.30, 0.20(阴天)}
     // turb<2 夹断到 1.0（更通透的天不增亮）；turb>8 夹断到 0.20。
     float TurbSunLoss(float turb) const {
-        static const geom::math::PiecewiseLinearFunction<double> kTurbSun(
+        static const jpov::math::PiecewiseLinearFunction<double> kTurbSun(
             std::vector<double>{2.0, 3.0, 4.0, 5.0, 6.0, 8.0},
             std::vector<double>{1.00, 0.80, 0.60, 0.40, 0.3, 0.2});
         return static_cast<float>(kTurbSun(turb));
@@ -2116,7 +2115,7 @@ struct SkyCommand {
     // 锚点（turb → 相对 turb=2 大晴的环境光衰减）：
     //   2→1.00(基准)  3→1.08  4→1.05  5→0.90  6→0.70  8→0.50(阴天)
     float TurbAmbLoss(float turb) const {
-        static const geom::math::PiecewiseLinearFunction<double> kTurbAmb(
+        static const jpov::math::PiecewiseLinearFunction<double> kTurbAmb(
             std::vector<double>{2.0, 3.0, 4.0, 5.0, 6.0, 8.0},
             std::vector<double>{1.00, 1.08, 1.05, 0.90, 0.70, 0.50});
         return static_cast<float>(kTurbAmb(turb));
@@ -2125,7 +2124,7 @@ struct SkyCommand {
     // 天光色温曲线（太阳仰角° → 天光色温 K）。AmbientColor / AmbientTricolor 共用同一真相，
     // 避免两条色温曲线分叉。锚点见下方 AmbientColor 注释。
     static float SkyAmbientTempK(float elev_deg) {
-        static const geom::math::PiecewiseLinearFunction<double> kSkyTempCurve(
+        static const jpov::math::PiecewiseLinearFunction<double> kSkyTempCurve(
             std::vector<double>{-18.0, -12.0, -6.0, -3.0, 0.0, 5.0, 12.0, 20.0, 30.0, 45.0, 60.0, 90.0},
             std::vector<double>{2150.0, 2600.0, 3050.0, 3275.0, 3500.0, 4139.0, 5033.0, 6056.0, 7333.0, 9250.0, 11167.0, 15000.0});
         return static_cast<float>(kSkyTempCurve(elev_deg));
@@ -2565,7 +2564,7 @@ struct InstancedObjectCommand {
 struct SkinnedMeshCommand {
     uint32_t mesh_id;        // rest mesh（reuse GPUMesh：loc0=pos, loc3=joints, loc4=weights）
     uint32_t skeleton_id;    // 该骨架(一种 SkeletonType）在 renderer 的句柄（含逆绑定+pose atlas），
-                             // 由 renderer 经 IdAllocator 分配；0 = 无效（实现应 LOG(FATAL)/忽略）。
+                             // 由 renderer 经 IdAllocator 分配；0 = 无效（实现应 JPOV_LOG_FATAL()/忽略）。
     std::vector<SkinnedInstanceState> instances;  // 这批实例。每实例 {pose_a,pose_b,ratio} 在
                              // SkinnedInstanceState(见 skeleton_types.h)，pose 须同属 skeleton_id。
                              // 若 rest mesh 带 kRelax，实例还可给 pos_lag / partial_rotations_lag（LAG）。
@@ -2794,7 +2793,7 @@ struct RenderCommandList {
     // 环境镜面反射（IBL specular）：未设置时**零开销零回归**（不渲 cubemap、
     // shader 里 uEnvEnabled=0 直接返回 0）。设置后所有 PBR 材质（静态 / 实例 / 蒙皮）
     // 默认消费天光 —— 见 EnvSpecular 与 docs/jpov_env_specular_design.md。
-    // Pre-condition: 设置时必须同时设置 sky（否则 Renderer LOG(FATAL)）。
+    // Pre-condition: 设置时必须同时设置 sky（否则 Renderer JPOV_LOG_FATAL()）。
     std::optional<EnvSpecular> env_specular;
 
     // 屏幕空间反射（SSR）：有值且 enabled 时，在不透明 3D 之后、半透明之前插入

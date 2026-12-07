@@ -2,12 +2,12 @@
 
 #include "tools/jpov/interface/windowed_stat.h"
 
-#include <glog/logging.h>
+#include "tools/jpov/interface/log.h"
 
 namespace jpov {
 
 WindowedStat::WindowedStat(double window_seconds) : window_seconds_(window_seconds) {
-    CHECK_GT(window_seconds_, 0.0) << "WindowedStat: window_seconds 必须 > 0";
+    JPOV_CHECK_GT(window_seconds_, 0.0) << "WindowedStat: window_seconds 必须 > 0";
 }
 
 bool WindowedStat::Tick(double now_seconds) {
@@ -25,7 +25,7 @@ bool WindowedStat::Accumulate(double value, bool has_value, double now_seconds) 
     }
     // Pre-condition: 时间基准单调不减（JPOV 传 glfwGetTime，天然单调）。
     // 时钟回退说明调用方传错了时间源（墙钟/秒表混用），早崩早暴露。
-    CHECK_GE(now_seconds, window_start_)
+    JPOV_CHECK_GE(now_seconds, window_start_)
         << "WindowedStat: 时间基准必须单调不减（上次 " << window_start_
         << "s，本次 " << now_seconds << "s）";
 

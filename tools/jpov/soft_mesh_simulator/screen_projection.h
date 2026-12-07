@@ -19,7 +19,7 @@
 
 #include <glog/logging.h>
 
-#include "geom/common/vec.h"
+#include "tools/jpov/interface/geom.h"
 
 namespace jpov {
 namespace soft_mesh_simulator {
@@ -28,9 +28,9 @@ namespace soft_mesh_simulator {
 //
 // 与本包的边界一致：不 include 渲染层的 Camera（避免依赖倒灌），只取需要的字段。
 struct ProjectionCamera {
-    geom::Vec3<float> position = geom::Vec3<float>(0.0f, 0.0f, 10.0f);
-    geom::Vec3<float> target   = geom::Vec3<float>(0.0f, 0.0f, 0.0f);
-    geom::Vec3<float> up       = geom::Vec3<float>(0.0f, 1.0f, 0.0f);
+    jpov::Vec3<float> position = jpov::Vec3<float>(0.0f, 0.0f, 10.0f);
+    jpov::Vec3<float> target   = jpov::Vec3<float>(0.0f, 0.0f, 0.0f);
+    jpov::Vec3<float> up       = jpov::Vec3<float>(0.0f, 1.0f, 0.0f);
     float fov_deg = 60.0f;   // 垂直视野（度）
     float near    = 0.1f;
     float far     = 1000.0f;
@@ -61,7 +61,7 @@ struct ScreenPoint {
 //                                                        屏幕 +y 向下）
 //
 // Pre-condition: fbo_w > 0, fbo_h > 0, near > 0, far > near, fov in (0,180)
-inline ScreenPoint ProjectToScreen(const geom::Vec3<float>& p,
+inline ScreenPoint ProjectToScreen(const jpov::Vec3<float>& p,
                                    const ProjectionCamera& cam) {
     CHECK_GT(cam.fbo_w, 0);
     CHECK_GT(cam.fbo_h, 0);
@@ -71,28 +71,28 @@ inline ScreenPoint ProjectToScreen(const geom::Vec3<float>& p,
     const float kPi = 3.14159265358979323846f;
 
     // ---- lookAt（与 Primitives3DRenderer::BuildMVP 逐字一致）----
-    geom::Vec3<float> fwd = cam.target - cam.position;
+    jpov::Vec3<float> fwd = cam.target - cam.position;
     float f_len = std::sqrt(fwd.x() * fwd.x() + fwd.y() * fwd.y() + fwd.z() * fwd.z());
     if (f_len < 1e-8f) {
-        fwd = geom::Vec3<float>(0.0f, 0.0f, -1.0f);
+        fwd = jpov::Vec3<float>(0.0f, 0.0f, -1.0f);
     } else {
-        fwd = geom::Vec3<float>(fwd.x() / f_len, fwd.y() / f_len, fwd.z() / f_len);
+        fwd = jpov::Vec3<float>(fwd.x() / f_len, fwd.y() / f_len, fwd.z() / f_len);
     }
 
-    geom::Vec3<float> side{
+    jpov::Vec3<float> side{
         fwd.y() * cam.up.z() - fwd.z() * cam.up.y(),
         fwd.z() * cam.up.x() - fwd.x() * cam.up.z(),
         fwd.x() * cam.up.y() - fwd.y() * cam.up.x()};
     float s_len = std::sqrt(side.x() * side.x() + side.y() * side.y() +
                             side.z() * side.z());
     if (s_len < 1e-8f) {
-        side = geom::Vec3<float>(1.0f, 0.0f, 0.0f);
+        side = jpov::Vec3<float>(1.0f, 0.0f, 0.0f);
     } else {
-        side = geom::Vec3<float>(side.x() / s_len, side.y() / s_len,
+        side = jpov::Vec3<float>(side.x() / s_len, side.y() / s_len,
                                  side.z() / s_len);
     }
 
-    geom::Vec3<float> upv{
+    jpov::Vec3<float> upv{
         side.y() * fwd.z() - side.z() * fwd.y(),
         side.z() * fwd.x() - side.x() * fwd.z(),
         side.x() * fwd.y() - side.y() * fwd.x()};

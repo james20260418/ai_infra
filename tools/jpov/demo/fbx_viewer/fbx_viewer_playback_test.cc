@@ -20,7 +20,7 @@
 
 #include <glog/logging.h>
 
-#include "geom/common/quaternion.h"
+#include "tools/jpov/interface/geom.h"
 #include "tools/jpov/demo/fbx_viewer/fbx_viewer_app.h"
 #include "tools/jpov/interface/animation_sampler.h"
 #include "tools/jpov/interface/skeleton_retarget.h"
@@ -30,13 +30,13 @@ namespace jpov_fbx_viewer {
 constexpr float kPi = 3.14159265358979323846f;
 
 // 绕 Z 轴旋转 deg 度的单位四元数（测试位姿都用 Z 轴，便于反解角度）。
-geom::Quaternion<float> RotZ(float deg) {
+jpov::Quaternion<float> RotZ(float deg) {
     const float half = deg * 0.5f * kPi / 180.0f;
-    return geom::Quaternion<float>(0.0f, 0.0f, std::sin(half), std::cos(half));
+    return jpov::Quaternion<float>(0.0f, 0.0f, std::sin(half), std::cos(half));
 }
 
 // 反解纯 Z 轴旋转角度（度，(-180,180]）。
-float AngleZDeg(const geom::Quaternion<float>& q) {
+float AngleZDeg(const jpov::Quaternion<float>& q) {
     CHECK_LT(std::fabs(q.x), 1e-4f);
     CHECK_LT(std::fabs(q.y), 1e-4f);
     return 2.0f * std::atan2(q.z, q.w) * 180.0f / kPi;
@@ -55,27 +55,27 @@ jpov::FBXClip MakeSyntheticClip() {
         jpov::SkeletonPose pose;
         pose.bone_count = 4;
         pose.joint_rotation = {RotZ(kAnglesA[k]), RotZ(kAnglesB[k]),
-                               geom::Quaternion<float>::Identity(),
-                               geom::Quaternion<float>::Identity()};
+                               jpov::Quaternion<float>::Identity(),
+                               jpov::Quaternion<float>::Identity()};
         clip.frames.push_back(pose);
     }
     return clip;
 }
 
 // 绕 X 轴旋转 deg 度的单位四元数（"异布局"测试用：造成与源不同的局部帧）。
-geom::Quaternion<float> RotX(float deg) {
+jpov::Quaternion<float> RotX(float deg) {
     const float half = deg * 0.5f * kPi / 180.0f;
-    return geom::Quaternion<float>(std::sin(half), 0.0f, 0.0f, std::cos(half));
+    return jpov::Quaternion<float>(std::sin(half), 0.0f, 0.0f, std::cos(half));
 }
 
 // 绕 Y 轴旋转 deg 度的单位四元数（“绕自身骨轴 roll” 测试用：对几何不可见）。
-geom::Quaternion<float> RotY(float deg) {
+jpov::Quaternion<float> RotY(float deg) {
     const float half = deg * 0.5f * kPi / 180.0f;
-    return geom::Quaternion<float>(0.0f, std::sin(half), 0.0f, std::cos(half));
+    return jpov::Quaternion<float>(0.0f, std::sin(half), 0.0f, std::cos(half));
 }
 
 // 两个四元数之间的夹角（度）— 比"转了多大"用，容忍 q 与 -q。
-float QuatAngleDeg(const geom::Quaternion<float>& q) {
+float QuatAngleDeg(const jpov::Quaternion<float>& q) {
     const float w = std::fabs(q.w);
     return 2.0f * std::acos(std::min(1.0f, w)) * 180.0f / kPi;
 }
@@ -85,18 +85,18 @@ float QuatAngleDeg(const geom::Quaternion<float>& q) {
 // ⚠️ 返回**四元数本身**（不是只返回角度）：只比角度会漏"轴不同"的错
 //    （角度在共轭下不变，直搬与重定向可能角度相同、轴不同）。本用例第一版只比角度，
 //    负向验证发现"把 QRetarget 错写成直搬"竟能通过 —— 故改成比四元数。
-geom::Quaternion<float> DeviationOf(const jpov::SkeletonType& skel,
+jpov::Quaternion<float> DeviationOf(const jpov::SkeletonType& skel,
                                     const jpov::SkeletonPose& pose, int idx) {
-    const std::vector<geom::Quaternion<float>> rb = jpov::RestWorldRotations(skel);
+    const std::vector<jpov::Quaternion<float>> rb = jpov::RestWorldRotations(skel);
     // W(j) = W(parent) ⊗ B(j) ⊗ P(j)（一般递归，含父骨 pose）。
     const size_t n = skel.joints.size();
-    std::vector<geom::Quaternion<float>> w(n);
+    std::vector<jpov::Quaternion<float>> w(n);
     for (size_t j = 0; j < n; ++j) {
-        const geom::Quaternion<float> b = skel.bind_rotation.empty()
-                                              ? geom::Quaternion<float>::Identity()
+        const jpov::Quaternion<float> b = skel.bind_rotation.empty()
+                                              ? jpov::Quaternion<float>::Identity()
                                               : skel.bind_rotation[j];
-        const geom::Quaternion<float> p = pose.joint_rotation.empty()
-                                              ? geom::Quaternion<float>::Identity()
+        const jpov::Quaternion<float> p = pose.joint_rotation.empty()
+                                              ? jpov::Quaternion<float>::Identity()
                                               : pose.joint_rotation[j];
         const int par = skel.joints[j].parent;
         w[j] = (par == jpov::kSkeletonNoParent)
@@ -108,7 +108,7 @@ geom::Quaternion<float> DeviationOf(const jpov::SkeletonType& skel,
 }
 
 // 两四元数的夹角（度）——容忍 q 与 -q，直接比"是否同一旋转"。
-float QuatDiffDeg(const geom::Quaternion<float>& a, const geom::Quaternion<float>& b) {
+float QuatDiffDeg(const jpov::Quaternion<float>& a, const jpov::Quaternion<float>& b) {
     const float d = a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w;
     return 2.0f * std::acos(std::min(1.0f, std::fabs(d))) * 180.0f / kPi;
 }
@@ -122,16 +122,16 @@ float DeviationAngleDeg(const jpov::SkeletonType& skel, const jpov::SkeletonPose
 // 沿树算**全部**骨的世界总旋转（含 pose）：
 //   W(j) = W(parent) ⊗ B(j) ⊗ P(j)（拓扑序单趟）。
 // 与 skeleton_retarget.h 的 BodyRetarget 内部一致（这里独立复算，用于交叉校验）。
-std::vector<geom::Quaternion<float>> WorldRotations(const jpov::SkeletonType& skel,
+std::vector<jpov::Quaternion<float>> WorldRotations(const jpov::SkeletonType& skel,
                                                     const jpov::SkeletonPose& pose) {
     const size_t n = skel.joints.size();
-    std::vector<geom::Quaternion<float>> w(n);
+    std::vector<jpov::Quaternion<float>> w(n);
     for (size_t j = 0; j < n; ++j) {
-        const geom::Quaternion<float> b =
-            skel.bind_rotation.empty() ? geom::Quaternion<float>::Identity()
+        const jpov::Quaternion<float> b =
+            skel.bind_rotation.empty() ? jpov::Quaternion<float>::Identity()
                                        : skel.bind_rotation[j];
-        const geom::Quaternion<float> p =
-            pose.joint_rotation.empty() ? geom::Quaternion<float>::Identity()
+        const jpov::Quaternion<float> p =
+            pose.joint_rotation.empty() ? jpov::Quaternion<float>::Identity()
                                         : pose.joint_rotation[j];
         const int par = skel.joints[j].parent;
         w[j] = (par == jpov::kSkeletonNoParent)
@@ -147,16 +147,16 @@ std::vector<geom::Quaternion<float>> WorldRotations(const jpov::SkeletonType& sk
 float DeviationAxisWorldDeg(const jpov::SkeletonType& skel,
                             const jpov::SkeletonPose& pose, int idx,
                             const jpov::Vec3f& expect_world_axis) {
-    const std::vector<geom::Quaternion<float>> rb = jpov::RestWorldRotations(skel);
-    geom::Quaternion<float> d = DeviationOf(skel, pose, idx);
+    const std::vector<jpov::Quaternion<float>> rb = jpov::RestWorldRotations(skel);
+    jpov::Quaternion<float> d = DeviationOf(skel, pose, idx);
     if (d.w < 0.0f) {
-        d = geom::Quaternion<float>(-d.x, -d.y, -d.z, -d.w);  // 规范化到 w>=0
+        d = jpov::Quaternion<float>(-d.x, -d.y, -d.z, -d.w);  // 规范化到 w>=0
     }
     const jpov::Vec3f local_axis(d.x, d.y, d.z);
     if (local_axis.Norm() < 1e-6f) {
         return 0.0f;  // 零角：任何轴都成立
     }
-    const jpov::Vec3f world_axis = geom::RotateVector(
+    const jpov::Vec3f world_axis = jpov::RotateVector(
         rb[static_cast<size_t>(idx)], local_axis.Unit());
     float c = world_axis.x() * expect_world_axis.x() +
               world_axis.y() * expect_world_axis.y() +
@@ -191,7 +191,7 @@ jpov::SkeletonType MakeSyntheticSkeleton() {
         mk(1, -0.5f, 0.0f, 0.0f, "mixamorig:RightHand"),
         mk(1, +0.5f, 0.0f, 0.0f, "mixamorig:LeftHand"),
     };
-    skel.bind_rotation.assign(skel.joints.size(), geom::Quaternion<float>::Identity());
+    skel.bind_rotation.assign(skel.joints.size(), jpov::Quaternion<float>::Identity());
     skel.Validate();
     return skel;
 }
@@ -294,7 +294,7 @@ private:
         const jpov::SkeletonPose& pose = app.frame_pose_for_test();
         ExpectTrue(pose.bone_count == 4, "rest 位姿骨数应等于骨架骨数");
         ExpectTrue(pose.joint_rotation.size() == 4u, "rest 位姿旋转数组尺寸应为骨数");
-        for (const geom::Quaternion<float>& q : pose.joint_rotation) {
+        for (const jpov::Quaternion<float>& q : pose.joint_rotation) {
             ExpectNear(AngleZDeg(q), 0.0, 1e-5, "🔴 rest 模式每骨必须是 identity");
             ExpectTrue(std::fabs(std::fabs(q.w) - 1.0f) < 1e-5f,
                        "identity 四元数应形如 (0,0,0,±1)");
@@ -375,7 +375,7 @@ private:
         //      本用例要的是“几何一致 + 只有不可见 roll”（BodyRetarget 的目标场景）。
         jpov::SkeletonType& tgt = app.glb_skeleton_for_test();
         tgt = app.skeleton_for_test();
-        tgt.bind_rotation.assign(tgt.joints.size(), geom::Quaternion<float>::Identity());
+        tgt.bind_rotation.assign(tgt.joints.size(), jpov::Quaternion<float>::Identity());
         // Spine 的骨轴 = 它指向子骨的方向 = +Y（rest_offset (0,0.2,0)）⇒ 绕 Y 的 roll 不可见。
         tgt.bind_rotation[1] = RotY(90.0f);
         tgt.Validate();
@@ -396,14 +396,14 @@ private:
         app.ComputeGlbPoseForTest();
         ExpectNear(AngleZDeg(app.glb_pose_for_test().joint_rotation[1]), 30.0, 1e-3,
                    "NoRetarget 应把源的 30° 数值原样写入目标 Spine");
-        const geom::Quaternion<float> naive_spine =
+        const jpov::Quaternion<float> naive_spine =
             app.glb_pose_for_test().joint_rotation[1];
 
         // (2) BodyRetarget：因目标 Spine 叠了不可见 roll（绕自身轴 90°），
         //     局部数值会与直搬不同（但其实两侧几何一致、结果应更“对”）。
         app.SetBlueDriveForTest(BlueDrive::kBodyRetarget);
         app.ComputeGlbPoseForTest();
-        const geom::Quaternion<float> bt_spine =
+        const jpov::Quaternion<float> bt_spine =
             app.glb_pose_for_test().joint_rotation[1];
         const float drive_diff = QuatDiffDeg(naive_spine, bt_spine);
 
@@ -411,17 +411,17 @@ private:
         //   （这正是 BodyRetarget 相对旧逐骨 Q 的关键差异：不可见 roll 不再污染结果。）
         const jpov::SkeletonType& src = app.skeleton_for_test();
         const jpov::SkeletonType& dst = app.glb_skeleton_for_test();
-        const geom::Quaternion<float> q_body =
+        const jpov::Quaternion<float> q_body =
             app.retarget_plan_for_test().q_body;
-        const std::vector<geom::Quaternion<float>> ws = WorldRotations(src, src_pose);
-        const std::vector<geom::Quaternion<float>> wt =
+        const std::vector<jpov::Quaternion<float>> ws = WorldRotations(src, src_pose);
+        const std::vector<jpov::Quaternion<float>> wt =
             WorldRotations(dst, app.glb_pose_for_test());
         for (size_t j = 0; j < ws.size(); ++j) {
             const jpov::Vec3f dS =
-                geom::RotateVector(ws[j], jpov::Vec3f(0, 1, 0));
-            const jpov::Vec3f want = geom::RotateVector(q_body, dS);
+                jpov::RotateVector(ws[j], jpov::Vec3f(0, 1, 0));
+            const jpov::Vec3f want = jpov::RotateVector(q_body, dS);
             const jpov::Vec3f dT =
-                geom::RotateVector(wt[j], jpov::Vec3f(0, 1, 0));
+                jpov::RotateVector(wt[j], jpov::Vec3f(0, 1, 0));
             float c = want.x() * dT.x() + want.y() * dT.y() + want.z() * dT.z();
             c = std::max(-1.0f, std::min(1.0f, c));
             const float err = std::acos(c) * 180.0f / kPi;

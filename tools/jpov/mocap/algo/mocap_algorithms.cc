@@ -11,7 +11,7 @@
 #include <utility>
 
 #include <glog/logging.h>
-#include "geom/common/vec.h"
+#include "tools/jpov/interface/geom.h"
 #include "tools/jpov/mocap/algo/mocap_landmarks.h"
 #include "tools/jpov/mocap/algo/mocap_math.h"
 
@@ -209,7 +209,7 @@ DirectionSequence BuildLift2D(const MocapTrack& track, bool temporal) {
     for (size_t i = 0; i < track.frames.size(); ++i) {
         for (int j = 1; j < kMixamo23BoneCount; ++j) {
             const BoneSegment& seg = kSegments[static_cast<size_t>(j)];
-            geom::Vec2<float> d2;
+            jpov::Vec2<float> d2;
             if (!RawBoneVector2D(frames2d[i], j, &d2)) {
                 continue;
             }
@@ -320,7 +320,7 @@ float EstimatePixelsPerMeter(const MocapTrack& track) {
             if (IsHandOrToe(kSegments[static_cast<size_t>(j)].joint_name)) {
                 continue;
             }
-            geom::Vec2<float> d2;
+            jpov::Vec2<float> d2;
             Vec3f d3;
             if (!RawBoneVector2D(frame, j, &d2) || !RawBoneVector3D(frame, j, &d3)) {
                 continue;

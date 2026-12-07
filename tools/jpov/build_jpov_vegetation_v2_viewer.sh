@@ -64,9 +64,6 @@ if [ "$BUILD_WINDOWS" -eq 1 ]; then
     bazel build //tools/jpov/tools/vegetation_tool_v2:jpov_vegetation_v2_viewer.exe --config=windows 2>&1
     cp -v "$PROJECT_DIR/bazel-bin/tools/jpov/tools/vegetation_tool_v2/jpov_vegetation_v2_viewer.exe" \
           "$OUTPUT_DIR/jpov_vegetation_v2_viewer.exe"
-    # 本地代码签名（可选）：消除 SmartScreen「未查到此应用的发布信息」。
-    # 没有 osslsigncode 时脚本自己静默跳过，不阻塞构建。
-    "$SCRIPT_DIR/sign_windows_exe.sh" "$OUTPUT_DIR/jpov_vegetation_v2_viewer.exe" || true
     echo "OK: Windows 编译完成"
 fi
 

@@ -31,8 +31,7 @@
 
 #include <glog/logging.h>
 
-#include "geom/common/quaternion.h"
-#include "geom/common/vec.h"
+#include "tools/jpov/interface/geom.h"
 #include "tools/jpov/interface/skeleton_types.h"
 
 namespace jpov {
@@ -53,7 +52,7 @@ struct RandomMotionParams {
 
 // 一根骨的周期波：绕 axis 转 angle(phase) = amplitude · sin(2π · cycles · phase + phase_rad)。
 struct JointWave {
-    geom::Vec3<float> axis{0.0f, 1.0f, 0.0f};  // 单位转轴
+    jpov::Vec3<float> axis{0.0f, 1.0f, 0.0f};  // 单位转轴
     float phase_rad = 0.0f;                    // 初相（弧度）
     int cycles = 1;                            // 每主轴周期的整数循环数
 };
@@ -88,8 +87,8 @@ inline JointWave ComputeJointWave(int joint_index, int seed) {
     const float az = MotionUnit01(MotionHash(h_axis + 2ull)) * 2.0f - 1.0f;
     const float len = std::sqrt(ax * ax + ay * ay + az * az);
     wave.axis = (len > 1e-4f)
-                    ? geom::Vec3<float>(ax / len, ay / len, az / len)
-                    : geom::Vec3<float>(0.0f, 1.0f, 0.0f);
+                    ? jpov::Vec3<float>(ax / len, ay / len, az / len)
+                    : jpov::Vec3<float>(0.0f, 1.0f, 0.0f);
     wave.phase_rad = MotionUnit01(h_phase) * 2.0f * kMotionPi;
     // MotionUnit01 ∈ [0,1) ⇒ floor(u·max) ∈ [0, max-1] ⇒ cycles ∈ [1, kMotionMaxCycles]。
     wave.cycles = 1 + static_cast<int>(MotionUnit01(h_cycle) *
@@ -123,7 +122,7 @@ inline jpov::SkeletonPose RandomPoseAt(const jpov::SkeletonType& skeleton,
                                    phase +
                                wave.phase_rad);
         pose.joint_rotation[static_cast<size_t>(j)] =
-            geom::Quaternion<float>::FromAxisAngle(wave.axis, angle);
+            jpov::Quaternion<float>::FromAxisAngle(wave.axis, angle);
     }
     return pose;
 }

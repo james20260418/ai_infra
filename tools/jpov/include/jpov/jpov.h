@@ -1,21 +1,30 @@
 #ifndef JPOV_JPOV_H_
 #define JPOV_JPOV_H_
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <string>
+#include <vector>
 
 #ifndef _WIN32
 #include <csignal>
 #include <sys/types.h>
 #endif
 
-#include <GLFW/glfw3.h>
+// GLFWwindow 只以指针形式出现在本类的私有成员与静态回调签名里，
+// 因此这里只需要前置声明 —— 不把 GLFW 的头文件（以及它在 Windows 上间接带来的
+// windows.h 宏污染）带进每一个使用者。实现文件（jpov.cc）才 include GLFW。
+struct GLFWwindow;
 
-// MinGW / MSVC 的 windows.h（由 GLFW 头在 Windows 上间接包含）把 near / far
-// 定义成**空宏**，而 Camera 的字段就叫 `near` / `far` ⇒ `cmds.camera.near = 0.1f`
-// 会被展开成 `cmds.camera. = 0.1f`（MinGW 报 "expected unqualified-id before '='"）。
-// 引擎自己不用这两个宏，就地撤销，任何 include jpov.h 的 TU 都不必再记着 undef
-// （此前只有个别 src/*.cc 各自 `#undef near` / `#undef far`，demo 侧照样踩）。
+// MinGW / MSVC 的 windows.h 把 near / far 定义成**空宏**，而 Camera 的字段就叫
+// `near` / `far` ⇒ `cmds.camera.near = 0.1f` 会被展开成 `cmds.camera. = 0.1f`
+// （MinGW 报 "expected unqualified-id before '='"）。
+//
+// 本头文件不再 include GLFW（也就不会自己引入 windows.h），但如果使用者在本文件
+// 之前 include 了 <windows.h>，这两个宏依然会污染后续所有代码 —— 所以仍在入口处
+// 就地撤销，让「include jpov.h 之后就能正常写 camera.near」成为稳定契约。
 #ifdef near
 #undef near
 #endif
@@ -27,13 +36,19 @@
 #include "tools/jpov/interface/debug_info.h"
 #include "tools/jpov/interface/frame_time.h"
 #include "tools/jpov/interface/gltf_object.h"
-#include "tools/jpov/src/gltf_loader.h"
 #include "tools/jpov/interface/mesh.h"
 #include "tools/jpov/interface/render_command.h"
 #include "tools/jpov/interface/render_preference.h"
+#include "tools/jpov/interface/texture_options.h"
 #include "tools/jpov/interface/windowed_stat.h"
 #include "tools/jpov/interface/window_info.h"
-#include "tools/jpov/src/renderer.h"
+
+namespace jpov {
+// Renderer 是纯实现细节（src/renderer.h）。JPOV 以 unique_ptr 持有它，析构函数
+// 在 jpov.cc 里定义，因此这里只需要前置声明 —— 公开头文件不应把后端实现目录
+// （45 个头 + tinygltf + 各 pass 的渲染器）拖给使用者。
+struct Renderer;
+}  // namespace jpov
 
 // ============================================================================
 // JPOV — 轻型渲染窗口框架
@@ -143,18 +158,38 @@ public:
         // 窗口更窄时右侧被裁，不会崩也不会缩字）。
         bool        debug_overlay = false;
 
-        // 日志落盘路径（默认空 = 不落盘，行为与老版本一致）。
+        // ---- 标准 debug 日志（"行车记录仪"）----
         //
-        // 为什么要它：Windows 下双击启动的进程**没有可看的控制台** —— 控制台窗口
+        // 每个可见窗口的 JPOV app **默认**把 stderr 重定向到 exe 同级
+        // `jpov_debug.log`（每次 Init 截断重写，运行中超过上限自动截断）。
+        // 所有 `JPOV_LOG_*` / glog / 第三方库输出 / CHECK 崩溃栈 / 未捕获异常
+        // 都走同一条通路 —— 这是发布后定位闪退的第一入口。
+        //
+        // 为什么要它：Windows 双击启动的进程没有可看的控制台 —— 控制台窗口
         // 随进程退出（尤其是 CHECK/LOG(FATAL) 崩溃）瞬间关闭，关键错误行看不到。
-        //   nullptr（默认）→ **自动**：Windows 落盘到 exe 同级的 jpov_run_log.txt
-        //                    （目录不可写时退到 %TEMP%）；其他平台不落盘
-        //                    （CI 一次跑几百个测试二进制，不该到处留文件）
-        //   ""             → 显式关闭落盘
-        //   其他           → 该路径（相对路径按 **exe 所在目录**解析）
+        //
+        //   log_file == nullptr（默认）→ 自动，见 debug_log / debug_log_in_headless
+        //   log_file == ""             → 显式关闭落盘
+        //   其他                        → 该路径（Windows 相对路径按 exe 目录解析）
         //
         // Init 一开始就把 stderr 重定向过去（截断写 + 无缓冲 ⇒ 崩溃前最后一行也落盘）。
         const char* log_file = nullptr;
+
+        // 是否启用自动 debug 日志（仅 log_file == nullptr 时生效）。
+        // 默认 true：可见窗口的 app 一律落盘。
+        // headless 测试/拍摄默认不落盘（见下一项），避免 CI 几百个测试二进制到处留文件。
+        bool debug_log = true;
+
+        // headless（--capture / 测试）时是否也落盘。默认 false；
+        // 需要在无头拍摄里保留日志的 app 显式置 true。
+        bool debug_log_in_headless = false;
+
+        // 自动日志的单文件大小上限（字节，默认 8 MiB）。
+        // 运行中每帧检查一次，超过就截断并写入一行 marker——
+        // 保证长时间运行时文件体积可控，而不是一直上涨。
+        // 0 = 不限制。调试/测试时可用环境变量 JPOV_DEBUG_LOG_MAX_BYTES
+        // 临时覆盖（只接受十进制字节数；非法值忽略）。
+        size_t debug_log_max_bytes = 8u * 1024u * 1024u;
 
         // debug HUD 的字形放大倍数（整数倍字节点阵缩放，1 = 8x8 原生像素）。
         // 1 是「还能看清」的下限（点阵字体再小就得换 5x7 字模，中文更不可能），
@@ -242,6 +277,10 @@ public:
     //   * Init() 之前 / 从未渲染过一帧时返回默认构造的快照
     //     （帧号、dt、elapsed 均为 0，tsn 为 {0, 0}）。
     const jpov::FrameTime& GetJPOVTime() const { return frame_time_; }
+
+    // 本次 Init 实际使用的 debug 日志路径（空 = 未落盘）。
+    // 用于 HUD / 启动日志 / 用户报告里直接给出"日志在哪"。
+    const std::string& debug_log_path() const { return debug_log_path_; }
 
     // 测量文本以指定字号的绘制宽度（像素），语义与 DrawText2D 的布局推进
     // 完全一致（pen 水平终点 = 光标 X）。委托 Renderer/FontRenderer，用真实
@@ -427,7 +466,8 @@ public:
     // 一帧延迟——需求方按下帧读即可。
     //
     // 未发起过 pick 查询时返回初始状态（hit=false, picking_id=0）。
-    const jpov::PickResult& last_pick() const { return renderer_->last_pick(); }
+    // 实现放在 jpov.cc：Renderer 在本头文件里只有前置声明。
+    const jpov::PickResult& last_pick() const;
 
     // ---- Debug 信息 ----
 
@@ -517,6 +557,9 @@ private:
     jpov::FrameClock frame_clock_;
     jpov::FrameTime frame_time_;
 
+    // 本次 Init 实际落盘的 debug 日志路径（空 = 未落盘）。
+    std::string debug_log_path_;
+
     // ---- Debug HUD 状态 ----
     // DebugInfo 是**引擎自己的一份状态**（不是渲染指令）：Init 填 gpu，每帧填相机/fps。
     jpov::DebugInfo debug_;
@@ -538,8 +581,11 @@ private:
     // 否则会把整台机器的计时器精度一直钉在 1ms（费电，且影响其它进程）。
     bool timer_period_active_ = false;
 #endif
+#ifndef _WIN32
+    // 自动拉起的 Xvfb 子进程（仅 Linux headless）；Windows 分支没有该逻辑。
     pid_t xvfb_pid_    = 0;
     bool  started_xvfb_ = false;
+#endif
     bool  initialized_  = false;
 
     // ---- GLFW 回调（静态转发） ----

@@ -3,7 +3,7 @@
 
 #include <vector>
 
-#include <glog/logging.h>
+#include "tools/jpov/interface/log.h"
 #include <gtest/gtest.h>
 
 namespace jpov {

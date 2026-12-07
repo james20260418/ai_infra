@@ -21,6 +21,8 @@ cc_binary(
     srcs = ["particle_gold.cc"],
     data = ["//tools/jpov:particle_gold_assets"],
     deps = [
+        "//tools/jpov:particle_viewer_app",
+
         "//third_party/stb:stb_image",
         "//tools/jpov:fire_palette",
         "//tools/jpov/include/jpov:jpov",
@@ -43,6 +45,8 @@ cc_test(
         "//tools/jpov:particle_gold_assets",
     ],
     deps = [
+        "//tools/jpov:particle_viewer_app",
+
         "//third_party/stb:stb_image",
         "//tools/jpov:fire_palette",
         "//tools/jpov/include/jpov:jpov",

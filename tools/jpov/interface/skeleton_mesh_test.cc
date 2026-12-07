@@ -14,9 +14,7 @@
 
 #include <gtest/gtest.h>
 
-#include "geom/common/quaternion.h"
-#include "geom/common/vec.h"
-#include "geom/math/mat4.h"
+#include "tools/jpov/interface/geom.h"
 #include "tools/jpov/interface/mesh.h"
 #include "tools/jpov/interface/mixamo23_skeleton.h"
 #include "tools/jpov/interface/skeleton_mesh.h"
@@ -39,19 +37,19 @@ using jpov::Vec3f;
 constexpr float kRootRodRadiusScaleSpec = 1.0f / 3.0f;
 
 // 沿拓扑序算每关节在骨架空间下的 bind 变换（pose 恒等）。
-std::vector<geom::math::Mat4> ComputeJointWorldBind(const SkeletonType& type) {
+std::vector<jpov::math::Mat4> ComputeJointWorldBind(const SkeletonType& type) {
     const size_t n = type.joints.size();
-    std::vector<geom::math::Mat4> jw(n);
+    std::vector<jpov::math::Mat4> jw(n);
     for (size_t j = 0; j < n; ++j) {
-        const geom::Quaternion<float> bind =
-            type.bind_rotation.empty() ? geom::Quaternion<float>::Identity()
+        const jpov::Quaternion<float> bind =
+            type.bind_rotation.empty() ? jpov::Quaternion<float>::Identity()
                                        : type.bind_rotation[j];
-        const geom::math::Mat4 local =
-            geom::math::JointLocalRest(type.joints[j].rest_offset, bind);
+        const jpov::math::Mat4 local =
+            jpov::math::JointLocalRest(type.joints[j].rest_offset, bind);
         const int p = type.joints[j].parent;
         jw[j] = (p == jpov::kSkeletonNoParent)
                     ? local
-                    : geom::math::Mat4Mul(jw[static_cast<size_t>(p)], local);
+                    : jpov::math::Mat4Mul(jw[static_cast<size_t>(p)], local);
     }
     return jw;
 }
@@ -133,7 +131,7 @@ TEST(SkeletonMesh, RodEndpointsMatchJointPositions) {
     const SkeletonPose pose = SkeletonPose::Identity(type.bone_count());
     const MeshData mesh = jpov::BuildBoneMeshInBoneSpace(type, pose, 0.04f);
 
-    const std::vector<geom::math::Mat4> jw = ComputeJointWorldBind(type);
+    const std::vector<jpov::math::Mat4> jw = ComputeJointWorldBind(type);
     constexpr float kRadius = 0.04f;   // 与 BuildBoneMeshInBoneSpace 传入值一致
 
     // 杆是逐骨 append 的，顶点按骨顺序排列：第 k 根杆占 [24k, 24k+24)。
@@ -157,11 +155,11 @@ TEST(SkeletonMesh, RodEndpointsMatchJointPositions) {
 
         // 期望杆中心 = 父关节与子关节位置的中点（骨架空间）。
         const int p = type.joints[j].parent;
-        const Vec3f child_pos = geom::math::Mat4TranslationOf(jw[j]);
+        const Vec3f child_pos = jpov::math::Mat4TranslationOf(jw[j]);
         const Vec3f parent_pos =
             (p == jpov::kSkeletonNoParent)
                 ? Vec3f(0.0f, 0.0f, 0.0f)  // 根：父系 = 骨架空间原点
-                : geom::math::Mat4TranslationOf(jw[static_cast<size_t>(p)]);
+                : jpov::math::Mat4TranslationOf(jw[static_cast<size_t>(p)]);
         const Vec3f expect_center((parent_pos.x() + child_pos.x()) * 0.5f,
                                   (parent_pos.y() + child_pos.y()) * 0.5f,
                                   (parent_pos.z() + child_pos.z()) * 0.5f);
@@ -407,7 +405,7 @@ TEST(SkeletonMesh, RootRodThinWithTinyStubRoot) {
 // ⚠️ 不能像合成用例那样"量到 Y 轴的距离"：glb 的 Hips 杆被 Root 的 bind 旋转掰了角度，
 //    量到 Y 轴会把轴向长度也算进去（实测 0.0270 vs 真值 0.0236，误判为"没收窄"）。
 float RodHalfDiagonal(const SkeletonType& type,
-                      const std::vector<geom::math::Mat4>& jw,
+                      const std::vector<jpov::math::Mat4>& jw,
                       const MeshData& mesh, size_t joint, size_t base) {
     const int par = type.joints[joint].parent;
     const Vec3f a = (par == jpov::kSkeletonNoParent)
@@ -451,7 +449,7 @@ TEST(SkeletonMesh, HipsRodThinOnRealSkeletons) {
                 ++drawn_before;
             }
         }
-        const std::vector<geom::math::Mat4> jw = ComputeJointWorldBind(type);
+        const std::vector<jpov::math::Mat4> jw = ComputeJointWorldBind(type);
         EXPECT_NEAR(RodHalfDiagonal(type, jw, mesh, static_cast<size_t>(hips),
                                     24u * drawn_before),
                     std::sqrt(2.0f) * kR * kRootRodRadiusScaleSpec, 1e-4f)

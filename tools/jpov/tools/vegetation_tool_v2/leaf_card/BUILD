@@ -29,6 +29,8 @@ cc_binary(
     name = "jpov_leaf_card",
     srcs = ["jpov_leaf_card.cc"],
     deps = [
+        "//tools/jpov/tools/vegetation_tool_v2/leaf_card:leaf_card_spec",
+
         ":leaf_card_normalize",
         "//third_party/stb:stb_image",
         "//third_party/stb:stb_image_write",
@@ -40,6 +42,8 @@ cc_test(
     name = "leaf_card_normalize_test",
     srcs = ["leaf_card_normalize_test.cc"],
     deps = [
+        "//tools/jpov/tools/vegetation_tool_v2/leaf_card:leaf_card_spec",
+
         ":leaf_card_normalize",
         "@gtest//:gtest_main",
     ],

@@ -11,6 +11,8 @@ cc_library(
     hdrs = ["sp_ui.h"],
     visibility = ["//visibility:public"],
     deps = [
+        "//tools/jpov/interface:geom",
+
         "//tools/jpov/interface:input_snapshot",
         "//tools/jpov/interface:pbr_material",
         "//tools/jpov/interface:render_command",

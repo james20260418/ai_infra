@@ -35,7 +35,7 @@
 #include <cmath>
 #include <string>
 
-#include <glog/logging.h>
+#include "tools/jpov/interface/log.h"
 
 #include "tools/jpov/interface/mesh.h"
 #include "tools/jpov/interface/pbr_material.h"
@@ -67,8 +67,8 @@ inline constexpr Color kAxisFrameColorZ = {0.0f, 0.0f, 1.0f, 1.0f};
 
 // 单位轴向（索引 0/1/2 = X/Y/Z）。
 inline Vec3f AxisFrameDirection(int axis_index) {
-    CHECK_GE(axis_index, 0);
-    CHECK_LT(axis_index, 3);
+    JPOV_CHECK_GE(axis_index, 0);
+    JPOV_CHECK_LT(axis_index, 3);
     switch (axis_index) {
         case 0: return Vec3f(1.0f, 0.0f, 0.0f);
         case 1: return Vec3f(0.0f, 1.0f, 0.0f);
@@ -78,8 +78,8 @@ inline Vec3f AxisFrameDirection(int axis_index) {
 
 // 三轴颜色（索引 0/1/2 = X/Y/Z）。
 inline Color AxisFrameColor(int axis_index) {
-    CHECK_GE(axis_index, 0);
-    CHECK_LT(axis_index, 3);
+    JPOV_CHECK_GE(axis_index, 0);
+    JPOV_CHECK_LT(axis_index, 3);
     switch (axis_index) {
         case 0: return kAxisFrameColorX;
         case 1: return kAxisFrameColorY;
@@ -89,8 +89,8 @@ inline Color AxisFrameColor(int axis_index) {
 
 // 三轴标签文本（索引 0/1/2 = X/Y/Z）。
 inline const char* AxisFrameLabel(int axis_index) {
-    CHECK_GE(axis_index, 0);
-    CHECK_LT(axis_index, 3);
+    JPOV_CHECK_GE(axis_index, 0);
+    JPOV_CHECK_LT(axis_index, 3);
     switch (axis_index) {
         case 0: return "X";
         case 1: return "Y";
@@ -142,8 +142,8 @@ inline MeshData MakeAxisFrameBarMesh() {
 // Pre-condition: cmds != nullptr；bar_mesh_id > 0。
 inline void DrawAxisFrame(RenderCommandList* cmds, uint32_t bar_mesh_id,
                           const Vec3f& origin, const std::string& font_alias) {
-    CHECK(cmds != nullptr) << "DrawAxisFrame: cmds 不能为空";
-    CHECK_GT(bar_mesh_id, 0u) << "DrawAxisFrame: bar_mesh_id 必须 > 0";
+    JPOV_CHECK(cmds != nullptr) << "DrawAxisFrame: cmds 不能为空";
+    JPOV_CHECK_GT(bar_mesh_id, 0u) << "DrawAxisFrame: bar_mesh_id 必须 > 0";
 
     const float half_h = 0.5f * kAxisFrameBarHeight;
 

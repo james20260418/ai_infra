@@ -1,3 +1,4 @@
+#include <glog/logging.h>
 // JPOV SsrRenderer —— 屏幕空间反射 v2（体素桩模型 + 区间重叠判据）
 //
 // 设计：docs/jpov_ssr_v2_design.md。本文件的每条结论都能在那份文档里找到出处，

@@ -25,6 +25,7 @@
 
 #include "tools/jpov/interface/skeleton_types.h"
 #include "tools/jpov/src/skeleton/skeleton_manager.h"
+#include "tools/jpov/interface/geom.h"
 
 namespace jpov {
 namespace {
@@ -38,7 +39,7 @@ SkeletonType ToySkeleton() {
         j.rest_offset = {0.0f, len, 0.0f};
         j.name = name;
         t.joints.push_back(j);
-        t.bind_rotation.push_back(geom::Quaternion<float>::Identity());
+        t.bind_rotation.push_back(jpov::Quaternion<float>::Identity());
     };
     add(kSkeletonNoParent, 1.0f, "mixamorig:Hips");
     add(0, 0.5f, "mixamorig:LeftUpLeg");

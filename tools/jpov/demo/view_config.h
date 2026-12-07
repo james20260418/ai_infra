@@ -18,6 +18,7 @@
 #include <cmath>
 
 #include "tools/jpov/include/jpov/jpov.h"
+#include <glog/logging.h>
 
 namespace jpov_viewer {
 

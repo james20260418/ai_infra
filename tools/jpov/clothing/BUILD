@@ -92,6 +92,7 @@ cc_library(
         "//geom/3d:triangle_3",
         "//geom/3d:triangle_matcher_3d",
         "//tools/jpov/interface:mesh",
+        "//tools/jpov/src:geom_bridge",
         "@glog_static//:glog",
     ],
     copts = ["-std=c++20"],
@@ -118,6 +119,8 @@ cc_library(
     hdrs = ["mesh_hole_fill.h"],
     visibility = ["//visibility:public"],
     deps = [
+        "//tools/jpov/interface:geom",
+
         "//tools/jpov/interface:mesh",
         "@glog_static//:glog",
     ],
@@ -130,6 +133,10 @@ cc_library(
     hdrs = ["random_pose_driver.h"],
     visibility = ["//visibility:public"],
     deps = [
+        "//tools/jpov/interface:geom",
+
+        "//geom/common:vec",
+
         "//geom/common:quaternion",
         "//tools/jpov/interface:skeleton_types",
         "@glog_static//:glog",
@@ -170,6 +177,12 @@ cc_library(
     ],
     visibility = ["//visibility:public"],
     deps = [
+        "//tools/jpov/interface:geom",
+
+        "//geom/common:quaternion",
+        "//geom/common:vec",
+        "//tools/jpov/interface:render_command",
+
         ":base_color_alpha",
         ":brush_tool",
         ":clothing_axis_input",
@@ -235,6 +248,8 @@ cc_test(
     name = "random_pose_driver_test",
     srcs = ["random_pose_driver_test.cc"],
     deps = [
+        "//tools/jpov/interface:geom",
+
         ":random_pose_driver",
         "//geom/common:quaternion",
         "//tools/jpov/interface:skeleton_types",
@@ -325,6 +340,7 @@ cc_test(
         "//geom/3d:triangle_3",
         "//geom/3d:triangle_matcher_3d",
         "//tools/jpov/interface:mesh",
+        "//tools/jpov/src:geom_bridge",
         "@glog_static//:glog",
         "@gtest//:gtest_main",
     ],

@@ -25,10 +25,8 @@
 #include <array>
 #include <cstdint>
 
-#include <glog/logging.h>
-#include "geom/common/quaternion.h"
-#include "geom/common/vec.h"
-#include "geom/math/mat4.h"
+#include "tools/jpov/interface/log.h"
+#include "tools/jpov/interface/geom.h"
 
 #include "tools/jpov/interface/mesh.h"
 #include "tools/jpov/interface/skeleton_types.h"
@@ -68,11 +66,11 @@ inline constexpr float kRootRodRadiusScale = 1.0f / 3.0f;
 //   joint ∈ [0, dst 所属骨架 bone_count)。
 //   调用方负责保证 dst 的 flags 已含 kPosition|kNormal|kJoints（不一致会被 Validate() 拦下）。
 inline void AppendBoneBox(MeshData* dst, const MeshData& src, int32_t joint) {
-    CHECK(dst != nullptr) << "AppendBoneBox: dst 不能为空";
-    CHECK_GE(joint, 0) << "AppendBoneBox: joint 索引不能为负，收到 " << joint;
-    CHECK(MeshHasFlag(src.flags, MeshVertexFlags::kPosition))
+    JPOV_CHECK(dst != nullptr) << "AppendBoneBox: dst 不能为空";
+    JPOV_CHECK_GE(joint, 0) << "AppendBoneBox: joint 索引不能为负，收到 " << joint;
+    JPOV_CHECK(MeshHasFlag(src.flags, MeshVertexFlags::kPosition))
         << "AppendBoneBox: src 必须含 kPosition";
-    CHECK(MeshHasFlag(src.flags, MeshVertexFlags::kNormal))
+    JPOV_CHECK(MeshHasFlag(src.flags, MeshVertexFlags::kNormal))
         << "AppendBoneBox: src 必须含 kNormal（火柴人法线用于光照）";
 
     const uint32_t base = static_cast<uint32_t>(dst->positions.size());
@@ -91,7 +89,7 @@ inline void AppendBoneBox(MeshData* dst, const MeshData& src, int32_t joint) {
     }
     for (uint32_t idx : src.indices) {
         // 防住手工构造的坏 mesh：越界索引重映射后会指向 dst 里其它骨的顶点（静默错位）。
-        CHECK_LT(idx, src_vcount)
+        JPOV_CHECK_LT(idx, src_vcount)
             << "AppendBoneBox: src.indices 越界（" << idx << " >= " << src_vcount << "）";
         dst->indices.push_back(base + idx);
     }
@@ -122,23 +120,23 @@ inline void AppendBoneBox(MeshData* dst, const MeshData& src, int32_t joint) {
 //   pose   —— 骨骼姿态；决定每骨的朝向。送 SkeletonPose::Identity(type.bone_count())
 //             即得 T-pose 火柴人（bind 朝向已烘进 SkeletonType，pose 不再叠旋转）。
 //             须满足 pose.bone_count == type.bone_count()。
-//   radius —— 骨杆半宽（米）。必须 > 0，非法值 LOG(FATAL)（不 fallback，见工程约定）。
+//   radius —— 骨杆半宽（米）。必须 > 0，非法值 JPOV_LOG_FATAL()（不 fallback，见工程约定）。
 //
 // Pre-condition: type.Validate() 通过；pose.bone_count == type.bone_count()；radius > 0。
 inline MeshData BuildBoneMeshInBoneSpace(const SkeletonType& type,
                                          const SkeletonPose& pose,
                                          float radius = kDefaultBoneRadius) {
     type.Validate();
-    CHECK_EQ(pose.bone_count, type.bone_count())
+    JPOV_CHECK_EQ(pose.bone_count, type.bone_count())
         << "BuildBoneMeshInBoneSpace: pose.bone_count(" << pose.bone_count
         << ") 必须 == type.bone_count(" << type.bone_count() << ")";
-    CHECK_GT(radius, 0.0f)
+    JPOV_CHECK_GT(radius, 0.0f)
         << "BuildBoneMeshInBoneSpace: radius(半宽,米) 必须 >0，收到 " << radius;
 
     const size_t n = type.joints.size();
     // pose.joint_rotation 为空 = 走 rest（隐式全恒等），与 skeleton_types.h 语义一致。
     if (!pose.joint_rotation.empty()) {
-        CHECK_EQ(pose.joint_rotation.size(), n)
+        JPOV_CHECK_EQ(pose.joint_rotation.size(), n)
             << "BuildBoneMeshInBoneSpace: pose.joint_rotation 尺寸 "
             << pose.joint_rotation.size() << " 应 == 骨数 " << n;
     }
@@ -152,7 +150,7 @@ inline MeshData BuildBoneMeshInBoneSpace(const SkeletonType& type,
     //    不加这项 ⇒ 火柴人**只能表现姿态，不能表现位移**（原地滑步），且拿它当
     //    “重定向效果”的 CPU 自查手段会看不见 root_offset 的问题（曾经因此漏掉单位 bug）。
     //    非根骨没有平移自由度（SkeletonPose 契约 = 只驱动旋转），故只对根生效。
-    std::vector<geom::math::Mat4> jw(n);
+    std::vector<jpov::math::Mat4> jw(n);
     for (size_t j = 0; j < n; ++j) {
         const bool is_root = (type.joints[j].parent == kSkeletonNoParent);
         Vec3f off = type.joints[j].rest_offset;
@@ -160,19 +158,19 @@ inline MeshData BuildBoneMeshInBoneSpace(const SkeletonType& type,
             off = Vec3f(off.x() + pose.root_offset.x(), off.y() + pose.root_offset.y(),
                         off.z() + pose.root_offset.z());
         }
-        const geom::Quaternion<float> bind =
-            type.bind_rotation.empty() ? geom::Quaternion<float>::Identity()
+        const jpov::Quaternion<float> bind =
+            type.bind_rotation.empty() ? jpov::Quaternion<float>::Identity()
                                        : type.bind_rotation[j];
-        const geom::Quaternion<float> rot =
-            pose.joint_rotation.empty() ? geom::Quaternion<float>::Identity()
+        const jpov::Quaternion<float> rot =
+            pose.joint_rotation.empty() ? jpov::Quaternion<float>::Identity()
                                         : pose.joint_rotation[j];
-        const geom::math::Mat4 local = geom::math::JointLocal(off, bind, rot);
+        const jpov::math::Mat4 local = jpov::math::JointLocal(off, bind, rot);
         const int p = type.joints[j].parent;
         if (p == kSkeletonNoParent) {
             jw[j] = local;
         } else {
-            CHECK_GE(p, 0);
-            jw[j] = geom::math::Mat4Mul(jw[static_cast<size_t>(p)], local);
+            JPOV_CHECK_GE(p, 0);
+            jw[j] = jpov::math::Mat4Mul(jw[static_cast<size_t>(p)], local);
         }
     }
 
@@ -195,8 +193,8 @@ inline MeshData BuildBoneMeshInBoneSpace(const SkeletonType& type,
         bool first_drawable = true;
         for (int p = type.joints[j].parent; p != kSkeletonNoParent;
              p = type.joints[static_cast<size_t>(p)].parent) {
-            CHECK_GE(p, 0);
-            CHECK_LT(p, static_cast<int>(j))  // 拓扑序（Validate 已保证，此处防御）
+            JPOV_CHECK_GE(p, 0);
+            JPOV_CHECK_LT(p, static_cast<int>(j))  // 拓扑序（Validate 已保证，此处防御）
                 << "BuildBoneMeshInBoneSpace: joint[" << j << "] 的父链非拓扑序";
             if (type.joints[static_cast<size_t>(p)].rest_offset.Norm() >=
                 kDegenerateRodLength) {
@@ -223,9 +221,9 @@ inline MeshData BuildBoneMeshInBoneSpace(const SkeletonType& type,
 
         // 父关节的骨架空间变换（根则用单位变换，即骨架空间自身）。
         const int p = type.joints[j].parent;
-        geom::math::Mat4 parent_xform = geom::math::Mat4Identity();
+        jpov::math::Mat4 parent_xform = jpov::math::Mat4Identity();
         if (p != kSkeletonNoParent) {
-            CHECK_GE(p, 0);
+            JPOV_CHECK_GE(p, 0);
             parent_xform = jw[static_cast<size_t>(p)];
         }
 
@@ -257,10 +255,10 @@ inline MeshData BuildBoneMeshInBoneSpace(const SkeletonType& type,
         // rod 的顶点此刻在父系；施加父关节变换 → 骨架空间。
         // （父变换是刚体变换，法线用左上 3x3 旋转部分即可；此处 JW 由正交旋转+平移构成。）
         for (Vec3f& pos : rod.positions) {
-            pos = geom::math::Mat4TransformPoint(parent_xform, pos);
+            pos = jpov::math::Mat4TransformPoint(parent_xform, pos);
         }
         for (Vec3f& nrm : rod.normals) {
-            nrm = geom::math::Mat4TransformVector(parent_xform, nrm);
+            nrm = jpov::math::Mat4TransformVector(parent_xform, nrm);
         }
 
         AppendBoneBox(&out, rod, static_cast<int32_t>(j));

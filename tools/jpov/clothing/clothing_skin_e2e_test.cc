@@ -25,6 +25,7 @@
 #include "tools/jpov/interface/skeleton_types.h"
 #include "tools/jpov/src/gltf_loader.h"
 #include "tools/jpov/src/gltf_saver.h"
+#include <glog/logging.h>
 
 namespace jpov {
 namespace clothing {

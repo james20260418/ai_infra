@@ -79,10 +79,6 @@ namespace water {
 inline constexpr const char* kWaterSkinV2CommonGlsl = R"glsl(
 in vec2 vNdc;
 
-layout(location = 0) out vec4  oAccum;    // (C, α)：C 为预乘色（S 个样本的平均）
-layout(location = 1) out float oReveal;   // α 本身
-layout(location = 3) out float oDepth;    // t · α（**射线距离**，不是视轴深度）
-
 uniform vec2  uViewport;     // 3D FBO 尺寸（把 gl_FragCoord 换成 uv 采场景深度）
 uniform vec3  uCamPos;       // 相机世界位置（y 是绝对高度；xz 只用于平面求交与深度）
 // 相机在同一帧的**波浪局部系**里的 xz（= cam.xz − origin，CPU 用 double 减）。
@@ -396,7 +392,23 @@ SkinV2SampleGeom SkinV2SampleAt(WaterSurfaceV2 s, int i, int sample_count) {
     return g;
 }
 
+)glsl";
+
+// ───────────── WBO 输出声明（只给水上/水下着色趟用）─────────────
+//
+// **不能**放进 kWaterSkinV2CommonGlsl：SSR 的 query 趟也复用 Common 里的几何函数，
+// 但 query 自己声明 location 0/1/2（oQueryDepth/oQueryNormal/oQueryRough）。
+// 两边都声明 location 0/1 ⇒ NVIDIA 驱动直接报
+//   error C7599: (location = 0) already used
+// （Mesa/llvmpipe 宽容，曾在 Linux 上一直没暴露）。
+// 因此把 WBO 输出抽成单独片段，只由 above/below（及其 debug）拼装。
+inline constexpr const char* kWaterSkinV2WboOutputsGlsl = R"glsl(
+layout(location = 0) out vec4  oAccum;    // (C, α)：C 为预乘色（S 个样本的平均）
+layout(location = 1) out float oReveal;   // α 本身
+layout(location = 3) out float oDepth;    // t · α（**射线距离**，不是视轴深度）
+
 // WBO 发射（生产程序唯一出口）。att3 必须是**射线距离** t（见 water_skin_shader.h 顶部）。
+// 与输出声明一起放在本片段：query 趟不引用 EmitWBO，也就不需要这些 out 变量。
 void EmitWBO(vec3 C, float alpha, float t) {
     oAccum  = vec4(C, alpha);
     oReveal = alpha;

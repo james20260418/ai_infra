@@ -6,6 +6,9 @@ cc_test(
     name = "jpov_ui_s0_test",
     srcs = ["jpov_ui_s0_test.cc"],
     deps = [
+        "//tools/jpov/interface:input_snapshot",
+        "//tools/jpov/interface:render_command",
+
         "//tools/jpov/interface:ui",
         "@glog_static//:glog",
     ],
@@ -20,6 +23,9 @@ cc_test(
     name = "jpov_ui_s1_test",
     srcs = ["jpov_ui_s1_test.cc"],
     deps = [
+        "//tools/jpov/interface:input_snapshot",
+        "//tools/jpov/interface:render_command",
+
         "//tools/jpov/interface:ui",
         "@glog_static//:glog",
     ],
@@ -34,6 +40,9 @@ cc_test(
     name = "jpov_ui_s2_test",
     srcs = ["jpov_ui_s2_test.cc"],
     deps = [
+        "//tools/jpov/interface:input_snapshot",
+        "//tools/jpov/interface:render_command",
+
         "//tools/jpov/interface:ui",
         "@glog_static//:glog",
     ],
@@ -48,6 +57,9 @@ cc_test(
     name = "jpov_ui_s3_test",
     srcs = ["jpov_ui_s3_test.cc"],
     deps = [
+        "//tools/jpov/interface:input_snapshot",
+        "//tools/jpov/interface:render_command",
+
         "//tools/jpov/interface:ui",
         "@glog_static//:glog",
     ],
@@ -62,6 +74,9 @@ cc_test(
     name = "jpov_ui_s4_test",
     srcs = ["jpov_ui_s4_test.cc"],
     deps = [
+        "//tools/jpov/interface:input_snapshot",
+        "//tools/jpov/interface:render_command",
+
         "//tools/jpov/interface:ui",
         "@glog_static//:glog",
     ],
@@ -76,6 +91,9 @@ cc_test(
     name = "jpov_ui_s5_test",
     srcs = ["jpov_ui_s5_test.cc"],
     deps = [
+        "//tools/jpov/interface:input_snapshot",
+        "//tools/jpov/interface:render_command",
+
         "//tools/jpov/interface:ui",
         "@glog_static//:glog",
     ],
@@ -90,6 +108,9 @@ cc_test(
     name = "jpov_ui_s6_test",
     srcs = ["jpov_ui_s6_test.cc"],
     deps = [
+        "//tools/jpov/interface:input_snapshot",
+        "//tools/jpov/interface:render_command",
+
         "//tools/jpov/interface:ui",
         "@glog_static//:glog",
     ],
@@ -104,6 +125,10 @@ cc_test(
     name = "jpov_ui_s7_test",
     srcs = ["jpov_ui_s7_test.cc"],
     deps = [
+        "//tools/jpov/interface:input_snapshot",
+        "//tools/jpov/interface:render_command",
+        "//tools/jpov/interface:ui",
+
         "//tools/jpov:ui_demo_panel",
         "@glog_static//:glog",
     ],
@@ -118,6 +143,9 @@ cc_test(
     name = "jpov_ui_popup_occlusion_test",
     srcs = ["jpov_ui_popup_occlusion_test.cc"],
     deps = [
+        "//tools/jpov/interface:input_snapshot",
+        "//tools/jpov/interface:render_command",
+
         "//tools/jpov/interface:ui",
         "@glog_static//:glog",
     ],
@@ -131,6 +159,9 @@ cc_test(
     name = "jpov_ui_accordion_test",
     srcs = ["jpov_ui_accordion_test.cc"],
     deps = [
+        "//tools/jpov/interface:input_snapshot",
+        "//tools/jpov/interface:render_command",
+
         "//tools/jpov/interface:ui",
         "@glog_static//:glog",
     ],

@@ -20,7 +20,7 @@
 #include <glog/logging.h>
 #include <gtest/gtest.h>
 
-#include "geom/common/vec.h"
+#include "tools/jpov/interface/geom.h"
 #include "tools/jpov/interface/mesh.h"
 
 namespace {
@@ -28,7 +28,7 @@ namespace {
 using jpov::MeshData;
 using jpov::MeshVertexFlags;
 using jpov::soft_mesh_simulator::IsPointInMesh;
-using Vec3f = geom::Vec3<float>;
+using Vec3f = jpov::Vec3f;
 
 // 便捷：按分量构造查询点。
 Vec3f P(float x, float y, float z) {

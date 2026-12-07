@@ -117,6 +117,7 @@
 #include <vector>
 
 #include <glog/logging.h>
+#include "tools/jpov/interface/geom.h"
 
 #include "tools/jpov/assets/models/models_path.h"
 #include "tools/jpov/clothing/base_color_alpha.h"

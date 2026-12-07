@@ -63,9 +63,6 @@ if [ "$BUILD_WINDOWS" -eq 1 ]; then
     echo "==> 1b. 编译 Windows 版 jpov_fbx_viewer.exe（MinGW 交叉编译）"
     bazel build //tools/jpov/demo/fbx_viewer:jpov_fbx_viewer.exe --config=windows 2>&1
     cp -v "$BAZEL_BIN/jpov_fbx_viewer.exe" "$OUTPUT_DIR/jpov_fbx_viewer.exe"
-    # 本地代码签名（可选）：消除 SmartScreen「未查到此应用的发布信息」。
-    # 没有 osslsigncode 时脚本自己静默跳过，不阻塞构建。
-    "$SCRIPT_DIR/sign_windows_exe.sh" "$OUTPUT_DIR/jpov_fbx_viewer.exe" || true
     echo "OK: Windows 编译完成"
 fi
 

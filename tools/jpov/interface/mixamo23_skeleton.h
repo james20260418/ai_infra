@@ -34,9 +34,8 @@
 #ifndef JPOV_INTERFACE_MIXAMO23_SKELETON_H_
 #define JPOV_INTERFACE_MIXAMO23_SKELETON_H_
 
-#include <glog/logging.h>
-#include "geom/common/quaternion.h"
-#include "geom/common/vec.h"
+#include "tools/jpov/interface/log.h"
+#include "tools/jpov/interface/geom.h"
 #include "tools/jpov/interface/skeleton_types.h"
 
 namespace jpov {
@@ -53,7 +52,7 @@ inline constexpr int kMixamo23BoneCount = 23;
 //
 // 参数：
 //   height —— **骨骼身高**（米，脚底到头顶，不含皮）。必须 > 0。
-//             默认 1.75 为常见成年人身高；传 0 或负值 → LOG(FATAL)（不 fallback，见工程约定）。
+//             默认 1.75 为常见成年人身高；传 0 或负值 → JPOV_LOG_FATAL()（不 fallback，见工程约定）。
 //
 // 返回：SkeletonType{ joints(23 骨树 + rest_offset) , bind_rotation(23 个官方朝向) }。
 //   - 骨名用 `mixamorig:*`（与 FBX 动画源同名，便于按名对位；Root 无名，是包装层）。
@@ -64,7 +63,7 @@ inline constexpr int kMixamo23BoneCount = 23;
 // 配套 T-pose：`SkeletonPose::Identity(type.bone_count())`（本骨架 bind 朝向已含 T-pose 姿态，
 //   pose 不再叠旋转，故全恒等 pose 驱动出 T-pose）。
 inline SkeletonType Mixamo23Skeleton(float height = 1.75f) {
-    CHECK_GT(height, 0.0f)
+    JPOV_CHECK_GT(height, 0.0f)
         << "Mixamo23Skeleton: height(骨骼身高,米) 必须 >0，收到 " << height;
 
     const float k = height / kMixamoOfficialBoneHeight;  // 对官方比例的整体缩放
@@ -126,7 +125,7 @@ inline SkeletonType Mixamo23Skeleton(float height = 1.75f) {
         type.joints.push_back(std::move(j));
         // bind_rotation 与尺度无关，原样收（表内已是单位四元数）。
         type.bind_rotation.push_back(
-            geom::Quaternion<float>(e.rx, e.ry, e.rz, e.rw));
+            jpov::Quaternion<float>(e.rx, e.ry, e.rz, e.rw));
     }
     type.Validate();
     return type;

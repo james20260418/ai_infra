@@ -42,6 +42,7 @@
 #include "tools/jpov/demo/view_config.h"
 #include "tools/jpov/demo/viewer_app.h"   // 复用 kViewerWidth/Height/Fps/FontAlias
 #include "tools/jpov/interface/ui.h"
+#include <glog/logging.h>
 
 namespace jpov_skylight {
 

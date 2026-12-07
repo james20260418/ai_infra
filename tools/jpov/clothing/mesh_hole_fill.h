@@ -37,6 +37,7 @@
 #include <glog/logging.h>
 
 #include "tools/jpov/interface/mesh.h"
+#include "tools/jpov/interface/geom.h"
 
 namespace jpov {
 namespace clothing {
@@ -75,7 +76,7 @@ struct HoleFillStats {
 
 namespace mesh_hole_fill_detail {
 
-using V3d = geom::Vec3<double>;
+using V3d = jpov::Vec3<double>;
 
 inline V3d ToV3d(const Vec3f& p) {
     return V3d(static_cast<double>(p.x()), static_cast<double>(p.y()),

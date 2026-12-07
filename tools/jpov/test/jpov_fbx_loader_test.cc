@@ -21,10 +21,11 @@
 #include <glog/logging.h>
 
 #include "tools/jpov/src/fbx_loader.h"
+#include "tools/jpov/interface/geom.h"
 
 namespace {
 
-bool IsUnit(const geom::Quaternion<float>& q, float eps = 1e-3f) {
+bool IsUnit(const jpov::Quaternion<float>& q, float eps = 1e-3f) {
     return std::fabs(q.NormSqr() - 1.0f) < eps;
 }
 
@@ -129,7 +130,7 @@ int main(int argc, char** argv) {
         const size_t i_sh = idx_of("mixamorig:LeftShoulder");
         CHECK_LT(i_sh, nb) << "骨架应含 mixamorig:LeftShoulder";
         constexpr float kRadToDeg = 180.0f / 3.14159265358979323846f;
-        const geom::Quaternion<float>& q_sh = clip.frames[0].joint_rotation[i_sh];
+        const jpov::Quaternion<float>& q_sh = clip.frames[0].joint_rotation[i_sh];
         const float sh_angle_deg =
             2.0f * std::acos(std::min(1.0f, std::fabs(q_sh.w))) * kRadToDeg;
         CHECK_LT(sh_angle_deg, 20.0f)
@@ -144,7 +145,7 @@ int main(int argc, char** argv) {
         //     → |dot|≈0.994 → 必失败。
         const size_t i_arm = idx_of("mixamorig:LeftArm");
         CHECK_LT(i_arm, nb) << "骨架应含 mixamorig:LeftArm";
-        const geom::Quaternion<float> q_expect(0.446811f, 0.388092f, 0.238530f, 0.769966f);
+        const jpov::Quaternion<float> q_expect(0.446811f, 0.388092f, 0.238530f, 0.769966f);
         const float dot =
             std::fabs(clip.frames[0].joint_rotation[i_arm].Dot(q_expect));
         CHECK_GT(dot, 0.9995f)

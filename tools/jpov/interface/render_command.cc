@@ -7,6 +7,10 @@
 
 #include <utility>
 
+// 实现文件可以直接用 glog（LOG_EVERY_N 这类限流宏不在公共日志门面里）。
+// glog 只出现在 .cc，不会泄漏到公开头文件。
+#include <glog/logging.h>
+
 #include "tools/jpov/interface/gltf_object.h"
 
 namespace jpov {
@@ -43,7 +47,7 @@ void RenderCommandList::Clear() {
 
 void RenderCommandList::DrawPolyline(const std::vector<Vec2f>& vertices,
                                      const Color& color, float line_width) {
-    CHECK_GT(line_width, 0.0f);
+    JPOV_CHECK_GT(line_width, 0.0f);
     int idx = static_cast<int>(polyline2d.size());
     polyline2d.push_back({vertices, color, line_width});
     order.emplace_back(DrawCommandType::kPolyline2D, idx);
@@ -58,7 +62,7 @@ void RenderCommandList::DrawRect(const Vec2f& pos, const Vec2f& size,
 
 void RenderCommandList::DrawCircle(const Vec2f& center, float radius,
                                     const Color& color) {
-    CHECK_GT(radius, 0.0f);
+    JPOV_CHECK_GT(radius, 0.0f);
     int idx = static_cast<int>(circle2d.size());
     circle2d.push_back({center, radius, color});
     order.emplace_back(DrawCommandType::kCircle2D, idx);
@@ -68,7 +72,7 @@ void RenderCommandList::DrawText(const std::string& text, const Vec2f& pos,
                                   float font_size, const Color& color,
                                   TextAlignment alignment,
                                   const std::string& font_alias) {
-    CHECK_GT(font_size, 0.0f);
+    JPOV_CHECK_GT(font_size, 0.0f);
     int idx = static_cast<int>(text2d.size());
     text2d.push_back({text, pos, font_size, color, alignment, font_alias});
     order.emplace_back(DrawCommandType::kText2D, idx);
@@ -76,7 +80,7 @@ void RenderCommandList::DrawText(const std::string& text, const Vec2f& pos,
 
 void RenderCommandList::DrawLine3D(const Vec3f& p1, const Vec3f& p2,
                                     const Color& color, float width) {
-    CHECK_GT(width, 0.0f);
+    JPOV_CHECK_GT(width, 0.0f);
     int idx = static_cast<int>(line3d.size());
     line3d.push_back({p1, p2, color, width});
     order.emplace_back(DrawCommandType::kLine3D, idx);
@@ -108,7 +112,7 @@ void RenderCommandList::DrawText3D(const std::string& text,
                                     const Color& color,
                                     const std::string& font_alias,
                                     TextAlignment alignment) {
-    CHECK_GT(font_height_world, 0.0f)
+    JPOV_CHECK_GT(font_height_world, 0.0f)
         << "DrawText3D: font_height_world 必须 > 0（世界米；想按像素配字号请先用 "
            "PixelsPerMeterAt() 换算）";
 
@@ -120,8 +124,8 @@ void RenderCommandList::DrawText3D(const std::string& text,
     const float u_len = std::sqrt(up_direction.x()*up_direction.x() +
                                   up_direction.y()*up_direction.y() +
                                   up_direction.z()*up_direction.z());
-    CHECK_GT(f_len, 1e-8f) << "DrawText3D: face_direction 不能为零向量";
-    CHECK_GT(u_len, 1e-8f) << "DrawText3D: up_direction 不能为零向量";
+    JPOV_CHECK_GT(f_len, 1e-8f) << "DrawText3D: face_direction 不能为零向量";
+    JPOV_CHECK_GT(u_len, 1e-8f) << "DrawText3D: up_direction 不能为零向量";
 
     Text3DCommand cmd;
     cmd.text = text;
@@ -151,11 +155,11 @@ void RenderCommandList::DrawStrip2D(const std::vector<Vec2f>& vertices,
 
 void RenderCommandList::DrawRoundRect(const Vec2f& pos, const Vec2f& size,
                                        float radius, const Color& color) {
-    CHECK_GT(size.x(), 0.0f);
-    CHECK_GT(size.y(), 0.0f);
-    CHECK_GE(radius, 0.0f);
+    JPOV_CHECK_GT(size.x(), 0.0f);
+    JPOV_CHECK_GT(size.y(), 0.0f);
+    JPOV_CHECK_GE(radius, 0.0f);
     float half_min = std::min(size.x(), size.y()) * 0.5f;
-    CHECK_LE(radius, half_min)
+    JPOV_CHECK_LE(radius, half_min)
         << "RoundRect radius " << radius << " exceeds half of min side " << half_min;
 
     int idx = static_cast<int>(roundrect2d.size());
@@ -166,7 +170,7 @@ void RenderCommandList::DrawRoundRect(const Vec2f& pos, const Vec2f& size,
 void RenderCommandList::DrawArc2D(const Vec2f& center, float radius,
                                      float start_angle, float span_angle,
                                      const Color& color) {
-    CHECK_GT(radius, 0.0f);
+    JPOV_CHECK_GT(radius, 0.0f);
     int idx = static_cast<int>(arc2d.size());
     arc2d.push_back({center, radius, start_angle, span_angle, color});
     order.emplace_back(DrawCommandType::kArc2D, idx);
@@ -176,13 +180,13 @@ void RenderCommandList::DrawFillRect(const Vec2f& pos, const Vec2f& size,
                                        const Color& fill_color,
                                        const Color& border_color,
                                        float border_width, float radius) {
-    CHECK_GT(size.x(), 0.0f);
-    CHECK_GT(size.y(), 0.0f);
-    CHECK_GE(radius, 0.0f);
+    JPOV_CHECK_GT(size.x(), 0.0f);
+    JPOV_CHECK_GT(size.y(), 0.0f);
+    JPOV_CHECK_GE(radius, 0.0f);
     float half_min = std::min(size.x(), size.y()) * 0.5f;
-    CHECK_LE(radius, half_min)
+    JPOV_CHECK_LE(radius, half_min)
         << "FillRect radius " << radius << " exceeds half of min side " << half_min;
-    CHECK_GE(border_width, 0.0f);
+    JPOV_CHECK_GE(border_width, 0.0f);
 
     int idx = static_cast<int>(fillrect2d.size());
     fillrect2d.push_back({pos, size, fill_color, border_color, border_width, radius});
@@ -191,9 +195,9 @@ void RenderCommandList::DrawFillRect(const Vec2f& pos, const Vec2f& size,
 
 void RenderCommandList::DrawImage(uint32_t texture_id, const Vec2f& pos,
                                    const Vec2f& size, const Color& tint) {
-    CHECK_GT(texture_id, 0u);
-    CHECK_GT(size.x(), 0.0f);
-    CHECK_GT(size.y(), 0.0f);
+    JPOV_CHECK_GT(texture_id, 0u);
+    JPOV_CHECK_GT(size.x(), 0.0f);
+    JPOV_CHECK_GT(size.y(), 0.0f);
     int idx = static_cast<int>(image2d.size());
     image2d.push_back({texture_id, pos, size, tint});
     order.emplace_back(DrawCommandType::kImage2D, idx);
@@ -202,30 +206,30 @@ void RenderCommandList::DrawImage(uint32_t texture_id, const Vec2f& pos,
 void RenderCommandList::DrawPlate(const Plate2DCommand& plate) {
     // 非法输入直接崩（不静默 clamp）：clamp 会让美术以为参数生效了而实际没生效，
     // 那是“为什么这个圆角看起来是 8 而不是 16”那类两天查不出来的 bug。
-    CHECK_GT(plate.size.x(), 0.0f) << "Plate2D size.x 必须 > 0";
-    CHECK_GT(plate.size.y(), 0.0f) << "Plate2D size.y 必须 > 0";
+    JPOV_CHECK_GT(plate.size.x(), 0.0f) << "Plate2D size.x 必须 > 0";
+    JPOV_CHECK_GT(plate.size.y(), 0.0f) << "Plate2D size.y 必须 > 0";
     const float half_min = std::min(plate.size.x(), plate.size.y()) * 0.5f;
-    CHECK_GE(plate.radius, 0.0f) << "Plate2D radius 必须 >= 0";
-    CHECK_LE(plate.radius, half_min)
+    JPOV_CHECK_GE(plate.radius, 0.0f) << "Plate2D radius 必须 >= 0";
+    JPOV_CHECK_LE(plate.radius, half_min)
         << "Plate2D radius " << plate.radius << " 超过短边一半 " << half_min;
-    CHECK_GE(plate.border_width, 0.0f) << "Plate2D border_width 必须 >= 0";
-    CHECK_LE(plate.border_width, half_min)
+    JPOV_CHECK_GE(plate.border_width, 0.0f) << "Plate2D border_width 必须 >= 0";
+    JPOV_CHECK_LE(plate.border_width, half_min)
         << "Plate2D border_width " << plate.border_width << " 超过短边一半 "
         << half_min;
-    CHECK_GE(plate.border_bump, 0.0f) << "Plate2D border_bump 必须 >= 0";
-    CHECK_LE(plate.border_bump, 1.0f) << "Plate2D border_bump 必须 <= 1";
-    CHECK_GE(plate.border_fade, 0.0f) << "Plate2D border_fade 必须 >= 0";
-    CHECK_LE(plate.border_fade, plate.border_width)
+    JPOV_CHECK_GE(plate.border_bump, 0.0f) << "Plate2D border_bump 必须 >= 0";
+    JPOV_CHECK_LE(plate.border_bump, 1.0f) << "Plate2D border_bump 必须 <= 1";
+    JPOV_CHECK_GE(plate.border_fade, 0.0f) << "Plate2D border_fade 必须 >= 0";
+    JPOV_CHECK_LE(plate.border_fade, plate.border_width)
         << "Plate2D border_fade " << plate.border_fade
         << " 超过 border_width " << plate.border_width;
     // 两层材质各自校验（图集格式约定见 flipbook.h）。
     plate.fill.flipbook.Validate();
     plate.border.flipbook.Validate();
-    CHECK_GT(plate.fill.tiling.x(), 0.0f) << "Plate2D fill.tiling.x 必须 > 0";
-    CHECK_GT(plate.fill.tiling.y(), 0.0f) << "Plate2D fill.tiling.y 必须 > 0";
-    CHECK_GT(plate.border.tiling.x(), 0.0f) << "Plate2D border.tiling.x 必须 > 0";
-    CHECK_GT(plate.border.tiling.y(), 0.0f) << "Plate2D border.tiling.y 必须 > 0";
-    CHECK(std::isfinite(plate.time_seconds))
+    JPOV_CHECK_GT(plate.fill.tiling.x(), 0.0f) << "Plate2D fill.tiling.x 必须 > 0";
+    JPOV_CHECK_GT(plate.fill.tiling.y(), 0.0f) << "Plate2D fill.tiling.y 必须 > 0";
+    JPOV_CHECK_GT(plate.border.tiling.x(), 0.0f) << "Plate2D border.tiling.x 必须 > 0";
+    JPOV_CHECK_GT(plate.border.tiling.y(), 0.0f) << "Plate2D border.tiling.y 必须 > 0";
+    JPOV_CHECK(std::isfinite(plate.time_seconds))
         << "Plate2D time_seconds 必须是有限值";
 
     int idx = static_cast<int>(plate2d.size());
@@ -241,7 +245,7 @@ void RenderCommandList::DrawObject3D(uint32_t mesh_id, const PBRMaterial& mat,
                                       uint32_t picking_id,
                                       const std::optional<WindCommand>& wind,
                                       bool ssr_reflector) {
-    CHECK_GT(mesh_id, 0u);
+    JPOV_CHECK_GT(mesh_id, 0u);
     // 纹理着色要求 mesh 含 UV，运行期在 Renderer 中校验（此处不知 mesh flags）。
     int idx = static_cast<int>(object3d.size());
     Object3DCommand cmd;
@@ -263,8 +267,8 @@ void RenderCommandList::DrawInstancedObject(uint32_t mesh_id, const PBRMaterial&
                                             std::vector<InstanceState> instances,
                                             bool highlight,
                                             const std::optional<WindCommand>& wind) {
-    CHECK_GT(mesh_id, 0u) << "DrawInstancedObject: mesh_id 必须 > 0";
-    CHECK(!instances.empty()) << "DrawInstancedObject: instances 不能为空";
+    JPOV_CHECK_GT(mesh_id, 0u) << "DrawInstancedObject: mesh_id 必须 > 0";
+    JPOV_CHECK(!instances.empty()) << "DrawInstancedObject: instances 不能为空";
     int idx = static_cast<int>(instanced_object.size());
     InstancedObjectCommand cmd;
     cmd.mesh_id = mesh_id;
@@ -277,27 +281,27 @@ void RenderCommandList::DrawInstancedObject(uint32_t mesh_id, const PBRMaterial&
 }
 
 void RenderCommandList::DrawParticles(ParticleRenderCommand cmd) {
-    CHECK(!cmd.particles.empty()) << "DrawParticles: particles 不能为空";
+    JPOV_CHECK(!cmd.particles.empty()) << "DrawParticles: particles 不能为空";
     particles.push_back(std::move(cmd));
 }
 
 void RenderCommandList::DrawStrip16Batch(TranslucentStrip16Batch cmd) {
-    CHECK(!cmd.strips.empty()) << "DrawStrip16Batch: strips 不能为空";
+    JPOV_CHECK(!cmd.strips.empty()) << "DrawStrip16Batch: strips 不能为空";
     translucent_strips.push_back(std::move(cmd));
 }
 
 void RenderCommandList::DrawStrip4Batch(TranslucentStrip4Batch cmd) {
-    CHECK(!cmd.strips.empty()) << "DrawStrip4Batch: strips 不能为空";
+    JPOV_CHECK(!cmd.strips.empty()) << "DrawStrip4Batch: strips 不能为空";
     translucent_strip4s.push_back(std::move(cmd));
 }
 
 void RenderCommandList::DrawStrip8Batch(TranslucentStrip8Batch cmd) {
-    CHECK(!cmd.strips.empty()) << "DrawStrip8Batch: strips 不能为空";
+    JPOV_CHECK(!cmd.strips.empty()) << "DrawStrip8Batch: strips 不能为空";
     translucent_strip8s.push_back(std::move(cmd));
 }
 
 void RenderCommandList::DrawStrip32Batch(TranslucentStrip32Batch cmd) {
-    CHECK(!cmd.strips.empty()) << "DrawStrip32Batch: strips 不能为空";
+    JPOV_CHECK(!cmd.strips.empty()) << "DrawStrip32Batch: strips 不能为空";
     translucent_strip32s.push_back(std::move(cmd));
 }
 
@@ -322,10 +326,10 @@ void RenderCommandList::DrawMeshWithSkeleton(
     const jpov::PBRMaterial& material,
     std::vector<SkinnedInstanceState> instances,
     bool highlight, bool ssr_reflector) {
-    CHECK_GT(mesh_id, 0u) << "DrawMeshWithSkeleton: mesh_id 必须 > 0";
-    CHECK_GT(skeleton_id, 0u) << "DrawMeshWithSkeleton: skeleton_id 必须 > 0"
+    JPOV_CHECK_GT(mesh_id, 0u) << "DrawMeshWithSkeleton: mesh_id 必须 > 0";
+    JPOV_CHECK_GT(skeleton_id, 0u) << "DrawMeshWithSkeleton: skeleton_id 必须 > 0"
         << "（先经 JPOV::RegisterSkeleton(SkeletonType, poses) 创建骨架拿到 id）";
-    CHECK(!instances.empty()) << "DrawMeshWithSkeleton: instances 不能为空";
+    JPOV_CHECK(!instances.empty()) << "DrawMeshWithSkeleton: instances 不能为空";
     int idx = static_cast<int>(skinned_mesh.size());
     SkinnedMeshCommand cmd;
     cmd.mesh_id = mesh_id;

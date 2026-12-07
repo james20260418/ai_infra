@@ -50,9 +50,11 @@
 #include <string>
 #include <vector>
 
+#include "tools/jpov/interface/gltf_object.h"
 #include "tools/jpov/interface/mesh.h"
 #include "tools/jpov/interface/pbr_material.h"
 #include "tools/jpov/interface/skeleton_types.h"
+#include <glog/logging.h>
 
 namespace jpov {
 
@@ -139,13 +141,6 @@ struct GltfMaterialInfo {
 // 换算应用在「场景节点变换之后」：positions × unit_meters；法线/切线不受均匀缩放影响。
 // 骨架（LoadGltfSkeleton）的 rest_offset 同样 × unit_meters —— inverse_bind 是派生量
 // （SkeletonType::ComputeInverseBind），所以只要骨长和顶点同尺度，蒙皮天然一致。
-
-// 源文件长度单位 → 米的换算系数。
-struct GltfLoadOptions {
-    // <= 0：自动（读 asset.extras.jpov_unit / unit；没有则按 glTF 规范当米 = 1.0）。
-    // >  0：以此为准（显式覆盖，例：cm 资产传 0.01）。
-    float unit_meters = 0.0f;
-};
 
 // 解析单位字符串："mm"/"cm"/"m"/"km"/"in"/"ft" 或纯数字（直接当系数）。
 // 无法识别返回 0（调用方据此忽略）。

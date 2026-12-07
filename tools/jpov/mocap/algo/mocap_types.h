@@ -28,13 +28,13 @@
 #include <vector>
 
 #include <glog/logging.h>
-#include "geom/common/vec.h"
+#include "tools/jpov/interface/geom.h"
 #include "tools/jpov/interface/mixamo23_skeleton.h"
 
 namespace jpov {
 namespace mocap {
 
-using Vec3f = geom::Vec3<float>;
+using Vec3f = jpov::Vec3<float>;
 
 // MediaPipe PoseLandmarker 的 33 点索引（与 extract/pose_extract.py 同名）。
 inline constexpr int kLandmarkCount = 33;

@@ -9,14 +9,14 @@
 #ifndef JPOV_CAMERA_H_
 #define JPOV_CAMERA_H_
 
-#include "geom/common/vec.h"
+#include "tools/jpov/interface/geom.h"
 
 namespace jpov {
 
 // ==================== 类型别名 ====================
 
 // 复用 geom 库的向量类型
-using Vec3f = geom::Vec3<float>;
+using Vec3f = jpov::Vec3<float>;
 
 // ==================== Camera 结构体 ====================
 
