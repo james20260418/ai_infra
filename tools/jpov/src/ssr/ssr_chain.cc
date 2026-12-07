@@ -242,6 +242,10 @@ const SsrChainResult& SsrChain::Render(const SsrSource& source, const SsrQuery& 
     si.fade_edge_pixels = params.fade_edge_pixels * fade_scale;
     si.fade_hit_edge_pixels = params.fade_hit_edge_pixels * fade_scale;
     si.slab_back_tex = slab_back_tex;
+    si.reject_below_water_plane = params.reject_below_water_plane;
+    for (int i = 0; i < 4; ++i) {
+        si.water_plane_view[i] = params.water_plane_view[i];
+    }
     si.debug_reason = false;
     const SsrOutputs& outs = renderer_.Render(si);
     // ── ④ 粗糙度预滤波：A 预乘 mip 链（决定"磨砂"的模糊量）──

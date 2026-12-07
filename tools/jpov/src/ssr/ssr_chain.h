@@ -195,6 +195,11 @@ struct SsrParams {
     // 把射线/实际命中点/4 个 Q 核画到 hint_debug_tex（同一对象一种紫色系颜色）。
     int hint_debug_ratio = 50;             // > 1：抽样比例 1/N
     int hint_debug_state = 5;              // 要抽的状态（5 = 橙 / 窗口外命中）
+    // 水面 SSR：拒绝“命中点在水平面以下”的源（水下 box/海底不是水面的反射内容）。
+    // water_plane_view = (n.xyz, d)，**视空间**；点在平面以下 ⇒ n·Q + d < 0。
+    // 实心 SSR 保持 false / 零（旧行为逐字节不变）。
+    bool reject_below_water_plane = false;
+    float water_plane_view[4] = {0.0f, 0.0f, 0.0f, 0.0f};
     // 算法参数**没有旋钮**（2026-12-03 定案）：r 固定 2.0 SSR texel、4 邻并集、
     // 射线方向用低分最近邻法线。调到 hint 的代码里看常量的注释。
 };

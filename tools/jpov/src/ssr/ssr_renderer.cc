@@ -408,6 +408,12 @@ const SsrOutputs& SsrRenderer::Render(const SsrInputs& in) {
         set1i(prog, "uStepsPerLane", derived.steps_per_lane);
         set1f(prog, "uMaxRayPixels", static_cast<float>(in.max_ray_pixels));
         set1f(prog, "uRoughnessCutoff", in.roughness_cutoff);
+        set1i(prog, "uRejectBelowWaterPlane", in.reject_below_water_plane ? 1 : 0);
+        const int wp = shader_mgr_->GetUniform(prog, "uWaterPlaneView");
+        if (wp >= 0) {
+            glUniform4f(wp, in.water_plane_view[0], in.water_plane_view[1],
+                       in.water_plane_view[2], in.water_plane_view[3]);
+        }
     };
     upload_common(prog_march_);
     glActiveTexture(GL_TEXTURE0 + kTexUnitMarchSrcW);
