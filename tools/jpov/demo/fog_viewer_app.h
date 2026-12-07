@@ -114,6 +114,9 @@ public:
     // 是否绘制雾（headless 拍“无雾基线”时置 false）。
     void SetShowFog(bool show) { show_fog_ = show; }
 
+    // 合成器 V2（A/B；V1 默认）。见 src/fog/fog_composite_v2_renderer.h。
+    void SetCompositeV2(bool on) { composite_v2_ = on; }
+
     // ⭐ 唯一渲染体：交互 Run 循环 与 headless 拍摄共用（zero 分叉）。
     void OneIteration(int64_t frame_count, const jpov::InputSnapshot& input,
                       const jpov::WindowInfo& winfo,
@@ -152,6 +155,7 @@ public:
         cmds->sun     = nl.dir_light;
         cmds->ambient = nl.ambient;
         cmds->tone_mapping = true;   // fog pass 要求线性 HDR 域
+        cmds->composite_v2 = composite_v2_;
 
         // 场景：灰色地面 + 橡树。
         cmds->DrawObject3D(ground_mesh_, ground_mat_,
@@ -287,6 +291,8 @@ private:
 
     bool show_panel_ = true;
     bool show_fog_ = true;
+    // 合成器 V2（A/B；V1 默认）。见 src/fog/fog_composite_v2_renderer.h。
+    bool composite_v2_ = false;
     jpov::Ui ui_;
 
     // 相机 / 玻璃参数 HUD：画在屏幕左上角（带半透明底），方便用户截图反馈
