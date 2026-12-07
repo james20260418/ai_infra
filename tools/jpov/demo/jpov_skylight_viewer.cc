@@ -3120,6 +3120,41 @@ jpov::ParticleCloudCommand BuildStratusStackScene(uint32_t seed) {
     return cmd;
 }
 
+// 多朵小团：专门用来单独验证 BSM（形状沿用之前的体积档小云）。
+// 刻意摆一朵**更高、在太阳上游**的小云，让它的影子落在下游的大云上 ——
+// 这样 OFF/ON 的唯一差别就是 BSM。
+jpov::ParticleCloudCommand BuildPuffFieldScene(uint32_t seed) {
+    jpov::ParticleCloudCommand cmd;
+    cmd.shape = jpov::CloudParticleShape::kVolumeBox;
+    cmd.sigma = 0.026f;
+    cmd.view_steps = 56;
+    cmd.noise_amp = 0.75f;
+    cmd.feature_m = 180.0f;
+    cmd.brightness = 1.45f;
+
+    CloudRng rng{seed};
+    struct Puff { float x, y, z, rx, ry, rz, density; };
+    const Puff puffs[] = {
+        // 下游的大云（接收者）
+        {0.0f, 2300.0f, -6000.0f, 900.0f, 700.0f, 820.0f, 1.00f},
+        // 上游更高的小云（投射者）：太阳从 +X 来，影子朝 −X 落在上面那朵
+        {1300.0f, 2950.0f, -6000.0f, 420.0f, 360.0f, 400.0f, 0.95f},
+        // 另外三朵，拉开距离，只验证"不影响不该影响的地方"
+        {-3600.0f, 2450.0f, -5200.0f, 560.0f, 440.0f, 520.0f, 1.00f},
+        {3600.0f, 2550.0f, -8200.0f, 720.0f, 560.0f, 660.0f, 1.00f},
+        {-2200.0f, 2650.0f, -9200.0f, 820.0f, 620.0f, 760.0f, 1.00f},
+    };
+    for (const Puff& p : puffs) {
+        jpov::CloudParticle c;
+        c.center = {p.x, p.y, p.z};
+        c.radii = {p.rx, p.ry, p.rz};
+        c.density = p.density;
+        c.seed = rng.Next() * 97.0f;
+        cmd.particles.push_back(c);
+    }
+    return cmd;
+}
+
 int RunCaptureBsm(const std::string& out_dir) {
     JPOV::Config cfg;
     cfg.title  = "JPOV — 云 BSM before/after（headless）";
@@ -3141,7 +3176,7 @@ int RunCaptureBsm(const std::string& out_dir) {
     winfo.height = jpov_skylight::kViewerHeight;
     jpov::InputSnapshot input{};
     app.view_ = jpov_viewer::DefaultView();
-    app.view_.phi   = -0.40;
+    app.view_.phi   = -0.30;   // 仰视 ~17°：多朵小团全部入画，不出现地平线
     app.view_.theta = 0.0;
     app.view_.R     = 9.5;
 
@@ -3155,60 +3190,47 @@ int RunCaptureBsm(const std::string& out_dir) {
         app.deg_.sun_elev_deg = elev;
         app.deg_.sun_azim_deg = azim;
     };
+    auto shoot_pair = [&](const std::string& base_name) {
+        // **唯一变量**：use_bsm。其余命令逐字段相同。
+        jpov::ParticleCloudCommand cmd = BuildPuffFieldScene(20261207u);
+        cmd.use_bsm = false;
+        app.SetParticleCloud(cmd);
+        shoot(base_name + "_off");
+        cmd.use_bsm = true;
+        app.SetParticleCloud(cmd);
+        shoot(base_name + "_on");
+    };
 
-    // ① 层叠层云：低太阳（长影） + 高太阳（对照）
-    // 层云横跨 ±7.2 km：级联 0 必须整片覆盖（否则边缘落到 10× 粗的级联 1，
-    // 会出现"扇形/台阶"阴影——那不是 BSM 的固有精度，是级联选错了）。
-    set_light(24.0f, 90.0f, 3.0f);
-    jpov::ParticleCloudCommand stratus = BuildStratusStackScene(20261207u);
-    stratus.bsm_extent0 = 16000.0f;
-    stratus.use_bsm = false;
-    app.SetParticleCloud(stratus);
-    shoot("bsm_stratus_off");
-    stratus.use_bsm = true;
-    app.SetParticleCloud(stratus);
-    shoot("bsm_stratus_on");
-
-    set_light(12.0f, 90.0f, 3.4f);
-    stratus.use_bsm = false;
-    app.SetParticleCloud(stratus);
-    shoot("bsm_stratus_off_lowsun");
-    stratus.use_bsm = true;
-    app.SetParticleCloud(stratus);
-    shoot("bsm_stratus_on_lowsun");
-
-    set_light(36.0f, 70.0f, 2.6f);
-    stratus.use_bsm = false;
-    app.SetParticleCloud(stratus);
-    shoot("bsm_stratus_off_high");
-    stratus.use_bsm = true;
-    app.SetParticleCloud(stratus);
-    shoot("bsm_stratus_on_high");
-
-    // ② 单朵积云：确认 BSM 没有把普通云画坏
+    // ① 多朵小团，25° 侧光（上游小云的影子应落在下游大云上）
+    set_light(25.0f, 90.0f, 3.0f);
+    shoot_pair("bsm_puffs25");
+    // ② 40°（影子短，主要验证不误伤）
+    set_light(40.0f, 75.0f, 2.6f);
+    shoot_pair("bsm_puffs40");
+    // ③ 单朵积云（验证 BSM 只影响自阴影）
     set_light(30.0f, 70.0f, 2.6f);
-    jpov::ParticleCloudCommand cumulus = BuildVolumeScene(0, 20261207u);
-    cumulus.use_bsm = false;
-    app.SetParticleCloud(cumulus);
-    shoot("bsm_cumulus_off");
-    cumulus.use_bsm = true;
-    app.SetParticleCloud(cumulus);
-    shoot("bsm_cumulus_on");
+    {
+        jpov::ParticleCloudCommand cmd = BuildVolumeScene(0, 20261207u);
+        cmd.use_bsm = false;
+        app.SetParticleCloud(cmd);
+        shoot("bsm_cumulus_off");
+        cmd.use_bsm = true;
+        app.SetParticleCloud(cmd);
+        shoot("bsm_cumulus_on");
+    }
 
-    // diff 像素数（off vs on）
     auto diff = [&](const std::string& a, const std::string& b) {
         return CountDifferentPixels(out_dir + "/" + a + ".png",
                                     out_dir + "/" + b + ".png", /*threshold=*/4);
     };
-    LOG(INFO) << "bsm diff stratus (low sun): " << diff("bsm_stratus_off", "bsm_stratus_on")
+    LOG(INFO) << "bsm diff puffs25: " << diff("bsm_puffs25_off", "bsm_puffs25_on")
               << " px";
-    LOG(INFO) << "bsm diff stratus (high sun): " << diff("bsm_stratus_off_high",
-                                                         "bsm_stratus_on_high")
+    LOG(INFO) << "bsm diff puffs40: " << diff("bsm_puffs40_off", "bsm_puffs40_on")
               << " px";
     LOG(INFO) << "bsm diff cumulus: " << diff("bsm_cumulus_off", "bsm_cumulus_on")
               << " px";
 
-    // ③ 成本：off（每步 10 次太阳采样）vs on（BSM 构建 + 每步 1 次查表）
+    // ④ 成本（同一场景，只切 use_bsm）
     auto time_three = [&](const std::string& name) {
         double best = 1e9;
         for (int i = 0; i < 3; ++i) {
@@ -3219,14 +3241,15 @@ int RunCaptureBsm(const std::string& out_dir) {
         }
         return best;
     };
-    set_light(16.0f, 90.0f, 3.0f);
+    set_light(25.0f, 90.0f, 3.0f);
     app.ClearParticleCloud();
     const double base = time_three("bsm_bench_base");
-    stratus.use_bsm = false;
-    app.SetParticleCloud(stratus);
+    jpov::ParticleCloudCommand bench_cmd = BuildPuffFieldScene(20261207u);
+    bench_cmd.use_bsm = false;
+    app.SetParticleCloud(bench_cmd);
     const double off = time_three("bsm_bench_off");
-    stratus.use_bsm = true;
-    app.SetParticleCloud(stratus);
+    bench_cmd.use_bsm = true;
+    app.SetParticleCloud(bench_cmd);
     const double on = time_three("bsm_bench_on");
     LOG(INFO) << "bsm bench: base=" << base << " ms, off=" << off
               << " (cloud " << (off - base) << "), on=" << on

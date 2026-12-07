@@ -122,11 +122,14 @@ void main() {
     if (stage == 1) { end0 = R; }
     if (stage == 3) { end1 = R; }
 
-    // front 从"顶面(+R)"往下量。
-    float f0 = (front0 < -R + 0.5 * ds) ? R : (R - front0);
-    float t0 = (front0 < 0.0) ? 0.0 : max(end0 - front0, 0.0);
-    float f1 = (front1 < -R + 0.5 * ds) ? R : (R - front1);
-    float t1 = (front1 < 0.0) ? 0.0 : max(end1 - front1, 0.0);
+    // front = 从"顶面(+R)"往下量到云的**顶**。
+    // 我们是从 -R（远离太阳）向 +R（朝向太阳）march：first hit 是云的**底**，
+    // exit 才是云的**顶**。所以 front 必须用 end，不是 start（用 start 会把
+    // 整段云的 τ 都算成 0 —— 阴影完全消失/方向反）。
+    float f0 = (end0 > -R + 0.5 * ds) ? max(R - end0, 0.0f) : R;
+    float t0 = (end0 > front0 && front0 > -R) ? max(end0 - front0, 0.0f) : 0.0f;
+    float f1 = (end1 > -R + 0.5 * ds) ? max(R - end1, 0.0f) : R;
+    float t1 = (end1 > front1 && front1 > -R) ? max(end1 - front1, 0.0f) : 0.0f;
 
     // 没有云：front = R, thick = 0, od = 0。
     if (od0 <= 0.0) { f0 = R; t0 = 0.0; }
