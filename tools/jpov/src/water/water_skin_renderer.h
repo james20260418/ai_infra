@@ -41,6 +41,7 @@ public:
         // 折射实验：全局厚度（米）与贴边淡出宽度（全分辨率像素）。V1 忽略。
         float refraction_thickness_m = 2.0f;
         float refraction_edge_fade_px = 24.0f;
+        float refraction_max_offset_px = 64.0f;
         // 水体介质（水下支路的「深海积分反射」要用它；nullptr = 无介质 ⇒ S_P(∞) = 0）。
         const water::WaterMediumSample* medium = nullptr;
 

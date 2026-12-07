@@ -97,6 +97,7 @@ uniform float uDepthBiasM;       // 水面与场景深度的比较容差（米�
 // 折射：全局厚度（米）与贴边淡出宽度（全分辨率像素）。
 uniform float uRefrThicknessM;
 uniform float uRefrEdgeFadePx;
+uniform float uRefrMaxOffsetPx;   // ≤0 = 不限
 uniform sampler2D   uSceneDepth; // MRT#1 场景深度（gl_FragCoord.z，1.0 = 背景/远平面）
 
 // ── 太阳（解析 GGX，盘状光源）──
@@ -351,6 +352,11 @@ vec2 RefractionLookupV2(WaterSurfaceV2 s) {
     float z = max(s.t * dot(s.rd, uCamFwd), uNear);
     vec2 r_xy = vec2(dot(R_t, uCamRight), dot(R_t, uCamUp));
     vec2 off_px = r_xy * (f_px * uRefrThicknessM / z);
+    // 掠射/大 T 时偏移会拉得很远：先按最大偏移截断（标准做法，防跨物体采样）。
+    float off_len = length(off_px);
+    if (uRefrMaxOffsetPx > 0.0 && off_len > uRefrMaxOffsetPx) {
+        off_px *= uRefrMaxOffsetPx / off_len;
+    }
     vec2 uv_hit = self_uv + off_px / uViewport;
 
     // 屏外：完全退回本像素（不 clamp，不拉边）。
@@ -361,6 +367,17 @@ vec2 RefractionLookupV2(WaterSurfaceV2 s) {
     vec2 e = min(uv_hit, vec2(1.0) - uv_hit);
     float edge_px = min(e.x * uViewport.x, e.y * uViewport.y);
     float conf = smoothstep(0.0, max(uRefrEdgeFadePx, 1.0e-3), edge_px);
+
+    // 命中点必须在水面之后（水下背景）。若采样到水面之前的不透明几何
+    // （水面上的物体/前景），这不是折射能看到的背景 ⇒ 退回本像素。
+    float hit_ndc = texture(uSceneDepth, uv_hit).r;
+    if (hit_ndc < kBackgroundDepth) {
+        float hit_z = LinearizeDepthNdc(hit_ndc, uNear, uFar);
+        float surf_z = s.t_plane * dot(s.rd, uCamFwd);
+        if (hit_z < surf_z - uDepthBiasM) {
+            return self_uv;
+        }
+    }
     return mix(self_uv, uv_hit, conf);
 }
 

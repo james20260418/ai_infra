@@ -200,6 +200,8 @@ void WaterSkinV2Renderer::UploadCommonUniforms(unsigned int prog, const Inputs& 
                 in.refraction_thickness_m);
     glUniform1f(shader_mgr_->GetUniform(prog, "uRefrEdgeFadePx"),
                 in.refraction_edge_fade_px);
+    glUniform1f(shader_mgr_->GetUniform(prog, "uRefrMaxOffsetPx"),
+                in.refraction_max_offset_px);
     glUniform1f(shader_mgr_->GetUniform(prog, "uEnvScale"), in.env_scale);
     glUniform1f(shader_mgr_->GetUniform(prog, "uHorizonClampSin"), water::kHorizonClampSin);
     glUniform1f(shader_mgr_->GetUniform(prog, "uDepthBiasM"), water::kDepthBiasM);
