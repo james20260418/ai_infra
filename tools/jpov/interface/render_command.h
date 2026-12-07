@@ -2705,6 +2705,9 @@ struct ParticleCloudCommand {
     float sigma = 0.03f;
     // 每个粒子沿视线的采样数（解析求交后的弦内等分）。6~8 足够；<=0 用默认 6。
     int view_steps = 6;
+    // 太阳方向的逐点采样数（BSM 关闭时的唯一光照来源；开启 BSM 时作为"短程自阴影"）。
+    // 对比 BSM 时必须两帧用同一个值，否则光照差会混进来。
+    int sun_taps = 10;
     // 仅 kEroded 用：噪声振幅 [0,1] 与局部空间频率（单位：1/局部半径）。
     float noise_amp = 0.55f;
     float noise_scale = 2.5f;

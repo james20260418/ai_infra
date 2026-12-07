@@ -110,6 +110,7 @@ uniform vec3  uAmbient;     // HDR（= AmbientLight::color * intensity）
 uniform int   uShape;
 uniform float uSigma;       // 消光系数（1/m，density=1 时）
 uniform int   uViewSteps;
+uniform int   uSunTaps;
 uniform float uNoiseAmp;
 uniform float uNoiseScale;
 uniform float uBrightness;
@@ -274,7 +275,9 @@ float BsmOD(vec3 wp) {
 // 逐点太阳光程（n 个采样；n=10 是全量，n=5 是"只覆盖自身"的短程）。
 float SunTapsN(vec3 wp, float fp, int n) {
     const int kMax = 10;
-    float sun_step = max(max(vRadii.x, max(vRadii.y, vRadii.z)) * 1.5 /
+    // 覆盖整条弦：球直径 2R；1.5R 只能盖 75%，会系统性低估自阴影，
+    // 于是 BSM 的"额外量"在任何地方都为正 ⇒ 整朵云被默默压暗（A/B 光照不一致）。
+    float sun_step = max(max(vRadii.x, max(vRadii.y, vRadii.z)) * 2.2 /
                          float(max(n, 1)), 1.0);
     float od = 0.0;
     for (int k = 0; k < kMax; ++k) {
@@ -325,14 +328,19 @@ void VolumeMain() {
         // 云间长距离遮挡再加 BSM 的"超出部分"。
         // 纯 BSM 会让受光面出现低分辨率斑驳（bilinear 的 front/thickness 在轮廓处
         // 抖动 → 亮部发脏）；混合后亮部由短程 march 决定，BSM 只补 >2 OD 的额外遮蔽。
-        float od_short = SunTapsN(wp, fp, 5);
+        float od_short = SunTapsN(wp, fp, uSunTaps);
         float od = od_short;
-        if (uUseBsm != 0) {
+        // 没有上游遮挡的云（vVisibility==1）完全不查 BSM ⇒ 单朵云逐字节不变。
+        if (uUseBsm != 0 && vVisibility < 0.999) {
             float od_bsm = BsmOD(wp);
             if (od_bsm >= 0.0) {
                 // BSM 只补"超出本地短程"的额外遮挡；受光面的自阴影仍由
                 // 5 点短程决定（纯 BSM 的 bilinear front/thickness 会让高光发脏）。
-                od += max(0.0, od_bsm - od_short - 1.5);
+                // 阈值 = "BSM 相对本地自阴影的容差"：
+                // 单朵云时两者本应相等，差异来自 ramp 的均匀密度假设；阈值太小会
+                // 把这点近似误差也当成"额外遮挡"，整朵云变暗。云间阴影的 OD 通常
+                // 是 15~30，所以 6 不会挡掉真正的跨云遮挡。
+                od += max(0.0, od_bsm - od_short - 6.0);
             }
         }
         float Tsun = exp(-uSigma * od) * vVisibility;

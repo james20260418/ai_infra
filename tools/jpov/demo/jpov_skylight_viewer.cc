@@ -3193,6 +3193,10 @@ int RunCaptureBsm(const std::string& out_dir) {
     auto shoot_pair = [&](const std::string& base_name) {
         // **唯一变量**：use_bsm。其余命令逐字段相同。
         jpov::ParticleCloudCommand cmd = BuildPuffFieldScene(20261207u);
+        ApplySunVisibility(&cmd,
+                           jpov_skylight::DirFromAngles(app.deg_.sun_elev_deg,
+                                                        app.deg_.sun_azim_deg),
+                           cmd.sigma);
         cmd.use_bsm = false;
         app.SetParticleCloud(cmd);
         shoot(base_name + "_off");
@@ -3211,6 +3215,10 @@ int RunCaptureBsm(const std::string& out_dir) {
     set_light(30.0f, 70.0f, 2.6f);
     {
         jpov::ParticleCloudCommand cmd = BuildVolumeScene(0, 20261207u);
+        ApplySunVisibility(&cmd,
+                           jpov_skylight::DirFromAngles(app.deg_.sun_elev_deg,
+                                                        app.deg_.sun_azim_deg),
+                           cmd.sigma);
         cmd.use_bsm = false;
         app.SetParticleCloud(cmd);
         shoot("bsm_cumulus_off");
