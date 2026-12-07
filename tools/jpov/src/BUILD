@@ -403,6 +403,8 @@ cc_library(
         "//tools/jpov/src/water:water_skin_renderer",  # 水皮（界面层）
         "//tools/jpov/src/water:water_skin_v2_renderer",  # 水皮 V2（多法线采样），与 V1 二选一
         "//tools/jpov/src/water:water_refraction_warp",   # 折射实验：背景 uv 偏置
+        "//tools/jpov/src/water:water_refraction_post",   # 折射偏移图后处理
+        "//tools/jpov/src/water:water_refraction_mask_overlay",  # mask 黄色调试
         "//tools/jpov/src/strip:strip_renderer",
         "//tools/jpov/src/smaa:smaa_renderer",
         "//tools/jpov/src/outlier_lut:outlier_lut_renderer",

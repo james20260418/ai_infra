@@ -2700,6 +2700,19 @@ int RunCaptureRefractionOffsetDebug(const std::string& out_dir) {
     app.SetWaterRefractionDebug(true, 1.5f);
     app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
                 (out_dir + "/offset_debug_jitter.png").c_str());
+    // Source（平面低频 + 波面高频）+ post + mask debug。
+    app.SetWaterWaves(true);
+    app.SetWaterRefractionDebug(true, 0.0f);
+    app.SetWaterRefractionPost(false);
+    app.SetWaterRefractionMaskDebug(false);
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                (out_dir + "/source_raw.png").c_str());
+    app.SetWaterRefractionPost(true);
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                (out_dir + "/source_post.png").c_str());
+    app.SetWaterRefractionMaskDebug(true);
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                (out_dir + "/source_mask.png").c_str());
     LOG(INFO) << "refraction offset debug captured to " << out_dir;
     app.Finalize();
     return 0;

@@ -631,6 +631,8 @@ Renderer::~Renderer() {
     fog_renderer_.Finalize();
     fog_composite_.Finalize();
     water_refraction_warp_.Finalize();
+    water_refraction_post_.Finalize();
+    water_refraction_mask_overlay_.Finalize();
     water_skin_renderer_.Finalize();
     water_skin_v2_renderer_.Finalize();
     water_ssr_chain_.Finalize();
@@ -703,6 +705,7 @@ void Renderer::Destroy3DFBO() {
 }
 
 void Renderer::DestroyHDRFBO() {
+    DestroyRefrPost();
     DestroyRefrWarp();
     DestroyHdrBgCopy();
     if (fbo_hdr_) {
@@ -1099,6 +1102,50 @@ void Renderer::DestroyRefrWarp() {
     fbo_refr_warp_h_ = 0;
 }
 
+void Renderer::EnsureRefrPost(int width, int height) {
+    if (fbo_refr_post_ != 0 && fbo_refr_post_w_ == width && fbo_refr_post_h_ == height) {
+        return;
+    }
+    CHECK_GT(width, 0);
+    CHECK_GT(height, 0);
+    DestroyRefrPost();
+
+    glGenTextures(1, &refr_post_tex_);
+    glBindTexture(GL_TEXTURE_2D, refr_post_tex_);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, width, height, 0,
+                 GL_RGBA, GL_FLOAT, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glBindTexture(GL_TEXTURE_2D, 0);
+
+    glGenFramebuffers(1, &fbo_refr_post_);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo_refr_post_);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                           refr_post_tex_, 0);
+    const GLenum bufs[1] = {GL_COLOR_ATTACHMENT0};
+    glDrawBuffers(1, bufs);
+    CHECK_EQ(glCheckFramebufferStatus(GL_FRAMEBUFFER), GL_FRAMEBUFFER_COMPLETE)
+        << "refraction post FBO incomplete";
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    fbo_refr_post_w_ = width;
+    fbo_refr_post_h_ = height;
+}
+
+void Renderer::DestroyRefrPost() {
+    if (fbo_refr_post_ != 0) {
+        glDeleteFramebuffers(1, &fbo_refr_post_);
+        fbo_refr_post_ = 0;
+    }
+    if (refr_post_tex_ != 0) {
+        glDeleteTextures(1, &refr_post_tex_);
+        refr_post_tex_ = 0;
+    }
+    fbo_refr_post_w_ = 0;
+    fbo_refr_post_h_ = 0;
+}
+
 // ---- Shader program 访问器 ----
 // 通过 ShaderManager 按名字获取。GetOrCreate 幂等：首次调用编译+缓存，
 // 后续直接返回缓存的 program，因此可在 Init 和每次 draw 时安全调用。
@@ -1442,6 +1489,8 @@ void Renderer::Init(
     fog_renderer_.Init(&shader_mgr_);
     fog_composite_.Init(&shader_mgr_, water::kWaterMediumGlsl);
     water_refraction_warp_.Init(&shader_mgr_);
+    water_refraction_post_.Init(&shader_mgr_);
+    water_refraction_mask_overlay_.Init(&shader_mgr_);
     water_skin_renderer_.Init(&shader_mgr_);
     water_skin_v2_renderer_.Init(&shader_mgr_);
     particle_renderer_.Init(&shader_mgr_);
@@ -2292,6 +2341,7 @@ void Renderer::Render(const RenderCommandList& cmds,
                 wsi.refraction_debug_offset = cmds.water->refraction_debug_offset;
                 wsi.refraction_debug_jitter_px = cmds.water->refraction_debug_jitter_px;
                 wsi.refraction_waterline_feather_m = cmds.water->refraction_waterline_feather_m;
+                wsi.refraction_high_gain = cmds.water->refraction_high_gain;
                 wsi.medium = water_medium_ptr;
                 // 波浪（法线扰动/高度置换）：enabled=false 或 num_waves=0 ⇒ 纯平面（零回归）。
                 wsi.waves = cmds.water->waves.enabled ? &cmds.water->waves : nullptr;
@@ -2444,6 +2494,21 @@ void Renderer::Render(const RenderCommandList& cmds,
                 const bool water_refraction_on =
                     cmds.water.has_value() && cmds.water->refraction &&
                     water_layer_index >= 0 && refr_tex != 0;
+                const bool refr_post_on =
+                    water_refraction_on &&
+                    (cmds.water.has_value() && cmds.water->refraction_post);
+                const unsigned int refr_warp_tex = [&]() {
+                    if (!refr_post_on) {
+                        return refr_tex;
+                    }
+                    EnsureRefrPost(fbo_3d_w, fbo_3d_h);
+                    glBindFramebuffer(GL_FRAMEBUFFER, fbo_refr_post_);
+                    glViewport(0, 0, fbo_3d_w, fbo_3d_h);
+                    const GLenum post_buf[1] = {GL_COLOR_ATTACHMENT0};
+                    glDrawBuffers(1, post_buf);
+                    water_refraction_post_.Draw(refr_tex, fbo_3d_w, fbo_3d_h);
+                    return refr_post_tex_;
+                }();
                 if (water_refraction_on) {
                     EnsureHdrBgCopy(fbo_3d_w, fbo_3d_h);
                     EnsureRefrWarp(fbo_3d_w, fbo_3d_h);
@@ -2463,7 +2528,7 @@ void Renderer::Render(const RenderCommandList& cmds,
                     const float refr_jitter_px =
                         cmds.water.has_value() ? cmds.water->refraction_debug_jitter_px : 0.0f;
                     water_refraction_warp_.Draw(color_tex_hdr_bgcopy_,
-                                                hdr_scene_depth_tex, refr_tex,
+                                                hdr_scene_depth_tex, refr_warp_tex,
                                                 fbo_3d_w, fbo_3d_h, refr_jitter_px);
                 }
                 glBindFramebuffer(GL_FRAMEBUFFER, fbo_hdr_);
@@ -2522,6 +2587,15 @@ void Renderer::Render(const RenderCommandList& cmds,
                 const GLenum mrt_bufs_ff[2] = {GL_COLOR_ATTACHMENT0,
                                                GL_COLOR_ATTACHMENT1};
                 glDrawBuffers(2, mrt_bufs_ff);
+                if (cmds.water.has_value() && cmds.water->refraction_mask_debug &&
+                    refr_warp_tex != 0) {
+                    // mask 调试：黄色高亮“有资格被 twist”的水面像素。
+                    const GLenum one_buf[1] = {GL_COLOR_ATTACHMENT0};
+                    glDrawBuffers(1, one_buf);
+                    water_refraction_mask_overlay_.Draw(refr_warp_tex,
+                                                         fbo_3d_w, fbo_3d_h);
+                    glDrawBuffers(2, mrt_bufs_ff);
+                }
             }
 
             // ── 高亮 pass —— 3D 内容全部画完后统一叠加。

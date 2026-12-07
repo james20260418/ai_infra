@@ -83,7 +83,8 @@ void WboTarget::Ensure(const WboTargetSpec& spec) {
     }
     if (spec.with_refraction) {
         // 折射查找坐标恒 NEAREST：插值会造出一个不存在的命中点。
-        CreateTexture(kWboSlotRefraction, GL_RG16F, GL_RG, false);
+        // RG = 目标 uv；B = mask（debug 黄色高亮 / post 用）；A 保留。
+        CreateTexture(kWboSlotRefraction, GL_RGBA16F, GL_RGBA, false);
     }
 
     glGenFramebuffers(1, &fbo_);

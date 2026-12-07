@@ -1174,6 +1174,12 @@ struct WaterCommand {
     float refraction_debug_jitter_px = 0.0f;
     // 水下源 mask 在 y=水位附近的羽化带（米）；0 = 硬切。
     float refraction_waterline_feather_m = 0.15f;
+    // Source 高频（波面相对平面）增益。
+    float refraction_high_gain = 1.0f;
+    // 后处理：两次 smooth + 不折叠平滑。
+    bool refraction_post = false;
+    // mask 调试：黄色高亮有资格被 twist 的水面像素。
+    bool refraction_mask_debug = false;
 
     // 水的折射率。用于菲涅尔、全内反射临界角、太阳折射方向、界面增益。
     // 物理值：1.333（20°C 纯水）。取值必须 >= 1（1.0 = 无界面/调试值：不折弯、不反射）。

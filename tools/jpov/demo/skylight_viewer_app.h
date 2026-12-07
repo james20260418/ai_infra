@@ -447,11 +447,16 @@ public:
     bool  water_refraction_debug_offset_ = false;  // 调试偏移图（连续全局场）
     float water_refraction_debug_jitter_px_ = 0.0f; // 调试采样抖动（像素）
     float water_refraction_waterline_feather_m_ = 0.15f; // 水下源 mask 羽化（米）
+    float water_refraction_high_gain_ = 1.0f;             // source 高频增益
+    bool  water_refraction_post_ = false;                // 后处理：两次 smooth + 不折叠
+    bool  water_refraction_mask_debug_ = false;          // mask 黄色高亮
     void SetWaterRefraction(bool on) { water_refraction_on_ = on; }
     void SetWaterRefractionDebug(bool on, float jitter_px) {
         water_refraction_debug_offset_ = on;
         water_refraction_debug_jitter_px_ = jitter_px;
     }
+    void SetWaterRefractionPost(bool on) { water_refraction_post_ = on; }
+    void SetWaterRefractionMaskDebug(bool on) { water_refraction_mask_debug_ = on; }
     // query 法线钳位开关（与 WaterCommand::ssr_clamp_normal_above_horizon 同义）
     bool water_ssr_clamp_normal_ = true;
     // 降采样倍率**只存 N（1..4）**，`resolution_scale = 1/N` 在唯一的消费点算。
@@ -1248,6 +1253,9 @@ public:
             w.refraction_debug_offset = water_refraction_debug_offset_;
             w.refraction_debug_jitter_px = water_refraction_debug_jitter_px_;
             w.refraction_waterline_feather_m = water_refraction_waterline_feather_m_;
+            w.refraction_high_gain = water_refraction_high_gain_;
+            w.refraction_post = water_refraction_post_;
+            w.refraction_mask_debug = water_refraction_mask_debug_;
             // 面板允许把 σ 全拖到 0；那等价于「没有介质」，不能让它撞 renderer 的 CHECK
             //（CHECK 是给 API 误用准备的，UI 不该能触发）。全 0 ⇒ 按关闭处理。
             const jpov::Vec3f sa = lab_water ? water_cfg_.sigma_a
@@ -1407,7 +1415,7 @@ private:
         // 多给的行变成顶部一片空白。
         // ⚠️ 改某个面板的 row 索引时，只需改对应的那个常量。
         constexpr int kOceanLabPanelRows = 22;   // 场景4：row(0,0..13,14..21) + row(1,0..20)
-        constexpr int kWaterPanelRows    = 17;   // 场景3：row(0,0..14) + row(1,0..15) + row(0,16) 风速
+        constexpr int kWaterPanelRows    = 18;   // 场景3：row(0,0..17) + row(1,0..16)
         constexpr int kUnderwaterRows    = 10;   // 场景5：row(0,0..9)
         // 场景0/1/2/6：row(0,0..19) + row(1,0..15)；row(1,15) 是场景6 专用的坏点密度档
         constexpr int kDefaultPanelRows  = 20;
@@ -1790,6 +1798,12 @@ private:
                                 row(1, 10), 0.0f, 8.0f, 1);
                 ui_.SliderFloat("折射水线羽化 m", &water_refraction_waterline_feather_m_,
                                 row(1, 11), 0.0f, 0.5f, 2);
+                ui_.SliderFloat("折射高频增益", &water_refraction_high_gain_,
+                                row(1, 12), 0.0f, 4.0f, 2);
+                ui_.Checkbox("折射后处理 (smooth+不折叠)", &water_refraction_post_,
+                             row(0, 17));
+                ui_.Checkbox("Mask 调试（黄色）", &water_refraction_mask_debug_,
+                             row(1, 16));
                 // 左列最后一格：水皮开关（与 row(0,1) 的「水体介质」正交）。
                 //   水皮 = 界面层 WBO（反射 / 透射 / 水面高光 / Snell 窗）；
                 //   介质 = 水下体积（吸收 + 单次散射注入）。
