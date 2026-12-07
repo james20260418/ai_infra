@@ -221,6 +221,10 @@ void RedirectStderrToLogFile(const char* log_file) {
     std::setvbuf(file, nullptr, _IONBF, 0);
 #if defined(_WIN32)
     _dup2(_fileno(file), _fileno(stderr));
+    // 只给 file 设 _IONBF 不够：真正被 glog/fprintf 写的是 stderr 这个 FILE。
+    // 若不设，MSVCRT 会把 stderr 当块缓冲，进程 abort 时最后几 KB 直接丢 ——
+    // 表现为日志停在半行、CHECK failed 那一行永远看不到（2026-12-07 实测）。
+    std::setvbuf(stderr, nullptr, _IONBF, 0);
 #else
     dup2(fileno(file), fileno(stderr));
 #endif

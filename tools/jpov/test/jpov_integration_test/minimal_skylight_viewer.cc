@@ -35,6 +35,8 @@
 #include <windows.h>
 
 #include <io.h>
+
+#include <csignal>
 #endif
 
 #include "jpov/jpov.h"
@@ -86,6 +88,8 @@ void OpenBootLog() {
 
     std::setvbuf(file, nullptr, _IONBF, 0);
     _dup2(_fileno(file), _fileno(stderr));
+    // stderr 自身也必须无缓冲：否则 abort 时最后几 KB（含 CHECK failed 行）会丢。
+    std::setvbuf(stderr, nullptr, _IONBF, 0);
     g_log_file = file;
     std::snprintf(g_log_path, sizeof(g_log_path), "%s", path);
     std::fprintf(stderr, "[boot] log file: %s\n", g_log_path);
@@ -123,9 +127,15 @@ LONG WINAPI EarlyCrashFilter(EXCEPTION_POINTERS* info) {
     return EXCEPTION_EXECUTE_HANDLER;
 }
 
+void AbortHandler(int) {
+    BootWrite("\n*** FATAL: abort() —— CHECK / LOG(FATAL) 触发（不是访问违例）***\n");
+    _exit(3);
+}
+
 __attribute__((constructor(101))) void EarlyBoot() {
     OpenBootLog();
     SetUnhandledExceptionFilter(EarlyCrashFilter);
+    std::signal(SIGABRT, AbortHandler);
     BootWrite("[boot] CRT init reached\n");
 }
 #else
