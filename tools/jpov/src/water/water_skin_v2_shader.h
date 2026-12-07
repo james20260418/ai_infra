@@ -100,6 +100,7 @@ uniform float uRefrEdgeFadePx;
 uniform float uRefrMaxOffsetPx;   // ≤0 = 不限
 uniform float uRefrSilhouetteRel; // ≤0 = 关；跨轮廓深度差阈值（相对背景深度）
 uniform int   uRefrDebugOffset;   // 1 = 用连续全局场 + 采样抖动的调试偏移图
+uniform float uRefrWaterlineFeatherM; // 水下源 mask 在水位附近的羽化带（米）
 uniform sampler2D   uSceneDepth; // MRT#1 场景深度（gl_FragCoord.z，1.0 = 背景/远平面）
 
 // ── 太阳（解析 GGX，盘状光源）──
@@ -330,6 +331,23 @@ void RejectOccludedV2(WaterSurfaceV2 s, bool skip_depth) {
     }
 }
 
+// 源像素的「水下实心」mask：twist map 的资格判定。
+// 用 uv + 场景深度重建世界点；y 低于水位 ⇒ 1，高于水位 ⇒ 0，水线附近按
+// uRefrWaterlineFeatherM 羽化，避免水线处硬切。天空/水面上方物体 = 0。
+float UnderwaterMaskAt(vec2 uv, float ndc) {
+    if (ndc >= kBackgroundDepth) {
+        return 0.0;
+    }
+    vec2 n = uv * 2.0 - 1.0;
+    vec3 rd = normalize(uCamFwd + n.x * uTanHalfFov * uAspect * uCamRight
+                                + n.y * uTanHalfFov * uCamUp);
+    float view_z = LinearizeDepthNdc(ndc, uNear, uFar);
+    float t = view_z / max(dot(rd, uCamFwd), 1.0e-4);
+    vec3 P = uCamPos + rd * t;
+    float f = max(uRefrWaterlineFeatherM, 1.0e-4);
+    return smoothstep(uWaterLevelY + f, uWaterLevelY - f, P.y);
+}
+
 // ── 背景折射查找（全局厚度 T）──────────────────────────────────────────────
 //
 // 标准廉价做法：水皮法线 → 折射方向 R_t → P = P_s + T·R_t → 投影回屏幕。
@@ -345,7 +363,14 @@ vec2 RefractionLookupV2(WaterSurfaceV2 s) {
         vec2 base = vec2(
             26.0 * sin(6.2831853 * uv.x + 0.6) * cos(6.2831853 * uv.y * 0.7),
             20.0 * cos(6.2831853 * uv.x * 0.8 - 0.4) * sin(6.2831853 * uv.y + 0.2));
-        return uv + base * fade / uViewport;
+        vec2 target = uv + base * fade / uViewport;
+        // 关键：只有水下实心像素才有资格被 twist；水面上方的物体/天空一律原样。
+        float d = texture(uSceneDepth, target).r;
+        float m = UnderwaterMaskAt(target, d);
+        if (m <= 0.0) {
+            return uv;
+        }
+        return mix(uv, target, m);
     }
     if (s.horizon_clamped) {
         return vec2(-1.0);
@@ -383,6 +408,11 @@ vec2 RefractionLookupV2(WaterSurfaceV2 s) {
     // 命中点必须在水面之后（水下背景）。若采样到水面之前的不透明几何
     // （水面上的物体/前景），这不是折射能看到的背景 ⇒ 退回本像素。
     float hit_ndc = texture(uSceneDepth, uv_hit).r;
+    // 只有水下实心像素才有资格被采样；水面上方的物体部分不能当水下背景。
+    float under_mask = UnderwaterMaskAt(uv_hit, hit_ndc);
+    if (under_mask <= 0.0) {
+        return self_uv;
+    }
     if (hit_ndc < kBackgroundDepth) {
         float hit_z = LinearizeDepthNdc(hit_ndc, uNear, uFar);
         float surf_z = s.t_plane * dot(s.rd, uCamFwd);
@@ -403,7 +433,7 @@ vec2 RefractionLookupV2(WaterSurfaceV2 s) {
                                      min(1.0, uRefrSilhouetteRel * 3.0), rel);
         }
     }
-    return mix(self_uv, uv_hit, conf);
+    return mix(self_uv, uv_hit, conf * under_mask);
 }
 
 // ── 采样：Hammersley 低差异序列（**静态**：不闪、确定性、可复现）──

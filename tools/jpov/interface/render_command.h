@@ -1172,6 +1172,8 @@ struct WaterCommand {
     // 调试：不跑物理折射，改用「连续全局场 + 采样抖动」的偏移图（背景 uv 偏移）。
     bool refraction_debug_offset = false;
     float refraction_debug_jitter_px = 0.0f;
+    // 水下源 mask 在 y=水位附近的羽化带（米）；0 = 硬切。
+    float refraction_waterline_feather_m = 0.15f;
 
     // 水的折射率。用于菲涅尔、全内反射临界角、太阳折射方向、界面增益。
     // 物理值：1.333（20°C 纯水）。取值必须 >= 1（1.0 = 无界面/调试值：不折弯、不反射）。

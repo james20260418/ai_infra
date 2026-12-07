@@ -446,6 +446,7 @@ public:
     float water_refraction_silhouette_rel_ = 0.0f; // 跨轮廓深度差阈值（0=关）
     bool  water_refraction_debug_offset_ = false;  // 调试偏移图（连续全局场）
     float water_refraction_debug_jitter_px_ = 0.0f; // 调试采样抖动（像素）
+    float water_refraction_waterline_feather_m_ = 0.15f; // 水下源 mask 羽化（米）
     void SetWaterRefraction(bool on) { water_refraction_on_ = on; }
     void SetWaterRefractionDebug(bool on, float jitter_px) {
         water_refraction_debug_offset_ = on;
@@ -1246,6 +1247,7 @@ public:
             w.refraction_silhouette_rel = water_refraction_silhouette_rel_;
             w.refraction_debug_offset = water_refraction_debug_offset_;
             w.refraction_debug_jitter_px = water_refraction_debug_jitter_px_;
+            w.refraction_waterline_feather_m = water_refraction_waterline_feather_m_;
             // 面板允许把 σ 全拖到 0；那等价于「没有介质」，不能让它撞 renderer 的 CHECK
             //（CHECK 是给 API 误用准备的，UI 不该能触发）。全 0 ⇒ 按关闭处理。
             const jpov::Vec3f sa = lab_water ? water_cfg_.sigma_a
@@ -1786,6 +1788,8 @@ private:
                 ui_.Checkbox("折射调试偏移图", &water_refraction_debug_offset_, row(0, 14));
                 ui_.SliderFloat("折射调试抖动 px", &water_refraction_debug_jitter_px_,
                                 row(1, 10), 0.0f, 8.0f, 1);
+                ui_.SliderFloat("折射水线羽化 m", &water_refraction_waterline_feather_m_,
+                                row(1, 11), 0.0f, 0.5f, 2);
                 // 左列最后一格：水皮开关（与 row(0,1) 的「水体介质」正交）。
                 //   水皮 = 界面层 WBO（反射 / 透射 / 水面高光 / Snell 窗）；
                 //   介质 = 水下体积（吸收 + 单次散射注入）。

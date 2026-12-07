@@ -2291,6 +2291,7 @@ void Renderer::Render(const RenderCommandList& cmds,
                 wsi.refraction_silhouette_rel = cmds.water->refraction_silhouette_rel;
                 wsi.refraction_debug_offset = cmds.water->refraction_debug_offset;
                 wsi.refraction_debug_jitter_px = cmds.water->refraction_debug_jitter_px;
+                wsi.refraction_waterline_feather_m = cmds.water->refraction_waterline_feather_m;
                 wsi.medium = water_medium_ptr;
                 // 波浪（法线扰动/高度置换）：enabled=false 或 num_waves=0 ⇒ 纯平面（零回归）。
                 wsi.waves = cmds.water->waves.enabled ? &cmds.water->waves : nullptr;
