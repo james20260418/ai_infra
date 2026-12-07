@@ -42,6 +42,8 @@ public:
         float refraction_thickness_m = 2.0f;
         float refraction_edge_fade_px = 24.0f;
         float refraction_max_offset_px = 64.0f;
+        // >0：命中点与当前像素背景深度的相对差超过它 ⇒ 视为跨轮廓采样，淡回未折射。
+        float refraction_silhouette_rel = 0.0f;
         // 水体介质（水下支路的「深海积分反射」要用它；nullptr = 无介质 ⇒ S_P(∞) = 0）。
         const water::WaterMediumSample* medium = nullptr;
 

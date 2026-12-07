@@ -98,6 +98,7 @@ uniform float uDepthBiasM;       // 水面与场景深度的比较容差（米�
 uniform float uRefrThicknessM;
 uniform float uRefrEdgeFadePx;
 uniform float uRefrMaxOffsetPx;   // ≤0 = 不限
+uniform float uRefrSilhouetteRel; // ≤0 = 关；跨轮廓深度差阈值（相对背景深度）
 uniform sampler2D   uSceneDepth; // MRT#1 场景深度（gl_FragCoord.z，1.0 = 背景/远平面）
 
 // ── 太阳（解析 GGX，盘状光源）──
@@ -376,6 +377,19 @@ vec2 RefractionLookupV2(WaterSurfaceV2 s) {
         float surf_z = s.t_plane * dot(s.rd, uCamFwd);
         if (hit_z < surf_z - uDepthBiasM) {
             return self_uv;
+        }
+    }
+
+    // 跨轮廓保护：命中点深度和当前像素背景深度差太多 ⇒ 这次偏移采到了
+    // 另一个表面（box ↔ 海底），屏幕空间没有被遮挡的数据 ⇒ 淡回未折射。
+    if (uRefrSilhouetteRel > 0.0) {
+        float self_ndc = texture(uSceneDepth, self_uv).r;
+        if (self_ndc < kBackgroundDepth && hit_ndc < kBackgroundDepth) {
+            float self_z = LinearizeDepthNdc(self_ndc, uNear, uFar);
+            float hit_z_s = LinearizeDepthNdc(hit_ndc, uNear, uFar);
+            float rel = abs(hit_z_s - self_z) / max(self_z, 1.0);
+            conf *= 1.0 - smoothstep(uRefrSilhouetteRel,
+                                     min(1.0, uRefrSilhouetteRel * 3.0), rel);
         }
     }
     return mix(self_uv, uv_hit, conf);

@@ -443,6 +443,7 @@ public:
     float water_refraction_thickness_m_ = 2.0f;   // 全局 T（米）
     float water_refraction_edge_fade_px_ = 24.0f; // 贴边淡出（全分辨率像素）
     float water_refraction_max_offset_px_ = 64.0f; // 单像素最大偏移
+    float water_refraction_silhouette_rel_ = 0.0f; // 跨轮廓深度差阈值（0=关）
     void SetWaterRefraction(bool on) { water_refraction_on_ = on; }
     // query 法线钳位开关（与 WaterCommand::ssr_clamp_normal_above_horizon 同义）
     bool water_ssr_clamp_normal_ = true;
@@ -1236,6 +1237,7 @@ public:
             w.refraction_thickness_m = water_refraction_thickness_m_;
             w.refraction_edge_fade_px = water_refraction_edge_fade_px_;
             w.refraction_max_offset_px = water_refraction_max_offset_px_;
+            w.refraction_silhouette_rel = water_refraction_silhouette_rel_;
             // 面板允许把 σ 全拖到 0；那等价于「没有介质」，不能让它撞 renderer 的 CHECK
             //（CHECK 是给 API 误用准备的，UI 不该能触发）。全 0 ⇒ 按关闭处理。
             const jpov::Vec3f sa = lab_water ? water_cfg_.sigma_a
@@ -1771,6 +1773,8 @@ private:
                                 row(1, 7), 0.0f, 128.0f, 0);
                 ui_.SliderFloat("折射最大偏移 px", &water_refraction_max_offset_px_,
                                 row(1, 8), 0.0f, 256.0f, 0);
+                ui_.SliderFloat("折射轮廓阈值", &water_refraction_silhouette_rel_,
+                                row(1, 9), 0.0f, 0.6f, 2);
                 // 左列最后一格：水皮开关（与 row(0,1) 的「水体介质」正交）。
                 //   水皮 = 界面层 WBO（反射 / 透射 / 水面高光 / Snell 窗）；
                 //   介质 = 水下体积（吸收 + 单次散射注入）。

@@ -2288,6 +2288,7 @@ void Renderer::Render(const RenderCommandList& cmds,
                 wsi.refraction_thickness_m = cmds.water->refraction_thickness_m;
                 wsi.refraction_edge_fade_px = cmds.water->refraction_edge_fade_px;
                 wsi.refraction_max_offset_px = cmds.water->refraction_max_offset_px;
+                wsi.refraction_silhouette_rel = cmds.water->refraction_silhouette_rel;
                 wsi.medium = water_medium_ptr;
                 // 波浪（法线扰动/高度置换）：enabled=false 或 num_waves=0 ⇒ 纯平面（零回归）。
                 wsi.waves = cmds.water->waves.enabled ? &cmds.water->waves : nullptr;
