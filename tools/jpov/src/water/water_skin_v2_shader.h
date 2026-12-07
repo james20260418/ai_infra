@@ -433,7 +433,15 @@ vec2 RefractionLookupV2(WaterSurfaceV2 s) {
     if (B_hit.y > uWaterLevelY) {
         return vec2(-1.0);
     }
-    return uv;
+
+    // **平面残差 → 软淡出**：切平面求交得到的 P_hit 与真正背景点 B_hit 差得越远，
+    // 说明这条射线已经穿到别的面/别的物体（box 正面的“重影带”就是它采到了顶面）。
+    // 没有第 3 个 conf 通道：把查找 uv 向本像素 uv 渐混，conf=0 时弯折项
+    // 等于从 P_s 沿相机射线看背景（n==1 时与直线路径一致）。
+    float plane_err = length(B_hit - P_hit);
+    float conf = clamp(1.0 - plane_err / max(0.05 * max(L, 1.0e-3), 1.0e-3), 0.0, 1.0);
+    vec2 self_uv = gl_FragCoord.xy / uViewport;
+    return mix(self_uv, uv, conf);
 }
 
 // ── 采样：Hammersley 低差异序列（**静态**：不闪、确定性、可复现）──
