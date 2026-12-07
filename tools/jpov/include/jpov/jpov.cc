@@ -308,9 +308,19 @@ std::string OpenDebugLog(const char* requested, size_t max_bytes) {
     std::setvbuf(file, nullptr, _IONBF, 0);
 #if defined(_WIN32)
     g_saved_stderr_fd = _dup(_fileno(stderr));
+    if (g_saved_stderr_fd < 0) {
+        std::fclose(file);
+        LOG(WARNING) << "debug 日志：保存 stderr 失败（保持只写 stderr）";
+        return std::string();
+    }
     _dup2(_fileno(file), _fileno(stderr));
 #else
     g_saved_stderr_fd = dup(fileno(stderr));
+    if (g_saved_stderr_fd < 0) {
+        std::fclose(file);
+        LOG(WARNING) << "debug 日志：保存 stderr 失败（保持只写 stderr）";
+        return std::string();
+    }
     dup2(fileno(file), fileno(stderr));
 #endif
     // 只给 file 设 _IONBF 不够：真正被 glog/fprintf 写的是 stderr 这个 FILE。
