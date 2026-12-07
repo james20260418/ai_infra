@@ -3155,6 +3155,238 @@ jpov::ParticleCloudCommand BuildPuffFieldScene(uint32_t seed) {
     return cmd;
 }
 
+
+// ── 云场景长廊：形状 / 层叠 / 光照的发散试验 ─────────────────────────────────
+// 一个 ParticleCloudCommand = 一整帧的云；同帧内所有云共享 sigma/noise_amp/
+// feature_m（**每实例只有 center/radii/密度/朝向/种子**），所以「薄卷云」靠
+// density 低 + 极扁 radii 来伪造，而不是另开一套参数。
+struct GalleryShot {
+    const char* name;
+    float sun_elev_deg;
+    float sun_azim_deg;
+    float turbidity;
+    double view_phi;
+    double view_theta;
+    double view_r;
+    jpov::ParticleCloudCommand cmd;
+};
+
+struct CloudSpec {
+    float x, y, z;
+    float rx, ry, rz;
+    float density;
+};
+
+void AddClouds(jpov::ParticleCloudCommand* cmd, CloudRng* rng,
+               const CloudSpec* specs, int n) {
+    for (int i = 0; i < n; ++i) {
+        const CloudSpec& s = specs[i];
+        jpov::CloudParticle c;
+        c.center = {s.x, s.y, s.z};
+        c.radii = {s.rx, s.ry, s.rz};
+        c.density = s.density;
+        c.seed = rng->Next() * 97.0f;
+        c.yaw = rng->Range(0.0f, 6.2831853f);
+        c.tilt = rng->Range(-0.15f, 0.15f);
+        cmd->particles.push_back(c);
+    }
+}
+
+jpov::ParticleCloudCommand MakeGalleryClouds(int id, uint32_t seed) {
+    jpov::ParticleCloudCommand cmd;
+    cmd.shape = jpov::CloudParticleShape::kVolumeBox;
+    cmd.sigma = 0.026f;
+    cmd.view_steps = 56;
+    cmd.noise_amp = 0.75f;
+    cmd.feature_m = 180.0f;
+    cmd.brightness = 1.45f;
+    CloudRng rng{seed};
+
+    if (id == 1) {   // 积云场：远近/大小/高度都拉开
+        cmd.sigma = 0.025f;
+        cmd.feature_m = 140.0f;
+        cmd.noise_amp = 0.82f;
+        const CloudSpec c[] = {
+            {-3800, 2250,  -9000,  700, 520,  620, 0.95f},
+            {-1800, 2400,  -6200,  620, 500,  580, 1.00f},
+            {  900, 2550,  -7200,  780, 620,  700, 1.00f},
+            { 3200, 2350,  -8600,  660, 480,  600, 0.95f},
+            { 5200, 2500, -11500,  900, 640,  820, 1.00f},
+            {-6200, 2600, -12000, 1000, 700,  900, 1.00f},
+            { 1800, 2100, -12000,  560, 420,  520, 0.90f},
+            { -800, 2800, -14000, 1200, 760, 1000, 1.00f},
+            { 5600, 2400,  -7000,  520, 400,  480, 0.90f},
+        };
+        AddClouds(&cmd, &rng, c, 9);
+    } else if (id == 2) {   // 层积云：几乎连成一片的扁盘，留缝
+        cmd.sigma = 0.031f;
+        cmd.noise_amp = 0.62f;
+        cmd.feature_m = 340.0f;
+        cmd.brightness = 1.35f;
+        // 不规则重叠：读成"一片"而不是"一盘盘"。扁盒之间相互穿插，
+        // 只有上表面与缝隙可见 —— 这是层积云的典型外观。
+        for (int i = 0; i < 14; ++i) {
+            CloudSpec c;
+            c.x = rng.Range(-6000.0f, 6000.0f);
+            c.y = 2380.0f + rng.Range(-70.0f, 70.0f);
+            c.z = -5200.0f - rng.Range(0.0f, 7200.0f);
+            c.rx = rng.Range(1400.0f, 2300.0f);
+            c.ry = rng.Range(170.0f, 280.0f);
+            c.rz = rng.Range(900.0f, 1500.0f);
+            c.density = 0.90f;
+            AddClouds(&cmd, &rng, &c, 1);
+        }
+    } else if (id == 3) {   // 积雨云：塔身 + 砧状顶
+        cmd.sigma = 0.028f;
+        cmd.noise_amp = 0.78f;
+        cmd.feature_m = 170.0f;
+        cmd.view_steps = 72;
+        cmd.feature_m = 135.0f;
+        cmd.noise_amp = 0.86f;
+        const CloudSpec c[] = {
+            // 一根**连续**的塔身：单盒拉高，锥度由 taper 提供。
+            {   0, 2900, -7000,  820, 1700,  760, 1.00f},
+            // 底部铺开（入流区）
+            {   0, 1450, -7000, 1150,  360, 1000, 0.95f},
+            // 砧：三块错开叠放，避免单个"圆盘"的硬边
+            {-280, 4400, -7120, 1120,  400,  920, 1.00f},
+            { 340, 4550, -6880,  900,  340,  760, 1.00f},
+            {  60, 4200, -7000,  520,  260,  480, 1.00f},
+        };
+        AddClouds(&cmd, &rng, c, 5);
+    } else if (id == 4) {   // 云街：一列，影子沿街传递
+        cmd.sigma = 0.026f;
+        cmd.feature_m = 180.0f;
+        // 沿 −Z 排成一列：相机 θ=0 正对街道，近大远小。
+        for (int i = 0; i < 6; ++i) {
+            CloudSpec c;
+            c.x = (i % 2 == 0 ? -1.0f : 1.0f) * rng.Range(240.0f, 620.0f);
+            c.y = 2350.0f + rng.Range(-110.0f, 110.0f);
+            c.z = -4200.0f - static_cast<float>(i) * 1500.0f;
+            c.rx = 430.0f + rng.Range(-50.0f, 60.0f);
+            c.ry = 360.0f + rng.Range(-40.0f, 50.0f);
+            c.rz = 420.0f + rng.Range(-40.0f, 50.0f);
+            c.density = 0.95f;
+            AddClouds(&cmd, &rng, &c, 1);
+        }
+    } else if (id == 5) {   // 低太阳逆光：同一批积云，看银边与长影
+        cmd.sigma = 0.026f;
+        cmd.brightness = 1.70f;
+        const CloudSpec c[] = {
+            {-2200, 2300,  -5200,  820, 620,  740, 1.05f},
+            {  -100, 2500,  -4600,  760, 600,  700, 1.05f},
+            { 2200, 2400,  -6200,  880, 680,  800, 1.05f},
+            {-4000, 2700,  -8000, 1000, 760,  900, 1.00f},
+            { 3400, 2600,  -9000, 1100, 780,  980, 1.00f},
+        };
+        AddClouds(&cmd, &rng, c, 5);
+    } else if (id == 6) {   // 卷云：极扁、低密度、大特征尺度
+        cmd.sigma = 0.020f;
+        cmd.noise_amp = 0.45f;
+        cmd.feature_m = 520.0f;
+        cmd.brightness = 1.30f;
+        const CloudSpec c[] = {
+            {-2600, 4300, -7500, 2100, 150,  620, 0.42f},
+            {   500, 4500, -6800, 2400, 130,  520, 0.38f},
+            {  3000, 4250, -9000, 1900, 170,  700, 0.40f},
+            {-4600, 4650, -10000, 2600, 140,  800, 0.35f},
+            {  1200, 4800, -10500, 2200, 120,  600, 0.33f},
+        };
+        AddClouds(&cmd, &rng, c, 5);
+    } else if (id == 7) {   // 三层叠置：低太阳把上层影子投到下层
+        cmd.sigma = 0.026f;
+        cmd.feature_m = 200.0f;
+        const CloudSpec c[] = {
+            {-2600, 1700, -5200, 760, 480, 680, 1.00f},
+            {    0, 1750, -5400, 800, 510, 700, 1.00f},
+            { 2600, 1700, -5200, 740, 470, 660, 1.00f},
+            {-1400, 3200, -7600, 680, 450, 600, 1.00f},
+            { 1500, 3250, -7800, 660, 440, 590, 1.00f},
+            {    0, 4300, -9800, 950, 380, 760, 1.00f},
+        };
+        AddClouds(&cmd, &rng, c, 6);
+    } else if (id == 8 || id == 9) {   // 主角 + 卫星云
+        cmd.sigma = 0.025f;
+        cmd.view_steps = 64;
+        const CloudSpec c[] = {
+            {    0, 2700,  -7200, 1500, 1050, 1350, 1.05f},
+            {-2600, 2300,  -6000,  420,  330,  380, 0.95f},
+            { 2800, 2500,  -8500,  520,  400,  470, 1.00f},
+            {-1200, 3100, -10500,  380,  300,  340, 0.90f},
+            { 3600, 2200,  -6000,  340,  270,  300, 0.90f},
+        };
+        AddClouds(&cmd, &rng, c, 5);
+    }
+    return cmd;
+}
+
+int RunCaptureCloudGallery(const std::string& out_dir) {
+    JPOV::Config cfg;
+    cfg.title  = "JPOV — 云场景长廊（headless）";
+    cfg.width  = jpov_skylight::kViewerWidth;
+    cfg.height = jpov_skylight::kViewerHeight;
+    cfg.headless = true;
+    cfg.fonts = {
+        {"fonts/NotoSansCJK-Regular.ttc", 0, jpov::kFontBuiltinCJK},
+        {"fonts/DejaVuSans.ttf",            0, jpov::kFontBuiltinLatin},
+    };
+    jpov_skylight::SkylightApp app(cfg);
+    app.SetShowPanel(false);
+    app.SetShowScene(false);
+    app.SetSmaa(true, 0.08f);
+    app.Init();
+
+    jpov::WindowInfo winfo;
+    winfo.width  = jpov_skylight::kViewerWidth;
+    winfo.height = jpov_skylight::kViewerHeight;
+    jpov::InputSnapshot input{};
+
+    struct Setup {
+        const char* name;
+        float elev, azim, turb;
+        double phi, theta, r;
+    };
+    const Setup setups[] = {
+        {"g1_cumulus_field",   26.0f,  90.0f, 3.0f, -0.22, 0.00, 12.0},
+        {"g2_stratocumulus",   32.0f,  70.0f, 3.0f, -0.10, 0.00, 14.0},
+        {"g3_cumulonimbus",    24.0f, 100.0f, 2.8f, -0.28, 0.25, 13.0},
+        {"g4_cloud_street",    20.0f,  88.0f, 3.0f, -0.16, 0.30, 12.0},
+        {"g5_backlit_low",      7.0f, 168.0f, 6.0f, -0.20, 0.00, 12.0},
+        {"g6_cirrus",          36.0f, 130.0f, 2.4f, -0.46, 0.15, 12.0},
+        {"g7_three_layers",    15.0f,  82.0f, 3.2f, -0.12, 0.00, 14.0},
+        {"g8_hero",            22.0f,  70.0f, 3.0f, -0.16, 0.10, 12.0},
+        {"g9_sunset",           8.0f, 172.0f, 6.0f, -0.14, 0.05, 12.0},
+    };
+
+    for (int i = 0; i < static_cast<int>(sizeof(setups) / sizeof(setups[0])); ++i) {
+        const Setup& st = setups[i];
+        app.deg_.turbidity = st.turb;
+        app.deg_.daylight_season = 0.0f;
+        app.deg_.sun_elev_deg = st.elev;
+        app.deg_.sun_azim_deg = st.azim;
+        app.view_.phi = st.phi;
+        app.view_.theta = st.theta;
+        app.view_.R = st.r;
+
+        jpov::ParticleCloudCommand cmd = MakeGalleryClouds(i + 1, 20261207u + static_cast<uint32_t>(i) * 131u);
+        cmd.use_bsm = true;
+        ApplySunVisibility(&cmd,
+                           jpov_skylight::DirFromAngles(st.elev, st.azim),
+                           cmd.sigma);
+        app.SetParticleCloud(cmd);
+
+        const std::string path = out_dir + "/" + st.name + ".png";
+        const auto t0 = std::chrono::steady_clock::now();
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, path.c_str());
+        const auto t1 = std::chrono::steady_clock::now();
+        LOG(INFO) << "gallery " << st.name << ": "
+                  << std::chrono::duration<double, std::milli>(t1 - t0).count()
+                  << " ms, clouds=" << cmd.particles.size();
+    }
+    LOG(INFO) << "gallery done: " << out_dir;
+    return 0;
+}
+
 int RunCaptureBsm(const std::string& out_dir) {
     JPOV::Config cfg;
     cfg.title  = "JPOV — 云 BSM before/after（headless）";
@@ -3640,6 +3872,7 @@ int main(int argc, char** argv) {
     std::string volume_cloud_out_dir;     // --capture-volume-clouds：盒内连续场
     std::string volume_bench_out_dir;     // --bench-volume-clouds：成本扫谱
     std::string bsm_out_dir;              // --capture-bsm：层叠层云 before/after
+    std::string cloud_gallery_out_dir;    // --capture-cloud-gallery：形状/层叠长廊
     std::string outlier_photo_out_dir;
     float outlier_k = 3.0f;          // --outlier-k：MAD 倍数（小=激进）
     float outlier_floor = 0.04f;     // --outlier-floor：tol 的绝对下限（LDR luma）
@@ -3739,6 +3972,8 @@ int main(int argc, char** argv) {
             smaa_threshold = std::strtof(argv[i + 1], nullptr);
         } else if (std::strcmp(argv[i], "--capture-bsm") == 0 && i + 1 < argc) {
             bsm_out_dir = argv[i + 1];
+        } else if (std::strcmp(argv[i], "--capture-cloud-gallery") == 0 && i + 1 < argc) {
+            cloud_gallery_out_dir = argv[i + 1];
         } else if (std::strcmp(argv[i], "--bench-volume-clouds") == 0 && i + 1 < argc) {
             volume_bench_out_dir = argv[i + 1];
         } else if (std::strcmp(argv[i], "--capture-volume-clouds") == 0 && i + 1 < argc) {
@@ -3758,6 +3993,9 @@ int main(int argc, char** argv) {
         } else if (std::strcmp(argv[i], "--outlier-strength") == 0 && i + 1 < argc) {
             outlier_strength = std::strtof(argv[i + 1], nullptr);
         }
+    }
+    if (!cloud_gallery_out_dir.empty()) {
+        return RunCaptureCloudGallery(cloud_gallery_out_dir);
     }
     if (!bsm_out_dir.empty()) {
         return RunCaptureBsm(bsm_out_dir);

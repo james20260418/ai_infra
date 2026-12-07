@@ -81,8 +81,12 @@ float CloudVolumeDensity(vec3 wp, vec3 center, vec3 radii, float feature_m,
     float halo = 1.0 - smoothstep(0.84 * taper * halo_w,
                                   1.12 * taper * halo_w, rxz);
 
-    // ③ 垂直剖面：底部硬切（凝结面），顶部圆收。
-    float prof = smoothstep(0.0, 0.040, h) * smoothstep(1.0, 0.68, h);
+    // ③ 垂直剖面：平底 + 圆顶。
+    // 早期版本底部只用 4% 高度做 0→1，在 7 km 外就是一条**刀切般的暗边**；
+    // 这里把过渡放宽到 ~10%，并让凝结面随低频噪声起伏（真实云底也不是一块板）。
+    float base_wave = (FbmLod(q * 2.5 + 5.0, fp * 2.5, 2) - 0.5);
+    float hh = h + 0.060 * base_wave;
+    float prof = smoothstep(-0.030, 0.100, hh) * smoothstep(1.02, 0.66, h);
 
     // ④ 两个尺度的侵蚀：低频掏大洞、高频撕边。**必须能减到 0 以下**才有花椰菜轮廓。
     float n1 = FbmLod(q, fp, 4);
