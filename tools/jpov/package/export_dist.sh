@@ -246,6 +246,7 @@ package_windows() {
 }
 
 mkdir -p "$DIST_ROOT"
+DIST_ROOT="$(cd "$DIST_ROOT" && pwd)"
 IFS=',' read -r -a wanted <<< "$PLATFORMS"
 for p in "${wanted[@]}"; do
     case "$p" in
@@ -254,6 +255,12 @@ for p in "${wanted[@]}"; do
         *) fail "未知平台: $p（只支持 linux / windows）" ;;
     esac
 done
+
+if command -v sha256sum >/dev/null; then
+    ( cd "$DIST_ROOT" && for f in ./*.tar.gz ./*.zip; do
+        [[ -f "$f" ]] && sha256sum "$f"
+      done > SHA256SUMS )
+fi
 
 log "完成。产物："
 ls -lh "$DIST_ROOT" | sed 's/^/  /'

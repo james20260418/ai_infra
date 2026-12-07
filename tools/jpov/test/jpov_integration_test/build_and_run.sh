@@ -38,6 +38,11 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+if [[ -n "$DIST_DIR" && "$DIST_DIR" != /* ]]; then
+    DIST_DIR="$(cd "$DIST_DIR" && pwd)" || { echo "dist 目录不存在: $DIST_DIR" >&2; exit 2; }
+fi
+OUT_DIR="$(mkdir -p "$OUT_DIR" && cd "$OUT_DIR" && pwd)"
+
 log()  { printf '\n==> %s\n' "$*"; }
 fail() { printf '错误: %s\n' "$*" >&2; exit 1; }
 
