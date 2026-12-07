@@ -271,18 +271,21 @@ float BsmOD(vec3 wp) {
     return BsmRamp(a.xyz, dTop) + BsmRamp(vec3(a.w, b.x, b.y), dTop);
 }
 
-// 逐点太阳光程（BSM 不可用时的回退）。
-float SunTaps(vec3 wp, float fp) {
-    const int kSunSteps = 10;
+// 逐点太阳光程（n 个采样；n=10 是全量，n=5 是"只覆盖自身"的短程）。
+float SunTapsN(vec3 wp, float fp, int n) {
+    const int kMax = 10;
     float sun_step = max(max(vRadii.x, max(vRadii.y, vRadii.z)) * 1.5 /
-                         float(kSunSteps), 1.0);
+                         float(max(n, 1)), 1.0);
     float od = 0.0;
-    for (int k = 0; k < kSunSteps; ++k) {
+    for (int k = 0; k < kMax; ++k) {
+        if (k >= n) { break; }
         vec3 sp = wp + uSunDir * (sun_step * (float(k) + 0.5));
         od += VolumeDensity(sp, fp) * sun_step;
     }
     return od;
 }
+
+float SunTaps(vec3 wp, float fp) { return SunTapsN(wp, fp, 10); }
 
 void VolumeMain() {
     vec3 rd = normalize(vWorld - uCamPos);
@@ -318,13 +321,19 @@ void VolumeMain() {
         // 孤立低密度体素在远看会变成"白点"；低于阈值直接当空。
         if (dens <= 1e-4) { continue; }
 
-        // 太阳方向：BSM 一次查表；不可用（级联外/未开启）时回退逐点采样。
-        float od = 0.0;
+        // 太阳方向：**混合**——自身/近场用 5 点短程（干净的高光与边缘），
+        // 云间长距离遮挡再加 BSM 的"超出部分"。
+        // 纯 BSM 会让受光面出现低分辨率斑驳（bilinear 的 front/thickness 在轮廓处
+        // 抖动 → 亮部发脏）；混合后亮部由短程 march 决定，BSM 只补 >2 OD 的额外遮蔽。
+        float od_short = SunTapsN(wp, fp, 5);
+        float od = od_short;
         if (uUseBsm != 0) {
-            od = BsmOD(wp);
-            if (od < 0.0) { od = SunTaps(wp, fp); }
-        } else {
-            od = SunTaps(wp, fp);
+            float od_bsm = BsmOD(wp);
+            if (od_bsm >= 0.0) {
+                // BSM 只补"超出本地短程"的额外遮挡；受光面的自阴影仍由
+                // 5 点短程决定（纯 BSM 的 bilinear front/thickness 会让高光发脏）。
+                od += max(0.0, od_bsm - od_short - 1.5);
+            }
         }
         float Tsun = exp(-uSigma * od) * vVisibility;
 

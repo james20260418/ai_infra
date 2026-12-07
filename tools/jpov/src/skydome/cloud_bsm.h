@@ -66,6 +66,9 @@ private:
     float extent_[kCascades] = {1.0f, 1.0f};
     float depth_range_ = 9000.0f;
     bool initialized_ = false;
+    // 静态场景缓存：cloud/sun/extent 不变就不重建（生产里等价于"变更时重建"）。
+    uint64_t last_key_ = 0;
+    bool has_built_ = false;
 };
 
 }  // namespace jpov

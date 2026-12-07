@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <string>
 
 #include <GL/gl.h>
@@ -91,7 +92,7 @@ void main() {
     vec3 plane_p = uCenter + (vUV.x - 0.5) * uExtent * right +
                               (vUV.y - 0.5) * uExtent * up;
 
-    const int kSteps = 64;   // 层厚 ~480 m ⇒ ds≈140 m，每层 3~4 个采样
+    const int kSteps = 48;
     const float kEps = 1.0e-3;
     float R = 0.5 * uDepthRange;
     float ds = uDepthRange / float(kSteps);
@@ -212,6 +213,26 @@ void CloudBsm::Build(const std::vector<CloudParticle>& clouds,
     EnsureTargets();
 
     const Vec3f L = NormalizeOr(sun_dir, Vec3f(0.0f, 1.0f, 0.0f));
+
+    // 缓存键：太阳方向 + 所有云盒 + 参数。静态场景下每帧重建是纯浪费。
+    uint64_t key = 1469598103934665603ull;
+    auto mixf = [&key](float f) {
+        uint32_t u = 0;
+        std::memcpy(&u, &f, sizeof(u));
+        key ^= static_cast<uint64_t>(u);
+        key *= 1099511628211ull;
+    };
+    mixf(L.x()); mixf(L.y()); mixf(L.z());
+    mixf(noise_amp); mixf(feature_m); mixf(extent0); mixf(depth_range);
+    for (const CloudParticle& c : clouds) {
+        mixf(c.center.x()); mixf(c.center.y()); mixf(c.center.z());
+        mixf(c.radii.x()); mixf(c.radii.y()); mixf(c.radii.z());
+        mixf(c.density); mixf(c.seed);
+    }
+    if (has_built_ && key == last_key_) { return; }
+    last_key_ = key;
+    has_built_ = true;
+
     depth_range_ = std::max(depth_range, 1.0f);
 
     // 级联中心：**云群质心**（xz + 平均高度），不是相机位置。
