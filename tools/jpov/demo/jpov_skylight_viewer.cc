@@ -2627,6 +2627,8 @@ int RunCaptureRefractionWarp(const std::string& out_dir) {
     app.SetWaterMedium(true);
     app.SetSlabDepth(5.0f);
     app.SetWaterWaveTime(6.0f);
+    // 纯背景 uv 偏置实验：先把水皮 SSR 关掉，避免倒影和位移混在一起。
+    app.SetWaterSsr(false);
 
     jpov::WindowInfo winfo;
     winfo.width  = jpov_skylight::kViewerWidth;

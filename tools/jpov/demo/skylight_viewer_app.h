@@ -440,6 +440,8 @@ public:
     jpov::SsrConfig water_ssr_ = jpov::DefaultWaterSsrConfig();
     // 折射实验：只改背景 HDR 的采样 uv（原 V1 合成器之前一趟 warp）。
     bool water_refraction_on_ = false;
+    float water_refraction_thickness_m_ = 2.0f;   // 全局 T（米）
+    float water_refraction_edge_fade_px_ = 24.0f; // 贴边淡出（全分辨率像素）
     void SetWaterRefraction(bool on) { water_refraction_on_ = on; }
     // query 法线钳位开关（与 WaterCommand::ssr_clamp_normal_above_horizon 同义）
     bool water_ssr_clamp_normal_ = true;
@@ -1230,6 +1232,8 @@ public:
             w.ior = lab_water ? water_cfg_.ior : water_ior_;
             w.skin = water_skin_on_;
             w.refraction = water_refraction_on_;
+            w.refraction_thickness_m = water_refraction_thickness_m_;
+            w.refraction_edge_fade_px = water_refraction_edge_fade_px_;
             // 面板允许把 σ 全拖到 0；那等价于「没有介质」，不能让它撞 renderer 的 CHECK
             //（CHECK 是给 API 误用准备的，UI 不该能触发）。全 0 ⇒ 按关闭处理。
             const jpov::Vec3f sa = lab_water ? water_cfg_.sigma_a
@@ -1759,6 +1763,10 @@ private:
                 ui_.Checkbox("折射（背景 uv 偏置）", &water_refraction_on_, row(0, 11));
                 // 水皮 pass 自己的 SSR 总闸（对照：重影是否来自倒影）。
                 ui_.Checkbox("水皮 SSR 倒影", &water_ssr_.enabled, row(0, 12));
+                ui_.SliderFloat("折射厚度 T m", &water_refraction_thickness_m_,
+                                row(1, 6), 0.0f, 20.0f, 2);
+                ui_.SliderFloat("折射边缘淡出 px", &water_refraction_edge_fade_px_,
+                                row(1, 7), 0.0f, 128.0f, 0);
                 // 左列最后一格：水皮开关（与 row(0,1) 的「水体介质」正交）。
                 //   水皮 = 界面层 WBO（反射 / 透射 / 水面高光 / Snell 窗）；
                 //   介质 = 水下体积（吸收 + 单次散射注入）。

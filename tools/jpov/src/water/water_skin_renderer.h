@@ -38,6 +38,9 @@ public:
         float env_scale = 1.0f;             // 天光反射消费量（= EnvSpecular::sky_scale）
         float level_y = 0.0f;               // 水面世界高度（米）
         float ior = water::kWaterIorDefault;  // 水的折射率（> 0）
+        // 折射实验：全局厚度（米）与贴边淡出宽度（全分辨率像素）。V1 忽略。
+        float refraction_thickness_m = 2.0f;
+        float refraction_edge_fade_px = 24.0f;
         // 水体介质（水下支路的「深海积分反射」要用它；nullptr = 无介质 ⇒ S_P(∞) = 0）。
         const water::WaterMediumSample* medium = nullptr;
 

@@ -94,6 +94,9 @@ uniform float uAspect;       // 宽/高
 uniform float uNear;
 uniform float uFar;
 uniform float uDepthBiasM;       // 水面与场景深度的比较容差（米）
+// 折射：全局厚度（米）与贴边淡出宽度（全分辨率像素）。
+uniform float uRefrThicknessM;
+uniform float uRefrEdgeFadePx;
 uniform sampler2D   uSceneDepth; // MRT#1 场景深度（gl_FragCoord.z，1.0 = 背景/远平面）
 
 // ── 太阳（解析 GGX，盘状光源）──
@@ -196,11 +199,6 @@ struct WaterSurfaceV2 {
     float footprint;      // 一个像素在水面上的世界尺寸（米，沿地面**径向**；见 SkinV2SampleOffset）
     float graze;          // max(|rd.y|, 护栏)：短半轴 = 0.5·footprint·graze
     bool  horizon_clamped; // |rd.y| 被钳到水面一侧（天际线那一行；见 ResolveSurfaceV2）
-    // 背景（不透明几何）在直线视线上的点与局部法线（世界，朝相机侧）。
-    // 只用于折射平面；相机在水下或背景是天空时 bg_valid=false。
-    vec3  bg_point;
-    vec3  bg_normal;
-    bool  bg_valid;
 };
 
 // 着色输出（生产只用 C/α；调试读中心样本的 F / 探针反射色 / 探针 LOD）。
@@ -293,33 +291,6 @@ void ResolveSurfaceV2(out WaterSurfaceV2 s) {
     // 只用横向差分：水面/天空的边界是水平的，那一行的 2×2 quad 上半是天空（N 无意义）。
     vec3 dNdx = dFdx(s.N);
     s.normal_var_px = 0.5 * dot(dNdx, dNdx);
-
-    // ── 背景点 + 局部法线（折射平面）──
-    // 必须在 discard 之前、且分支条件是**逐 draw 常量**（相机在水上/水下）⇒ 导数合法。
-    // 用场景深度的屏幕空间导数取背景表面的切平面——竖直面（船体/立方体侧面）
-    // 用水平面求交会切到另一个面，这里用真实局部平面。
-    s.bg_point = vec3(0.0);
-    s.bg_normal = vec3(0.0, 1.0, 0.0);
-    s.bg_valid = false;
-    if (uCamPos.y >= uWaterLevelY) {
-        float bg_ndc = texture(uSceneDepth, gl_FragCoord.xy / uViewport).r;
-        float bg_z = LinearizeDepthNdc(bg_ndc, uNear, uFar);
-        float cos_fwd = max(dot(s.rd, uCamFwd), 1.0e-4);
-        vec3 bg_p = uCamPos + (bg_z / cos_fwd) * s.rd;
-        vec3 bx = dFdx(bg_p);
-        vec3 by = dFdy(bg_p);
-        vec3 bn = cross(bx, by);
-        float bnl = length(bn);
-        if (bg_ndc < kBackgroundDepth && bnl > 1.0e-8) {
-            bn /= bnl;
-            if (dot(bn, uCamPos - bg_p) < 0.0) {
-                bn = -bn;
-            }
-            s.bg_point = bg_p;
-            s.bg_normal = bn;
-            s.bg_valid = true;
-        }
-    }
 }
 
 // 唯一 discard 点：命中/求交失败 + 场景深度拒绝。
@@ -356,76 +327,41 @@ void RejectOccludedV2(WaterSurfaceV2 s, bool skip_depth) {
     }
 }
 
-// ── 背景折射查找 ─────────────────────────────────────────────────────────────
+// ── 背景折射查找（全局厚度 T）──────────────────────────────────────────────
 //
-// 只做**一次**水皮界面折射（相机在水上）。单步闭式：用当前像素直线射线的背景点
-// 处的**局部切平面**（ResolveSurfaceV2 用深度导数求好）与 R_t 求交，再投影到屏幕；
-// 法线退化时回水平底面。无循环、无 march。
-//
-// 返回背景像素的归一化 uv；(-1,-1) = 无效（地平线钳位/天空/出屏/命中露出水面）。
+// 标准廉价做法：水皮法线 → 折射方向 R_t → P = P_s + T·R_t → 投影回屏幕。
+// T 是一个全局常数（米），不是逐像素背景平面；所以 uv 场连续，box 会整体位移。
+// 边界：uv_hit 出屏 ⇒ conf=0，退回本像素 uv（不采样屏外/不 clamp 拉边）。
+// 近屏边 24 px 内 conf 平滑降为 0，避免硬切。
 vec2 RefractionLookupV2(WaterSurfaceV2 s) {
     if (s.horizon_clamped) {
         return vec2(-1.0);
     }
-    if (!(uWaterIor > 1.0)) {
-        return vec2(-1.0);   // 1.0 = 调试无界面：不做位移
+    if (!(uWaterIor > 1.0) || !(uRefrThicknessM > 0.0)) {
+        return vec2(-1.0);
     }
     vec3 R_t = refract(s.rd, s.N, 1.0 / uWaterIor);
-    if (!(dot(R_t, R_t) > 0.0) || !(R_t.y < -1.0e-4)) {
-        return vec2(-1.0);
+    if (!(R_t.y < -1.0e-4)) {
+        return vec2(-1.0);   // 折射射线不往下：没有水下背景
     }
-    if (!s.bg_valid) {
-        return vec2(-1.0);   // 当前像素直线射线是天空 / 深度不连续
-    }
-    vec3 P_s = uCamPos + s.t * s.rd;
-    float denom = dot(R_t, s.bg_normal);
-    float L;
-    if (denom < -1.0e-4) {
-        L = dot(s.bg_point - P_s, s.bg_normal) / denom;
-    } else {
-        if (!(R_t.y < -1.0e-4)) {
-            return vec2(-1.0);
-        }
-        L = (P_s.y - s.bg_point.y) / (-R_t.y);
-    }
-    if (!(L > 0.0)) {
-        return vec2(-1.0);
-    }
-    vec3 P_hit = P_s + L * R_t;
-
-    vec3 v = P_hit - uCamPos;
-    float vz = dot(v, uCamFwd);
-    if (vz <= uNear) {
-        return vec2(-1.0);
-    }
-    vec2 ndc = vec2(dot(v, uCamRight) / (vz * uTanHalfFov * uAspect),
-                    dot(v, uCamUp) / (vz * uTanHalfFov));
-    vec2 uv = ndc * 0.5 + 0.5;
-    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
-        return vec2(-1.0);
-    }
-
-    float hit_ndc = texture(uSceneDepth, uv).r;
-    if (hit_ndc >= kBackgroundDepth) {
-        return vec2(-1.0);
-    }
-    vec3 hit_rd = SkinV2RayDir(uv * 2.0 - 1.0);
-    float hit_cos = dot(hit_rd, uCamFwd);
-    if (hit_cos < 1.0e-4) {
-        return vec2(-1.0);
-    }
-    float hit_z = LinearizeDepthNdc(hit_ndc, uNear, uFar);
-    vec3 B_hit = uCamPos + (hit_z / hit_cos) * hit_rd;
-    if (B_hit.y > uWaterLevelY) {
-        return vec2(-1.0);
-    }
-
-    // 平面残差软淡出：P_hit 与真正背景点 B_hit 差得越远，说明采到了别的面/物体。
-    // 把查找 uv 向本像素 uv 渐混（conf=0 时等价于沿相机射线的直线背景）。
-    float plane_err = length(B_hit - P_hit);
-    float conf = clamp(1.0 - plane_err / max(0.05 * max(L, 1.0e-3), 1.0e-3), 0.0, 1.0);
+    // 标准 cheap：把 R_t 投到屏幕，按「厚度 T / 水面深度 z」缩放成 2D uv 偏移。
+    // 不逐像素投影 P_s+T·R_t —— 那会把水面点的视差也卷进来，box 各面会剪切。
     vec2 self_uv = gl_FragCoord.xy / uViewport;
-    return mix(self_uv, uv, conf);
+    float f_px = 0.5 * uViewport.y / max(uTanHalfFov, 1.0e-4);
+    float z = max(s.t * dot(s.rd, uCamFwd), uNear);
+    vec2 r_xy = vec2(dot(R_t, uCamRight), dot(R_t, uCamUp));
+    vec2 off_px = r_xy * (f_px * uRefrThicknessM / z);
+    vec2 uv_hit = self_uv + off_px / uViewport;
+
+    // 屏外：完全退回本像素（不 clamp，不拉边）。
+    if (uv_hit.x < 0.0 || uv_hit.x > 1.0 || uv_hit.y < 0.0 || uv_hit.y > 1.0) {
+        return self_uv;
+    }
+    // 近屏边淡出：命中点贴边时把 uv 渐混回本像素 uv。
+    vec2 e = min(uv_hit, vec2(1.0) - uv_hit);
+    float edge_px = min(e.x * uViewport.x, e.y * uViewport.y);
+    float conf = smoothstep(0.0, max(uRefrEdgeFadePx, 1.0e-3), edge_px);
+    return mix(self_uv, uv_hit, conf);
 }
 
 // ── 采样：Hammersley 低差异序列（**静态**：不闪、确定性、可复现）──

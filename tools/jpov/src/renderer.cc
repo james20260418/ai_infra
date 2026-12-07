@@ -2237,6 +2237,8 @@ void Renderer::Render(const RenderCommandList& cmds,
                                     ? cmds.env_specular->sky_scale : 0.0f;
                 wsi.level_y = cmds.water->level_y;
                 wsi.ior = cmds.water->ior;
+                wsi.refraction_thickness_m = cmds.water->refraction_thickness_m;
+                wsi.refraction_edge_fade_px = cmds.water->refraction_edge_fade_px;
                 wsi.medium = water_medium_ptr;
                 // 波浪（法线扰动/高度置换）：enabled=false 或 num_waves=0 ⇒ 纯平面（零回归）。
                 wsi.waves = cmds.water->waves.enabled ? &cmds.water->waves : nullptr;

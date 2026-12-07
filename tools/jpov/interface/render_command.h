@@ -1163,6 +1163,9 @@ struct WaterCommand {
     // 全屏 warp，把背景色从 `uv` 换成水皮写出的折射 uv；合成器的 L/T/介质/层
     // 一律不动。默认 false（before）；viewer 面板可开（after）。
     bool refraction = false;
+    // 折射实验的全局厚度 T（米）与贴边淡出宽度（全分辨率像素）。
+    float refraction_thickness_m = 2.0f;
+    float refraction_edge_fade_px = 24.0f;
 
     // 水的折射率。用于菲涅尔、全内反射临界角、太阳折射方向、界面增益。
     // 物理值：1.333（20°C 纯水）。取值必须 >= 1（1.0 = 无界面/调试值：不折弯、不反射）。
