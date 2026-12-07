@@ -1840,9 +1840,14 @@ void Renderer::Render(const RenderCommandList& cmds,
                 float cloud_mvp[16];
                 Primitives3DRenderer::BuildMVP(cmds.camera, fbo_3d_w, fbo_3d_h,
                                                cloud_mvp);
+                const float kDeg2Rad = 3.14159265358979323846f / 180.0f;
+                const float pixel_angle_rad =
+                    2.0f * std::tan(cmds.camera.fov * kDeg2Rad * 0.5f) /
+                    static_cast<float>(fbo_3d_h);
                 particle_cloud_renderer_.Draw(*cmds.particle_cloud, cmds.camera,
                                               cloud_mvp, cloud_sun_dir,
-                                              cloud_sun_color, cloud_ambient);
+                                              cloud_sun_color, cloud_ambient,
+                                              pixel_angle_rad);
             }
 
             // 恢复 3D 物体所需的深度状态

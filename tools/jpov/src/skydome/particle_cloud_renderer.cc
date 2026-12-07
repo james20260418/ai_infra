@@ -66,7 +66,8 @@ void ParticleCloudRenderer::Draw(const ParticleCloudCommand& cmd,
                                  const float view_proj[16],
                                  const Vec3f& sun_dir,
                                  const Color& sun_color,
-                                 const Color& ambient_color) {
+                                 const Color& ambient_color,
+                                 float pixel_angle_rad) {
     CHECK(initialized_) << "ParticleCloudRenderer::Draw: 未 Init";
     if (cmd.particles.empty()) {
         return;
@@ -108,7 +109,7 @@ void ParticleCloudRenderer::Draw(const ParticleCloudCommand& cmd,
         rots.push_back(p.yaw);
         rots.push_back(p.tilt);
         rots.push_back(p.seed);
-        rots.push_back(0.0f);
+        rots.push_back(p.sun_visibility);
     }
     if (skipped > 0) {
         LOG(WARNING) << "ParticleCloudRenderer: 跳过 " << skipped
@@ -153,6 +154,10 @@ void ParticleCloudRenderer::Draw(const ParticleCloudCommand& cmd,
                 std::max(cmd.noise_scale, 0.0f));
     glUniform1f(glGetUniformLocation(prog_, "uBrightness"),
                 std::max(cmd.brightness, 0.0f));
+    glUniform1f(glGetUniformLocation(prog_, "uPixelAngle"),
+                std::max(pixel_angle_rad, 1.0e-6f));
+    glUniform1f(glGetUniformLocation(prog_, "uFeatureM"),
+                std::max(cmd.feature_m, 1.0f));
 
     // 状态：云是不透明场景之后的半透明背景层，不写深度、不参与深度测试。
     glDisable(GL_DEPTH_TEST);

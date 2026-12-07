@@ -2678,7 +2678,9 @@ enum class CloudParticleShape {
     kFlatBottom = 2,   // 平底积云 rho=(1-r²)² × 底部窗口
     kCauliflower = 3,  // 花椰菜：粒子内 3 个偏置球取 max，表面有团块感
     kEroded = 4,       // 侵蚀：半径被 fbm 扭曲，边缘被撕碎（最像"卫生纸团"）
-    kLobedEroded = 5,  // 推荐组合：花椰菜的多瓣 + 侵蚀 + 平底（本轮"hero"档）
+    kLobedEroded = 5,  // 推荐组合：花椰菜的多瓣 + 侵蚀 + 平底（上一轮"hero"档）
+    kRealistic = 6,    // 真实档：平底+圆顶 + 多尺度带限侵蚀（无花椰菜球核）
+    kVolumeBox = 7,    // 体积档：一个粒子 = 一个云的**包围盒**，FS 内 ray-box + 连续场 march
 };
 
 // 单个云粒子。local space = 单位球；世界尺寸由 radii 表达。
@@ -2689,6 +2691,9 @@ struct CloudParticle {
     float tilt = 0.0f;                       // 绕 X 轴倾斜（弧度）
     float density = 1.0f;                    // 密度倍率（乘到 sigma 上）
     float seed = 0.0f;                       // 噪声/抖动种子（同一粒子每帧稳定）
+    // 太阳可见度 [0,1]：粒子**之间**的遮挡（CPU 预计算，静态布局）。
+    // 1 = 完全见太阳；0 = 被前面的云完全挡住。这是"成云不散"的关键之一。
+    float sun_visibility = 1.0f;
 };
 
 // 一批云粒子。空 particles = 零开销（Renderer 直接跳过）。
@@ -2703,6 +2708,7 @@ struct ParticleCloudCommand {
     // 仅 kEroded 用：噪声振幅 [0,1] 与局部空间频率（单位：1/局部半径）。
     float noise_amp = 0.55f;
     float noise_scale = 2.5f;
+    float feature_m = 900.0f;   // 仅 kVolumeBox：噪声基频特征尺度（米）
     float brightness = 1.0f;
 };
 

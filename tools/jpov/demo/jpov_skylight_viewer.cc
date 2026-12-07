@@ -2697,6 +2697,7 @@ const char* ShapeName(jpov::CloudParticleShape shape) {
         case jpov::CloudParticleShape::kCauliflower: return "cauli";
         case jpov::CloudParticleShape::kEroded:      return "eroded";
         case jpov::CloudParticleShape::kLobedEroded: return "hero";
+        case jpov::CloudParticleShape::kRealistic:   return "real";
     }
     return "unknown";
 }
@@ -2761,6 +2762,400 @@ jpov::ParticleCloudCommand BuildParticleCloud(jpov::CloudParticleShape shape,
         }
     }
     return cmd;
+}
+
+// ── 粒子间的太阳遮挡（CPU 预计算；静态布局，O(N^2)）──
+//
+// 每个粒子沿太阳方向对其它粒子做 ray-sphere 求交，按 chord × density × sigma
+// 累加光学厚度 ⇒ visibility = exp(-od)。这是"一堆球"与"一朵云"的最大差别：
+// 云的下半部/背光面会被上面的粒子压暗，而单个球只会自己渐变。
+void ApplySunVisibility(jpov::ParticleCloudCommand* cmd,
+                        const jpov::Vec3f& sun_dir,
+                        float sigma) {
+    const size_t n = cmd->particles.size();
+    for (size_t i = 0; i < n; ++i) {
+        const jpov::Vec3f p = cmd->particles[i].center;
+        float od = 0.0f;
+        for (size_t j = 0; j < n; ++j) {
+            if (i == j) { continue; }
+            const jpov::CloudParticle& q = cmd->particles[j];
+            const jpov::Vec3f oc = q.center - p;
+            const float t = oc.x() * sun_dir.x() + oc.y() * sun_dir.y() +
+                            oc.z() * sun_dir.z();
+            if (t <= 0.0f) { continue; }
+            const float oc2 = oc.x() * oc.x() + oc.y() * oc.y() + oc.z() * oc.z();
+            const float b2 = oc2 - t * t;
+            // 用三个半轴的均值当等效球半径（椭球近似；偏保守但便宜）。
+            const float r = (q.radii.x() + q.radii.y() + q.radii.z()) / 3.0f;
+            if (b2 >= r * r) { continue; }
+            const float chord = 2.0f * std::sqrt(r * r - b2);
+            od += sigma * q.density * chord;
+        }
+        cmd->particles[i].sun_visibility = std::exp(-od);
+    }
+}
+
+// 真实档场景：0 = 单朵积云（近），1 = 云场（5 朵不同距离），2 = 云海（12 朵）
+jpov::ParticleCloudCommand BuildRealScene(int scene, uint32_t seed) {
+    jpov::ParticleCloudCommand cmd;
+    cmd.shape = jpov::CloudParticleShape::kRealistic;
+    cmd.sigma = 0.026f;      // 云量；配合下面的密度剖面
+    cmd.view_steps = 16;
+    cmd.noise_amp = 0.62f;
+    cmd.noise_scale = 2.0f;  // shape 6 不用这个字段（保留给其它档）
+    cmd.brightness = 1.45f;
+
+    CloudRng rng{seed};
+    auto add_puff = [&](const jpov::Vec3f& c, float r, float dens,
+                        float yaw, float tilt) {
+        jpov::CloudParticle p;
+        p.center = c;
+        // 垂直略压扁（积云横向更宽），再加随机扰动
+        p.radii = {r * rng.Range(0.92f, 1.15f),
+                   r * rng.Range(0.62f, 0.86f),
+                   r * rng.Range(0.92f, 1.15f)};
+        p.yaw = yaw;
+        p.tilt = tilt;
+        p.density = dens;
+        p.seed = rng.Next() * 97.0f;
+        cmd.particles.push_back(p);
+    };
+
+    if (scene == 0) {
+        // 单朵积云：宽底（y≈1900）+ 塔顶（到 y≈3400），轮廓随高度收缩。
+        const jpov::Vec3f c0 = {0.0f, 0.0f, -4300.0f};
+        const float kBaseY = 1900.0f;
+        const float kTopY = 3450.0f;
+        for (int i = 0; i < 78; ++i) {
+            const float h = std::pow(rng.Next(), 0.85f);   // 底部更密
+            const float y = kBaseY + h * (kTopY - kBaseY);
+            const float rmax = 720.0f * (1.0f - h) + 300.0f;
+            const float a = rng.Range(0.0f, 6.2831853f);
+            const float rr = std::sqrt(rng.Next()) * rmax * 0.78f;
+            const jpov::Vec3f c = {c0.x() + std::cos(a) * rr,
+                                   y + rng.Range(-70.0f, 70.0f),
+                                   c0.z() + std::sin(a) * rr * 0.78f};
+            const float rad = (1.0f - 0.45f * h) * rng.Range(180.0f, 330.0f);
+            add_puff(c, rad, rng.Range(0.72f, 1.05f),
+                     rng.Range(0.0f, 6.2831853f), rng.Range(-0.35f, 0.35f));
+        }
+        // 边缘小团：把轮廓从"球串"打碎成花椰菜边。
+        for (int i = 0; i < 46; ++i) {
+            const float h = std::pow(rng.Next(), 0.9f);
+            const float y = kBaseY + h * (kTopY - kBaseY);
+            const float rmax = 720.0f * (1.0f - h) + 300.0f;
+            const float a = rng.Range(0.0f, 6.2831853f);
+            const float rr = rmax * rng.Range(0.74f, 0.94f);
+            const jpov::Vec3f c = {c0.x() + std::cos(a) * rr,
+                                   y + rng.Range(-40.0f, 90.0f),
+                                   c0.z() + std::sin(a) * rr * 0.78f};
+            add_puff(c, rng.Range(55.0f, 135.0f), rng.Range(0.55f, 0.95f),
+                     rng.Range(0.0f, 6.2831853f), rng.Range(-0.5f, 0.5f));
+        }
+    } else if (scene == 1) {
+        // 云场：5 朵不同距离/尺度，制造纵深与空气透视。
+        struct Mass { float x, z, y, scale; };
+        const Mass masses[] = {
+            {-2600.0f, -4200.0f, 2300.0f, 1.00f},
+            { 2200.0f, -5600.0f, 2500.0f, 1.15f},
+            { -500.0f, -8600.0f, 2700.0f, 1.45f},
+            { 5200.0f, -9800.0f, 2650.0f, 1.70f},
+            {-6200.0f, -11000.0f, 2850.0f, 1.95f},
+        };
+        for (const Mass& m : masses) {
+            const int kCount = 26;
+            for (int i = 0; i < kCount; ++i) {
+                const float h = std::pow(rng.Next(), 0.9f);
+                const float rmax = (420.0f * (1.0f - h) + 170.0f) * m.scale;
+                const float a = rng.Range(0.0f, 6.2831853f);
+                const float rr = std::sqrt(rng.Next()) * rmax;
+                const jpov::Vec3f c = {m.x + std::cos(a) * rr,
+                                       m.y + h * 900.0f * m.scale +
+                                           rng.Range(-50.0f, 50.0f),
+                                       m.z + std::sin(a) * rr * 0.8f};
+                add_puff(c, (110.0f + 130.0f * (1.0f - h)) * m.scale *
+                                rng.Range(0.75f, 1.25f),
+                         rng.Range(0.7f, 1.0f), rng.Range(0.0f, 6.2831853f),
+                         rng.Range(-0.3f, 0.3f));
+            }
+        }
+    } else {
+        // 云海：12 朵铺满天空，远的一层更低更扁（+ 空气透视会把它洗淡）。
+        for (int k = 0; k < 12; ++k) {
+            const float x = rng.Range(-9000.0f, 9000.0f);
+            const float z = rng.Range(-15000.0f, -4200.0f);
+            const float dist_scale = std::clamp(-z / 8000.0f, 0.8f, 2.2f);
+            const float y = rng.Range(2100.0f, 3000.0f);
+            const int kCount = 14 + static_cast<int>(rng.Next() * 10.0f);
+            for (int i = 0; i < kCount; ++i) {
+                const float h = std::pow(rng.Next(), 0.9f);
+                const float rmax = (360.0f * (1.0f - h) + 150.0f) * dist_scale;
+                const float a = rng.Range(0.0f, 6.2831853f);
+                const float rr = std::sqrt(rng.Next()) * rmax;
+                const jpov::Vec3f c = {x + std::cos(a) * rr,
+                                       y + h * 700.0f * dist_scale,
+                                       z + std::sin(a) * rr * 0.8f};
+                add_puff(c, (90.0f + 120.0f * (1.0f - h)) * dist_scale *
+                                rng.Range(0.8f, 1.3f),
+                         rng.Range(0.65f, 1.0f), rng.Range(0.0f, 6.2831853f),
+                         rng.Range(-0.3f, 0.3f));
+            }
+        }
+    }
+    return cmd;
+}
+
+// 体积档场景：一个 ParticleCloud = 一**朵**云的包围盒（连续场，不是一堆球）。
+jpov::ParticleCloudCommand BuildVolumeScene(int scene, uint32_t seed) {
+    jpov::ParticleCloudCommand cmd;
+    cmd.shape = jpov::CloudParticleShape::kVolumeBox;
+    cmd.sigma = 0.030f;
+    cmd.view_steps = 56;   // 步长 ~1/56 盒厚：够看到 50 m 级的边缘细节
+    cmd.noise_amp = 0.75f;
+    cmd.feature_m = 750.0f;
+    cmd.brightness = 1.15f;
+
+    CloudRng rng{seed};
+    auto add_box = [&](float x, float y, float z, float rx, float ry, float rz,
+                       float dens, float feature) {
+        jpov::CloudParticle p;
+        p.center = {x, y, z};
+        p.radii = {rx, ry, rz};
+        p.density = dens;
+        p.seed = rng.Next() * 97.0f;
+        cmd.particles.push_back(p);
+        (void)feature;
+    };
+
+    if (scene == 0) {
+        // 单朵积云：宽底、圆顶。
+        cmd.feature_m = 110.0f;
+        add_box(0.0f, 2450.0f, -4300.0f, 900.0f, 780.0f, 760.0f, 1.0f, 620.0f);
+    } else if (scene == 1) {
+        // 三朵不同距离/尺度：看纵深与空气透视。
+        cmd.feature_m = 150.0f;
+        add_box(-2500.0f, 2250.0f, -3800.0f, 620.0f, 520.0f, 560.0f, 0.95f, 700.0f);
+        add_box( 2300.0f, 2450.0f, -6200.0f, 820.0f, 640.0f, 720.0f, 1.0f, 850.0f);
+        add_box( -600.0f, 2650.0f, -9800.0f, 1150.0f, 820.0f, 980.0f, 1.0f, 1100.0f);
+    } else {
+        // 云海：6 朵铺开，远的更大更淡（air perspective 负责淡）。
+        cmd.feature_m = 180.0f;
+        const float xs[] = {-6200.0f, -2100.0f, 2400.0f, 6800.0f, -4200.0f, 4600.0f};
+        const float zs[] = {-4600.0f, -6200.0f, -5200.0f, -7600.0f, -11000.0f, -13000.0f};
+        const float ys[] = {2250.0f, 2400.0f, 2350.0f, 2550.0f, 2750.0f, 2900.0f};
+        const float ss[] = {0.85f, 1.00f, 0.95f, 1.25f, 1.55f, 1.80f};
+        for (int i = 0; i < 6; ++i) {
+            add_box(xs[i], ys[i], zs[i], 700.0f * ss[i], 520.0f * ss[i],
+                    620.0f * ss[i], 0.95f + 0.05f * static_cast<float>(i),
+                    cmd.feature_m * ss[i]);
+        }
+    }
+    return cmd;
+}
+
+int RunCaptureVolumeClouds(const std::string& out_dir) {
+    JPOV::Config cfg;
+    cfg.title  = "JPOV — 体积云 · 盒内连续场（headless）";
+    cfg.width  = jpov_skylight::kViewerWidth;
+    cfg.height = jpov_skylight::kViewerHeight;
+    cfg.headless = true;
+    cfg.fonts = {
+        {"fonts/NotoSansCJK-Regular.ttc", 0, jpov::kFontBuiltinCJK},
+        {"fonts/DejaVuSans.ttf",            0, jpov::kFontBuiltinLatin},
+    };
+
+    jpov_skylight::SkylightApp app(cfg);
+    app.SetShowPanel(false);
+    app.SetShowScene(false);
+    app.SetSmaa(true, 0.08f);
+    app.Init();
+
+    jpov::WindowInfo winfo;
+    winfo.width  = jpov_skylight::kViewerWidth;
+    winfo.height = jpov_skylight::kViewerHeight;
+    jpov::InputSnapshot input{};
+
+    app.view_ = jpov_viewer::DefaultView();
+    // 仰视 ~31.5°：画幅底边在地平线之上，不出现"灰板"地平线。
+    app.view_.phi   = -0.55;
+    app.view_.theta = 0.0;
+    app.view_.R     = 9.5;
+
+    auto shoot = [&](const std::string& name) {
+        const std::string path = out_dir + "/" + name + ".png";
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, path.c_str());
+    };
+    auto set_light = [&](float elev, float azim, float turb) {
+        app.deg_.turbidity = turb;
+        app.deg_.daylight_season = 0.0f;
+        app.deg_.sun_elev_deg = elev;
+        app.deg_.sun_azim_deg = azim;
+    };
+    auto sun_dir_now = [&]() {
+        return jpov_skylight::DirFromAngles(app.deg_.sun_elev_deg,
+                                            app.deg_.sun_azim_deg);
+    };
+
+    struct Shot { int scene; float elev; float azim; float turb; const char* name; };
+    const Shot shots[] = {
+        {0, 44.0f, 68.0f, 2.6f, "volume_single_noon"},
+        {0,  9.0f, 108.0f, 4.2f, "volume_single_sunset"},
+        {1, 40.0f, 72.0f, 2.8f, "volume_three_noon"},
+        {1, 10.0f, 112.0f, 4.0f, "volume_three_sunset"},
+        {2, 36.0f, 76.0f, 3.0f, "volume_sea_noon"},
+        {2, 11.0f, 116.0f, 4.2f, "volume_sea_sunset"},
+    };
+    for (const Shot& sh : shots) {
+        set_light(sh.elev, sh.azim, sh.turb);
+        jpov::ParticleCloudCommand cmd = BuildVolumeScene(sh.scene, 20261207u);
+        ApplySunVisibility(&cmd, sun_dir_now(), cmd.sigma);
+        LOG(INFO) << "volume cloud: " << sh.name
+                  << " boxes=" << cmd.particles.size();
+        app.SetParticleCloud(cmd);
+        shoot(sh.name);
+    }
+    app.ClearParticleCloud();
+
+    // 耗时
+    auto time_three = [&]() {
+        double best_ms = 1e9;
+        for (int i = 0; i < 3; ++i) {
+            const std::chrono::steady_clock::time_point t0 =
+                std::chrono::steady_clock::now();
+            shoot("volume_bench");
+            const std::chrono::steady_clock::time_point t1 =
+                std::chrono::steady_clock::now();
+            const double ms =
+                std::chrono::duration<double, std::milli>(t1 - t0).count();
+            best_ms = std::min(best_ms, ms);
+        }
+        return best_ms;
+    };
+    set_light(44.0f, 68.0f, 2.6f);
+    app.ClearParticleCloud();
+    const double baseline_ms = time_three();
+    LOG(INFO) << "volume cloud bench: baseline = " << baseline_ms << " ms";
+    for (int scene = 0; scene < 3; ++scene) {
+        jpov::ParticleCloudCommand cmd = BuildVolumeScene(scene, 20261207u);
+        ApplySunVisibility(&cmd, sun_dir_now(), cmd.sigma);
+        app.SetParticleCloud(cmd);
+        const double ms = time_three();
+        LOG(INFO) << "volume cloud bench: scene" << scene
+                  << " boxes=" << cmd.particles.size() << " = " << ms
+                  << " ms, cloud cost = " << (ms - baseline_ms) << " ms";
+    }
+    app.ClearParticleCloud();
+
+    LOG(INFO) << "volume cloud capture done: " << out_dir;
+    app.Finalize();
+    return 0;
+}
+
+int RunCaptureCloudscape(const std::string& out_dir) {
+    JPOV::Config cfg;
+    cfg.title  = "JPOV — 体积云 · 真实档（headless）";
+    cfg.width  = jpov_skylight::kViewerWidth;
+    cfg.height = jpov_skylight::kViewerHeight;
+    cfg.headless = true;
+    cfg.fonts = {
+        {"fonts/NotoSansCJK-Regular.ttc", 0, jpov::kFontBuiltinCJK},
+        {"fonts/DejaVuSans.ttf",            0, jpov::kFontBuiltinLatin},
+    };
+
+    jpov_skylight::SkylightApp app(cfg);
+    app.SetShowPanel(false);
+    app.SetShowScene(false);
+    app.SetSmaa(true, 0.08f);   // 云的软边最怕锯齿；开 SMAA 直接去掉"卡通描边"感
+    app.Init();
+
+    jpov::WindowInfo winfo;
+    winfo.width  = jpov_skylight::kViewerWidth;
+    winfo.height = jpov_skylight::kViewerHeight;
+    jpov::InputSnapshot input{};
+
+    app.view_ = jpov_viewer::DefaultView();
+    // 仰视 ~18°：画面里不出现地平线/地面（"灰板"是卡通感的一大来源）。
+    app.view_.phi   = -0.32;
+    app.view_.theta = 0.0;
+    app.view_.R     = 9.5;
+
+    auto shoot = [&](const std::string& name) {
+        const std::string path = out_dir + "/" + name + ".png";
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, path.c_str());
+    };
+    auto set_light = [&](float elev, float azim, float turb) {
+        app.deg_.turbidity = turb;
+        app.deg_.daylight_season = 0.0f;
+        app.deg_.sun_elev_deg = elev;
+        app.deg_.sun_azim_deg = azim;
+    };
+    auto sun_dir_now = [&]() {
+        return jpov_skylight::DirFromAngles(app.deg_.sun_elev_deg,
+                                            app.deg_.sun_azim_deg);
+    };
+
+    // 三组场景 × 两种光 = 6 张。
+    struct Shot { int scene; float elev; float azim; float turb; const char* name; };
+    const Shot shots[] = {
+        {0, 46.0f, 68.0f, 2.6f, "cloud_tower_noon"},
+        {0,  9.0f, 108.0f, 4.2f, "cloud_tower_sunset"},
+        {1, 38.0f, 72.0f, 2.8f, "cloud_field_noon"},
+        {1, 10.0f, 112.0f, 4.0f, "cloud_field_sunset"},
+        {2, 34.0f, 76.0f, 3.0f, "cloud_sea_noon"},
+        {2, 11.0f, 116.0f, 4.2f, "cloud_sea_sunset"},
+    };
+
+    for (const Shot& sh : shots) {
+        set_light(sh.elev, sh.azim, sh.turb);
+        jpov::ParticleCloudCommand cmd = BuildRealScene(sh.scene, 20261207u);
+        ApplySunVisibility(&cmd, sun_dir_now(), cmd.sigma);
+        float vmin = 1.0f, vmax = 0.0f, vsum = 0.0f;
+        for (const jpov::CloudParticle& pc : cmd.particles) {
+            vmin = std::min(vmin, pc.sun_visibility);
+            vmax = std::max(vmax, pc.sun_visibility);
+            vsum += pc.sun_visibility;
+        }
+        LOG(INFO) << "cloudscape: " << sh.name << " particles=" << cmd.particles.size()
+                  << " visibility[min/avg/max]=" << vmin << "/"
+                  << (vsum / static_cast<float>(cmd.particles.size())) << "/" << vmax;
+        app.SetParticleCloud(cmd);
+        shoot(sh.name);
+    }
+    app.ClearParticleCloud();
+
+    // 耗时（同进程 baseline 相减，3 次取 min）。
+    auto time_three = [&]() {
+        double best_ms = 1e9;
+        for (int i = 0; i < 3; ++i) {
+            const std::chrono::steady_clock::time_point t0 =
+                std::chrono::steady_clock::now();
+            shoot("cloud_bench");
+            const std::chrono::steady_clock::time_point t1 =
+                std::chrono::steady_clock::now();
+            const double ms =
+                std::chrono::duration<double, std::milli>(t1 - t0).count();
+            best_ms = std::min(best_ms, ms);
+        }
+        return best_ms;
+    };
+    set_light(46.0f, 68.0f, 2.6f);
+    app.ClearParticleCloud();
+    const double baseline_ms = time_three();
+    LOG(INFO) << "cloudscape bench: baseline = " << baseline_ms << " ms";
+    for (int scene = 0; scene < 3; ++scene) {
+        jpov::ParticleCloudCommand cmd = BuildRealScene(scene, 20261207u);
+        ApplySunVisibility(&cmd, sun_dir_now(), cmd.sigma);
+        app.SetParticleCloud(cmd);
+        const double ms = time_three();
+        LOG(INFO) << "cloudscape bench: scene" << scene
+                  << " particles=" << cmd.particles.size() << " = " << ms
+                  << " ms, cloud cost = " << (ms - baseline_ms) << " ms";
+    }
+    app.ClearParticleCloud();
+
+    LOG(INFO) << "cloudscape capture done: " << out_dir;
+    app.Finalize();
+    return 0;
 }
 
 int RunCaptureParticleClouds(const std::string& out_dir) {
@@ -2925,6 +3320,8 @@ int main(int argc, char** argv) {
     float smaa_threshold = 0.1f;
     std::string outlier_out_dir;
     std::string particle_cloud_out_dir;   // --capture-particle-clouds：云体积粒子预实验
+    std::string cloudscape_out_dir;       // --capture-cloudscape：真实档 3 组场景
+    std::string volume_cloud_out_dir;     // --capture-volume-clouds：盒内连续场
     std::string outlier_photo_out_dir;
     float outlier_k = 3.0f;          // --outlier-k：MAD 倍数（小=激进）
     float outlier_floor = 0.04f;     // --outlier-floor：tol 的绝对下限（LDR luma）
@@ -3022,6 +3419,10 @@ int main(int argc, char** argv) {
             water_ssr_downscale_n = std::strtof(argv[i + 1], nullptr);
         } else if (std::strcmp(argv[i], "--smaa-threshold") == 0 && i + 1 < argc) {
             smaa_threshold = std::strtof(argv[i + 1], nullptr);
+        } else if (std::strcmp(argv[i], "--capture-volume-clouds") == 0 && i + 1 < argc) {
+            volume_cloud_out_dir = argv[i + 1];
+        } else if (std::strcmp(argv[i], "--capture-cloudscape") == 0 && i + 1 < argc) {
+            cloudscape_out_dir = argv[i + 1];
         } else if (std::strcmp(argv[i], "--capture-particle-clouds") == 0 && i + 1 < argc) {
             particle_cloud_out_dir = argv[i + 1];
         } else if (std::strcmp(argv[i], "--capture-outlier-lut") == 0 && i + 1 < argc) {
@@ -3035,6 +3436,12 @@ int main(int argc, char** argv) {
         } else if (std::strcmp(argv[i], "--outlier-strength") == 0 && i + 1 < argc) {
             outlier_strength = std::strtof(argv[i + 1], nullptr);
         }
+    }
+    if (!volume_cloud_out_dir.empty()) {
+        return RunCaptureVolumeClouds(volume_cloud_out_dir);
+    }
+    if (!cloudscape_out_dir.empty()) {
+        return RunCaptureCloudscape(cloudscape_out_dir);
     }
     if (!particle_cloud_out_dir.empty()) {
         return RunCaptureParticleClouds(particle_cloud_out_dir);
