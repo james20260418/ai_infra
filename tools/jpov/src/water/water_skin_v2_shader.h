@@ -82,6 +82,9 @@ in vec2 vNdc;
 layout(location = 0) out vec4  oAccum;    // (C, α)：C 为预乘色（S 个样本的平均）
 layout(location = 1) out float oReveal;   // α 本身
 layout(location = 3) out float oDepth;    // t · α（**射线距离**，不是视轴深度）
+// 合成器 V2 的背景折射查找：这一像素透过水面看到背景的哪个 uv；(-1,-1) = 无效。
+// 只在「相机在水上」的生产趟写；水下/调试趟写 (-1,-1)（目标 clear 值也是它）。
+layout(location = 4) out vec2  oRefraction;
 
 uniform vec2  uViewport;     // 3D FBO 尺寸（把 gl_FragCoord 换成 uv 采场景深度）
 uniform vec3  uCamPos;       // 相机世界位置（y 是绝对高度；xz 只用于平面求交与深度）
@@ -328,6 +331,77 @@ void RejectOccludedV2(WaterSurfaceV2 s, bool skip_depth) {
     }
 }
 
+// ── 背景折射查找（合成器 V2）────────────────────────────────────────────────
+//
+// 只做**一次**水皮界面折射（相机在水上）。单步闭式：假设海底在当前像素的
+// 直线射线交点处是**局部水平面**，解 R_t 与该水平面的交点，再投影到屏幕。
+// 没有循环、没有收敛、没有二次深度采样 —— 唯一的依赖读取是命中点的场景深度
+// （用来拒绝天空/露出水面的几何）。
+//
+// 返回：背景像素的归一化 uv（GL 纹理坐标，与 `texture(uSceneColor, uv)` 同空间）；
+//       (-1,-1) = 无有效查找（地平线钳位 / 无波浪交点 / 天空 / 出屏 / 命中露出水面）。
+// 合成器会把无效值退化成今天的直线路径；边缘淡出也在合成器里按 uv 到边框距离算。
+vec2 RefractionLookupV2(WaterSurfaceV2 s) {
+    if (s.horizon_clamped) {
+        return vec2(-1.0);
+    }
+    if (!(uWaterIor > 1.0)) {
+        return vec2(-1.0);   // 1.0 = 调试无界面：不做位移
+    }
+    vec3 R_t = refract(s.rd, s.N, 1.0 / uWaterIor);
+    if (!(dot(R_t, R_t) > 0.0) || !(R_t.y < -1.0e-4)) {
+        return vec2(-1.0);
+    }
+    // 当前像素的直线射线是天空 ⇒ 没有海底可折射（深水色由介质自己给）。
+    float scene_ndc = texture(uSceneDepth, gl_FragCoord.xy / uViewport).r;
+    if (scene_ndc >= kBackgroundDepth) {
+        return vec2(-1.0);
+    }
+    float cos_fwd = dot(s.rd, uCamFwd);
+    if (cos_fwd < 1.0e-4) {
+        return vec2(-1.0);
+    }
+    float scene_z = LinearizeDepthNdc(scene_ndc, uNear, uFar);
+    vec3 P_s = uCamPos + s.t * s.rd;
+    vec3 B = uCamPos + (scene_z / cos_fwd) * s.rd;
+    float h = P_s.y - B.y;   // 局部水深（P_s 在水面，B 在海底）
+    if (!(h > 0.0)) {
+        return vec2(-1.0);
+    }
+    float L = h / (-R_t.y);
+    vec3 P_hit = P_s + L * R_t;
+
+    // 投影到屏幕（相机基投影，与 SkinV2RayDir 同一套约定）。
+    vec3 v = P_hit - uCamPos;
+    float vz = dot(v, uCamFwd);
+    if (vz <= uNear) {
+        return vec2(-1.0);
+    }
+    vec2 ndc = vec2(dot(v, uCamRight) / (vz * uTanHalfFov * uAspect),
+                    dot(v, uCamUp) / (vz * uTanHalfFov));
+    vec2 uv = ndc * 0.5 + 0.5;
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
+        return vec2(-1.0);
+    }
+
+    // 命中点必须是**水下**几何：拒绝天空，以及露出水面的船体/石头/岸。
+    float hit_ndc = texture(uSceneDepth, uv).r;
+    if (hit_ndc >= kBackgroundDepth) {
+        return vec2(-1.0);
+    }
+    vec3 hit_rd = SkinV2RayDir(uv * 2.0 - 1.0);
+    float hit_cos = dot(hit_rd, uCamFwd);
+    if (hit_cos < 1.0e-4) {
+        return vec2(-1.0);
+    }
+    float hit_z = LinearizeDepthNdc(hit_ndc, uNear, uFar);
+    vec3 B_hit = uCamPos + (hit_z / hit_cos) * hit_rd;
+    if (B_hit.y > uWaterLevelY) {
+        return vec2(-1.0);
+    }
+    return uv;
+}
+
 // ── 采样：Hammersley 低差异序列（**静态**：不闪、确定性、可复现）──
 //
 // radical inverse（base 2）：把 i 的二进制位反过来当小数位。
@@ -401,6 +475,7 @@ void EmitWBO(vec3 C, float alpha, float t) {
     oAccum  = vec4(C, alpha);
     oReveal = alpha;
     oDepth  = t * alpha;
+    oRefraction = vec2(-1.0);   // 默认不折射；水上生产 main 会在之后覆盖
 }
 )glsl";
 
@@ -944,6 +1019,7 @@ inline constexpr const char* kWaterSkinV2DebugGlsl = R"glsl(
 uniform int uWaveDebug;
 
 void EmitDebugV2(WaterSurfaceV2 s, WaterShadeV2 o, int mode) {
+    oRefraction = vec2(-1.0);
     if (mode == 7) {
         // α（S 个样本的平均）：0.02~0.06 = 窗内，1.0 = 环外 TIR。
         oAccum  = vec4(vec3(o.alpha), 1.0);
@@ -1018,6 +1094,7 @@ void main() {
     WaterShadeV2 o;
     ShadeAboveV2(s, o);
     EmitWBO(o.C, o.alpha, s.t);
+    oRefraction = RefractionLookupV2(s);
 }
 )glsl";
 

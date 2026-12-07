@@ -366,6 +366,7 @@ cc_library(
         "//tools/jpov/src/ssr:ssr_chain",        # 水皮自己的 SSR 装置实例
         "//tools/jpov/src/ssr:ssr_params",       # SsrConfig → SsrParams（唯一一份）
         "//tools/jpov/src/fog:fog_composite_renderer",
+        "//tools/jpov/src/fog:fog_composite_v2_renderer",
         "//tools/jpov/src/fog:fog_renderer",
         "//tools/jpov/src/particles:particle_renderer",
         "//tools/jpov/src/water:water_medium_math",   # 水体介质（场的第二个来源）

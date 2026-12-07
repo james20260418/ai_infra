@@ -58,6 +58,32 @@ cc_library(
     linkstatic = 1,
 )
 
+# FogCompositeV2Renderer —— 合成器 V2（读背景颜色 + 写独立输出；水皮背景折射）。
+# 与 V1 并存做 A/B；V1 的代码不动。
+cc_library(
+    name = "fog_composite_v2_renderer",
+    srcs = ["fog_composite_v2_renderer.cc"],
+    hdrs = ["fog_composite_v2_renderer.h"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":fog_renderer",
+        "//tools/jpov/interface:camera",
+        "//tools/jpov/interface:render_command",
+        "//tools/jpov/src:matrix_util",
+        "//tools/jpov/src:shader_manager",
+        "//tools/jpov/src:transparent_layer",
+        "//tools/jpov/src/water:water_medium_math",
+        "@glog_static//:glog",
+    ] + select({
+        "@platforms//os:windows": [
+            "//third_party/gl_loader-mingw:gl_loader",
+        ],
+        "//conditions:default": [],
+    }),
+    copts = ["-std=c++20"],
+    linkstatic = 1,
+)
+
 # FogLower — GL-free CPU 工具（PointFog→FogBody 降维 + 屏幕 tile 剪枝表）。
 cc_library(
     name = "fog_lower",

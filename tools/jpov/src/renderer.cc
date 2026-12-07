@@ -626,6 +626,7 @@ Renderer::~Renderer() {
     DestroySkyEnvCube();
     fog_renderer_.Finalize();
     fog_composite_.Finalize();
+    fog_composite_v2_.Finalize();
     water_skin_renderer_.Finalize();
     water_skin_v2_renderer_.Finalize();
     water_ssr_chain_.Finalize();
@@ -698,6 +699,7 @@ void Renderer::Destroy3DFBO() {
 }
 
 void Renderer::DestroyHDRFBO() {
+    DestroyCompositeV2Target();
     if (fbo_hdr_) {
         glDeleteFramebuffers(1, &fbo_hdr_);
         glDeleteTextures(1, &color_tex_hdr_);
@@ -998,6 +1000,55 @@ void Renderer::EnsureHDRFBO(int width, int height) {
 
     fbo_hdr_w_ = width;
     fbo_hdr_h_ = height;
+}
+
+void Renderer::EnsureCompositeV2Target(int width, int height) {
+    if (fbo_hdr_v2_ != 0 && fbo_hdr_v2_w_ == width && fbo_hdr_v2_h_ == height) {
+        return;
+    }
+    CHECK_GT(width, 0);
+    CHECK_GT(height, 0);
+    CHECK_LE(width, kMaxFboDim);
+    CHECK_LE(height, kMaxFboDim);
+
+    DestroyCompositeV2Target();
+
+    glGenTextures(1, &color_tex_hdr_v2_);
+    glBindTexture(GL_TEXTURE_2D, color_tex_hdr_v2_);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, width, height, 0,
+                 GL_RGBA, GL_FLOAT, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glBindTexture(GL_TEXTURE_2D, 0);
+
+    glGenFramebuffers(1, &fbo_hdr_v2_);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo_hdr_v2_);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                           GL_TEXTURE_2D, color_tex_hdr_v2_, 0);
+    const GLenum bufs[1] = {GL_COLOR_ATTACHMENT0};
+    glDrawBuffers(1, bufs);
+    const GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+    CHECK_EQ(status, GL_FRAMEBUFFER_COMPLETE)
+        << "Composite V2 FBO failed, status=" << status;
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+
+    fbo_hdr_v2_w_ = width;
+    fbo_hdr_v2_h_ = height;
+}
+
+void Renderer::DestroyCompositeV2Target() {
+    if (fbo_hdr_v2_ != 0) {
+        glDeleteFramebuffers(1, &fbo_hdr_v2_);
+        fbo_hdr_v2_ = 0;
+    }
+    if (color_tex_hdr_v2_ != 0) {
+        glDeleteTextures(1, &color_tex_hdr_v2_);
+        color_tex_hdr_v2_ = 0;
+    }
+    fbo_hdr_v2_w_ = 0;
+    fbo_hdr_v2_h_ = 0;
 }
 
 // ---- Shader program 访问器 ----
@@ -1342,6 +1393,7 @@ void Renderer::Init(
     CompileShaders();
     fog_renderer_.Init(&shader_mgr_);
     fog_composite_.Init(&shader_mgr_, water::kWaterMediumGlsl);
+    fog_composite_v2_.Init(&shader_mgr_, water::kWaterMediumGlsl);
     water_skin_renderer_.Init(&shader_mgr_);
     water_skin_v2_renderer_.Init(&shader_mgr_);
     particle_renderer_.Init(&shader_mgr_);
@@ -1596,6 +1648,8 @@ void Renderer::Render(const RenderCommandList& cmds,
         // tone_mapping=true ：走 HDR FBO（RGBA16F 浮点），存下 >1 的 HDR 亮度，
         //                     后续由统一 tone map pass 压缩到 LDR。
         const bool use_hdr = cmds.tone_mapping;
+        CHECK(!cmds.composite_v2 || use_hdr)
+            << "合成器 V2 需要 tone_mapping=true（它读 HDR 背景色 + MRT 场景深度）";
         // SMAA 在 tone map 之后、输出分辨率下工作（见 SmaaConfig），只有 HDR 路径有 tone map。
         const bool use_smaa = cmds.smaa.has_value() && cmds.smaa->enabled;
         CHECK(!use_smaa || use_hdr)
@@ -1742,7 +1796,7 @@ void Renderer::Render(const RenderCommandList& cmds,
             // 天球折射（契约 §3）：由 Renderer 自动填 —— 有水面且相机在水面以下。
             // 探针 cube 用**同一份**命令（它自己不弯，见契约 §3.3）。
             SkyCommand sky_cmd_for_draw = *cmds.sky;
-            if (cmds.water.has_value() &&
+            if (cmds.water.has_value() && cmds.sky_water_refraction &&
                 cmds.camera.position.y() < cmds.water->level_y) {
                 CHECK_GE(cmds.water->ior, 1.0f)
                     << "WaterCommand::ior 必须 >= 1（水不得比空气疏；纯水 1.333；1.0 = 无界面/调试用）";
@@ -2062,6 +2116,9 @@ void Renderer::Render(const RenderCommandList& cmds,
             // 只此一处判定要不要起雾；下方雾 pass 的先后顺序与它配合。
             // 3D FBO（单采样）本身即浮点纹理，直接作为输入（雾也叠在这张上）。
             unsigned int hdr_input_tex = color_tex_hdr_;
+            // 高亮 pass 需要从「合成后的颜色」blit 底色。V1 是 fbo_hdr_（就地合成），
+            // V2 是独立的 fbo_hdr_v2_；这里显式记住源 FBO，别在 highlight 里写死。
+            unsigned int hdr_source_fbo = fbo_hdr_;
             unsigned int hdr_scene_depth_tex = scene_depth_tex_hdr_;
 
             // 是否运行体积雾合成：本帧有点状雾体才跑（零雾体时整段不来）。
@@ -2372,9 +2429,37 @@ void Renderer::Render(const RenderCommandList& cmds,
 
                 {
                     ScopedPass composite_timer(this, PassId::kComposite);
-                    fog_composite_.Draw(fog_field, hdr_scene_depth_tex, cam, mvp_,
-                                        ff_params, layers, water_medium_ptr,
-                                        water_layer_index);
+                    if (cmds.composite_v2) {
+                        // V2：真正的 pass —— 读 `color_tex_hdr_` + 场景深度，写 fbo_hdr_v2_。
+                        // 不摘深度附件（目标 FBO 里没有它，没有反馈环）。
+                        EnsureCompositeV2Target(fbo_3d_w, fbo_3d_h);
+                        glBindFramebuffer(GL_FRAMEBUFFER, fbo_hdr_v2_);
+                        glViewport(0, 0, fbo_3d_w, fbo_3d_h);
+                        const GLenum v2_draw_buf[1] = {GL_COLOR_ATTACHMENT0};
+                        glDrawBuffers(1, v2_draw_buf);
+
+                        RefractionLookup refr;
+                        refr.enabled = cmds.water.has_value() &&
+                                       cmds.water->skin && cmds.water->refraction;
+                        refr.tex = water_skin_v2_renderer_.refraction_tex();
+                        refr.ior = cmds.water.has_value() ? cmds.water->ior : 1.333f;
+                        refr.level_y = cmds.water.has_value() ? cmds.water->level_y : 0.0f;
+                        fog_composite_v2_.Draw(fog_field, color_tex_hdr_,
+                                               hdr_scene_depth_tex, cam, mvp_, ff_params,
+                                               layers, water_medium_ptr, water_layer_index,
+                                               refr);
+                        hdr_input_tex = color_tex_hdr_v2_;
+                        hdr_source_fbo = fbo_hdr_v2_;
+
+                        // 恢复主 3D 目标（下游 highlight / tone map 会自己绑，但不要留
+                        // “当前 FBO 是 V2 输出”这种隐式状态给后面的调试/拾取路径）。
+                        glBindFramebuffer(GL_FRAMEBUFFER, fbo_hdr_);
+                        glViewport(0, 0, fbo_3d_w, fbo_3d_h);
+                    } else {
+                        fog_composite_.Draw(fog_field, hdr_scene_depth_tex, cam, mvp_,
+                                            ff_params, layers, water_medium_ptr,
+                                            water_layer_index);
+                    }
                 }
                 glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1,
                                        GL_TEXTURE_2D, scene_depth_tex_hdr_, 0);
@@ -2392,7 +2477,8 @@ void Renderer::Render(const RenderCommandList& cmds,
             if (cmds.highlight_style.has_value()) {
                 ScopedPass highlight_timer(this, PassId::kHighlight);
                 hdr_input_tex = DrawHighlightPass(cmds,
-                                                  fbo_3d_w, fbo_3d_h);
+                                                  fbo_3d_w, fbo_3d_h,
+                                                  hdr_source_fbo);
             }
 
             // ── Bloom pass —— 在 tone map **之前**把 HDR 高亮提取、模糊、加回。
@@ -3429,7 +3515,8 @@ void Renderer::EnsureHighlightFBO(int w, int h) {
 // 取代旧的“模型空间放大副本 + stencil”方案（旧式边框相对缩放、近大远小），
 // 也取代先前“CPU glReadPixels 读回 + 十字膨胀 + GL_POINTS 回填”的实现（改为纯 GPU）。
 unsigned int Renderer::DrawHighlightPass(const RenderCommandList& cmds,
-                                         int fbo_w, int fbo_h) {
+                                         int fbo_w, int fbo_h,
+                                         unsigned int src_fbo) {
     if (!cmds.highlight_style.has_value()) return 0;
     CHECK_GT(cmds.highlight_style->outline_px, 0) << "outline_px 必须 > 0";
     CHECK_LE(cmds.highlight_style->outline_px, kMaxHighlightOutlinePx)
@@ -3482,7 +3569,7 @@ unsigned int Renderer::DrawHighlightPass(const RenderCommandList& cmds,
     glActiveTexture(GL_TEXTURE0);
 
     // 2) 场景 color 从 HDR FBO blit 到 hl FBO（得到含 PBR 本色的底色）。
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo_hdr_);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, src_fbo);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, hl_fbo_);
     glBlitFramebuffer(
         0, 0, fbo_w, fbo_h,

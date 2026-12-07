@@ -1160,6 +1160,12 @@ struct WaterCommand {
     // 用途：把「水皮 / 介质 / 天球」拆开看对齐（地平线归谁、Snell 窗归谁）。
     bool skin = true;
 
+    // 水皮背景折射（**只对合成器 V2 生效**；V1 忽略）：
+    //   true  = 水皮着色趟写「背景查找 uv」，合成器 V2 用弯折后的背景 + 介质段；
+    //   false = 合成器 V2 走 V1 的直线背景路径（A/B 基线）。
+    // 默认 true：V2 打开时就是折射；V1 不受影响。
+    bool refraction = true;
+
     // 水的折射率。用于菲涅尔、全内反射临界角、太阳折射方向、界面增益。
     // 物理值：1.333（20°C 纯水）。取值必须 >= 1（1.0 = 无界面/调试值：不折弯、不反射）。
     float ior = 1.333f;
@@ -2811,6 +2817,17 @@ struct RenderCommandList {
     // 「吸收 + 注入」。未设置 / enabled=false ⇒ 合成趟不因它而跑，零开销零回归。
     // Pre-condition: tone_mapping = true（需要 HDR + MRT#1 场景深度）。
     std::optional<WaterCommand> water;
+
+    // 合成器版本（A/B）：
+    //   false = V1（FogCompositeRenderer，就地 over 进 HDR；默认，零回归）；
+    //   true  = V2（读背景颜色、写独立输出；支持水皮背景折射）。
+    // Pre-condition: tone_mapping = true（V2 需要 HDR + MRT#1）。
+    bool composite_v2 = false;
+
+    // 天球水面折射 hack（**仅水下相机**）：V1 用它在天空 pass 里弯方向，
+    // 因为合成器没法把背景换成另一个方向。V2 的背景折射只处理水上相机，
+    // 所以水下仍需这个开关；默认 true（旧行为逐字节不变）。
+    bool sky_water_refraction = true;
 
     // Object3D 跳过点光源（默认 false）。
     // 为 true 时跳过 tile lighting，走 ambient-only PBR 着色（等价原纯色路径）；

@@ -32,6 +32,7 @@
 
 #include "tools/jpov/include/jpov/jpov.h"
 #include "tools/jpov/src/fog/fog_composite_renderer.h"
+#include "tools/jpov/src/fog/fog_composite_v2_renderer.h"
 #include "tools/jpov/src/water/water_medium_math.h"
 
 namespace {
@@ -435,6 +436,195 @@ TEST(FogCompositeRendererTest, AdditiveOnlyLayerAddsLight) {
     for (int ch = 0; ch < 3; ++ch) {
         EXPECT_NEAR(px[ch], Fixture::kBg[ch] + add[ch], kTolerance) << "channel " << ch;
     }
+}
+
+// 合成器 V2：读背景纹理 + 写输出。测试只走「无雾 / 无介质 / 无折射」的恒等路径，
+// 锁住两件事：① 背景色真的被采样并写进输出（不再是 dst 就地 over）；② 层公式与 V1 同。
+class V2Fixture {
+public:
+    jpov::FogCompositeV2Renderer composite;
+    jpov::ShaderManager shader_mgr;
+    unsigned int out_fbo = 0;
+    unsigned int out_tex = 0;
+    unsigned int bg_tex = 0;
+    float view_proj[16] = {1.0f, 0.0f, 0.0f, 0.0f,
+                           0.0f, 1.0f, 0.0f, 0.0f,
+                           0.0f, 0.0f, 1.0f, 0.0f,
+                           0.0f, 0.0f, 0.0f, 1.0f};
+    std::vector<unsigned int> textures;
+
+    void Setup() {
+        GlEnv::Get().Ensure();
+        composite.Init(&shader_mgr, nullptr);
+        bg_tex = UploadFilled(Fixture::kBg[0], Fixture::kBg[1], Fixture::kBg[2], 1.0f,
+                              GL_RGBA16F, GL_RGBA);
+
+        glGenTextures(1, &out_tex);
+        glBindTexture(GL_TEXTURE_2D, out_tex);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, kWidth, kHeight, 0, GL_RGBA, GL_FLOAT,
+                     nullptr);
+        glGenFramebuffers(1, &out_fbo);
+        glBindFramebuffer(GL_FRAMEBUFFER, out_fbo);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                               out_tex, 0);
+        const GLenum bufs[1] = {GL_COLOR_ATTACHMENT0};
+        glDrawBuffers(1, bufs);
+        CHECK_EQ(glCheckFramebufferStatus(GL_FRAMEBUFFER), GL_FRAMEBUFFER_COMPLETE);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glBindTexture(GL_TEXTURE_2D, 0);
+    }
+
+    ~V2Fixture() {
+        composite.Finalize();
+        for (unsigned int t : textures) {
+            glDeleteTextures(1, &t);
+        }
+        if (out_fbo != 0) {
+            glDeleteFramebuffers(1, &out_fbo);
+        }
+        if (out_tex != 0) {
+            glDeleteTextures(1, &out_tex);
+        }
+        if (bg_tex != 0) {
+            glDeleteTextures(1, &bg_tex);
+        }
+    }
+
+    jpov::TransparentLayer Track(const jpov::TransparentLayer& layer) {
+        textures.push_back(layer.accum_tex);
+        textures.push_back(layer.reveal_tex);
+        textures.push_back(layer.depth_tex);
+        if (layer.additive_tex != 0) {
+            textures.push_back(layer.additive_tex);
+        }
+        return layer;
+    }
+
+    void Run(const jpov::TransparentLayerSet& layers, float out_rgba[4]) {
+        RunWith(layers, bg_tex, /*scene_depth_tex=*/0, /*water_layer_index=*/-1,
+                jpov::RefractionLookup{}, out_rgba);
+    }
+
+    void RunWith(const jpov::TransparentLayerSet& layers, unsigned int background_tex,
+                 unsigned int scene_depth_tex, int water_layer_index,
+                 const jpov::RefractionLookup& refraction, float out_rgba[4]) {
+        glBindFramebuffer(GL_FRAMEBUFFER, out_fbo);
+        glViewport(0, 0, kWidth, kHeight);
+        jpov::Camera cam;
+        cam.position = {0.0f, 0.0f, 0.0f};
+        cam.near = 0.1f;
+        cam.far = 1000.0f;
+        jpov::FogParams params;
+        composite.Draw(jpov::FogField{}, background_tex, scene_depth_tex, cam, view_proj,
+                       params, layers, /*medium=*/nullptr, water_layer_index, refraction);
+        glBindFramebuffer(GL_FRAMEBUFFER, out_fbo);
+        glReadBuffer(GL_COLOR_ATTACHMENT0);
+        float px[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        glReadPixels(0, 0, 1, 1, GL_RGBA, GL_FLOAT, px);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        for (int i = 0; i < 4; ++i) {
+            out_rgba[i] = px[i];
+        }
+    }
+};
+
+TEST(FogCompositeV2RendererTest, CopiesBackgroundWhenNoLayers) {
+    V2Fixture f;
+    f.Setup();
+    float px[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    f.Run(jpov::TransparentLayerSet{}, px);
+    EXPECT_NEAR(px[0], Fixture::kBg[0], kTolerance);
+    EXPECT_NEAR(px[1], Fixture::kBg[1], kTolerance);
+    EXPECT_NEAR(px[2], Fixture::kBg[2], kTolerance);
+}
+
+TEST(FogCompositeV2RendererTest, SingleLayerPremultipliedOverBackground) {
+    V2Fixture f;
+    f.Setup();
+    const float alpha = 0.25f;
+    jpov::TransparentLayerSet set;
+    set.Add(f.Track(MakeLayer(1.0f, 0.5f, 0.25f, alpha, /*z=*/0.5f)));
+
+    float px[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    f.Run(set, px);
+    for (int ch = 0; ch < 3; ++ch) {
+        const float c = (ch == 0) ? 1.0f : (ch == 1) ? 0.5f : 0.25f;
+        EXPECT_NEAR(px[ch], alpha * c + (1.0f - alpha) * Fixture::kBg[ch], kTolerance)
+            << "channel " << ch;
+    }
+}
+
+TEST(FogCompositeV2RendererTest, RefractionSamplesBackgroundAtRefrUv) {
+    V2Fixture f;
+    f.Setup();
+
+    // 背景：左半红、右半绿（32 宽，x<16 红）。折射查找统一指向 (0.9, 0.5) ⇒ 右半绿。
+    std::vector<float> split(static_cast<size_t>(kWidth) * kHeight * 4);
+    for (int y = 0; y < kHeight; ++y) {
+        for (int x = 0; x < kWidth; ++x) {
+            const size_t i = (static_cast<size_t>(y) * kWidth + x) * 4;
+            const bool right = x >= kWidth / 2;
+            split[i + 0] = right ? 0.0f : 1.0f;
+            split[i + 1] = right ? 1.0f : 0.0f;
+            split[i + 2] = 0.0f;
+            split[i + 3] = 1.0f;
+        }
+    }
+    unsigned int split_tex = 0;
+    glGenTextures(1, &split_tex);
+    glBindTexture(GL_TEXTURE_2D, split_tex);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, kWidth, kHeight, 0, GL_RGBA, GL_FLOAT,
+                 split.data());
+
+    // 场景深度：整屏 0.5（有几何；不是天空）。
+    std::vector<float> depth(static_cast<size_t>(kWidth) * kHeight, 0.5f);
+    unsigned int depth_tex = 0;
+    glGenTextures(1, &depth_tex);
+    glBindTexture(GL_TEXTURE_2D, depth_tex);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_R32F, kWidth, kHeight, 0, GL_RED, GL_FLOAT,
+                 depth.data());
+
+    // 折射查找：整屏 (0.9, 0.5)。
+    std::vector<float> lookup(static_cast<size_t>(kWidth) * kHeight * 2);
+    for (size_t i = 0; i < static_cast<size_t>(kWidth) * kHeight; ++i) {
+        lookup[i * 2 + 0] = 0.9f;
+        lookup[i * 2 + 1] = 0.5f;
+    }
+    unsigned int refr_tex = 0;
+    glGenTextures(1, &refr_tex);
+    glBindTexture(GL_TEXTURE_2D, refr_tex);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RG16F, kWidth, kHeight, 0, GL_RG, GL_FLOAT,
+                 lookup.data());
+    glBindTexture(GL_TEXTURE_2D, 0);
+
+    const float alpha = 0.5f;
+    jpov::TransparentLayerSet set;
+    set.Add(f.Track(MakeLayer(0.2f, 0.6f, 0.1f, alpha, /*z=*/0.5f)));
+    jpov::RefractionLookup refr;
+    refr.enabled = true;
+    refr.tex = refr_tex;
+    refr.level_y = 0.0f;
+    refr.edge_fade_px = 0.0f;   // 测试纹理只有 32×16，别让 24 px 的贴边淡出吃掉效果
+
+    float px[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    f.RunWith(set, split_tex, depth_tex, /*water_layer_index=*/0, refr, px);
+
+    // out = α·C + (1−α)·bg(0.9, 0.5) = α·C + (1−α)·green
+    EXPECT_NEAR(px[0], alpha * 0.2f + (1.0f - alpha) * 0.0f, kTolerance);
+    EXPECT_NEAR(px[1], alpha * 0.6f + (1.0f - alpha) * 1.0f, kTolerance);
+    EXPECT_NEAR(px[2], alpha * 0.1f + (1.0f - alpha) * 0.0f, kTolerance);
+
+    glDeleteTextures(1, &split_tex);
+    glDeleteTextures(1, &depth_tex);
+    glDeleteTextures(1, &refr_tex);
 }
 
 }  // namespace
