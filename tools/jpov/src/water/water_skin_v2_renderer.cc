@@ -85,6 +85,7 @@ void WaterSkinV2Renderer::Init(ShaderManager* shader_mgr) {
     // CSM（阴影只作用在太阳的像上；实现是 csm_shadow_glsl.h 的唯一一份）。
     above_fs += kCsmSingleTapGlsl;
     above_fs += water::kWaterSkinV2CommonGlsl;
+    above_fs += water::kWaterSkinV2WboOutputsGlsl;
     above_fs += water::kWaterSkinV2AboveGlsl;
 
     std::string below_fs = "#version 330 core\n";
@@ -93,6 +94,7 @@ void WaterSkinV2Renderer::Init(ShaderManager* shader_mgr) {
     below_fs += water::kWaterMediumGlsl;
     below_fs += water::kWaterWaveGlsl;
     below_fs += water::kWaterSkinV2CommonGlsl;
+    below_fs += water::kWaterSkinV2WboOutputsGlsl;
     below_fs += water::kWaterSkinV2BelowGlsl;
 
     prog_above_ = shader_mgr_->GetOrCreate(
