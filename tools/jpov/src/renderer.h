@@ -18,6 +18,7 @@
 #include "tools/jpov/interface/gltf_object.h"
 #include "tools/jpov/interface/window_info.h"
 #include "tools/jpov/src/fog/fog_composite_renderer.h"
+#include "tools/jpov/src/fog/fog_composite_v2_renderer.h"
 #include "tools/jpov/src/fog/fog_renderer.h"
 #include "tools/jpov/src/water/water_skin_renderer.h"
 #include "tools/jpov/src/water/water_skin_v2_renderer.h"
@@ -194,6 +195,11 @@ private:
     unsigned int scene_depth_tex_hdr_ = 0;   // MRT #1（普通单采样 R32F 纹理）
     int fbo_hdr_w_ = 0, fbo_hdr_h_ = 0;
 
+    // 合成器 V2 的输出目标（color0 only；无深度附件）。只在 `cmds.composite_v2`
+    // 打开时懒创建；V2 读 `color_tex_hdr_`（+ depth）写到这张纹理，**不就地混合**。
+    unsigned int fbo_hdr_v2_ = 0, color_tex_hdr_v2_ = 0;
+    int fbo_hdr_v2_w_ = 0, fbo_hdr_v2_h_ = 0;
+
     // ── 透明累积缓冲（TAB, Transparency Accumulation Buffer）──
     // 「TAB」= 一次 OIT 用的多附件透明累积缓冲（accum/reveal/additive），被粒子 / 体积火 /
     // 条带共用同一套代数（命名与各环节合法性见 docs/jpov_volumetric_fire_design.md §11–§12）。
@@ -221,6 +227,8 @@ private:
     void EnsureOutputFBO(int w, int h);
     void Ensure3DFBO(int w, int h);
     void EnsureHDRFBO(int w, int h);
+    // 合成器 V2 的输出目标（color0 only）。懒创建，尺寸变化重建。
+    void EnsureCompositeV2Target(int w, int h);
     // SSR 属性 pass 的目标（全分辨率 + 复用 HDR 的深度附件）。尺寸/深度句柄变化时重建。
     void EnsureSsrAttrFBO(int w, int h);
     // 把所有 object3d（+ 蒙皮反射体）再画一遍，写视空间法线 + reflector mask
@@ -234,6 +242,7 @@ private:
     void DestroyOutputFBO();
     void Destroy3DFBO();
     void DestroyHDRFBO();
+    void DestroyCompositeV2Target();
     void DestroyShadowFBO();
     void CompileShaders();
     void CreateStreamVBO();
@@ -253,7 +262,8 @@ private:
     // （hl_color_tex_）。返回叠加了高亮的纹理，供 tone map pass 作为输入。
     // 调用前提：use_hdr=true（HDR 3D FBO 已存在），且 cmds.highlight_style 有值。
     unsigned int DrawHighlightPass(const RenderCommandList& cmds,
-                                   int fbo_w, int fbo_h);
+                                   int fbo_w, int fbo_h,
+                                   unsigned int src_fbo);
     void EnsureHighlightFBO(int w, int h);
     void DestroyHighlightFBO();
     void EnsureHighlightMaskFBO(int w, int h);
@@ -395,6 +405,8 @@ private:
     // 雾的合成趟（雾场 + 0..N 个透明层交替积分）。与「烘场」分开两个类，
     // 见 src/fog/fog_composite_renderer.h。
     FogCompositeRenderer fog_composite_;
+    // 合成器 V2（读背景 + 写输出；A/B 用，V1 保留）。见 fog_composite_v2_renderer.h。
+    FogCompositeV2Renderer fog_composite_v2_;
     // 水皮（界面层）：只产层，合成交给 fog_composite_ 的「场段 ↔ 层」交替积分。
     // V1 / V2 是**两份独立的 pass**，由 `WaterWaves::v2` 二选一（docs/jpov_water_skin_v2_design.md）。
     WaterSkinRenderer water_skin_renderer_;

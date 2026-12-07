@@ -117,6 +117,10 @@ public:
     // 未 Begin / 没画过内容时返回的层 invalid()。
     TransparentLayer layer() const;
 
+    // 本帧水皮的背景折射查找附件（RG16F，uv；(-1,-1) = 无效）。
+    // 只在「相机在水上」时由生产趟写入；水下/调试趟保持 clear 的 (-1,-1)。
+    unsigned int refraction_tex() const;
+
 private:
     void EnsureTarget(int w, int h);
     // query 趟的三附件目标（R32F 深度 / RGBA16F 法线 / RGBA16F rough）。懒创建。

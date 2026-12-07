@@ -568,6 +568,17 @@ public:
     void SetWaterLevel(float y) { water_level_y_ = y; }
     void SetWaterIor(float ior) { water_ior_ = ior; }
 
+    // ── 合成器 V2 / 水皮折射 / 天球折射 hack（A/B）──
+    //   composite_v2_    : V1（就地 over）/ V2（读背景 + 写输出）
+    //   water_refraction_: V2 的背景折射（V1 忽略）
+    //   sky_refract_hack_: 水下时天球在天空 pass 里自己弯方向（V1 时代的 hack）
+    bool composite_v2_ = true;    // 交互验收默认进 V2；取消勾选回 V1
+    bool water_refraction_on_ = true;
+    bool sky_refract_hack_ = true;
+    void SetCompositeV2(bool on) { composite_v2_ = on; }
+    void SetWaterRefraction(bool on) { water_refraction_on_ = on; }
+    void SetSkyRefractHack(bool on) { sky_refract_hack_ = on; }
+
     // ── 水皮 V2（docs/jpov_water_skin_v2_design.md）──
     // V1 / V2 是**两份独立的 pass**；这里只给两个旋钮（选哪一版 + 每像素采样数 S），
     // 其余滑条（风/涌/介质/机位/时间）两版**共用**。
@@ -920,6 +931,8 @@ public:
             cmds->point_lights.push_back(*point_lamp_);
         }
         cmds->tone_mapping = true;
+        cmds->composite_v2 = composite_v2_;
+        cmds->sky_water_refraction = sky_refract_hack_;
         // 曝光（EV=0 基准）。海面报告用它把「物理锚点」下的亮度对齐到照片观感；
         // 默认 1.0 ⇒ 旧行为逐字节不变。
         cmds->exposure = exposure_;
@@ -1225,6 +1238,7 @@ public:
             w.depth_m = lab_water ? water_cfg_.depth_m : jpov::water::kOceanDeepDepthM;
             w.ior = lab_water ? water_cfg_.ior : water_ior_;
             w.skin = water_skin_on_;
+            w.refraction = water_refraction_on_;
             // 面板允许把 σ 全拖到 0；那等价于「没有介质」，不能让它撞 renderer 的 CHECK
             //（CHECK 是给 API 误用准备的，UI 不该能触发）。全 0 ⇒ 按关闭处理。
             const jpov::Vec3f sa = lab_water ? water_cfg_.sigma_a
@@ -1384,7 +1398,7 @@ private:
         // 多给的行变成顶部一片空白。
         // ⚠️ 改某个面板的 row 索引时，只需改对应的那个常量。
         constexpr int kOceanLabPanelRows = 22;   // 场景4：row(0,0..13,14..21) + row(1,0..20)
-        constexpr int kWaterPanelRows    = 16;   // 场景3：row(0,0..13) + row(1,0..15)
+        constexpr int kWaterPanelRows    = 17;   // 场景3：row(0,0..14) + row(1,0..15) + row(0,16) 风速
         constexpr int kUnderwaterRows    = 10;   // 场景5：row(0,0..9)
         // 场景0/1/2/6：row(0,0..19) + row(1,0..15)；row(1,15) 是场景6 专用的坏点密度档
         constexpr int kDefaultPanelRows  = 20;
@@ -1516,6 +1530,10 @@ private:
                                   r, cam_h, ground);
                     ui_.Text(buf, row(0, 13));
                 }
+                // A/B：合成器 V2 / 水皮折射 / 天球 hack（水上场景只用到前两个）。
+                ui_.Checkbox("合成器 V2（读背景）", &composite_v2_, row(0, 14));
+                ui_.Checkbox("水皮折射（V2）", &water_refraction_on_, row(0, 15));
+                ui_.Checkbox("天球折射 hack（水下）", &sky_refract_hack_, row(0, 16));
 
                 // 右列：环境/时间/开关 + 只读派生量
                 ui_.SliderFloat("天体仰角 ° (负=月光/正=日光)", &deg_.sun_elev_deg, row(1, 0),
@@ -1571,9 +1589,9 @@ private:
                 ui_.Checkbox("水皮 SSR 小波遮丑 (à-trous)", &water_ssr_.filter_atrous,
                              row(1, 16));
 
-                // ── 水皮 SSR（2026-11-27）：倒影 = SSR + 探针兜底 ──
-                // 关掉 = 逐字节回到纯探针；这是验收"单调改进"的 A/B 基线。
-                ui_.Checkbox("水皮 SSR 倒影", &water_ssr_.enabled, row(0, 14));
+                // 水皮 SSR 倒影（水皮 pass 的 query/chain 总闸）。
+                // 放在 row(0,17)：避开上面的 V2 / 折射 / hack 三个开关。
+                ui_.Checkbox("水皮 SSR 倒影", &water_ssr_.enabled, row(0, 17));
                 {
                     // 降采样倍率 1/N。装置的约定是**只支持 1/N（N = 1..4）**。
                     // ⚠️ SliderFloat 即使 decimals=0 也会在拖动中途给出 1.1473 这种值
@@ -1659,6 +1677,8 @@ private:
                 ui_.SliderFloat("时间速度 (0=冻结)", &ocean_time_speed_, row(0, 7), 0.0f, 3.0f, 2);
                 ui_.SliderFloat("时间 s（冻结时）", &water_wave_time_s_, row(0, 8), 0.0f, 120.0f,
                                 2);
+                // A/B：V1（就地 over）/ V2（读背景 + 写输出）。
+                ui_.Checkbox("合成器 V2（读背景）", &composite_v2_, row(0, 9));
                 // ── 右列：条带透明度 + 水体参数（2026-11-27 Danis 要"看更多场景"）──
                 //   两条带各自一个 α：它是**素材**参数（逐点颜色里的 alpha），
                 //   合成趟只保证「α 是多少就按多少衰减背景、且各吃自己的介质前缀」。
@@ -1688,6 +1708,10 @@ private:
                 }
                 ui_.SliderFloat("水 散射 1/m (浑浊)", &water_cfg_.sigma_s, row(1, 6),
                                 0.0f, 0.5f, 3);
+                // 水下：天球折射 hack 与合成器 V2 的 A/B（V2 的水上折射水下不生效，
+                // 这里只验「V2 合成趟本身」与「hack 到底还需不需要」）。
+                ui_.Checkbox("天球折射 hack（水下）", &sky_refract_hack_, row(1, 7));
+                ui_.Checkbox("水皮折射（V2，水上）", &water_refraction_on_, row(1, 8));
                 // 只读：海底深度处的两个逐通道增益（让「开关改了什么」可核对，
                 // 观感上的差异大部分被水体的注入色吃掉了，数字不会骗人）。
                 {
@@ -1750,6 +1774,10 @@ private:
                                 row(0, 10), 0.0f, 3.0f, 2);
                 ui_.Checkbox("波浪 真位移 (关=只改法线)", &water_waves_.displacement,
                              row(0, 13));
+                // 交互验收：合成器 V1/V2、水皮 pass 自己的 SSR 开关、V2 折射。
+                ui_.Checkbox("合成器 V2（读背景）", &composite_v2_, row(0, 11));
+                ui_.Checkbox("水皮 SSR 倒影", &water_ssr_.enabled, row(0, 12));
+                ui_.Checkbox("水皮折射（V2）", &water_refraction_on_, row(0, 14));
                 // 左列最后一格：水皮开关（与 row(0,1) 的「水体介质」正交）。
                 //   水皮 = 界面层 WBO（反射 / 透射 / 水面高光 / Snell 窗）；
                 //   介质 = 水下体积（吸收 + 单次散射注入）。

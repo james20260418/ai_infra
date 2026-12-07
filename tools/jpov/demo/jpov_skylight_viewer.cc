@@ -2189,6 +2189,13 @@ int RunCaptureSkyRefract(const std::string& out_dir) {
     app.SetWaterIor(jpov_skylight::kWaterIor);
     app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/refract_on.png").c_str());
 
+    // 合成器 V2 之后天球 hack 的 A/B：同一机位/同一 ior，只切 hack。
+    // （V2 的背景折射只处理水上相机；水下这条 hack 仍在，这里量它到底改了多少。）
+    app.SetSkyRefractHack(true);
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/hack_on.png").c_str());
+    app.SetSkyRefractHack(false);
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/hack_off.png").c_str());
+
     LOG(INFO) << "sky refraction A/B captured to " << out_dir;
     app.Finalize();
     return 0;
@@ -2595,6 +2602,139 @@ int RunCaptureUnderwater(const std::string& out_dir) {
     return 0;
 }
 
+// 合成器 V1/V2 + 水皮折射 + 天球 hack 的 A/B 拍摄。
+// 水上（场景 3，水凝胶）：V1 / V2 直线 / V2 折射；
+// 水下（场景 5）：V1+hack / V2+hack / V2 关 hack。
+// 用法：jpov_skylight_viewer --capture-composite-v2 <out_dir>（目录需已存在）
+int RunCaptureCompositeV2(const std::string& out_dir) {
+    JPOV::Config cfg;
+    cfg.title = "JPOV — 合成器 V1/V2 折射 A/B（headless）";
+    cfg.width  = jpov_skylight::kViewerWidth;
+    cfg.height = jpov_skylight::kViewerHeight;
+    cfg.headless = true;
+    cfg.fonts = {
+        {"fonts/NotoSansCJK-Regular.ttc", 0, jpov::kFontBuiltinCJK},
+        {"fonts/DejaVuSans.ttf",            0, jpov::kFontBuiltinLatin},
+    };
+
+    jpov::WindowInfo winfo;
+    winfo.width  = jpov_skylight::kViewerWidth;
+    winfo.height = jpov_skylight::kViewerHeight;
+    jpov::InputSnapshot input{};
+
+    {
+        // 水上：水凝胶场景（岩板 + 三件方块，海底深度可调）——折射位移最容易看出来。
+        jpov_skylight::SkylightApp app(cfg);
+        app.SetShowPanel(false);
+        app.SetWaterScene(true);
+        app.Init();
+        InstallScene(app);
+        InstallModels(app);
+        InstallPerson(app);
+        app.BuildWaterPeople();
+        app.view_ = jpov_viewer::DefaultView();
+        app.view_.phi   = 0.62;
+        app.view_.theta = 0.6;
+        app.view_.R     = 26.0;
+        app.deg_.turbidity       = jpov_skylight::kTurbidityDef;
+        app.deg_.daylight_season = 0.0f;
+        app.deg_.sun_elev_deg    = 45.0f;
+        app.deg_.sun_azim_deg    = 40.0f;
+        app.SetWaterMedium(true);   // 相机在水上：介质是水柱
+        app.SetSlabDepth(5.0f);
+        app.SetWaterWaveTime(6.0f);
+
+        app.SetCompositeV2(false);
+        app.SetWaterRefraction(false);
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                    (out_dir + "/water_v1.png").c_str());
+
+        app.SetCompositeV2(true);
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                    (out_dir + "/water_v2_straight.png").c_str());
+
+        app.SetWaterRefraction(true);
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                    (out_dir + "/water_v2_refr.png").c_str());
+        app.Finalize();
+    }
+
+    {
+        // 水下：V2 合成趟本身 + 天球 hack 的 A/B。
+        jpov_skylight::SkylightApp app(cfg);
+        app.SetShowPanel(false);
+        app.SetUnderwaterScene(true);
+        app.Init();
+        InstallScene(app);
+        InstallModels(app);
+        InstallPerson(app);
+        app.BuildWaterPeople();
+        app.SetWaterWaveTime(7.0f);
+
+        app.SetCompositeV2(false);
+        app.SetSkyRefractHack(true);
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                    (out_dir + "/underwater_v1_hack_on.png").c_str());
+
+        app.SetCompositeV2(true);
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                    (out_dir + "/underwater_v2_hack_on.png").c_str());
+
+        app.SetSkyRefractHack(false);
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                    (out_dir + "/underwater_v2_hack_off.png").c_str());
+        app.Finalize();
+    }
+
+    LOG(INFO) << "composite V1/V2 A/B captured to " << out_dir;
+    return 0;
+}
+
+// 场景 3（水凝胶）面板截图：给交互验收做布局参考（V2 / 水皮 SSR / 折射开关）。
+// 用法：jpov_skylight_viewer --capture-water-ui <out_dir>
+int RunCaptureWaterUi(const std::string& out_dir) {
+    JPOV::Config cfg;
+    cfg.title = "JPOV — 水凝胶场景 UI（headless）";
+    cfg.width  = jpov_skylight::kViewerWidth;
+    cfg.height = jpov_skylight::kViewerHeight;
+    cfg.headless = true;
+    cfg.fonts = {
+        {"fonts/NotoSansCJK-Regular.ttc", 0, jpov::kFontBuiltinCJK},
+        {"fonts/DejaVuSans.ttf",            0, jpov::kFontBuiltinLatin},
+    };
+
+    jpov_skylight::SkylightApp app(cfg);
+    app.SetShowPanel(true);
+    app.SetWaterScene(true);
+    app.Init();
+    InstallScene(app);
+    InstallModels(app);
+    InstallPerson(app);
+    app.BuildWaterPeople();
+    app.InstallTextMeasure();
+    app.view_ = jpov_viewer::DefaultView();
+    app.view_.phi   = 0.62;
+    app.view_.theta = 0.6;
+    app.view_.R     = 26.0;
+    app.deg_.turbidity       = jpov_skylight::kTurbidityDef;
+    app.deg_.daylight_season = 0.0f;
+    app.deg_.sun_elev_deg    = 45.0f;
+    app.deg_.sun_azim_deg    = 40.0f;
+    app.SetWaterMedium(true);
+    app.SetSlabDepth(5.0f);
+    app.SetWaterWaveTime(6.0f);
+
+    jpov::WindowInfo winfo;
+    winfo.width  = jpov_skylight::kViewerWidth;
+    winfo.height = jpov_skylight::kViewerHeight;
+    jpov::InputSnapshot input{};
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                (out_dir + "/water_scene_ui.png").c_str());
+    LOG(INFO) << "water scene UI captured to " << out_dir;
+    app.Finalize();
+    return 0;
+}
+
 // 贴图坏点 A/B 拍摄（场景 6）：把一张真实照片贴在正对相机的 quad 上，注入椒盐坏点，
 // 同一张坏点图分别「关 / 开」LUT ⇒ 能直接看出修掉了什么、以及有没有误杀结构。
 //
@@ -2695,9 +2835,11 @@ int main(int argc, char** argv) {
     std::string point_spec_out_dir;
     std::string camera_cross_out_dir;
     std::string sky_refract_out_dir;
+    std::string composite_v2_out_dir;   // --capture-composite-v2：合成器 V1/V2 + 折射 + hack 的 A/B
     std::string water_ssr_out_dir;   // --capture-water-ssr：水皮 SSR 的 A/B（场景 4）
     std::string ocean_lab_out_dir;
     std::string ocean_lab_ui_out_dir;
+    std::string water_ui_out_dir;   // --capture-water-ui：场景 3 面板布局参考
     bool start_ocean_lab = false;   // --ocean-lab：直接进海面选型场（交互）
     float water_ssr_truncate_px = -1.0f;        // --water-ssr-truncate：两族同值（<0 = 用默认）
     float water_ssr_truncate_main_px = -1.0f;   // --water-ssr-truncate-main：只主波
@@ -2777,6 +2919,8 @@ int main(int argc, char** argv) {
             camera_cross_out_dir = argv[i + 1];
         } else if (std::strcmp(argv[i], "--capture-sky-refract") == 0 && i + 1 < argc) {
             sky_refract_out_dir = argv[i + 1];
+        } else if (std::strcmp(argv[i], "--capture-composite-v2") == 0 && i + 1 < argc) {
+            composite_v2_out_dir = argv[i + 1];
         } else if (std::strcmp(argv[i], "--capture-ocean-report") == 0 && i + 1 < argc) {
             ocean_report_out_dir = argv[i + 1];
         } else if (std::strcmp(argv[i], "--ocean-lab") == 0) {
@@ -2787,6 +2931,8 @@ int main(int argc, char** argv) {
             water_ssr_out_dir = argv[i + 1];
         } else if (std::strcmp(argv[i], "--capture-ocean-lab-ui") == 0 && i + 1 < argc) {
             ocean_lab_ui_out_dir = argv[i + 1];
+        } else if (std::strcmp(argv[i], "--capture-water-ui") == 0 && i + 1 < argc) {
+            water_ui_out_dir = argv[i + 1];
         } else if (std::strcmp(argv[i], "--ocean-config") == 0 && i + 1 < argc) {
             ocean_config_path = argv[i + 1];
         } else if (std::strcmp(argv[i], "--ocean-time") == 0 && i + 1 < argc) {
@@ -2835,6 +2981,9 @@ int main(int argc, char** argv) {
         opt.ship_distance_m = ship_distance_m;
         opt.downscale_n = water_ssr_downscale_n;
         return RunCaptureWaterSsr(water_ssr_out_dir, opt);
+    }
+    if (!water_ui_out_dir.empty()) {
+        return RunCaptureWaterUi(water_ui_out_dir);
     }
     if (!ocean_lab_ui_out_dir.empty()) {
         return RunCaptureOceanLab(ocean_lab_ui_out_dir, /*show_ui=*/true, ocean_time_s,
@@ -2891,6 +3040,9 @@ int main(int argc, char** argv) {
     }
     if (!sky_refract_out_dir.empty()) {
         return RunCaptureSkyRefract(sky_refract_out_dir);
+    }
+    if (!composite_v2_out_dir.empty()) {
+        return RunCaptureCompositeV2(composite_v2_out_dir);
     }
     if (!mat_out_dir.empty()) {
         return RunCaptureMaterials(mat_out_dir);

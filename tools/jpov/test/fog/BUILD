@@ -120,6 +120,7 @@ cc_test(
     deps = [
         "//tools/jpov/include/jpov:jpov",
         "//tools/jpov/src/fog:fog_composite_renderer",
+        "//tools/jpov/src/fog:fog_composite_v2_renderer",
         "@glog_static//:glog",
         "@gtest//:gtest_main",
     ],

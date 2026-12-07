@@ -98,7 +98,7 @@ void DefaultView(jpov_fog::FogApp& app) {
 }
 
 // headless 拍摄：一组确定性视图/参数，写到 out_dir。
-int RunCapture(const std::string& out_dir) {
+int RunCapture(const std::string& out_dir, bool composite_v2) {
     JPOV::Config cfg;
     cfg.title  = "JPOV — 雾火查看器（headless capture）";
     cfg.width  = jpov_fog::kViewerWidth;
@@ -111,6 +111,7 @@ int RunCapture(const std::string& out_dir) {
 
     jpov_fog::FogApp app(cfg);
     app.SetShowPanel(false);   // 纯 3D 截图（无面板）
+    app.SetCompositeV2(composite_v2);
     app.Init();
     InstallScene(app);
 
@@ -328,13 +329,16 @@ int RunCapture(const std::string& out_dir) {
 int main(int argc, char** argv) {
     // ── headless 拍摄分支：--capture <out_dir> ──
     std::string out_dir;
+    bool composite_v2 = false;
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--capture") == 0 && i + 1 < argc) {
             out_dir = argv[i + 1];
+        } else if (std::strcmp(argv[i], "--composite-v2") == 0) {
+            composite_v2 = true;
         }
     }
     if (!out_dir.empty()) {
-        return RunCapture(out_dir);
+        return RunCapture(out_dir, composite_v2);
     }
 
     // ── 交互模式 ──
