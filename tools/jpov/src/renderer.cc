@@ -2365,7 +2365,8 @@ void Renderer::Render(const RenderCommandList& cmds,
                                                    -rel.Dot(fwd));
                                 // 视空间平面的**法线朝上**（负号把当前测试出的方向翻回来）：
                                 // 点在水平面以下 ⇒ n·Q + d < 0（着色器用 < 0 拒绝）。
-                                water_ssr_params.reject_below_water_plane = true;
+                                water_ssr_params.reject_below_water_plane =
+                                    cmds.water->ssr_reject_below_water_plane;
                                 water_ssr_params.water_plane_view[0] = -n_view.x();
                                 water_ssr_params.water_plane_view[1] = -n_view.y();
                                 water_ssr_params.water_plane_view[2] = -n_view.z();

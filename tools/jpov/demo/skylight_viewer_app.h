@@ -574,6 +574,7 @@ public:
     //   sky_refract_hack_: 水下时天球在天空 pass 里自己弯方向（V1 时代的 hack）
     bool composite_v2_ = true;    // 交互验收默认进 V2；取消勾选回 V1
     bool water_refraction_on_ = true;
+    bool water_ssr_reject_below_plane_ = true;   // false = 复现旧 SSR 水下倒影
     bool sky_refract_hack_ = true;
     void SetCompositeV2(bool on) { composite_v2_ = on; }
     void SetWaterRefraction(bool on) { water_refraction_on_ = on; }
@@ -1239,6 +1240,7 @@ public:
             w.ior = lab_water ? water_cfg_.ior : water_ior_;
             w.skin = water_skin_on_;
             w.refraction = water_refraction_on_;
+            w.ssr_reject_below_water_plane = water_ssr_reject_below_plane_;
             // 面板允许把 σ 全拖到 0；那等价于「没有介质」，不能让它撞 renderer 的 CHECK
             //（CHECK 是给 API 误用准备的，UI 不该能触发）。全 0 ⇒ 按关闭处理。
             const jpov::Vec3f sa = lab_water ? water_cfg_.sigma_a
@@ -1592,6 +1594,9 @@ private:
                 // 水皮 SSR 倒影（水皮 pass 的 query/chain 总闸）。
                 // 放在 row(0,17)：避开上面的 V2 / 折射 / hack 三个开关。
                 ui_.Checkbox("水皮 SSR 倒影", &water_ssr_.enabled, row(0, 17));
+                // 关掉 = 旧行为（水下 box/船体会被 SSR 反射到水面，复现重影）。
+                ui_.Checkbox("SSR 只反射水面以上", &water_ssr_reject_below_plane_,
+                             row(0, 18));
                 {
                     // 降采样倍率 1/N。装置的约定是**只支持 1/N（N = 1..4）**。
                     // ⚠️ SliderFloat 即使 decimals=0 也会在拖动中途给出 1.1473 这种值
@@ -1778,6 +1783,9 @@ private:
                 ui_.Checkbox("合成器 V2（读背景）", &composite_v2_, row(0, 11));
                 ui_.Checkbox("水皮 SSR 倒影", &water_ssr_.enabled, row(0, 12));
                 ui_.Checkbox("水皮折射（V2）", &water_refraction_on_, row(0, 14));
+                // 关掉 = 旧行为（水下 box/船体会被 SSR 反射到水面，复现重影）。
+                ui_.Checkbox("SSR 只反射水面以上", &water_ssr_reject_below_plane_,
+                             row(1, 6));
                 // 左列最后一格：水皮开关（与 row(0,1) 的「水体介质」正交）。
                 //   水皮 = 界面层 WBO（反射 / 透射 / 水面高光 / Snell 窗）；
                 //   介质 = 水下体积（吸收 + 单次散射注入）。
