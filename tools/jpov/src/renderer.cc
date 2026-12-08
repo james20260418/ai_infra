@@ -2079,7 +2079,14 @@ void Renderer::Render(const RenderCommandList& cmds,
             glBindTexture(GL_TEXTURE_2D, hdr_scene_depth_tex);
             glGetTexImage(GL_TEXTURE_2D, 0, GL_RED, GL_FLOAT, depth.data());
             glPixelStorei(GL_PACK_ALIGNMENT, prev_pack);
-            if (FILE* f = std::fopen(dump_path, "wb")) {
+            char fname[1024];
+            const char* tag = std::getenv("JPOV_DUMP_TAG");
+            if (tag != nullptr && tag[0] != '\0') {
+                std::snprintf(fname, sizeof(fname), "%s.%s.f32", dump_path, tag);
+            } else {
+                std::snprintf(fname, sizeof(fname), "%s.%05d.f32", dump_path, timing_frame_);
+            }
+            if (FILE* f = std::fopen(fname, "wb")) {
                 std::fprintf(f, "JPOVDEPTH %d %d\n", fbo_3d_w, fbo_3d_h);
                 std::fwrite(depth.data(), sizeof(float), depth.size(), f);
                 std::fclose(f);
@@ -2295,7 +2302,16 @@ void Renderer::Render(const RenderCommandList& cmds,
                                                         q.height, 0.0f);
                                 glBindTexture(GL_TEXTURE_2D, q.depth_tex);
                                 glGetTexImage(GL_TEXTURE_2D, 0, GL_RED, GL_FLOAT, dbuf.data());
-                                if (FILE* f = std::fopen((std::string(qd) + ".depth").c_str(), "wb")) {
+                                char qname[1024];
+                                const char* qtag = std::getenv("JPOV_DUMP_TAG");
+                                if (qtag != nullptr && qtag[0] != '\0') {
+                                    std::snprintf(qname, sizeof(qname), "%s.%s.depth", qd,
+                                                  qtag);
+                                } else {
+                                    std::snprintf(qname, sizeof(qname), "%s.%05d.depth", qd,
+                                                  timing_frame_);
+                                }
+                                if (FILE* f = std::fopen(qname, "wb")) {
                                     std::fprintf(f, "JPOVQ %d %d\n", q.width, q.height);
                                     std::fwrite(dbuf.data(), sizeof(float), dbuf.size(), f);
                                     std::fclose(f);

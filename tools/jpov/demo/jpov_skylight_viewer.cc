@@ -1523,7 +1523,12 @@ int RunCaptureWaterSsr(const std::string& out_dir, const WaterSsrCaptureOpts& op
     if (ship_distance_m >= 0.0f) {
         app.SetShipDistance(ship_distance_m);
     }
-    app.SetWaterWaveTime(/*wave_time_s=*/6.0f);   // 冻结时刻：差异只来自 SSR
+    // 冻结时刻：差异只来自 SSR；WATER_HINT_TIME=<s> 给验收扫时刻用。
+    float wave_time_s = 6.0f;
+    if (const char* v = std::getenv("WATER_HINT_TIME")) {
+        wave_time_s = std::strtof(v, nullptr);
+    }
+    app.SetWaterWaveTime(wave_time_s);
 
     jpov::WindowInfo winfo;
     winfo.width  = jpov_skylight::kViewerWidth;
@@ -1547,8 +1552,10 @@ int RunCaptureWaterSsr(const std::string& out_dir, const WaterSsrCaptureOpts& op
         app.view_.theta = s.theta_deg * kPi / 180.0f;
         app.view_.R = s.R;
         app.SetWaterSsr(true);
+        setenv("JPOV_DUMP_TAG", (std::string(s.name) + "_ssr_on").c_str(), 1);
         app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/" + s.name + "_ssr_on.png").c_str());
         app.SetWaterSsr(false);
+        setenv("JPOV_DUMP_TAG", (std::string(s.name) + "_ssr_off").c_str(), 1);
         app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/" + s.name + "_ssr_off.png").c_str());
         LOG(INFO) << "capture: " << out_dir << "/" << s.name << "_{ssr_on,ssr_off}.png";
     }
@@ -1589,7 +1596,12 @@ int RunCaptureWaterSceneHint(const std::string& out_dir) {
     app.BuildWaterPeople();
     // 波浪：水面法线来自波谱 ⇒ SSR 射线逐像素不同（平面水会退化成全屏同一方向）。
     app.SetWaterWaves(true);
-    app.SetWaterWaveTime(/*wave_time_s=*/6.0f);   // 冻结时刻：三张图只差开关
+    // 冻结时刻：默认 6 s（三张图只差开关）；WATER_HINT_TIME=<s> 给验收扫时刻用。
+    float wave_time_s = 6.0f;
+    if (const char* v = std::getenv("WATER_HINT_TIME")) {
+        wave_time_s = std::strtof(v, nullptr);
+    }
+    app.SetWaterWaveTime(wave_time_s);
     // 可选：WATER_HINT_N=1..4 覆盖水皮 SSR 降采样倍率（默认 2）。N=1 是 hint 的
     // 负向对照 —— 1:1 没有升采样损失，hint on/off 应几乎逐字节相同。
     // 可选：WATER_HINT_NODISP=1 ⇒ 关掉波浪真位移（法线 only，求交退回平面）。
@@ -1605,6 +1617,9 @@ int RunCaptureWaterSceneHint(const std::string& out_dir) {
     //   不设 DRAW_PX 时按 SSR_HINT_SAMPLE_STATE / SSR_HINT_SAMPLE 抽样。
     //   叠加图由 tone map 之后混合，不受曝光影响；不改反射图本身。
     const bool hint_debug = std::getenv("WATER_HINT_DEBUG") != nullptr;
+    // 可选：WATER_HINT_NOSSR=1 ⇒ 三张图都关水皮 SSR，只留 env 探针。
+    // 验收用：把"可见性翻转"与"SSR 滤波邻域响应"两种差异分离。
+    const bool no_ssr = std::getenv("WATER_HINT_NOSSR") != nullptr;
     // 可选：WATER_SSR_THICK=<px> 覆盖水皮 SSR 的厚度（SSR 像素）。诊断"射线穿过薄/近物体"
     // 用：默认 6 px 在近距离会小于一格内的穿透深度 ⇒ 命中被判出局、射线继续往后打。
     if (const char* v = std::getenv("WATER_SSR_THICK")) {
@@ -1638,18 +1653,22 @@ int RunCaptureWaterSceneHint(const std::string& out_dir) {
         app.view_.theta = s.theta_deg * kPi / 180.0f;
         app.view_.R = s.R;
 
-        app.water_ssr_.enabled = false;
+        const std::string tag_prefix = s.name;
+        app.water_ssr_.enabled = false && !no_ssr;
+        setenv("JPOV_DUMP_TAG", (tag_prefix + "_ssr_off").c_str(), 1);
         app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
                     (out_dir + "/" + s.name + "_ssr_off.png").c_str());
 
-        app.water_ssr_.enabled = true;
+        app.water_ssr_.enabled = !no_ssr;
         app.water_ssr_.hint_enabled = false;
         app.water_ssr_.hint_debug = hint_debug ? 5 : 0;
+        setenv("JPOV_DUMP_TAG", (tag_prefix + "_hint_off").c_str(), 1);
         app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
                     (out_dir + "/" + s.name + "_hint_off.png").c_str());
 
         app.water_ssr_.hint_enabled = true;
         app.water_ssr_.hint_debug = 0;   // hint_on 保持生产档（只有 off 那张带叠加）
+        setenv("JPOV_DUMP_TAG", (tag_prefix + "_hint_on").c_str(), 1);
         app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
                     (out_dir + "/" + s.name + "_hint_on.png").c_str());
         app.water_ssr_.hint_enabled = false;
