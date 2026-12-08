@@ -280,7 +280,7 @@
 ⑧ 下一课（前置 / 后续 / 相关设计文档）
 ```
 
-这 7 条 + 模板写进 `release_demos/README.md` §二（行事标准）后，后续 demo 按此验收。
+这 7 条 + 模板已写进 `release_demos/README.md` §二（第 11/12 条验收线），后续 demo 按此验收。
 
 ## 9. 本 PR 的动画 API 补齐
 

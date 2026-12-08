@@ -28,7 +28,7 @@ tools/jpov/release_demos/
    旁边自动拷 `fonts/`（`DejaVuSans.ttf` + `NotoSansCJK-Regular.ttc`）。
 5. 构建脚本必须自检：Linux `ldd`、Windows `objdump -p` 里不能再依赖 `libjpov`。
 
-## 二、UI 与交互（硬要求 —— 它是给人看的）
+## 二、UI 与交互 + 教材化（硬要求 —— 它是给人看、给人抄的）
 
 > 下面这些不是「建议」，是新 release demo 的验收线。review 时逐条对。
 
