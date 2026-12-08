@@ -1168,8 +1168,6 @@ struct WaterCommand {
     bool refraction = false;
     // 整体强度（1 = 物理量）。物理推导见 src/water/water_refraction_derivative.h。
     float refraction_scale = 1.0f;
-    // true = 用深度缓冲重建实心面法向（斜壁/竖壁才准）；false = 当水平面。
-    bool refraction_solid_normal = false;
     // 抗折叠：0 = 关；1 = 按位移场 Jacobian 行列式逐像素限幅；2 = 位移梯度上限。
     int refraction_no_fold = 0;
     // 抗折叠阈值（Jacobian 行列式下限）。0.05 = 面积压到 5% 才动手；越大越强。

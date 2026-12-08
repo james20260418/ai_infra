@@ -444,12 +444,10 @@ public:
     // 折射实验：水下背景折射（法线扰动的一阶导数模型）。scale = 1 ⇒ 物理量。
     bool water_refraction_on_ = false;
     float water_refraction_scale_ = 1.0f;
-    bool water_refraction_solid_normal_ = false;
     int water_refraction_no_fold_ = 0;   // 0=关 1=Jacobian 2=梯度上限
     float water_refraction_no_fold_min_det_ = 0.05f;   // 行列式下限（越大越强）
     void SetWaterRefraction(bool on) { water_refraction_on_ = on; }
     void SetWaterRefractionScale(float scale) { water_refraction_scale_ = scale; }
-    void SetWaterRefractionSolidNormal(bool on) { water_refraction_solid_normal_ = on; }
     void SetWaterRefractionNoFold(int mode) { water_refraction_no_fold_ = mode; }
     void SetWaterRefractionNoFoldMinDet(float v) { water_refraction_no_fold_min_det_ = v; }
     // query 法线钳位开关（与 WaterCommand::ssr_clamp_normal_above_horizon 同义）
@@ -1243,7 +1241,6 @@ public:
             w.refraction_mask_debug = water_refraction_mask_debug_;
             w.refraction = water_refraction_on_;
             w.refraction_scale = water_refraction_scale_;
-            w.refraction_solid_normal = water_refraction_solid_normal_;
             w.refraction_no_fold = water_refraction_no_fold_;
             w.refraction_no_fold_min_det = water_refraction_no_fold_min_det_;
             // 面板允许把 σ 全拖到 0；那等价于「没有介质」，不能让它撞 renderer 的 CHECK
@@ -1778,17 +1775,12 @@ private:
                 ui_.Checkbox("水下折射（N 扰动导数）", &water_refraction_on_, row(0, 11));
                 ui_.SliderFloat("折射强度（1=物理量）", &water_refraction_scale_,
                                 row(1, 11), 0.0f, 4.0f, 2);
-                // 斜壁/竖壁必须用法向重建（水平面假设会把位移算错 18%~38%）。
-                ui_.Checkbox("折射用实心法向（深度重建）", &water_refraction_solid_normal_,
-                             row(0, 14));
                 {
-                    // 抗折叠：0=关 / 1=Jacobian 行列式限幅 / 2=位移梯度上限（见
-                    // src/water/water_refraction_nofold.h）。
-                    const std::vector<const char*> nofold = {
-                        "抗折叠：关", "抗折叠：Jacobian 限幅", "抗折叠：梯度上限"};
-                    int sel = water_refraction_no_fold_;
-                    if (ui_.Combo("抗折叠", &sel, nofold, row(1, 15))) {
-                        water_refraction_no_fold_ = sel;
+                    // 抗折叠（Jacobian 行列式限幅，见 src/water/water_refraction_nofold.h）。
+                    // 用复选框而不是下拉：下拉列表恒朝下展开，放在面板底部会展开到屏幕外。
+                    bool nofold_on = water_refraction_no_fold_ != 0;
+                    if (ui_.Checkbox("抗折叠（Jacobian 限幅）", &nofold_on, row(0, 14))) {
+                        water_refraction_no_fold_ = nofold_on ? 1 : 0;
                     }
                     ui_.SliderFloat("抗折叠阈值（越大越强）",
                                     &water_refraction_no_fold_min_det_,

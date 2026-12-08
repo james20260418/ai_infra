@@ -93,7 +93,6 @@ struct Rig {
         in.water_t = t_water;
         in.water_z = water_z;
         in.solid_z = solid_z;
-        in.solid_normal = Vec3f(0.0f, 1.0f, 0.0f);
         in.has_solid = true;
         return in;
     }
@@ -208,96 +207,6 @@ TEST(WaterRefractionDerivativeTest, PixelOffsetIsSublinearInPathLength) {
     // 亚线性：1 < 放大倍数 < 光程比。上下界都卡，避免「恒真断言」。
     EXPECT_GT(len_d / len_s, 1.3f) << "len_s=" << len_s << " len_d=" << len_d;
     EXPECT_LT(len_d / len_s, 2.0f) << "len_s=" << len_s << " len_d=" << len_d;
-}
-
-// 背景面法向必须参与（2026-12-08 Danis 追问）：拿水平法向去顶替斜壁/竖壁的法向，
-// 位移会错 18%~38%。这里用一个「过 C 点、法向 Ng 的平面」当背景做暴力对拍：
-//   · 传入真 Ng ⇒ 与暴力解一致（误差与平底面同量级）；
-//   · 传入 (0,1,0) ⇒ 同一个输入下模型明显偏 —— 证明「Ng=up」不是无害近似。
-namespace {
-
-// 视线与平面的交点参数（<0 = 不相交/近平行）。
-float RayPlaneT(const Vec3f& origin, const Vec3f& dir, const Vec3f& point,
-                const Vec3f& ng) {
-    const float den = dir.Dot(ng);
-    if (std::fabs(den) < 1.0e-6f) {
-        return -1.0f;
-    }
-    return (point - origin).Dot(ng) / den;
-}
-
-// 反射/折射用的单位化（与 geom 的 refract 同口径：法向翻到入射侧）。
-Vec3f RefractDir(const Vec3f& ray, const Vec3f& n_in, float ior) {
-    Vec3f n = n_in.Unit();
-    float c = -n.Dot(ray);
-    if (c < 0.0f) {
-        c = -c;
-        n = n * -1.0f;
-    }
-    const float k = 1.0f - (1.0f - c * c) / (ior * ior);
-    return ray * (1.0f / ior) + n * (c / ior - std::sqrt(k));
-}
-
-// 该平面下、法线扰动 n 造成的屏幕偏移（暴力解：完整折射 + 求交 + 投影）。
-Vec3f ExactOffsetPx(const Rig& rig, const Vec3f& n, const Vec3f& ng,
-                    const Vec3f& plane_point, const Vec3f& water_normal) {
-    const float t_water = (0.0f - rig.eye.y()) / rig.ray.y();
-    const Vec3f p = rig.eye + rig.ray * t_water;
-    const Vec3f t0 = RefractDir(rig.ray, water_normal, rig.ior);
-    const Vec3f t1 = RefractDir(rig.ray, n, rig.ior);
-    const Vec3f q0 = p + t0 * RayPlaneT(p, t0, plane_point, ng);
-    const Vec3f q1 = p + t1 * RayPlaneT(p, t1, plane_point, ng);
-    const Vec3f uv0 = rig.Project(q0);
-    const Vec3f uv1 = rig.Project(q1);
-    return Vec3f((uv1.x() - uv0.x()) * 1280.0f, (uv1.y() - uv0.y()) * rig.viewport_h, 0.0f);
-}
-
-// geom_ng 定义几何（决定 solid_z），assumed_ng 是喂给模型的法向。
-WaterRefractionDerivInput MakeWallInput(const Rig& rig, const Vec3f& n, const Vec3f& geom_ng,
-                                        const Vec3f& plane_point,
-                                        const Vec3f& assumed_ng) {
-    WaterRefractionDerivInput in = rig.MakeInput(n);
-    in.solid_z = RayPlaneT(rig.eye, rig.ray, plane_point, geom_ng) * rig.ray.Dot(rig.fwd);
-    in.solid_normal = assumed_ng;
-    return in;
-}
-
-}  // namespace
-
-TEST(WaterRefractionDerivativeTest, SolidPlaneNormalMatters) {
-    Rig rig(Vec3f(0.2f, -0.45f, -0.87f));
-    const Vec3f up(0.0f, 1.0f, 0.0f);
-    struct Wall {
-        const char* name;
-        Vec3f ng;
-        Vec3f point;
-    };
-    const Wall walls[] = {
-        {"30deg", Vec3f(0.5f, 0.866f, 0.0f), Vec3f(0.0f, -5.0f, 0.0f)},
-        {"vertical_z-8", Vec3f(0.0f, 0.0f, -1.0f), Vec3f(0.0f, 0.0f, -8.0f)},
-    };
-    const Vec3f n = rig.TiltedNormal(1.0f, 0.0f);
-    for (const Wall& w : walls) {
-        const Vec3f ng = w.ng.Unit();
-        const Vec3f exact = ExactOffsetPx(rig, n, ng, w.point, up);
-        const float ex_len = std::sqrt(exact.x() * exact.x() + exact.y() * exact.y());
-        ASSERT_GT(ex_len, 1.0f) << w.name;
-        const auto with_ng =
-            ComputeWaterRefractionOffsetPx(MakeWallInput(rig, n, ng, w.point, ng));
-        const auto with_up =
-            ComputeWaterRefractionOffsetPx(MakeWallInput(rig, n, ng, w.point, up));
-        ASSERT_TRUE(with_ng.valid) << w.name;
-        ASSERT_TRUE(with_up.valid) << w.name;
-        const float e_ng = std::sqrt((with_ng.x_px - exact.x()) * (with_ng.x_px - exact.x()) +
-                                     (with_ng.y_px - exact.y()) * (with_ng.y_px - exact.y()));
-        const float e_up = std::sqrt((with_up.x_px - exact.x()) * (with_up.x_px - exact.x()) +
-                                     (with_up.y_px - exact.y()) * (with_up.y_px - exact.y()));
-        EXPECT_LT(e_ng / ex_len, 0.03f)
-            << w.name << " exact=(" << exact.x() << "," << exact.y() << ") ng=("
-            << with_ng.x_px << "," << with_ng.y_px << ")";
-        // 顶替成水平法向：误差必须显著更大（防「以后又悄悄退回 Ng=up」）。
-        EXPECT_GT(e_up, 5.0f * e_ng) << w.name << " e_ng=" << e_ng << " e_up=" << e_up;
-    }
 }
 
 // 背景是天空（没有水下实心）/ 视线朝上 ⇒ 不偏移（valid=false）。

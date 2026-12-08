@@ -2701,24 +2701,13 @@ int RunCaptureRefraction(const std::string& out_dir) {
         app.SetWaterRefractionScale(1.0f);
         app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
                     (out_dir + "/" + s.name + "_on.png").c_str());
-        // 用深度重建的实心面法向：斜壁/竖壁（立柱、方块侧面）才准。
-        app.SetWaterRefractionSolidNormal(true);
-        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
-                    (out_dir + "/" + s.name + "_on_ng.png").c_str());
-        app.SetWaterRefractionScale(2.0f);
-        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
-                    (out_dir + "/" + s.name + "_on2x_ng.png").c_str());
-        app.SetWaterRefractionSolidNormal(false);
         app.SetWaterRefractionScale(2.0f);
         app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
                     (out_dir + "/" + s.name + "_on2x.png").c_str());
-        // 抗折叠两档（2x 最容易看出折叠）。
+        // 抗折叠（2x 最容易看出折叠）。
         app.SetWaterRefractionNoFold(1);
         app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
                     (out_dir + "/" + s.name + "_on2x_nofold1.png").c_str());
-        app.SetWaterRefractionNoFold(2);
-        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
-                    (out_dir + "/" + s.name + "_on2x_nofold2.png").c_str());
         // 强档（阈值 0.5）：让抗折叠真正咬上去，用来看它到底改了什么。
         app.SetWaterRefractionNoFold(1);
         app.SetWaterRefractionNoFoldMinDet(0.5f);
@@ -2743,10 +2732,56 @@ int RunCaptureRefraction(const std::string& out_dir) {
         app.SetWaterWaveAmplitudeScale(1.0f);
         app.SetWaterRefraction(true);
         LOG(INFO) << "capture: " << out_dir << "/" << s.name
-                  << "_{off,on,on_ng,on2x,on2x_ng,on2x_nofold1,on2x_nofold2,"
-                     "on_nofold1,on2x_nofold1_strong,flat_off,flat_on}.png";
+                  << "_{off,on,on2x,on2x_nofold1,on2x_nofold1_strong,"
+                     "on_nofold1,flat_off,flat_on}.png";
     }
     app.SetWaterRefraction(false);
+    app.Finalize();
+    return 0;
+}
+
+// 面板截图（场景 3）：确认「水下折射 / 抗折叠」这些控件确实画在面板里、没出屏。
+// 用法：jpov_skylight_viewer --capture-refraction-ui <out_dir>
+int RunCaptureRefractionUI(const std::string& out_dir) {
+    JPOV::Config cfg;
+    cfg.title = "JPOV — 水下折射面板（headless）";
+    cfg.width  = jpov_skylight::kViewerWidth;
+    cfg.height = jpov_skylight::kViewerHeight;
+    cfg.headless = true;
+    cfg.fonts = {
+        {"fonts/NotoSansCJK-Regular.ttc", 0, jpov::kFontBuiltinCJK},
+        {"fonts/DejaVuSans.ttf",            0, jpov::kFontBuiltinLatin},
+    };
+    jpov_skylight::SkylightApp app(cfg);
+    app.SetShowPanel(true);   // 连面板一起拍
+    app.SetWaterScene(true);
+    app.Init();
+    InstallScene(app);
+    InstallModels(app);
+    InstallPerson(app);
+    app.BuildWaterPeople();
+    app.view_ = jpov_viewer::DefaultView();
+    app.view_.phi   = 0.62;
+    app.view_.theta = 0.6;
+    app.view_.R     = 26.0;
+    app.deg_.turbidity       = jpov_skylight::kTurbidityDef;
+    app.deg_.sun_elev_deg    = 45.0f;
+    app.deg_.sun_azim_deg    = 40.0f;
+    app.SetWaterMedium(true);
+    app.SetSlabDepth(5.0f);
+    app.SetWaterWaves(true);
+    app.SetWaterWaveTime(6.0f);
+    app.SetWaterRefraction(true);
+    app.SetWaterRefractionScale(2.0f);
+    app.SetWaterRefractionNoFold(1);
+
+    jpov::WindowInfo winfo;
+    winfo.width  = jpov_skylight::kViewerWidth;
+    winfo.height = jpov_skylight::kViewerHeight;
+    jpov::InputSnapshot input{};
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                (out_dir + "/refr_ui.png").c_str());
+    LOG(INFO) << "refraction UI captured to " << out_dir;
     app.Finalize();
     return 0;
 }
@@ -2854,6 +2889,7 @@ int main(int argc, char** argv) {
     std::string water_ssr_out_dir;   // --capture-water-ssr：水皮 SSR 的 A/B（场景 4）
     std::string refraction_mask_out_dir;   // --capture-refraction-mask：mask 黄色叠加（场景 3）
     std::string refraction_out_dir;        // --capture-refraction：折射 A/B（场景 3）
+    std::string refraction_ui_out_dir;     // --capture-refraction-ui：面板截图（场景 3）
     std::string ocean_lab_out_dir;
     std::string ocean_lab_ui_out_dir;
     bool start_ocean_lab = false;   // --ocean-lab：直接进海面选型场（交互）
@@ -2947,6 +2983,8 @@ int main(int argc, char** argv) {
             refraction_mask_out_dir = argv[i + 1];
         } else if (std::strcmp(argv[i], "--capture-refraction") == 0 && i + 1 < argc) {
             refraction_out_dir = argv[i + 1];
+        } else if (std::strcmp(argv[i], "--capture-refraction-ui") == 0 && i + 1 < argc) {
+            refraction_ui_out_dir = argv[i + 1];
         } else if (std::strcmp(argv[i], "--capture-ocean-lab-ui") == 0 && i + 1 < argc) {
             ocean_lab_ui_out_dir = argv[i + 1];
         } else if (std::strcmp(argv[i], "--ocean-config") == 0 && i + 1 < argc) {
@@ -2985,6 +3023,9 @@ int main(int argc, char** argv) {
     }
     if (!env_out_dir.empty()) {
         return RunCaptureEnv(env_out_dir);
+    }
+    if (!refraction_ui_out_dir.empty()) {
+        return RunCaptureRefractionUI(refraction_ui_out_dir);
     }
     if (!refraction_out_dir.empty()) {
         return RunCaptureRefraction(refraction_out_dir);

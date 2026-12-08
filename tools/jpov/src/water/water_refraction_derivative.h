@@ -16,17 +16,19 @@
 //    第二项来自入射角随 N 变化（dc_i = −ε·rd；dc_t = (η²·c_i/c_t)·dc_i）。
 //    可以验证 dT ⊥ T0 ⇒ 一阶不破坏单位性。
 //
-// ② 背景点位移。s0 = 从水面点 P 到背景点 B 的**折射路径长度**。设背景面法向 Ng
-//    （朝水面一侧，单位；水平池底就是 N0），B 在该面上 ⇒ 沿 T0 走多远才到：
-//       s0 = L_view · (rd·Ng) / (T0·Ng)
-//    L_view = 视轴水下段长度 = (solid_z − water_z) / (rd·fwd)（视轴深度差 ÷ 夹角余弦）。
-//    （Ng = N0 时退化成熟悉的 L_view·c_i/c_t。）
-//    法线扰动后 B' = P + s'·T(N)，两点都在该背景面上 ⇒ 一阶：
-//       dQ = s0 · [ dT − (dT·Ng)/(T0·Ng) · T0 ]
-//    括号里的第二项是「沿背景面滑移」：光程变长/变短会把点沿 T0 推出去。
-//    ⚠️ 它**依赖 Ng**：水平池底只占 y 向误差的 15~20%，但 30° 斜壁 / 竖壁用 N0 顶替
-//       Ng 时误差分别是 18% / 38%（test/water:water_refraction_derivative_test 钉住）。
-//       背景是天空（无实心）时本模型不适用 ⇒ 调用方直接判无效。
+// ② 背景点位移。s0 = 从水面点 P 到背景点 B 的**折射路径长度**。本版把背景当
+//    **水平面**（池底）：
+//       s0 = L_view · c_i / c_t，L_view = (solid_z − water_z)/(rd·fwd)（视轴水下段）
+//    B = P + s0·T0；法线扰动后 B' = P + s'·T(N)，两点都在水平池底上 ⇒ 一阶：
+//       dQ = s0 · [ dT + (dT·N0)/c_t · T0 ]
+//    括号里的第二项是「沿池底滑移」：光程变长/变短会把点沿 T0 推出去。
+//    这一项在屏幕 y 上能占 15%~20%，不能丢。
+//
+//    ⚠️ 历史记录（2026-12-08，Danis 拍板撤回）：试过把背景面法向 Ng 也纳入
+//       s0 = L_view·(rd·Ng)/(T0·Ng)、dQ = s0·[dT − (dT·Ng)/(T0·Ng)·T0]。
+//       数学上对（暴力解对拍：30° 斜壁 18% → 0.1%，竖壁 38% → 0.7%），但屏幕空间
+//       从深度缓冲重建的 Ng 在物体轮廓处不可信，实测画面更脏 ⇒ 保留单一水平面假设。
+//       将来若有了可信的 Ng 来源（法线 prepass / 段推进），这两行就是正确的推广式。
 //
 // ③ 投影。雅可比必须取在**背景点 B**处，不是当前像素处：透视缩短项与 B 偏离画面
 //    中心的程度成正比，用像素自己的 ndc 会让 y 项差一个数量级（实测 7.4 px → 0.16 px）。
@@ -64,7 +66,6 @@ struct WaterRefractionDerivInput {
     float water_t = 0.0f;                       // 相机到水面点的射线参数（米）
     float water_z = 0.0f;                       // 水面点的视轴深度（米）
     float solid_z = 0.0f;                       // 该像素水下实心背景的视轴深度（米）
-    Vec3f solid_normal;                         // 实心背景的法向（单位，朝水面一侧）
     bool has_solid = false;                     // false = 背景是天空（无可采样的水下实心）
 };
 
@@ -108,26 +109,10 @@ inline WaterRefractionDerivResult ComputeWaterRefractionOffsetPx(
     if (!in.has_solid || !(in.solid_z > in.water_z)) {
         return out;   // 背景是天空 / 水面在背景之后：没有「透过水看到的水下实心」
     }
-    // ③ 水下折射光程 + 沿背景面的滑移。
-    //    法向的「朝哪一侧」没有物理意义（和 refract 一样统一翻到入射侧）。
-    Vec3f ng = in.solid_normal;
-    if (!(ng.Sqr() > 0.5f)) {
-        return out;   // 法向没填/退化：宁可不动，也不要算一个错的位移
-    }
-    ng.Normalize();
-    if (ng.Dot(in.ray) > 0.0f) {
-        ng = ng * -1.0f;
-    }
-    const float t0_ng = t0.Dot(ng);
-    if (!(std::fabs(t0_ng) > 0.15f)) {
-        return out;   // 背景面几乎与折射射线平行：交点对法向极敏感，本模型不适用
-    }
+    // ③ 水下折射光程 + 沿水平池底的滑移。
     const float l_view = (in.solid_z - in.water_z) / fwd_dot;
-    const float s0 = l_view * (in.ray.Dot(ng)) / t0_ng;
-    const Vec3f dq = (dt - t0 * (dt.Dot(ng) / t0_ng)) * s0;
-    if (!(s0 > 0.0f)) {
-        return out;
-    }
+    const float s0 = l_view * (c_i / c_t);
+    const Vec3f dq = (dt + t0 * (dt.Dot(up) / c_t)) * s0;
 
     // ④ 在背景点 B 处求投影雅可比。
     const Vec3f xb = in.ray * in.water_t + t0 * s0;
