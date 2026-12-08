@@ -630,6 +630,8 @@ Renderer::~Renderer() {
     DestroySkyEnvCube();
     fog_renderer_.Finalize();
     fog_composite_.Finalize();
+    water_refraction_warp_mask_.Finalize();
+    water_refraction_mask_overlay_.Finalize();
     water_skin_renderer_.Finalize();
     water_skin_v2_renderer_.Finalize();
     water_ssr_chain_.Finalize();
@@ -702,6 +704,7 @@ void Renderer::Destroy3DFBO() {
 }
 
 void Renderer::DestroyHDRFBO() {
+    DestroyRefrWarpMask();
     if (fbo_hdr_) {
         glDeleteFramebuffers(1, &fbo_hdr_);
         glDeleteTextures(1, &color_tex_hdr_);
@@ -1002,6 +1005,52 @@ void Renderer::EnsureHDRFBO(int width, int height) {
 
     fbo_hdr_w_ = width;
     fbo_hdr_h_ = height;
+}
+
+void Renderer::EnsureRefrWarpMask(int width, int height) {
+    if (fbo_refr_warp_mask_ != 0 && fbo_refr_warp_mask_w_ == width &&
+        fbo_refr_warp_mask_h_ == height) {
+        return;
+    }
+    CHECK_GT(width, 0);
+    CHECK_GT(height, 0);
+    DestroyRefrWarpMask();
+
+    glGenTextures(1, &refr_warp_mask_tex_);
+    glBindTexture(GL_TEXTURE_2D, refr_warp_mask_tex_);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_R16F, width, height, 0,
+                 GL_RED, GL_FLOAT, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glBindTexture(GL_TEXTURE_2D, 0);
+
+    glGenFramebuffers(1, &fbo_refr_warp_mask_);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo_refr_warp_mask_);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                           refr_warp_mask_tex_, 0);
+    const GLenum bufs[1] = {GL_COLOR_ATTACHMENT0};
+    glDrawBuffers(1, bufs);
+    CHECK_EQ(glCheckFramebufferStatus(GL_FRAMEBUFFER), GL_FRAMEBUFFER_COMPLETE)
+        << "refraction warp mask FBO incomplete";
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+
+    fbo_refr_warp_mask_w_ = width;
+    fbo_refr_warp_mask_h_ = height;
+}
+
+void Renderer::DestroyRefrWarpMask() {
+    if (fbo_refr_warp_mask_ != 0) {
+        glDeleteFramebuffers(1, &fbo_refr_warp_mask_);
+        fbo_refr_warp_mask_ = 0;
+    }
+    if (refr_warp_mask_tex_ != 0) {
+        glDeleteTextures(1, &refr_warp_mask_tex_);
+        refr_warp_mask_tex_ = 0;
+    }
+    fbo_refr_warp_mask_w_ = 0;
+    fbo_refr_warp_mask_h_ = 0;
 }
 
 // ---- Shader program 访问器 ----
@@ -1346,6 +1395,8 @@ void Renderer::Init(
     CompileShaders();
     fog_renderer_.Init(&shader_mgr_);
     fog_composite_.Init(&shader_mgr_, water::kWaterMediumGlsl);
+    water_refraction_warp_mask_.Init(&shader_mgr_);
+    water_refraction_mask_overlay_.Init(&shader_mgr_);
     water_skin_renderer_.Init(&shader_mgr_);
     water_skin_v2_renderer_.Init(&shader_mgr_);
     particle_renderer_.Init(&shader_mgr_);
@@ -2156,6 +2207,8 @@ void Renderer::Render(const RenderCommandList& cmds,
             // 水皮层在集合里的下标（-1 = 没有）。只有**相机在水上**时才把它标成水体层：
             // 约定「水皮一定包住水体」只在水上成立（水下时水皮在相机头顶，前缀不是空的）。
             int water_layer_index = -1;
+            // 本帧的扭曲 mask 是否已算好（纹理是成员，跨帧复用）。
+            bool refr_mask_ready = false;
             if (water_skin_on) {
                 ScopedPass water_skin_timer(this, PassId::kWaterSkin);
                 CHECK(use_hdr) << "水皮需要 tone_mapping=true（HDR + MRT#1 场景深度）";
@@ -2332,6 +2385,32 @@ void Renderer::Render(const RenderCommandList& cmds,
                 glViewport(0, 0, fbo_3d_w, fbo_3d_h);
                 const GLenum mrt_w[2] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1};
                 glDrawBuffers(2, mrt_w);
+
+                // ── 折射扭曲 mask（实验，2026-12-08 定义）────────────────────
+                // mask = 水皮覆盖 ∩ 水皮z + 裕度 < 实心背景z（保守）。
+                // **必须**在本次水皮 pass 之后算（要读它本帧的 WBO 覆盖/代表深度），
+                // 所以它排在合成链路里、warp 之前。目前只被黄色调试叠加消费；
+                // 将来的 warp 会用它做「源/命中」两道门。
+                if (cmds.water->waves.v2 && !cam_underwater &&
+                    cmds.water->refraction_mask_debug) {
+                    const TransparentLayer water_layer =
+                        water_skin_v2_renderer_.layer();
+                    if (water_layer.valid()) {
+                        EnsureRefrWarpMask(fbo_3d_w, fbo_3d_h);
+                        glBindFramebuffer(GL_FRAMEBUFFER, fbo_refr_warp_mask_);
+                        glViewport(0, 0, fbo_3d_w, fbo_3d_h);
+                        const GLenum mask_buf[1] = {GL_COLOR_ATTACHMENT0};
+                        glDrawBuffers(1, mask_buf);
+                        water_refraction_warp_mask_.Draw(
+                            water_layer.reveal_tex, water_layer.depth_tex,
+                            hdr_scene_depth_tex, cmds.camera, fbo_3d_w, fbo_3d_h);
+                        refr_mask_ready = true;
+                        // mask pass 改了 FBO / viewport / draw buffers ⇒ 再恢复一次。
+                        glBindFramebuffer(GL_FRAMEBUFFER, fbo_hdr_);
+                        glViewport(0, 0, fbo_3d_w, fbo_3d_h);
+                        glDrawBuffers(2, mrt_w);
+                    }
+                }
             }
 
             if (run_medium_composite) {
@@ -2385,6 +2464,17 @@ void Renderer::Render(const RenderCommandList& cmds,
                 const GLenum mrt_bufs_ff[2] = {GL_COLOR_ATTACHMENT0,
                                                GL_COLOR_ATTACHMENT1};
                 glDrawBuffers(2, mrt_bufs_ff);
+                if (cmds.water.has_value() && cmds.water->refraction_mask_debug &&
+                    refr_mask_ready) {
+                    // mask 调试：黄色高亮「参与扭曲」的水面像素
+                    //（水皮覆盖 且 水皮在实心之前；天空/水上物体不亮）。
+                    // 只写颜色附件 0，不碰场景深度（T/S 闭合积分已经跑完）。
+                    const GLenum one_buf[1] = {GL_COLOR_ATTACHMENT0};
+                    glDrawBuffers(1, one_buf);
+                    water_refraction_mask_overlay_.Draw(refr_warp_mask_tex_,
+                                                        fbo_3d_w, fbo_3d_h);
+                    glDrawBuffers(2, mrt_bufs_ff);
+                }
             }
 
             // ── 高亮 pass —— 3D 内容全部画完后统一叠加。

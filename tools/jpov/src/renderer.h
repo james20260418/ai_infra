@@ -21,6 +21,8 @@
 #include "tools/jpov/src/fog/fog_renderer.h"
 #include "tools/jpov/src/water/water_skin_renderer.h"
 #include "tools/jpov/src/water/water_skin_v2_renderer.h"
+#include "tools/jpov/src/water/water_refraction_mask_overlay.h"
+#include "tools/jpov/src/water/water_refraction_warp_mask.h"
 #include "tools/jpov/src/particles/particle_renderer.h"
 #include "tools/jpov/src/strip/strip_renderer.h"
 #include "tools/jpov/src/smaa/smaa_renderer.h"
@@ -195,6 +197,10 @@ private:
     unsigned int scene_depth_tex_hdr_ = 0;   // MRT #1（普通单采样 R32F 纹理）
     int fbo_hdr_w_ = 0, fbo_hdr_h_ = 0;
 
+    // 折射 mask（实验）：水皮 pass 之后、合成之前算；同一帧供调试叠加消费。
+    unsigned int fbo_refr_warp_mask_ = 0, refr_warp_mask_tex_ = 0;
+    int fbo_refr_warp_mask_w_ = 0, fbo_refr_warp_mask_h_ = 0;
+
     // ── 透明累积缓冲（TAB, Transparency Accumulation Buffer）──
     // 「TAB」= 一次 OIT 用的多附件透明累积缓冲（accum/reveal/additive），被粒子 / 体积火 /
     // 条带共用同一套代数（命名与各环节合法性见 docs/jpov_volumetric_fire_design.md §11–§12）。
@@ -222,6 +228,9 @@ private:
     void EnsureOutputFBO(int w, int h);
     void Ensure3DFBO(int w, int h);
     void EnsureHDRFBO(int w, int h);
+    // 折射 mask（实验）：全分辨率 R16F，水皮覆盖 ∩ 水皮z < 实心z。尺寸变化才重建。
+    void EnsureRefrWarpMask(int w, int h);
+    void DestroyRefrWarpMask();
     // SSR 属性 pass 的目标（全分辨率 + 复用 HDR 的深度附件）。尺寸/深度句柄变化时重建。
     void EnsureSsrAttrFBO(int w, int h);
     // 把所有 object3d（+ 蒙皮反射体）再画一遍，写视空间法线 + reflector mask
@@ -400,6 +409,9 @@ private:
     // V1 / V2 是**两份独立的 pass**，由 `WaterWaves::v2` 二选一（docs/jpov_water_skin_v2_design.md）。
     WaterSkinRenderer water_skin_renderer_;
     WaterSkinV2Renderer water_skin_v2_renderer_;
+    // 折射实验的两个全屏 pass（只产/画 mask，不改任何采样）。
+    WaterRefractionWarpMask water_refraction_warp_mask_;
+    WaterRefractionMaskOverlay water_refraction_mask_overlay_;
     ParticleRenderer particle_renderer_;
     // 半透明条带（effect pass，与粒子平级）。
     StripRenderer strip_renderer_;

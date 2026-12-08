@@ -2595,6 +2595,56 @@ int RunCaptureUnderwater(const std::string& out_dir) {
     return 0;
 }
 
+// 折射扭曲 mask 的拍摄（场景 3）：同一帧分别「关/开」黄色 mask 叠加，用来核对
+// 「水皮覆盖 ∩ 水皮z < 实心z」到底选中了哪些像素（不跑任何折射偏移）。
+// 用法：jpov_skylight_viewer --capture-refraction-mask <out_dir>
+int RunCaptureRefractionMask(const std::string& out_dir) {
+    JPOV::Config cfg;
+    cfg.title = "JPOV — 折射扭曲 mask（headless）";
+    cfg.width  = jpov_skylight::kViewerWidth;
+    cfg.height = jpov_skylight::kViewerHeight;
+    cfg.headless = true;
+    cfg.fonts = {
+        {"fonts/NotoSansCJK-Regular.ttc", 0, jpov::kFontBuiltinCJK},
+        {"fonts/DejaVuSans.ttf",            0, jpov::kFontBuiltinLatin},
+    };
+
+    jpov_skylight::SkylightApp app(cfg);
+    app.SetShowPanel(false);
+    app.SetWaterScene(true);
+    app.Init();
+    InstallScene(app);
+    InstallModels(app);
+    InstallPerson(app);
+    app.BuildWaterPeople();
+    app.view_ = jpov_viewer::DefaultView();
+    app.view_.phi   = 0.62;
+    app.view_.theta = 0.6;
+    app.view_.R     = 26.0;
+    app.deg_.turbidity       = jpov_skylight::kTurbidityDef;
+    app.deg_.daylight_season = 0.0f;
+    app.deg_.sun_elev_deg    = 45.0f;
+    app.deg_.sun_azim_deg    = 40.0f;
+    app.SetWaterMedium(true);
+    app.SetSlabDepth(5.0f);
+    app.SetWaterWaveTime(6.0f);
+
+    jpov::WindowInfo winfo;
+    winfo.width  = jpov_skylight::kViewerWidth;
+    winfo.height = jpov_skylight::kViewerHeight;
+    jpov::InputSnapshot input{};
+
+    app.SetWaterRefractionMaskDebug(false);
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                (out_dir + "/refr_mask_off.png").c_str());
+    app.SetWaterRefractionMaskDebug(true);
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                (out_dir + "/refr_mask_on.png").c_str());
+    LOG(INFO) << "refraction mask captured to " << out_dir;
+    app.Finalize();
+    return 0;
+}
+
 // 贴图坏点 A/B 拍摄（场景 6）：把一张真实照片贴在正对相机的 quad 上，注入椒盐坏点，
 // 同一张坏点图分别「关 / 开」LUT ⇒ 能直接看出修掉了什么、以及有没有误杀结构。
 //
@@ -2696,6 +2746,7 @@ int main(int argc, char** argv) {
     std::string camera_cross_out_dir;
     std::string sky_refract_out_dir;
     std::string water_ssr_out_dir;   // --capture-water-ssr：水皮 SSR 的 A/B（场景 4）
+    std::string refraction_mask_out_dir;   // --capture-refraction-mask：mask 黄色叠加（场景 3）
     std::string ocean_lab_out_dir;
     std::string ocean_lab_ui_out_dir;
     bool start_ocean_lab = false;   // --ocean-lab：直接进海面选型场（交互）
@@ -2785,6 +2836,8 @@ int main(int argc, char** argv) {
             ocean_lab_out_dir = argv[i + 1];
         } else if (std::strcmp(argv[i], "--capture-water-ssr") == 0 && i + 1 < argc) {
             water_ssr_out_dir = argv[i + 1];
+        } else if (std::strcmp(argv[i], "--capture-refraction-mask") == 0 && i + 1 < argc) {
+            refraction_mask_out_dir = argv[i + 1];
         } else if (std::strcmp(argv[i], "--capture-ocean-lab-ui") == 0 && i + 1 < argc) {
             ocean_lab_ui_out_dir = argv[i + 1];
         } else if (std::strcmp(argv[i], "--ocean-config") == 0 && i + 1 < argc) {
@@ -2823,6 +2876,9 @@ int main(int argc, char** argv) {
     }
     if (!env_out_dir.empty()) {
         return RunCaptureEnv(env_out_dir);
+    }
+    if (!refraction_mask_out_dir.empty()) {
+        return RunCaptureRefractionMask(refraction_mask_out_dir);
     }
     if (!water_ssr_out_dir.empty()) {
         WaterSsrCaptureOpts opt;
