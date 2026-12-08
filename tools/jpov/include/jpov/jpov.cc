@@ -591,6 +591,17 @@ void JPOV::Init() {
         LOG(FATAL) << "glfwCreateWindow() failed";
     }
 
+    // 最小窗口尺寸：只对可见窗口生效（隐藏窗口没有交互，设了也没意义）。
+    // 0 表示该方向不限制（GLFW_DONT_CARE）。
+    if (!config_.headless &&
+        (config_.min_width > 0 || config_.min_height > 0)) {
+        glfwSetWindowSizeLimits(
+            window_,
+            config_.min_width > 0 ? config_.min_width : GLFW_DONT_CARE,
+            config_.min_height > 0 ? config_.min_height : GLFW_DONT_CARE,
+            GLFW_DONT_CARE, GLFW_DONT_CARE);
+    }
+
     glfwMakeContextCurrent(window_);
 
     // 垂直同步：显式设置（GLFW 默认就是 1，但写出来才能和 Config::vsync 对上）。
