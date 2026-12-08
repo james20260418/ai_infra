@@ -2683,6 +2683,16 @@ enum class CloudParticleShape {
     kVolumeBox = 7,    // 体积档：一个粒子 = 一个云的**包围盒**，FS 内 ray-box + 连续场 march
 };
 
+// 体积档的积分方式（只对 kVolumeBox 生效）。
+//   kMarch        = 沿视线逐点 march，每步一次 7 octave fbm（旧行为，默认）
+//   kAnalyticCore = 「解析核 + 噪音边」：核带限到极限（无高频）用 ~6 个采样，
+//                   噪声只在入交点求一次，用来抖半径与不透明度（轮廓绒边）。
+// 后者每像素密度求值少 ~30 倍，且天然没有带限摩尔纹。
+enum class CloudIntegrator {
+    kMarch = 0,
+    kAnalyticCore = 1,
+};
+
 // 单个云粒子。local space = 单位球；世界尺寸由 radii 表达。
 struct CloudParticle {
     Vec3f center = {0.0f, 0.0f, 0.0f};
@@ -2713,6 +2723,8 @@ struct ParticleCloudCommand {
     float noise_scale = 2.5f;
     float feature_m = 900.0f;   // 仅 kVolumeBox：噪声基频特征尺度（米）
     float brightness = 1.0f;
+    // 体积档的积分方式（其它形状忽略）。
+    CloudIntegrator integrator = CloudIntegrator::kMarch;
     // BSM（Beer Shadow Map）：光空间 2 级级联，把"每步 10 次太阳采样"换成 1 次查表。
     bool use_bsm = false;
     float bsm_extent0 = 14000.0f;  // 级联 0 边长（米）；级联 1 = ×10

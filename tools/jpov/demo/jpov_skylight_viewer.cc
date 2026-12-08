@@ -3782,7 +3782,7 @@ jpov::ParticleCloudCommand BuildRandomCloudSea(uint32_t seed, double view_theta)
 }
 
 int RunCaptureCloudSea(const std::string& out_dir, int count, uint32_t seed,
-                       bool use_bsm, int view_steps, bool tag_name) {
+                       bool use_bsm, int view_steps, bool tag_name, bool analytic) {
     JPOV::Config cfg;
     cfg.title  = "JPOV — 随机云海";
     cfg.width  = jpov_skylight::kViewerWidth;
@@ -3828,6 +3828,8 @@ int RunCaptureCloudSea(const std::string& out_dir, int count, uint32_t seed,
         jpov::ParticleCloudCommand cmd =
             BuildRandomCloudSea(shot_seed, app.view_.theta);
         cmd.use_bsm = use_bsm;
+        cmd.integrator = analytic ? jpov::CloudIntegrator::kAnalyticCore
+                                  : jpov::CloudIntegrator::kMarch;
         if (view_steps > 0) {
             cmd.view_steps = view_steps;
         }
@@ -3836,7 +3838,7 @@ int RunCaptureCloudSea(const std::string& out_dir, int count, uint32_t seed,
         app.SetParticleCloud(cmd);
 
         char name[96];
-        const char* tag = tag_name ? (use_bsm ? "_bsm" : "_nobsm") : "";
+        const char* tag = tag_name ? (analytic ? "_analytic" : "_march") : "";
         std::snprintf(name, sizeof(name), "sea_%02d_e%02.0f_a%03.0f%s", i,
                       static_cast<double>(elev), static_cast<double>(azim), tag);
         const std::string path = out_dir + "/" + name + ".png";
@@ -4025,6 +4027,7 @@ int main(int argc, char** argv) {
     // 深度量化 ≈ 800 m，比云层厚度还粗 ⇒ 云内出现平行暗带（A/B 实测）。
     // 要对比时用 --cloud-sea-bsm 1。
     bool cloud_sea_bsm = false;           // --cloud-sea-bsm 0|1
+    bool cloud_sea_analytic = false;      // --cloud-sea-integrator analytic|march
     int cloud_sea_steps = 0;              // --cloud-sea-steps（0 = 用生成器的默认）
     std::string outlier_photo_out_dir;
     float outlier_k = 3.0f;          // --outlier-k：MAD 倍数（小=激进）
@@ -4131,6 +4134,8 @@ int main(int argc, char** argv) {
             cloud_sea_out_dir = argv[i + 1];
         } else if (std::strcmp(argv[i], "--cloud-sea-count") == 0 && i + 1 < argc) {
             cloud_sea_count = std::atoi(argv[i + 1]);
+        } else if (std::strcmp(argv[i], "--cloud-sea-integrator") == 0 && i + 1 < argc) {
+            cloud_sea_analytic = std::strcmp(argv[i + 1], "analytic") == 0;
         } else if (std::strcmp(argv[i], "--cloud-sea-bsm") == 0 && i + 1 < argc) {
             cloud_sea_bsm = std::atoi(argv[i + 1]) != 0;
         } else if (std::strcmp(argv[i], "--cloud-sea-steps") == 0 && i + 1 < argc) {
@@ -4160,7 +4165,8 @@ int main(int argc, char** argv) {
     }
     if (!cloud_sea_out_dir.empty()) {
         return RunCaptureCloudSea(cloud_sea_out_dir, cloud_sea_count, cloud_sea_seed,
-                                  cloud_sea_bsm, cloud_sea_steps, /*tag_name=*/true);
+                                  cloud_sea_bsm, cloud_sea_steps, /*tag_name=*/true,
+                                  cloud_sea_analytic);
     }
     if (!cloud_gallery_out_dir.empty()) {
         return RunCaptureCloudGallery(cloud_gallery_out_dir);

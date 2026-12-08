@@ -200,6 +200,8 @@ void ParticleCloudRenderer::Draw(const ParticleCloudCommand& cmd,
     glUniform1f(glGetUniformLocation(prog_, "uSigma"),
                 std::max(cmd.sigma, 0.0f));
     glUniform1i(glGetUniformLocation(prog_, "uViewSteps"), cmd.view_steps);
+    glUniform1i(glGetUniformLocation(prog_, "uIntegrator"),
+                static_cast<int>(cmd.integrator));
     glUniform1i(glGetUniformLocation(prog_, "uSunTaps"),
                 std::clamp(cmd.sun_taps, 1, 10));
     glUniform1f(glGetUniformLocation(prog_, "uNoiseAmp"),

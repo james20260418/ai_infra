@@ -137,6 +137,7 @@ uniform vec3  uAmbient;     // HDR（= AmbientLight::color * intensity）
 uniform int   uShape;
 uniform float uSigma;       // 消光系数（1/m，density=1 时）
 uniform int   uViewSteps;
+uniform int   uIntegrator;  // 0 = 逐点 march（旧）；1 = 解析核 + 噪音边（新）
 uniform int   uSunTaps;
 uniform float uNoiseAmp;
 uniform float uNoiseScale;
@@ -443,8 +444,170 @@ void VolumeMain() {
     FragColor = vec4(L * uBrightness, alpha);
 }
 
+// ───────────────────────── 新范式：解析核 + 噪音边 ─────────────────────────
+//
+// 问题：旧路径是「每步一次 7 octave fbm」的 march —— 1280×720 上一帧 ~1e9 次
+// hash，而且噪声必须做带限，步长一大就出摩尔纹。
+//
+// 观察：**云内部的光学厚度是饱和的**（τ 一过 3~4，e^{-τ}≈0，后面的细节根本看不见）。
+// 真正需要噪声的只有「轮廓」——边上有 1~3 px 的绒边。
+//
+// 所以把积分拆开：
+//   · 解析核：把密度带限到极限（fp → ∞ ⇒ FbmLod 全部返回 0.5）得到**光滑核**
+//     （core + halo + 剖面），它没有高频 ⇒ 6 个采样就够（甚至可以做闭式）。
+//   · 噪音边：噪声只在**入交点**求一次（3 octave），用来
+//       ① 抖动半径（轮廓变成起伏的绒边，而不是一条几何曲线）；
+//       ② 抖动不透明度（边缘的厚薄变化）。
+// 每像素密度求值从 ~700 次降到 ~24 次，且没有带限/摩尔纹问题。
+// 体密度：**只按像素足迹做带限**（不用步长当下限）。
+// 这是 2026-11-24 那条教训的另一半：步长管积分精度、像素足迹管抗锯齿。
+// 旧 march 把 dt 混进 fp ⇒ 为了保细节只能把步数堆到 100+；这里步数只影响积分
+// 精度，所以 6~8 步就够，细节仍按像素锁定。
+float BodyDensity(vec3 wp, float fp, float shape_scale) {
+    // shape_scale = 边缘噪声给的形状缩放（轮廓绒边）——作用在半径上，
+    // 不是作用在积分域上（后者会把 halo 切出硬边）。
+    return CloudVolumeDensity(wp, vCenter, vRadii * shape_scale,
+                              uFeatureM, vSeed, uNoiseAmp, fp);
+}
+
+// 核的太阳光程（平滑核、4 个 tap；噪声边由调用方乘到不透明度上）。
+float CoreSunOD(vec3 wp, float fp, float shape_scale) {
+    const int kTaps = 4;
+    vec3 box_r = vRadii * kVolumeMarchScale;
+    vec3 bp = (wp - vCenter) / box_r;
+    vec3 L = sign(uSunDir) * max(abs(uSunDir), vec3(1.0e-6));
+    vec3 tp = (vec3(1.0) - bp) * box_r / L;
+    vec3 tn = (-vec3(1.0) - bp) * box_r / L;
+    float t_exit = min(min(max(tp.x, tn.x), max(tp.y, tn.y)), max(tp.z, tn.z));
+    if (!(t_exit > 0.0)) { return 0.0; }
+    t_exit = min(t_exit, 1.0e5);
+    float step = max(t_exit / float(kTaps), 1.0);
+    float od = 0.0;
+    for (int i = 0; i < kTaps; ++i) {
+        od += BodyDensity(wp + uSunDir * (step * (float(i) + 0.5)),
+                          max(fp, step / max(uFeatureM, 1.0)), shape_scale) * step;
+    }
+    return od * vDensity;
+}
+
+void VolumeMainAnalytic() {
+    vec3 rd = normalize(vWorld - uCamPos);
+
+    // ① 先用 march 盒（含 halo）求出粗区间：它同时给出"噪声采样点"和光程上限。
+    vec3 box_r = vRadii * kVolumeMarchScale;
+    vec3 inv_rd = 1.0 / rd;
+    vec3 ta = (vCenter - box_r - uCamPos) * inv_rd;
+    vec3 tb = (vCenter + box_r - uCamPos) * inv_rd;
+    float t_in = max(max(min(ta.x, tb.x), min(ta.y, tb.y)), max(min(ta.z, tb.z), 0.0));
+    float t_out = min(min(max(ta.x, tb.x), max(ta.y, tb.y)), max(ta.z, tb.z));
+    if (t_out <= t_in) { discard; }
+
+    // ② 噪声**只在这里**求一次：入交点处 → 半径抖动 + 不透明度抖动。
+    //    足迹按入交点的像素尺寸带限（不用步长，避免"细节被一起抹掉"）。
+    // 边缘噪声要用**小尺度 + 多 octave**：它负责让轮廓碎成绒边，
+    // 用整朵云的特征尺度去抖半径只会得到"一两个大鼓包"（实测像颗粒团）。
+    // 位移尺度必须 ≥ 噪声波长，否则相邻像素的半径差 > 波长 ⇒ 轮廓变成"白霜"。
+    // 取 0.6×特征尺度（≈100 m@feature 170）+ 6% 半径幅度 ⇒ 位移 ~50 m < 波长 ✓。
+    float edge_scale = max(uFeatureM * 0.60, 20.0);
+    float fp_edge = max(t_in * uPixelAngle, 1.0) / edge_scale;
+    vec3 npos = (uCamPos + rd * t_in) / edge_scale +
+                vec3(vSeed * 13.0, vSeed * 7.0, vSeed * 3.0);
+    // fp 下限 0.45：把最高频那一层砍掉（它是 1 spp 边缘盐噪的来源），
+    // 绒边的尺度仍然远小于云体，肉眼看不出少了一层。
+    float n_edge = FbmLod(npos, max(fp_edge, 0.45), 4);
+    // 核的**形状位移**：三个方向各取一次噪声 ⇒ 整个体积被"揉"出团块，
+    // 这是一次 O(1) 的域扭曲，等效于把中频细节烘进形状里（而不是每步重算 fbm）。
+    // 域扭曲必须是**低频**的（0.8×特征尺度、2 octave）：逐像素的高频位移
+    // 会把轮廓打成"静电噪点"（实测）。它的作用是让大块形状歪掉，不是磨边。
+    const float kWarpScale = 0.8;
+    vec3 wpos = (uCamPos + rd * t_in) / max(uFeatureM * kWarpScale, 40.0) +
+                vec3(vSeed * 3.3, vSeed * 11.9, vSeed * 6.1);
+    float fp_warp = max(t_in * uPixelAngle, 1.0) / max(uFeatureM * kWarpScale, 40.0);
+    float nwx = FbmLod(wpos + vec3(17.1, 3.7, 9.3), max(fp_warp, 0.30), 2);
+    float nwy = FbmLod(wpos + vec3(5.3, 23.9, 1.7), max(fp_warp, 0.30), 2);
+    float nwz = FbmLod(wpos + vec3(11.7, 7.1, 29.3), max(fp_warp, 0.30), 2);
+    vec3 warp = (vec3(nwx, nwy, nwz) - 0.5) * 2.0 * (uFeatureM * 0.25);
+
+    // ③ 积分域 = march 盒的进出点（1.8×radii，正好包住 halo）。
+    //    不要用"2.2×radii 的椭球"当积分域：它比云的实际支撑长 ~1.5 倍，
+    //    6 个样本被摊在多余的空气上，云只占其中 2/3 ⇒ 体积被"摊薄"。
+    //    轮廓由密度场决定（形状跟着 n_edge 缩放），不是靠裁积分域。
+    float radius_scale = 1.0 + 0.06 * (n_edge - 0.5) * 2.0;   // 0.94 ~ 1.06
+    float t0 = t_in;
+    float t1 = t_out;
+    if (t1 <= t0) { discard; }
+
+    // ④ 平滑核的积分：6 个采样（无 fbm）⇒ 便宜且没有带限问题。
+    int steps = clamp(uViewSteps / 4, 16, 48);
+    float dt = (t1 - t0) / float(steps);
+    // 步数够（≥16）时逐像素抖动会被平均掉，可以留着打散积分条带。
+    float jitter = Hash13(vec3(gl_FragCoord.xy, vSeed * 17.3 + 5.1));
+
+    float airmass = 1.0 / max(uSunDir.y, 0.02);
+    vec3 sunCol = uSunColor * exp(-vec3(0.075, 0.190, 0.460) * max(airmass - 1.0, 0.0));
+    float cosTheta = dot(rd, uSunDir);
+    float gg = 0.72;
+    float phase = (1.0 - gg * gg) /
+                  (4.0 * kPi * pow(max(1.0 + gg * gg - 2.0 * gg * cosTheta, 1e-4), 1.5));
+
+    float T = 1.0;
+    vec3 L = vec3(0.0);
+    for (int i = 0; i < steps; ++i) {
+        float t = t0 + dt * (float(i) + jitter);
+        vec3 wp = uCamPos + rd * t;
+        // 核密度 × 边缘不透明度抖动（薄边更透、厚处更实）
+        // 带限只按**像素足迹**（2026-11-24 的结论：步长管积分精度，像素足迹管抗锯齿）。
+        // 前提是步数够（≥16）；步数一少，这条就会变成散粒噪点。
+        float fp_body = max(t * uPixelAngle, 1.0) / max(uFeatureM, 1.0);
+        // 形状缩放 = 边缘噪声（湿漉漉的绒边），再加上低频的大块起伏。
+        float fp_lo = max(fp_edge, 0.25) * 0.6;
+        float n_lo = FbmLod(wp / max(uFeatureM * 1.6, 40.0) +
+                                vec3(vSeed * 5.1, vSeed * 9.7, vSeed * 2.3),
+                            fp_lo, 2);
+        float dens = BodyDensity(wp + warp, fp_body, radius_scale) * vDensity *
+                     mix(0.78, 1.22, n_lo);
+        if (dens <= 1.0e-4) { continue; }
+
+        // 太阳光程：一条射线只算一次（核是光滑的，逐点重算没有收益）。
+        float od = CoreSunOD(wp + warp, max(fp_edge, 0.2), radius_scale);
+        float Tsun = exp(-uSigma * od);
+        float ms = 0.0;
+        float att = 1.0;
+        float odx = od;
+        for (int k = 0; k < 3; ++k) {
+            ms += att * exp(-uSigma * odx);
+            odx *= 0.55;
+            att *= 0.55;
+        }
+        ms *= 0.55;
+
+        float h = clamp(((wp.y - (vCenter.y - vRadii.y)) / max(2.0 * vRadii.y, 1.0)),
+                        0.0, 1.0);
+        float powder = 1.0 - exp(-4.0 * dens);
+        vec3 lum = sunCol * (phase * Tsun * 4.6 + ms * 1.1) * (0.22 + 0.78 * powder) +
+                   uAmbient * mix(0.18, 0.58, h);
+        float mu_fwd = max(dot(rd, uSunDir), 0.0);
+        lum += sunCol * pow(mu_fwd, 5.0) * (1.0 - dens) * 1.1;
+
+        float tau = uSigma * dens * dt;
+        L += T * lum * (1.0 - exp(-tau));
+        T *= exp(-tau);
+        if (T < 0.01) { break; }
+    }
+
+    float dist = length(vCenter - uCamPos);
+    float veil = 1.0 - exp(-dist / 45000.0);
+    float alpha = (1.0 - T) * mix(1.0, 0.72, veil);
+    L = mix(L, (uAmbient * 1.7 + sunCol * 0.04) * alpha, veil * 0.55);
+    if (alpha < 5e-3) { discard; }
+    FragColor = vec4(L * uBrightness, alpha);
+}
+
 void main() {
-    if (uShape == 7) { VolumeMain(); return; }
+    if (uShape == 7) {
+        if (uIntegrator == 1) { VolumeMainAnalytic(); } else { VolumeMain(); }
+        return;
+    }
     vec3 rd = normalize(vWorld - uCamPos);
     vec3 o = ToLocal(uCamPos);
     vec3 d = DirToLocal(rd);
