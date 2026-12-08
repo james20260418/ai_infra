@@ -7,7 +7,7 @@
 // 与 tools/jpov/demo/jpov_skylight_viewer.cc 的关系：
 //   · 那个是**开发期** viewer：Bazel 构建、3000 行、带各种 capture 场景；
 //   · 这个是**发布包消费者** demo：单文件，只用 dist 里的公共头 + libjpov.a，
-//     由 demos/skylight/build_demo.sh 编译（不经过 Bazel、不 include src/）。
+//     由 release_demos/skylight/build_demo.sh 编译（不经过 Bazel、不 include src/）。
 // 两者场景语义一致（同样三块材质），方便对照画面。
 //
 // 场景为什么是三个方块（沿用 viewer 的标定思路）：
