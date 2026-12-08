@@ -201,9 +201,11 @@ using GltfMeshEntryCallback = void (*)(const GltfMeshEntry* entry,
 //   朝哪放由消费侧 up/front 决定；不在加载路径上偷偷转任何东西。
 //
 // 返回 true 表示文件解析成功（至少 0 个 skin 也算成功，out 可为空）；false 表示无法加载。
+// 默认实参只在公共头 interface/gltf_object.h 里给（两处都写会 -fpermissive 报错）；
+// 本头已 include 它，所以调用方照旧可以两参调用。
 bool LoadGltfSkeleton(const std::string& path,
                       std::vector<SkeletonType>* out_skins,
-                      const GltfLoadOptions& options = {});
+                      const GltfLoadOptions& options);
 
 // 加载 glTF 2.0 场景中【所有】mesh/primitive（多 mesh 支持）。
 //

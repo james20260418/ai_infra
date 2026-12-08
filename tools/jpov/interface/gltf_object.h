@@ -18,9 +18,11 @@
 #ifndef JPOV_INTERFACE_GLTF_OBJECT_H_
 #define JPOV_INTERFACE_GLTF_OBJECT_H_
 
+#include <string>
 #include <vector>
 
 #include "tools/jpov/interface/pbr_material.h"
+#include "tools/jpov/interface/skeleton_types.h"
 
 namespace jpov {
 
@@ -75,6 +77,27 @@ struct GltfObject {
     // 便捷：primitive 数量。
     size_t size() const { return primitives.size(); }
 };
+
+// 读取 glTF/GLB 中的**所有 skin** → 骨架模板（CPU，GL-free；不碰 GL，不要求 Init()）。
+//
+// 与 `LoadFbxAnimation` 并列为“外部资产 → JPOV CPU 容器”的**公共加载入口**：
+// 发布包（dist）里的消费者靠这两个函数拿骨架/动画，不需要 src/ 的内部头。
+//
+// 产出可直接喂 `JPOV::RegisterSkeleton(type, poses, ...)`；
+// mesh 侧的 JOINTS_0/WEIGHTS_0 由 LoadGltf 读进 MeshData（kJoint flag），两边同尺度。
+//
+// 约定（详见 src/gltf_loader.h，不在这里重解释）：
+//   - joints 顺序 = skin.joints 顺序（JOINTS_0 的下标就是这个顺序）；
+//   - rest_offset / inverse_bind 原样来自文件，loader **不做任何坐标变换**；
+//   - 长度在加载边界换算为**米**（options.unit_meters，<=0 = 按文件自述）。
+//
+// 返回 true 表示解析成功（无 skin 也算成功，*out_skins 为空）；失败返回 false，
+// *out_skins 不被修改。
+//
+// Pre-condition: out_skins != nullptr。
+bool LoadGltfSkeleton(const std::string& path,
+                      std::vector<SkeletonType>* out_skins,
+                      const GltfLoadOptions& options = {});
 
 }  // namespace jpov
 

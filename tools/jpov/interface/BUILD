@@ -688,7 +688,11 @@ cc_library(
     name = "gltf_object",
     hdrs = ["gltf_object.h"],
     visibility = ["//visibility:public"],
-    deps = [":pbr_material"],
+    deps = [
+        ":pbr_material",
+        # LoadGltfSkeleton 的公开声明返回 SkeletonType（2026-12-08 补齐）。
+        ":skeleton_types",
+    ],
 )
 
 cc_library(

@@ -11,6 +11,14 @@ cc_library(
         "//tools/jpov/src:debug_overlay_headers",
         "//tools/jpov/src:gltf_loader",
 
+        # 公共动画 API（2026-12-08 补齐）：jpov.h 现在 include 这三个纯 CPU 头，
+        # 且 LoadFbxAnimation 的实现住在本库（src/fbx_loader.cc）—— 不显式依赖的话
+        # 链接参数里没有它，dist 的 libjpov.a 也没有 ufbx 成员，消费者一调就 undefined。
+        "//tools/jpov/interface:animation_clip",
+        "//tools/jpov/interface:animation_sampler",
+        "//tools/jpov/interface:skeleton_retarget",
+        "//tools/jpov/src:fbx_loader",
+
         "//tools/jpov/src:renderer",
         "//tools/jpov/src:gpu_info_query",
         "//tools/jpov/interface:debug_info",
