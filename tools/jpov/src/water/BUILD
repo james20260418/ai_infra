@@ -157,7 +157,10 @@ cc_library(
 # 与 water_skin_v2_shader.h 的 RefractionOffsetPx() 同源，由单测对拍暴力解。
 cc_library(
     name = "water_refraction_derivative",
-    hdrs = ["water_refraction_derivative.h"],
+    hdrs = [
+        "water_refraction_derivative.h",
+        "water_refraction_nofold.h",
+    ],
     visibility = ["//tools/jpov:__subpackages__"],
     deps = [
         "//tools/jpov/interface:camera",

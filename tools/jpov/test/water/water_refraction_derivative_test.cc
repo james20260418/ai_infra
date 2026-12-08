@@ -16,6 +16,7 @@
 
 #include "gtest/gtest.h"
 #include "tools/jpov/src/water/water_refraction_derivative.h"
+#include "tools/jpov/src/water/water_refraction_nofold.h"
 
 namespace jpov {
 namespace water {
@@ -310,6 +311,55 @@ TEST(WaterRefractionDerivativeTest, InvalidWithoutUnderwaterSolid) {
     WaterRefractionDerivInput up_ray = rig.MakeInput(n);
     up_ray.ray = Vec3f(0.2f, 0.45f, -0.87f).Unit();
     EXPECT_FALSE(ComputeWaterRefractionOffsetPx(up_ray).valid);
+}
+
+// ── 抗折叠限幅 ─────────────────────────────────────────────────────────────
+// 判据不是「s 是某个值」，而是「乘完 s 之后 det(I+sG) ≥ kMinDet」——这才是算法
+// 要保证的性质。另外三条防恒真：无梯度必须 s=1；轻微梯度必须不动（s=1）；
+// 镜像（det<0）必须真的压下来（s<1 且 det 达标）。
+namespace {
+// 乘 s 之后的行列式（与被限幅的映射同口径）。
+float DetAfterScale(float gx_x, float gx_y, float gy_x, float gy_y, float s) {
+    return 1.0f + (gx_x + gy_y) * s + (gx_x * gy_y - gx_y * gy_x) * s * s;
+}
+}  // namespace
+
+TEST(WaterRefractionNoFoldTest, ScaleKeepsJacobianAboveMinDet) {
+    const struct {
+        const char* name;
+        float gx_x, gx_y, gy_x, gy_y;
+    } cases[] = {
+        // 各向同性压缩（det(J) = 0.01）
+        {"pure_shrink_0.9", -0.9f, 0.0f, 0.0f, -0.9f},
+        // 一轴翻转（det(J) = −0.45）：镜像型折叠
+        {"mirror", -1.5f, 0.0f, 0.0f, -0.1f},
+        // 斜剪切 + 翻转（det(J) = −0.25）
+        {"shear_mirror", 0.3f, 1.2f, 0.1f, -1.1f},
+        // 鞍点（det(J) = −0.48）
+        {"saddle", 0.2f, 0.0f, 0.0f, -1.4f},
+        // 压到只剩万分之一（几乎奇异）
+        {"near_singular", -0.99f, 0.0f, 0.0f, -0.99f},
+    };
+    for (const auto& c : cases) {
+        const float s = NoFoldScale(c.gx_x, c.gx_y, c.gy_x, c.gy_y);
+        ASSERT_GE(s, 0.0f) << c.name;
+        ASSERT_LE(s, 1.0f) << c.name;
+        EXPECT_GE(DetAfterScale(c.gx_x, c.gx_y, c.gy_x, c.gy_y, s),
+                  kNoFoldMinDet - 1.0e-4f)
+            << c.name << " s=" << s;
+        // 原始（不缩放）确实会折叠或压扁 —— 否则这个用例什么都没测。
+        const float det_raw = DetAfterScale(c.gx_x, c.gx_y, c.gy_x, c.gy_y, 1.0f);
+        EXPECT_LT(det_raw, kNoFoldMinDet) << c.name << " det_raw=" << det_raw;
+        EXPECT_LT(s, 1.0f) << c.name << " 该被压下来";
+    }
+}
+
+TEST(WaterRefractionNoFoldTest, NoGradientOrExpansionLeavesScaleAtOne) {
+    EXPECT_NEAR(NoFoldScale(0.0f, 0.0f, 0.0f, 0.0f), 1.0f, 1.0e-6f);
+    // 轻微收缩（det 仍远高于下限）：不该动。
+    EXPECT_NEAR(NoFoldScale(-0.2f, 0.0f, 0.0f, -0.2f), 1.0f, 1.0e-6f);
+    // 各向同性放大：更不该动。
+    EXPECT_NEAR(NoFoldScale(0.5f, 0.0f, 0.0f, 0.5f), 1.0f, 1.0e-6f);
 }
 
 }  // namespace

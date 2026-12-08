@@ -2553,9 +2553,11 @@ void Renderer::Render(const RenderCommandList& cmds,
                     const GLenum warp_buf[2] = {GL_COLOR_ATTACHMENT0,
                                                 GL_COLOR_ATTACHMENT1};
                     glDrawBuffers(2, warp_buf);
-                    water_refraction_warp_.Draw(color_tex_hdr_bgcopy_,
-                                                hdr_scene_depth_tex, refr_tex,
-                                                refr_warp_mask_tex_, fbo_3d_w, fbo_3d_h);
+                    water_refraction_warp_.Draw(
+                        color_tex_hdr_bgcopy_, hdr_scene_depth_tex, refr_tex,
+                        refr_warp_mask_tex_, fbo_3d_w, fbo_3d_h,
+                        cmds.water->refraction_no_fold,
+                        cmds.water->refraction_no_fold_min_det);
                     // warp 改了 FBO / viewport / draw buffers ⇒ 恢复合成器要求的现场。
                     glBindFramebuffer(GL_FRAMEBUFFER, fbo_hdr_);
                     glViewport(0, 0, fbo_3d_w, fbo_3d_h);

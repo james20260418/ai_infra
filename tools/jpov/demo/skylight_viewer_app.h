@@ -445,9 +445,13 @@ public:
     bool water_refraction_on_ = false;
     float water_refraction_scale_ = 1.0f;
     bool water_refraction_solid_normal_ = false;
+    int water_refraction_no_fold_ = 0;   // 0=关 1=Jacobian 2=梯度上限
+    float water_refraction_no_fold_min_det_ = 0.05f;   // 行列式下限（越大越强）
     void SetWaterRefraction(bool on) { water_refraction_on_ = on; }
     void SetWaterRefractionScale(float scale) { water_refraction_scale_ = scale; }
     void SetWaterRefractionSolidNormal(bool on) { water_refraction_solid_normal_ = on; }
+    void SetWaterRefractionNoFold(int mode) { water_refraction_no_fold_ = mode; }
+    void SetWaterRefractionNoFoldMinDet(float v) { water_refraction_no_fold_min_det_ = v; }
     // query 法线钳位开关（与 WaterCommand::ssr_clamp_normal_above_horizon 同义）
     bool water_ssr_clamp_normal_ = true;
     // 降采样倍率**只存 N（1..4）**，`resolution_scale = 1/N` 在唯一的消费点算。
@@ -1240,6 +1244,8 @@ public:
             w.refraction = water_refraction_on_;
             w.refraction_scale = water_refraction_scale_;
             w.refraction_solid_normal = water_refraction_solid_normal_;
+            w.refraction_no_fold = water_refraction_no_fold_;
+            w.refraction_no_fold_min_det = water_refraction_no_fold_min_det_;
             // 面板允许把 σ 全拖到 0；那等价于「没有介质」，不能让它撞 renderer 的 CHECK
             //（CHECK 是给 API 误用准备的，UI 不该能触发）。全 0 ⇒ 按关闭处理。
             const jpov::Vec3f sa = lab_water ? water_cfg_.sigma_a
@@ -1775,6 +1781,19 @@ private:
                 // 斜壁/竖壁必须用法向重建（水平面假设会把位移算错 18%~38%）。
                 ui_.Checkbox("折射用实心法向（深度重建）", &water_refraction_solid_normal_,
                              row(0, 14));
+                {
+                    // 抗折叠：0=关 / 1=Jacobian 行列式限幅 / 2=位移梯度上限（见
+                    // src/water/water_refraction_nofold.h）。
+                    const std::vector<const char*> nofold = {
+                        "抗折叠：关", "抗折叠：Jacobian 限幅", "抗折叠：梯度上限"};
+                    int sel = water_refraction_no_fold_;
+                    if (ui_.Combo("抗折叠", &sel, nofold, row(1, 15))) {
+                        water_refraction_no_fold_ = sel;
+                    }
+                    ui_.SliderFloat("抗折叠阈值（越大越强）",
+                                    &water_refraction_no_fold_min_det_,
+                                    row(1, 12), 0.01f, 0.99f, 2);
+                }
                 // 左列最后一格：水皮开关（与 row(0,1) 的「水体介质」正交）。
                 //   水皮 = 界面层 WBO（反射 / 透射 / 水面高光 / Snell 窗）；
                 //   介质 = 水下体积（吸收 + 单次散射注入）。

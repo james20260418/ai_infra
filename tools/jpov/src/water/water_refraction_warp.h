@@ -34,11 +34,14 @@ public:
     void Init(ShaderManager* shader_mgr);
     void Finalize();
 
-    // 全屏 warp。refr_tex 的 x < 0 = 无有效查找（原样使用本像素 uv）。
+    // 全屏 warp。refr.z = 0 = 无有效查找（原样使用本像素 uv）。
     // warp_mask_tex 是「参与扭曲」的 mask（R16F）：源像素或命中像素任一为 0 ⇒ 不扭曲。
+    // no_fold：0 = 关；1 = Jacobian 行列式限幅；2 = 位移梯度上限（0.7 px/px）。
+    // no_fold_min_det：Jacobian 行列式下限（0.05 = 压到 5% 面积才限幅；越大越强）。
     // Pre-condition: Init 已调用；四个纹理非 0；w/h 与目标视口一致。
     void Draw(unsigned int bg_color_tex, unsigned int bg_depth_tex,
-              unsigned int refr_tex, unsigned int warp_mask_tex, int w, int h);
+              unsigned int refr_tex, unsigned int warp_mask_tex, int w, int h,
+              int no_fold, float no_fold_min_det);
 
 private:
     ShaderManager* shader_mgr_ = nullptr;

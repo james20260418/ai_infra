@@ -2712,6 +2712,26 @@ int RunCaptureRefraction(const std::string& out_dir) {
         app.SetWaterRefractionScale(2.0f);
         app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
                     (out_dir + "/" + s.name + "_on2x.png").c_str());
+        // 抗折叠两档（2x 最容易看出折叠）。
+        app.SetWaterRefractionNoFold(1);
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                    (out_dir + "/" + s.name + "_on2x_nofold1.png").c_str());
+        app.SetWaterRefractionNoFold(2);
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                    (out_dir + "/" + s.name + "_on2x_nofold2.png").c_str());
+        // 强档（阈值 0.5）：让抗折叠真正咬上去，用来看它到底改了什么。
+        app.SetWaterRefractionNoFold(1);
+        app.SetWaterRefractionNoFoldMinDet(0.5f);
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                    (out_dir + "/" + s.name + "_on2x_nofold1_strong.png").c_str());
+        app.SetWaterRefractionNoFoldMinDet(0.05f);
+        app.SetWaterRefractionNoFold(0);
+        // 1x + Jacobian 限幅（真看效果时用这组）。
+        app.SetWaterRefractionScale(1.0f);
+        app.SetWaterRefractionNoFold(1);
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                    (out_dir + "/" + s.name + "_on_nofold1.png").c_str());
+        app.SetWaterRefractionNoFold(0);
         // 平坦水面（波幅 0 ⇒ N 恒朝上）：折射开/关必须逐字节相同 —— 模型的基准。
         app.SetWaterWaveAmplitudeScale(0.0f);
         app.SetWaterRefraction(false);
@@ -2723,7 +2743,8 @@ int RunCaptureRefraction(const std::string& out_dir) {
         app.SetWaterWaveAmplitudeScale(1.0f);
         app.SetWaterRefraction(true);
         LOG(INFO) << "capture: " << out_dir << "/" << s.name
-                  << "_{off,on,on_ng,on2x,on2x_ng,flat_off,flat_on}.png";
+                  << "_{off,on,on_ng,on2x,on2x_ng,on2x_nofold1,on2x_nofold2,"
+                     "on_nofold1,on2x_nofold1_strong,flat_off,flat_on}.png";
     }
     app.SetWaterRefraction(false);
     app.Finalize();

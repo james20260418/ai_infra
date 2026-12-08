@@ -1170,6 +1170,10 @@ struct WaterCommand {
     float refraction_scale = 1.0f;
     // true = 用深度缓冲重建实心面法向（斜壁/竖壁才准）；false = 当水平面。
     bool refraction_solid_normal = false;
+    // 抗折叠：0 = 关；1 = 按位移场 Jacobian 行列式逐像素限幅；2 = 位移梯度上限。
+    int refraction_no_fold = 0;
+    // 抗折叠阈值（Jacobian 行列式下限）。0.05 = 面积压到 5% 才动手；越大越强。
+    float refraction_no_fold_min_det = 0.05f;
 
     // 水的折射率。用于菲涅尔、全内反射临界角、太阳折射方向、界面增益。
     // 物理值：1.333（20°C 纯水）。取值必须 >= 1（1.0 = 无界面/调试值：不折弯、不反射）。
