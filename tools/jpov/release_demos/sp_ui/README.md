@@ -1,8 +1,8 @@
-# ui — 即时模式面板，从最小到完整
+# sp_ui — 即时模式面板，从最小到完整
 
 > **一句话**：一个调试面板该长什么样、控件怎么摆、窗口拉伸时怎么重排。
 
-**前置 / 下一课**：`canvas2d`（待补）→ **ui** → `instancing`。
+**前置 / 下一课**：`canvas2d`（待补）→ **sp_ui** → `instancing`。
 
 ---
 
@@ -27,7 +27,7 @@
 
 ## ③ 核心 20 行在哪
 
-`ui_demo.cc` 的 `OneIteration` 里搜 `★ 本 demo 的核心就这 20 行`：
+`sp_ui_demo.cc` 的 `OneIteration` 里搜 `★ 本 demo 的核心就这 20 行`：
 
 ```cpp
 cmds->DrawObject3D(cube_mesh_, cube_material_, {0.0f, 0.84f, 0.0f},
@@ -103,12 +103,12 @@ DrawMotor(5, &state_.motor_b, "电机 B", "Motor B");
 ## ⑧ 构建 / 运行 / 下一课
 
 ```bash
-tools/jpov/release_demos/ui/build_demo.sh             # 出包 + 双平台
-tools/jpov/release_demos/ui/build_demo.sh --no-export  # 只编
+tools/jpov/release_demos/sp_ui/build_demo.sh             # 出包 + 双平台
+tools/jpov/release_demos/sp_ui/build_demo.sh --no-export  # 只编
 
-output/release_demos/ui/linux/ui_demo
-output/release_demos/ui/linux/ui_demo --ui-capture panel.png   # 带面板截图
-output\release_demos\ui\windows\ui_demo.exe                     # 双击
+output/release_demos/sp_ui/linux/sp_ui_demo
+output/release_demos/sp_ui/linux/sp_ui_demo --ui-capture panel.png   # 带面板截图
+output\release_demos\sp_ui\windows\sp_ui_demo.exe                     # 双击
 ```
 
 **本机（llvmpipe）实测**：**49 ms @1280×720**、**39 ms @960×540**。

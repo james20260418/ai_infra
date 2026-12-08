@@ -1,7 +1,7 @@
 # JPOV Release Demo 设计（1.0 归档展示 + 用户教材）
 
 > 状态：**设计定稿（2026-12-08，Danis 已 review 名录）**。批 1（`instancing` / `lighting` /
-> `particles` / `ui` / `ssr-mirror`）**已落地**（2026-12-08，见 `release_demos/`）；
+> `particles` / `sp_ui` / `ssr-mirror`）**已落地**（2026-12-08，见 `release_demos/`）；
 > 批 2/批 3 按 §11 推进。
 > 相关：[`jpov_release_launch_design.md`](jpov_release_launch_design.md) §8.5（Demo/Example 结构）、
 > [`release_demos/README.md`](../release_demos/README.md)（行事标准）。
@@ -10,7 +10,7 @@
 
 - **14 个 demo** 覆盖现有 viewer 的展示职责：**12 个必做 + 2 个补齐**（`canvas2d` / `postfx`）。
   加已完成的 `skylight`，1.0 展示面就是这批。
-- **三批**：批 1 = 轻量/模板（`ui`、`particles`、`instancing`、`lighting`、`ssr-mirror`）；
+- **三批**：批 1 = 轻量/模板（`sp_ui`、`particles`、`instancing`、`lighting`、`ssr-mirror`）；
   批 2 = 旗舰与收尾（`water`、`fog`、`strip`、`model`、`picking`）；
   批 3 = `canvas2d` / `postfx` / `skinning`。
 - **动画 API 本 PR 补齐**（§9）：dist 从 22 头扩到 25 头，`LoadGltfSkeleton` / `LoadFbxAnimation`
@@ -74,7 +74,7 @@
 | 4 | `lighting` | 材质阶梯 + 点光 tile + 阴影 A/B | jpov_demo 光照部分 | 1 |
 | 5 | `fog` | 局部 box 雾：god ray / 自发光 / 圆角 | fog_viewer | 2 |
 | 6 | `particles` | 火/烟/余烬/水花：发光 vs 吸收 | particle_viewer | 1 |
-| 7 | `ui` | 控件全集 + 中英 + 折叠 | ui_demo、sp_ui_demo | 1 |
+| 7 | `sp_ui` | 控件全集 + 中英 + 折叠 | ui_demo、sp_ui_demo | 1 |
 | 8 | `strip` | 半透明条带 + 采样档 A/B | strip_viewer | 2 |
 | 9 | `instancing` | 一次 draw 画 N 份，per-instance 状态 | 无（架构演示） | 1 |
 | 10 | `model` | 真实 glTF：材质通道 / 包围盒 / 单位 | model_viewer | 2 |
@@ -155,7 +155,7 @@
 - **隔离**：**「只看火 / 只看烟 / 只看水花」三个开关**（教学必须能单看一层）。
 - **预算**：默认 2k 粒子，上限 8k，≤80 ms；资产 ≤3 MB。
 
-### 5.7 `ui`
+### 5.7 `sp_ui`
 
 - **场景**：一个自转 PBR 方块 + 地台做背景；面板 = 全控件 + 实时 Log + 2 个电机子面板。
 - **必须体现**：滑条/复选/Combo/输入框/色块/按钮全部可用；输入光标与编辑；Combo 弹层不越界；
@@ -208,7 +208,7 @@
 - **场景**：图元全家桶（polyline/rect/circle/arc/roundrect/fillrect/strip2d/plate/image/text）
   + 文字对齐矩阵 + 平滑折线 vs 直折线 A/B。
 - **必须体现**：坐标/拉伸/blend/裁剪；文字对齐与中文；Plate SDF 材质；平滑 pass 的逐点 alpha。
-- **价值**：这是「hello world」入口，也是 `ui` 的前置课。
+- **价值**：这是「hello world」入口，也是 `sp_ui` 的前置课。
 
 ### 5.14 `postfx`
 
@@ -222,7 +222,7 @@
 |---|---|---|
 | `jpov_skylight_viewer` | 拆进 `skylight` / `ssr-mirror` / `water` / `lighting` / `postfx` / `instancing` / `skinning` | 拆完留精简版做 lab |
 | `jpov_demo` | `canvas2d` | 删 |
-| `jpov_ui_demo` / `jpov_sp_ui_demo` | `ui` + `canvas2d`（Plate） | 删 |
+| `jpov_ui_demo` / `jpov_sp_ui_demo` | `sp_ui` + `canvas2d`（Plate） | 删 |
 | `jpov_model_viewer` | `model` | 删 |
 | `jpov_fbx_viewer` | `skinning` | 删（本 PR 已补 API） |
 | `jpov_particle_viewer` | `particles` | 删 |
@@ -265,7 +265,7 @@
 5. **面板标签用物理词 + 单位**：`环境镜面强度 (0–1)` 而不是 `env_scale`；
    `粗糙度 cutoff (0–1)` 而不是 `ssr_rough_cutoff`。实现词放第二行或注释。
 6. **一屏只讲一件事**：`water` 的四个概念（谱/吸收/水下/SSR）用「章节机位 + 面板分组」隔离；
-   `particles` 必须有单层开关；`ui` 提供「最小面板」模式。默认画面不许是「什么都有」的汤。
+   `particles` 必须有单层开关；`sp_ui` 提供「最小面板」模式。默认画面不许是「什么都有」的汤。
 7. **美术统一**：共用一套中性灰 PBR + 一个强调色、地面材质三选一、天空用 skylight 的
    noon/sunset 预设、相机 35–50° FOV、固定 hero 机位。归档要像一套产品，不是 14 个测试场。
 
@@ -335,11 +335,11 @@
 
 | 批次 | demo | 前置 |
 |---|---|---|
-| 1 ✅ | `ui`、`particles`、`instancing`、`lighting`、`ssr-mirror` | 已落地：每个 demo 自带 `demo_kit.h` 副本；资产由各 `build_demo.sh` 拷到 exe 同级 |
+| 1 ✅ | `sp_ui`、`particles`、`instancing`、`lighting`、`ssr-mirror` | 已落地：每个 demo 自带 `demo_kit.h` 副本；资产由各 `build_demo.sh` 拷到 exe 同级 |
 | 2 | `water`、`fog`、`strip`、`model`、`picking` | **water_config 头**；模型资产裁剪 |
 | 3 | `canvas2d`、`postfx`、`skinning` | 动画 API（✅ 本 PR） |
 
-先做 `ui` + `particles`：它们小、能把 `demo_kit` / 资源收集 / `--selfcheck` 三件横切件压稳。
+先做 `sp_ui` + `particles`：它们小、能把 `demo_kit` / 资源收集 / `--selfcheck` 三件横切件压稳。
 
 ## 12. 验收清单（每个 demo 合入前）
 

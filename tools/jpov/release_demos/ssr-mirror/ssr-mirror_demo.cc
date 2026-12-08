@@ -40,6 +40,7 @@ struct State {
     bool hole_fill = false;
     bool outlier_clamp = false;
     bool atrous = false;
+    bool hint = false;        // SSR hint 细化（"喷雾"）：全分辨率重求交，让反射更清晰
     float env_scale = 0.6f;
 };
 
@@ -125,6 +126,7 @@ public:
         ssr.filter_hole_fill = state_.hole_fill;
         ssr.filter_outlier_clamp = state_.outlier_clamp;
         ssr.filter_atrous = state_.atrous;
+        ssr.hint_enabled = state_.hint;   // ★ 高清喷雾：升采样趟里做全分辨率重求交
         cmds->ssr = ssr;
         // ★ 核心结束 ────────────────────────────────────────────────────────
 
@@ -217,7 +219,12 @@ private:
         if (tree_gltf_.empty()) {
             return;
         }
-        const jpov::Vec3f center{-2.6f, -tree_scale_ * tree_min_y_, -3.6f};
+        // 资产包围盒的最低点是「叶子尖」，树干比它高 —— 直接按包围盒落地会让树干悬空。
+        // 这里补一个向下的偏置，让树干真正插进地面（偏置 = 树干与包围盒底的差）。
+        constexpr float kTreeGroundBiasM = -0.20f;
+        const jpov::Vec3f center{-1.1f,
+                                 -tree_scale_ * tree_min_y_ + kTreeGroundBiasM,
+                                 -3.2f};
         for (const jpov::GltfPrimitive& primitive : tree_gltf_.primitives) {
             cmds->DrawObject3D(primitive.mesh_id, primitive.material, center,
                                {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f},
@@ -228,7 +235,7 @@ private:
     void DrawPanel(const jpov::InputSnapshot& input, const jpov::WindowInfo& winfo,
                    jpov::RenderCommandList* cmds) {
         if (!panel_.Begin(input, winfo, "JPOV 屏幕空间反射 Demo",
-                          "JPOV SSR Mirror Demo", /*content_rows=*/4)) {
+                          "JPOV SSR Mirror Demo", /*content_rows=*/5)) {
             panel_.End(cmds);
             return;
         }
@@ -246,7 +253,8 @@ private:
         panel_.Check(0, 1, "补洞（1px 缝）", "Hole fill", &state_.hole_fill);
         panel_.Check(1, 1, "离群点夹回", "Outlier clamp", &state_.outlier_clamp);
         panel_.Check(2, 1, "à-trous 平滑", "à-trous", &state_.atrous);
-        panel_.TextRow(3, 1, "1/2/3 = 机位预设", "1/2/3 = camera preset");
+        panel_.Check(3, 1, "高清喷雾（hint）", "Hint spray (sharper)", &state_.hint);
+        panel_.TextRow(4, 1, "1/2/3 = 机位预设", "1/2/3 = camera preset");
         panel_.End(cmds);
     }
 

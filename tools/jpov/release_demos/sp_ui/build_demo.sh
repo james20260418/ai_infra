@@ -23,7 +23,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 JPOV_DIR="$(cd "$HERE/../.." && pwd)"
 REPO_DIR="$(cd "$JPOV_DIR/../.." && pwd)"
 
-DEMO="ui"                             # 本目录的 demo 名（源文件 = ${DEMO}_demo.cc）
+DEMO="sp_ui"                             # 本目录的 demo 名（源文件 = ${DEMO}_demo.cc）
 OUT_ROOT="$REPO_DIR/output/release_demos/$DEMO"
 
 # 本 demo 需要的资产：源路径（相对 tools/jpov/）：目标路径（相对 exe 目录）

@@ -1,13 +1,15 @@
 // JPOV Feature Demo — 广告牌粒子（DrawParticles）
 //
 // 这个 demo 回答的问题是：**一批已经解算好的粒子面片，怎么分成「发光」与「吸收」两类画？**
-// 场景 = 黄昏篝火（火 + 余烬 + 烟）+ 右侧一座小水花喷泉。每层各发一条
-// `ParticleRenderCommand`，差别只在四个字段：align / stretched / emissive / soft_depth。
+// 场景 = 黄昏篝火（火 + 火星 + 烟 + 炭床）+ 右侧一座水花喷泉。
+//
+// 火的配置**照抄 particle viewer 的最好看一档**：V4 手绘火焰图集（12×6 成对形变）
+// + Cinematic 温度调色 + kView 朝向；水花用 S5 FLOW 图集（水柱核心 + 顶点水花两层）。
 //
 // 三个教学点：
-//   ① **发光体求和、吸收体求覆盖**：火走 emissive=true（不遮挡背景，叠加变亮）；
+//   ① **发光体求和、吸收体求覆盖**：火/水花走 emissive=true（不遮挡背景，叠加变亮）；
 //      烟必须 emissive=false（否则变成「不遮挡背景的发光霾」）。
-//   ② **朝向**：火用 kVertical（火苗永远朝上，不随相机转），火星用 kVelocity + stretched。
+//   ② **朝向**：火与水花用 kView（面向相机，俯瞰不穿帮），火星用 kVelocity。
 //   ③ **软深度**：soft_depth_m 让粒子贴近地面时淡出，而不是一刀切。
 //
 // 交互：右键拖拽 = 转视角，滚轮 = 缩放，Tab = 面板，F3 = JPOV 调试面板（默认开）；
@@ -40,7 +42,6 @@ struct State {
 };
 
 constexpr float kPi = 3.14159265358979323846f;
-constexpr float kGravity = 9.8f;
 constexpr float kGroundHalf = 60.0f;
 const jpov::Vec3f kFire = {0.0f, 0.30f, 0.0f};
 const jpov::Vec3f kFountain = {2.9f, 1.05f, 0.2f};
@@ -55,54 +56,108 @@ float Hash01(uint32_t seed) {
     return static_cast<float>(seed & 0xFFFFFFu) / static_cast<float>(0x1000000);
 }
 
-// 一层粒子的全部差异都在这张表里 —— 下面 MakeLayer() 是同一段代码。
-enum class Kind { kFire, kCore, kCoal, kEmber, kSmoke, kSplash };
+struct Stop {
+    float t, r, g, b, a;
+};
+jpov::Color Ramp(const Stop* stops, int n, float t) {
+    t = std::clamp(t, 0.0f, 1.0f);
+    if (t <= stops[0].t) return {stops[0].r, stops[0].g, stops[0].b, stops[0].a};
+    for (int i = 1; i < n; ++i) {
+        if (t <= stops[i].t) {
+            const float span = std::max(stops[i].t - stops[i - 1].t, 1e-6f);
+            const float f = (t - stops[i - 1].t) / span;
+            return {stops[i - 1].r + (stops[i].r - stops[i - 1].r) * f,
+                    stops[i - 1].g + (stops[i].g - stops[i - 1].g) * f,
+                    stops[i - 1].b + (stops[i].b - stops[i - 1].b) * f,
+                    stops[i - 1].a + (stops[i].a - stops[i - 1].a) * f};
+        }
+    }
+    return {stops[n - 1].r, stops[n - 1].g, stops[n - 1].b, stops[n - 1].a};
+}
+
+enum class Kind { kFire, kEmber, kSmoke, kWaterCore, kWaterSplash };
+
+// 一层粒子的全部差异都在这张表里 —— 下面 Emit() 是同一段代码。
 struct LayerSpec {
     Kind kind;
     float count;           // 基础数量（× density）
     float life_min, life_max;
-    float cycle;           // 每秒推进多少个「寿命」（1.0 = 平均活 1 秒）
+    float cycle;           // 每秒推进多少个「寿命」
     jpov::Vec3f origin;
     float radius;          // 出生点半径
     float rise_min, rise_max;
-    float gravity;         // 负 = 受重力
+    float outward;         // 横向初速（水花外抛）
+    float gravity;         // 正 = 浮力上冲，负 = 下落
     float size0, size1;    // 出生 / 死亡尺寸（米）
-    float height_ratio;    // 面片高 / 宽
-    float frame_speed;     // flipbook 帧推进速度（帧/秒）
+    float size_curve;      // 尺寸随寿命的额外增长系数（1 = 线性）
+    float frame_speed;     // flipbook 每秒推进的帧数（行内）
     float wind;            // 风系数（0 = 不受风）
-    bool align_vertical;   // true = kVertical，false = kVelocity
+    bool align_view;       // true = kView，false = kVelocity
     bool stretched;
     float stretch_scale;
     bool emissive;
+    bool chain;            // true = 12 帧/行的成对形变图集
     uint32_t texture;
     int tiles_x, tiles_y;
-    bool flipbook;
 };
 
-jpov::Color ColorFor(Kind kind, float age01, float rand01, float t, int index) {
+jpov::Color ColorFor(Kind kind, float age01) {
     switch (kind) {
         case Kind::kFire: {
-            const float a = std::sin(kPi * std::min(1.0f, age01 * 1.15f));
-            return {1.0f, 0.35f + 0.55f * (1.0f - age01),
-                    0.08f + 0.35f * (1.0f - age01), std::clamp(a * 0.7f, 0.0f, 1.0f)};
+            // Cinematic 温度映射（与 particle viewer 的默认调色一致）。
+            // tau = 1 最热；年龄越大越冷。
+            static const Stop kStops[] = {
+                {0.00f, 0.10f, 0.010f, 0.000f, 1.0f},
+                {0.25f, 0.70f, 0.090f, 0.010f, 1.0f},
+                {0.50f, 1.20f, 0.380f, 0.040f, 1.0f},
+                {0.75f, 1.55f, 0.820f, 0.180f, 1.0f},
+                {1.00f, 1.80f, 1.550f, 1.150f, 1.0f},
+            };
+            jpov::Color c = Ramp(kStops, 5, 1.0f - age01);
+            const float fade_in = std::min(1.0f, age01 / 0.05f);
+            const float fade_out = 1.0f - std::max(0.0f, (age01 - 0.72f) / 0.28f);
+            c.a = std::clamp(fade_in * fade_out, 0.0f, 1.0f);
+            return c;
         }
-        case Kind::kCore:
-            return {1.0f, 0.90f - 0.25f * age01, 0.55f - 0.35f * age01,
-                    std::clamp((1.0f - age01) * 0.85f, 0.0f, 1.0f)};
-        case Kind::kCoal: {
-            const float flicker = 0.75f + 0.25f * std::sin(t * 3.1f + index);
-            return {1.0f, 0.32f + 0.18f * flicker, 0.05f, 0.80f * flicker};
+        case Kind::kEmber: {
+            static const Stop kStops[] = {
+                {0.00f, 1.80f, 1.40f, 0.60f, 0.00f},
+                {0.10f, 2.00f, 1.50f, 0.55f, 1.00f},
+                {0.45f, 1.40f, 0.55f, 0.08f, 0.90f},
+                {0.75f, 0.80f, 0.12f, 0.02f, 0.55f},
+                {1.00f, 0.25f, 0.02f, 0.00f, 0.00f},
+            };
+            return Ramp(kStops, 5, age01);
         }
-        case Kind::kEmber:
-            return {1.0f, 0.55f + 0.35f * age01, 0.2f,
-                    std::clamp(1.0f - age01, 0.0f, 1.0f)};
-        case Kind::kSmoke:
-            return {0.34f, 0.34f, 0.37f, std::sin(kPi * age01) * 0.18f};
-        case Kind::kSplash:
-            return {0.72f, 0.82f, 0.92f,
-                    std::clamp(0.75f * (1.0f - age01 * age01), 0.0f, 1.0f)};
+        case Kind::kSmoke: {
+            static const Stop kStops[] = {
+                {0.00f, 0.10f, 0.10f, 0.12f, 0.10f},
+                {0.15f, 0.12f, 0.12f, 0.14f, 0.38f},
+                {0.60f, 0.16f, 0.16f, 0.18f, 0.26f},
+                {1.00f, 0.20f, 0.20f, 0.22f, 0.00f},
+            };
+            return Ramp(kStops, 4, age01);
+        }
+        case Kind::kWaterCore: {
+            static const Stop kStops[] = {
+                {0.00f, 0.50f, 0.62f, 0.80f, 0.00f},
+                {0.10f, 0.72f, 0.84f, 1.02f, 0.80f},
+                {0.60f, 0.65f, 0.78f, 0.98f, 0.68f},
+                {1.00f, 0.50f, 0.60f, 0.80f, 0.00f},
+            };
+            return Ramp(kStops, 4, age01);
+        }
+        case Kind::kWaterSplash: {
+            static const Stop kStops[] = {
+                {0.00f, 0.45f, 0.70f, 0.95f, 0.00f},
+                {0.12f, 0.55f, 0.78f, 1.00f, 0.55f},
+                {0.55f, 0.68f, 0.86f, 1.00f, 0.62f},
+                {0.86f, 0.82f, 0.93f, 1.00f, 0.32f},
+                {1.00f, 1.00f, 1.00f, 1.00f, 0.00f},
+            };
+            return Ramp(kStops, 5, age01);
+        }
     }
-    (void)rand01;
     return {1.0f, 1.0f, 1.0f, 1.0f};
 }
 
@@ -115,27 +170,29 @@ public:
         stone_mesh_ = RegisterMesh(jpov::MeshData::MakeBox(0.22f, 0.16f, 0.22f));
         log_mesh_ = RegisterMesh(jpov::MeshData::MakeBox(0.09f, 0.09f, 0.7f));
         bowl_mesh_ = RegisterMesh(jpov::MeshData::MakeBox(0.34f, 0.12f, 0.34f));
+        coal_mesh_ = RegisterMesh(jpov::MeshData::MakeBox(0.10f, 0.06f, 0.10f));
         ground_material_ = demo_kit::GrayMaterial(0.22f, 0.0f, 0.75f);
         stone_material_ = demo_kit::GrayMaterial(0.48f, 0.0f, 0.90f);
         log_material_ = demo_kit::GrayMaterial(0.28f, 0.0f, 0.9f);
         bowl_material_ = demo_kit::GrayMaterial(0.45f, 0.0f, 0.55f);
-        coal_mesh_ = RegisterMesh(jpov::MeshData::MakeBox(0.10f, 0.06f, 0.10f));
         coal_material_ = jpov::PBRMaterial::SolidColorMR({0.05f, 0.02f, 0.01f, 1.0f},
-                                                        0.0f, 0.95f);
-        // 自发光 >1：炭火的核心比 tone map 的白点低一档，但明显在「发光」。
+                                                         0.0f, 0.95f);
         coal_material_.emissive = {3.2f, 0.85f, 0.16f, 1.0f};
 
-        const std::string fire = demo_kit::FindAsset("assets/flames_12x6.png");
+        const std::string fire = demo_kit::FindAsset("assets/flames_v4_12x6.png");
         const std::string smoke = demo_kit::FindAsset("assets/smoke_12x6.png");
+        const std::string water = demo_kit::FindAsset("assets/water_12x6.png");
         const std::string ember = demo_kit::FindAsset("assets/ember.png");
         fire_tex_ = fire.empty() ? 0 : RegisterTexture(fire);
         smoke_tex_ = smoke.empty() ? 0 : RegisterTexture(smoke);
+        water_tex_ = water.empty() ? 0 : RegisterTexture(water);
         if (!ember.empty()) {
             jpov::TextureOptions opts;
             opts.mipmap = true;
             ember_tex_ = RegisterTexture(ember, opts);
         }
-        assets_ok_ = fire_tex_ != 0 && smoke_tex_ != 0 && ember_tex_ != 0;
+        assets_ok_ = fire_tex_ != 0 && smoke_tex_ != 0 && water_tex_ != 0 &&
+                     ember_tex_ != 0;
         panel_.Setup(this, panel_available);
     }
 
@@ -174,7 +231,7 @@ public:
             /*linear_radius=*/6.0f, /*physical_radius=*/0.12f,
             /*intensity=*/5.0f});
 
-        // 固定道具：火塘石圈 + 交叉木柴 + 喷泉小水盆。
+        // 固定道具：火塘石圈 + 交叉木柴 + 炭床 + 喷泉水盆。
         cmds->DrawObject3D(ground_mesh_, ground_material_, {0.0f, 0.0f, 0.0f},
                            {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f});
         for (int i = 0; i < 9; ++i) {
@@ -189,9 +246,9 @@ public:
                            {0.0f, 1.0f, 0.0f}, {0.55f, 0.0f, 0.83f});
         cmds->DrawObject3D(log_mesh_, log_material_, {0.0f, 0.26f, 0.0f},
                            {0.0f, 1.0f, 0.0f}, {-0.83f, 0.0f, 0.55f});
-        cmds->DrawObject3D(bowl_mesh_, bowl_material_, {kFountain.x(), 0.90f, kFountain.z()},
+        cmds->DrawObject3D(bowl_mesh_, bowl_material_,
+                           {kFountain.x(), 0.90f, kFountain.z()},
                            {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f});
-        // 炭床：几何 + 自发光。粒子会被火焰盖住，几何不会 —— 火要有「燃料源」。
         for (int i = 0; i < 9; ++i) {
             const float angle = static_cast<float>(i) * 2.4f;
             const float r = 0.06f + 0.26f * Hash01(static_cast<uint32_t>(i) * 97u + 3u);
@@ -205,61 +262,77 @@ public:
 
         const float t = static_cast<float>(GetJPOVTime().elapsed_seconds);
         if (state_.fire) {
-            Emit(FireSpec(Kind::kFire), t, cmds);
-            Emit(FireSpec(Kind::kCore), t, cmds);
-            Emit(FireSpec(Kind::kCoal), t, cmds);
+            Emit(FireSpec(0), t, cmds, 0.0f);
+            Emit(FireSpec(1), t, cmds, 0.37f);
+            Emit(FireSpec(2), t, cmds, 0.71f);
         }
         if (state_.embers) Emit(EmberSpec(), t, cmds);
         if (state_.smoke) Emit(SmokeSpec(), t, cmds);
-        if (state_.splash) Emit(SplashSpec(), t, cmds);
+        if (state_.splash) {
+            Emit(WaterCoreSpec(), t, cmds);
+            Emit(WaterSplashSpec(), t, cmds);
+        }
     }
 
 private:
-    // ── 四层的参数表（本课的全部差异都在这里）─────────────────────────────
-    LayerSpec FireSpec(Kind kind) const {
-        if (kind == Kind::kCoal) {
-            return {kind, 40.0f, 1.0f, 1.0f, 0.0f, {kFire.x(), 0.19f, kFire.z()}, 0.34f,
-                    0.0f, 0.0f, 0.0f, 0.15f, 0.22f, 1.0f, 0.0f, 0.0f,
-                    /*align_vertical=*/true, false, 1.0f, true, ember_tex_, 1, 1,
-                    false};
+    // ── 参数表：数值抄自 tools/jpov/demo/particle_viewer_app.h 的「最好看」档 ──
+    // 火焰分三片：外焰 / 内焰 / 芯。三片共用同一张图集、只差数量/尺寸/速度，
+    // 叠在一起才有「几条舌头互相舔」的内部结构，而不是一整团发光雾。
+    LayerSpec FireSpec(int layer) const {
+        if (layer == 1) {
+            return {Kind::kFire, 70.0f, 0.55f, 0.90f, 1.7f, kFire, 0.10f,
+                    2.10f, 3.10f, 0.0f, 0.50f, 0.20f, 0.30f, 1.0f, 26.0f, 0.0f,
+                    true, false, 1.0f, true, true, fire_tex_, 12, 6};
         }
-        if (kind == Kind::kCore) {
-            return {kind, 60.0f, 0.42f, 0.64f, 1.7f, kFire, 0.09f, 0.75f, 0.75f, 0.0f,
-                    0.085f, 0.135f, 1.2f, 30.0f, 0.0f, true, false, 1.0f, true,
-                    fire_tex_, 12, 6, true};
+        if (layer == 2) {
+            return {Kind::kFire, 60.0f, 0.70f, 1.00f, 1.1f, kFire, 0.34f,
+                    1.10f, 1.90f, 0.0f, 0.65f, 0.42f, 0.60f, 1.0f, 18.0f, 0.0f,
+                    true, false, 1.0f, true, true, fire_tex_, 12, 6};
         }
-        return {kind, 150.0f, 0.55f, 0.90f, 1.35f, kFire, 0.24f, 1.35f, 1.35f, 0.0f,
-                0.13f, 0.25f, 1.35f, 24.0f, 0.0f, true, false, 1.0f, true,
-                fire_tex_, 12, 6, true};
+        return {Kind::kFire, 120.0f, 0.70f, 1.05f, 1.3f, kFire, 0.24f,
+                1.60f, 2.60f, 0.0f, 0.60f, 0.28f, 0.44f, 1.0f, 22.0f, 0.0f,
+                true, false, 1.0f, true, true, fire_tex_, 12, 6};
     }
     LayerSpec EmberSpec() const {
-        return {Kind::kEmber, 160.0f, 1.1f, 2.0f, 0.9f, {kFire.x(), kFire.y() + 0.55f, kFire.z()},
-                0.30f, 2.6f, 2.6f, -kGravity, 0.07f, 0.13f, 1.0f, 0.0f, 1.0f,
-                false, true, 0.06f, true, ember_tex_, 1, 1, false};
+        return {Kind::kEmber, 90.0f, 0.6f, 1.4f, 1.0f,
+                {kFire.x(), kFire.y() + 0.40f, kFire.z()}, 0.14f, 0.9f, 1.6f,
+                0.0f, -1.2f, 0.018f, 0.032f, 1.0f, 0.0f, 0.8f, false, false,
+                1.0f, true, false, ember_tex_, 1, 1};
     }
     LayerSpec SmokeSpec() const {
-        return {Kind::kSmoke, 90.0f, 2.2f, 3.6f, 0.55f, {kFire.x(), kFire.y() + 1.05f, kFire.z()},
-                0.35f, 0.85f, 0.85f, 0.0f, 0.12f, 0.48f, 1.0f, 12.0f, 0.55f,
-                false, false, 1.0f, false, smoke_tex_, 12, 6, true};
+        return {Kind::kSmoke, 40.0f, 2.4f, 3.4f, 0.5f,
+                {kFire.x(), kFire.y() + 1.20f, kFire.z()}, 0.12f, 0.35f, 0.55f,
+                0.0f, 0.30f, 0.10f, 0.24f, 2.4f, 12.0f, 0.55f,
+                /*align_view=*/true, false, 1.0f, false, /*chain=*/true,
+                smoke_tex_, 12, 6};
     }
-    LayerSpec SplashSpec() const {
-        return {Kind::kSplash, 200.0f, 0.62f, 0.62f, 1.6f, kFountain, 0.02f, 2.4f, 3.3f,
-                -kGravity, 0.06f, 0.06f, 1.0f, 0.0f, 0.0f, false, true, 0.03f,
-                true, ember_tex_, 1, 1, false};
+    LayerSpec WaterCoreSpec() const {
+        return {Kind::kWaterCore, 50.0f, 0.25f, 0.30f, 1.0f, kFountain, 0.02f,
+                2.40f, 2.85f, 0.0f, -6.0f, 0.026f, 0.044f, 4.0f, 26.0f, 0.0f,
+                /*align_view=*/true, false, 1.0f, true, /*chain=*/true,
+                water_tex_, 12, 6};
+    }
+    LayerSpec WaterSplashSpec() const {
+        return {Kind::kWaterSplash, 170.0f, 0.45f, 0.65f, 1.6f, kFountain, 0.03f,
+                0.85f, 1.60f, 0.40f, -9.8f, 0.035f, 0.070f, 1.0f, 22.0f, 0.0f,
+                /*align_view=*/true, false, 1.0f, true, /*chain=*/true,
+                water_tex_, 12, 6};
     }
 
     // ★ 本 demo 的核心就这 20 行 ────────────────────────────────────────────
-    // 一条命令 = 一层粒子。四层的区别只有四个字段：
+    // 一条命令 = 一层粒子。各层的区别只有四个字段：
     //   emissive      发光求和 vs 吸收覆盖
-    //   align         面片朝向（火苗竖直 / 火星沿速度）
+    //   align         面片朝向（kView / kVelocity）
     //   stretched     沿速度拉伸
     //   soft_depth_m  靠近地面时淡出
-    void Emit(const LayerSpec& spec, float t, jpov::RenderCommandList* cmds) {
+    void Emit(const LayerSpec& spec, float t, jpov::RenderCommandList* cmds,
+              float variant = 0.0f) {
         const int count = std::max(1, static_cast<int>(spec.count * state_.density));
         std::vector<jpov::ParticleInstance> particles;
         particles.reserve(static_cast<size_t>(count));
         for (int i = 0; i < count; ++i) {
-            const uint32_t seed = static_cast<uint32_t>(i) * 7919u + 11u;
+            const uint32_t seed = static_cast<uint32_t>(i) * 7919u + 11u +
+                                  static_cast<uint32_t>(variant * 9973.0f);
             const float r0 = Hash01(seed);
             const float r1 = Hash01(seed + 101u);
             const float life = spec.life_min + (spec.life_max - spec.life_min) * r1;
@@ -267,24 +340,48 @@ private:
             const float age01 = age / life;
             const float angle = 6.2831853f * Hash01(seed + 17u);
             const float radius = spec.radius * std::sqrt(Hash01(seed + 31u));
-            const float rise = spec.rise_min + (spec.rise_max - spec.rise_min) * r1;
-            const float speed = (spec.kind == Kind::kFire ||
-                                 spec.kind == Kind::kCore) ? rise * state_.fire_height : rise;
-            const float shrink = (spec.kind == Kind::kCoal) ? 1.0f : (1.0f - 0.4f * age01);
+            float rise = spec.rise_min + (spec.rise_max - spec.rise_min) * r1;
+            if (spec.kind == Kind::kFire) rise *= state_.fire_height;
+            const float wind = state_.wind * spec.wind;
+            const float horizontal = spec.outward * age;
+            // 湍流：没有它，所有粒子沿直线上升 ⇒ 叠成一团光滑的「火柱」。
+            // 幅度随年龄增长（底部聚拢、顶部散开），三轴各给一个不同频率的正弦。
+            const float turb_amp = (spec.kind == Kind::kFire)    ? 0.26f
+                                   : (spec.kind == Kind::kEmber) ? 0.20f
+                                   : (spec.kind == Kind::kSmoke) ? 0.16f
+                                                                 : 0.03f;
+            const float turb = turb_amp * age;
+            const float phase = static_cast<float>(i) * 0.73f + variant * 5.0f;
             jpov::ParticleInstance p;
-            p.position = {spec.origin.x() + radius * std::cos(angle) * shrink +
-                              state_.wind * spec.wind * age,
-                          spec.origin.y() + speed * age + 0.5f * spec.gravity * age * age,
-                          spec.origin.z() + radius * std::sin(angle) * shrink};
-            p.velocity = {state_.wind * spec.wind, speed + spec.gravity * age, 0.0f};
-            const float size = spec.size0 + (spec.size1 - spec.size0) * age01;
-            p.width = size * (0.8f + 0.4f * r0);
-            p.height = p.width * spec.height_ratio;
+            p.position = {spec.origin.x() + radius * std::cos(angle) +
+                              horizontal * std::cos(angle) + wind * age +
+                              turb * std::sin(3.1f * angle + 2.7f * t + phase),
+                          spec.origin.y() + rise * age +
+                              0.5f * spec.gravity * age * age +
+                              0.35f * turb * std::sin(2.3f * t + phase),
+                          spec.origin.z() + radius * std::sin(angle) +
+                              horizontal * std::sin(angle) +
+                              turb * std::cos(2.3f * angle + 2.1f * t + phase)};
+            p.velocity = {horizontal * std::cos(angle) + wind,
+                          rise + spec.gravity * age,
+                          horizontal * std::sin(angle)};
+            const float grow = (spec.size_curve == 1.0f)
+                                   ? 1.0f
+                                   : (1.0f + (spec.size_curve - 1.0f) * age01);
+            const float size =
+                (spec.size0 + (spec.size1 - spec.size0) * age01) * grow;
+            const float jitter = 0.78f + 0.44f * Hash01(seed + 71u);
+            p.width = size * jitter;
+            p.height = size * jitter * (spec.kind == Kind::kFire ? 1.15f : 1.0f);
             p.rotation = angle;
-            p.color = ColorFor(spec.kind, age01, r0, t, i);
-            p.frame = spec.flipbook
-                          ? std::fmod(t * spec.frame_speed + r0 * 71.0f, 71.0f)
-                          : 0.0f;
+            p.color = ColorFor(spec.kind, age01);
+            if (spec.chain) {
+                const int row = static_cast<int>(Hash01(seed + 53u) * 5.999f);
+                const float col = std::fmod(t * spec.frame_speed + r0 * 12.0f, 12.0f);
+                p.frame = static_cast<float>(row * 12) + col;
+            } else {
+                p.frame = 0.0f;
+            }
             p.age01 = age01;
             particles.push_back(p);
         }
@@ -293,9 +390,9 @@ private:
         cmd.texture_id = spec.texture;
         cmd.tiles_x = spec.tiles_x;
         cmd.tiles_y = spec.tiles_y;
-        cmd.flipbook = spec.flipbook;
-        cmd.align = spec.align_vertical ? jpov::AlignMode::kVertical
-                                        : jpov::AlignMode::kVelocity;
+        cmd.flipbook = spec.chain;
+        cmd.align = spec.align_view ? jpov::AlignMode::kView
+                                    : jpov::AlignMode::kVelocity;
         cmd.stretched = spec.stretched;
         cmd.stretch_scale = spec.stretch_scale;
         cmd.emissive = spec.emissive;   // ★ 发光体求和 / 吸收体求覆盖
@@ -322,7 +419,7 @@ private:
             return;
         }
         panel_.Check(0, 0, "火焰（1）", "Fire (1)", &state_.fire);
-        panel_.Check(1, 0, "余烬（2）", "Embers (2)", &state_.embers);
+        panel_.Check(1, 0, "火星（2）", "Embers (2)", &state_.embers);
         panel_.Check(2, 0, "烟（3）", "Smoke (3)", &state_.smoke);
         panel_.Check(3, 0, "水花（4）", "Splash (4)", &state_.splash);
         panel_.Slider(0, 1, "数量倍数", "Density", &state_.density, 0.25f, 3.0f, 2,
@@ -339,7 +436,7 @@ private:
              coal_mesh_ = 0;
     jpov::PBRMaterial ground_material_, stone_material_, log_material_, bowl_material_,
                      coal_material_;
-    uint32_t fire_tex_ = 0, smoke_tex_ = 0, ember_tex_ = 0;
+    uint32_t fire_tex_ = 0, smoke_tex_ = 0, water_tex_ = 0, ember_tex_ = 0;
     bool assets_ok_ = false;
     demo_kit::Panel panel_;
     demo_kit::OrbitCamera camera_{0.20f, 0.55f, 5.8f, 45.0f, {0.6f, 0.9f, 0.0f}};
@@ -391,7 +488,7 @@ int main(int argc, char** argv) {
     if (cli.selfcheck) {
         demo_kit::SelfCheck check("particles");
         check.Check("panel_fonts", panel_available);
-        check.Check("textures", app.AssetsOk(), "flames + smoke + ember");
+        check.Check("textures", app.AssetsOk(), "flames + smoke + water + ember");
         app.SetPanelVisible(false);
         const jpov::WindowInfo winfo{static_cast<float>(cli.width),
                                      static_cast<float>(cli.height)};

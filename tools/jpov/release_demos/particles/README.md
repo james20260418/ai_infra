@@ -21,11 +21,11 @@
 | 元素 | 作用 |
 |---|---|
 | 火塘石圈 + 交叉木柴 | 给火一个「燃料源」，也让软深度有东西可测 |
-| 火焰（体焰 + 内焰两层） | `emissive=true` + `kVertical` + flipbook 12×6 |
-| 炭火 | 贴地的小发光点：加法集、`kView` |
-| 余烬 | `kVelocity` + `stretched`：拉成短线 |
+| 火焰（外焰 / 内焰 / 芯三层） | `emissive=true` + `kView` + V4 图集（12×6 成对形变）+ Cinematic 温度调色 |
+| 炭床 | 贴地的自发光几何（不是粒子）：火要有「燃料源」 |
+| 火星 | 小尺寸、`kVelocity`、受重力回落 |
 | 烟 | `emissive=false`：走覆盖集，会遮挡天空 |
-| 右侧水花喷泉 | 抛物线的水滴，`kVelocity` + `stretched` + 软深度 |
+| 右侧水花喷泉 | 水柱核心 + 顶点水花两层，共用 S5 FLOW 图集（12×6） |
 | 暖色点光 | 火光把地面和石圈照亮（与 `lighting` 同一套 PointLight） |
 
 ## ③ 核心 20 行在哪
@@ -37,7 +37,7 @@ jpov::ParticleRenderCommand cmd;
 cmd.particles = std::move(particles);   // 已解算好的面片（模拟在 CPU，本 demo 是解析式）
 cmd.texture_id = fire_tex_;
 cmd.tiles_x = 12;  cmd.tiles_y = 6;  cmd.flipbook = true;
-cmd.align = jpov::AlignMode::kVertical;  // ★ 火苗竖着，不随相机转
+cmd.align = jpov::AlignMode::kView;      // 面向相机（俯瞰不穿帮）
 cmd.emissive = true;                     // ★ 发光体：加法集
 cmd.soft_depth_m = 0.35f;                // ★ 贴地淡出
 cmds->DrawParticles(std::move(cmd));
@@ -50,8 +50,8 @@ cmds->DrawParticles(std::move(cmd));
 
 1. 把烟的 `emissive` 改成 `true` → 烟变成一团**不遮挡背景的发光霾**，
    天空从烟里透出来，体积感消失。
-2. 把火的 `align` 改成 `kView` → 相机绕到低角度时，火苗变成一片贴脸的薄片
-   （所以火必须用 `kVertical`）。
+2. 把火的 `align` 改成 `kVertical` → 相机绕到俯视时，火苗变成一条扁线
+   （所以火用 `kView`）。
 3. 把 `soft_depth` 拉到 0.02 → 水花落到地面时出现一刀切的硬边；
    拉回 0.35 硬边消失（代价是粒子在近地面整体变淡）。
 
@@ -96,8 +96,8 @@ output/release_demos/particles/linux/particles_demo --capture hero.png
 output\release_demos\particles\windows\particles_demo.exe    # 双击
 ```
 
-资产：`flames_pairs_v61_12x6.png`（0.9 MB）+ `danis_smoke_s5orig_soft_12x6.png`
-（1.6 MB）+ `ember_soft_dot.png`，随 `build_demo.sh` 拷到 exe 同级 `assets/`。
+资产：`flames_pairs_v4_12x6.png`（1.1 MB，与 particle viewer 的默认火同款）+ `danis_smoke_s5orig_soft_12x6.png`
+（1.6 MB）+ `water_s5_flow_12x6.png`（2.1 MB，水花）+ `ember_soft_dot.png`，随 `build_demo.sh` 拷到 exe 同级 `assets/`。
 
 **本机（llvmpipe）实测**：**49 ms @1280×720**、**36 ms @960×540**。
 

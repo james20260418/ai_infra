@@ -128,7 +128,7 @@ private:
     void DrawPanel(const jpov::InputSnapshot& input, const jpov::WindowInfo& winfo,
                    jpov::RenderCommandList* cmds) {
         const int rows = state_.minimal ? 3 : 6;
-        if (!panel_.Begin(input, winfo, "JPOV UI Demo", "JPOV UI Demo", rows,
+        if (!panel_.Begin(input, winfo, "JPOV SP-UI Demo", "JPOV SP-UI Demo", rows,
                           /*max_width=*/780.0f)) {
             panel_.End(cmds);
             return;
@@ -192,12 +192,12 @@ private:
 
 const char* kUsage =
     "用法:\n"
-    "  ui_demo                            交互窗口（右键拖拽 / 滚轮 / M 切布局）\n"
-    "  ui_demo --capture out.png          headless 单帧截图（无面板）\n"
-    "  ui_demo --ui-capture out.png       headless 单帧，保留面板\n"
-    "  ui_demo --size 900x600             窗口/截图尺寸\n"
-    "  ui_demo --lang en                  启动语言\n"
-    "  ui_demo --selfcheck                确定性自检（stdout JSON）\n";
+    "  sp_ui_demo                            交互窗口（右键拖拽 / 滚轮 / M 切布局）\n"
+    "  sp_ui_demo --capture out.png          headless 单帧截图（无面板）\n"
+    "  sp_ui_demo --ui-capture out.png       headless 单帧，保留面板\n"
+    "  sp_ui_demo --size 900x600             窗口/截图尺寸\n"
+    "  sp_ui_demo --lang en                  启动语言\n"
+    "  sp_ui_demo --selfcheck                确定性自检（stdout JSON）\n";
 
 }  // namespace
 
@@ -233,7 +233,7 @@ int main(int argc, char** argv) {
     app.SetPanelCollapsed(cli.collapsed);
 
     if (cli.selfcheck) {
-        demo_kit::SelfCheck check("ui");
+        demo_kit::SelfCheck check("sp_ui");
         check.Check("panel_fonts", panel_available);
         app.SetPanelVisible(false);
         const jpov::WindowInfo winfo{static_cast<float>(cli.width),

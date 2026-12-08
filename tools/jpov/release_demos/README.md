@@ -77,7 +77,7 @@ tools/jpov/release_demos/
 | `instancing` | `DrawInstancedObject`：一次 draw call 画 N 份 + 逐实例 tint；与逐个 draw 的 A/B | 1 | [instancing/README.md](instancing/README.md) |
 | `lighting` | 点光强度 vs 物理半径（高光带宽）、tile culling A/B、PCF 采样核、曝光 | 1 | [lighting/README.md](lighting/README.md) |
 | `particles` | 广告牌粒子：发光求和 vs 吸收覆盖、朝向、拉伸、软深度（火/烟/余烬/水花） | 1 | [particles/README.md](particles/README.md) |
-| `ui` | 即时模式面板：控件全集 + 最小面板 / 完整调试台 + 中英 + 折叠 | 1 | [ui/README.md](ui/README.md) |
+| `sp_ui` | 即时模式面板：控件全集 + 最小面板 / 完整调试台 + 中英 + 折叠 | 1 | [sp_ui/README.md](sp_ui/README.md) |
 | `ssr-mirror` | 屏幕空间反射：四段地面的锐→糊→env 阶梯 + 蒙皮/叶卡倒影 + 屏幕边界 | 1 | [ssr-mirror/README.md](ssr-mirror/README.md) |
 
 **批 1（5 个）已全部落地**；批 2/批 3 见设计文档 §11。
