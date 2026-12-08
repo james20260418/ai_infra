@@ -99,7 +99,7 @@ output\release_demos\particles\windows\particles_demo.exe    # 双击
 资产：`flames_pairs_v4_12x6.png`（1.1 MB，与 particle viewer 的默认火同款）+ `danis_smoke_s5orig_soft_12x6.png`
 （1.6 MB）+ `water_s5_flow_12x6.png`（2.1 MB，水花）+ `ember_soft_dot.png`，随 `build_demo.sh` 拷到 exe 同级 `assets/`。
 
-**本机（llvmpipe）实测**：**49 ms @1280×720**、**36 ms @960×540**。
+**本机（llvmpipe）实测**：**45 ms @1280×720**、**35 ms @960×540**。
 
 ### 下一课
 
