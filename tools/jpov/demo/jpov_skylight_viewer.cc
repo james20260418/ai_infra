@@ -2701,6 +2701,14 @@ int RunCaptureRefraction(const std::string& out_dir) {
         app.SetWaterRefractionScale(1.0f);
         app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
                     (out_dir + "/" + s.name + "_on.png").c_str());
+        // 用深度重建的实心面法向：斜壁/竖壁（立柱、方块侧面）才准。
+        app.SetWaterRefractionSolidNormal(true);
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                    (out_dir + "/" + s.name + "_on_ng.png").c_str());
+        app.SetWaterRefractionScale(2.0f);
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                    (out_dir + "/" + s.name + "_on2x_ng.png").c_str());
+        app.SetWaterRefractionSolidNormal(false);
         app.SetWaterRefractionScale(2.0f);
         app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
                     (out_dir + "/" + s.name + "_on2x.png").c_str());
@@ -2714,7 +2722,8 @@ int RunCaptureRefraction(const std::string& out_dir) {
                     (out_dir + "/" + s.name + "_flat_on.png").c_str());
         app.SetWaterWaveAmplitudeScale(1.0f);
         app.SetWaterRefraction(true);
-        LOG(INFO) << "capture: " << out_dir << "/" << s.name << "_{off,on,on2x,flat_off,flat_on}.png";
+        LOG(INFO) << "capture: " << out_dir << "/" << s.name
+                  << "_{off,on,on_ng,on2x,on2x_ng,flat_off,flat_on}.png";
     }
     app.SetWaterRefraction(false);
     app.Finalize();

@@ -41,6 +41,8 @@ public:
         // 背景折射「法线扰动导数」模型的整体强度（1 = 物理量；0 = 关）。
         // 只被水上支路消费（见 water_refraction_derivative.h）。
         float refraction_scale = 0.0f;
+        // true = 从深度缓冲重建实心面法向（斜壁/竖壁必须）；false = 当水平面。
+        bool refraction_solid_normal = false;
         // 水体介质（水下支路的「深海积分反射」要用它；nullptr = 无介质 ⇒ S_P(∞) = 0）。
         const water::WaterMediumSample* medium = nullptr;
 

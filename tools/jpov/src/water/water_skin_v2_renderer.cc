@@ -199,6 +199,8 @@ void WaterSkinV2Renderer::UploadCommonUniforms(unsigned int prog, const Inputs& 
     glUniform1f(shader_mgr_->GetUniform(prog, "uFar"), cam.far);
     glUniform1f(shader_mgr_->GetUniform(prog, "uEnvScale"), in.env_scale);
     glUniform1f(shader_mgr_->GetUniform(prog, "uRefrScale"), in.refraction_scale);
+    glUniform1i(shader_mgr_->GetUniform(prog, "uRefrSolidNormal"),
+                in.refraction_solid_normal ? 1 : 0);
     glUniform1f(shader_mgr_->GetUniform(prog, "uHorizonClampSin"), water::kHorizonClampSin);
     glUniform1f(shader_mgr_->GetUniform(prog, "uDepthBiasM"), water::kDepthBiasM);
     // V2 唯一的门控量：每像素采样数（GLSL 侧还有 clamp 兜底，这里负责拦住 API 误用）。

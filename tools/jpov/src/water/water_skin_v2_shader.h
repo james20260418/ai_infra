@@ -431,14 +431,25 @@ uniform samplerCube uEnvCube;  // 天光探针（大气色，不含日月盘）
 //
 // ① a = c_i/n − c_t，T0 = rd/n + a·N0（平整水面的折射方向）
 // ② dT = a·[ ε + (ε·rd)/(n·c_t)·N0 ]
-// ③ s0 = 水下折射光程 = L_view·(c_i/c_t)，L_view = 视轴水下段长
-//    dQ = s0·[ dT + (dT·N0)/c_t·T0 ]      ← 第二项是沿水平池底的滑移（不是小量）
+// ③ s0 = 水下折射光程 = L_view·(rd·Ng)/(T0·Ng)，L_view = 视轴水下段长
+//    dQ = s0·[ dT − (dT·Ng)/(T0·Ng)·T0 ]  ← 第二项是沿**背景面**的滑移（不是小量）
+//    Ng = 实心背景面的法向：uRefrSolidNormal=0 时用 N0（水平池底假设），
+//    =1 时从深度缓冲重建（斜壁/竖壁必须用这个，否则位移错 18%~38%）。
 // ④ 雅可比取在背景点 B（不是当前像素！透视缩短项与 B 偏离画面中心成正比）
 //    Δpx = f_px·[ dQ·axis − ndc_B·(tan_h·[aspect,1])·(dQ·fwd) ] / z_q
 //
 // uRefrScale：整体强度旋钮（1 = 物理量，0 = 关）。
 // 返回：(offset_px.xy, valid)。valid = 0 ⇒ 本像素不偏移（天空 / 无水下实心 / 掠射）。
 uniform float uRefrScale;
+uniform int   uRefrSolidNormal;   // 1 = 从深度缓冲重建实心面法向（0 = 当水平面）
+
+// 由「像素 uv + 视轴深度」还原相机空间位置（x=right, y=up, z=fwd）。
+vec3 CameraPosFromDepth(vec2 uv, float z_view) {
+    vec2 ndc = uv * 2.0 - 1.0;
+    return vec3(ndc.x * z_view * uTanHalfFov * uAspect,
+                ndc.y * z_view * uTanHalfFov,
+                z_view);
+}
 
 vec3 RefractionOffsetPx(WaterSurfaceV2 s) {
     if (!(uRefrScale != 0.0) || !(uWaterIor > 1.0)) {
@@ -475,8 +486,62 @@ vec3 RefractionOffsetPx(WaterSurfaceV2 s) {
         return vec3(0.0);
     }
     float l_view = (solid_z - water_z) / fwd_dot;
-    float s0 = l_view * (c_i / c_t);
-    vec3 dQ = (dT + T0 * (dot(dT, up) / c_t)) * s0;
+
+    // 实心背景面法向。默认当水平面（v1 假设）；开着就按深度重建 —— 斜壁/竖壁
+    // 用水平法向会把位移算错 18%~38%（CPU 单测钉住）。
+    vec3 Ng = up;
+    if (uRefrSolidNormal != 0) {
+        // 4 邻域**中心差分**：单侧差分在掠射面上会被自然的深度梯度误判成"跳变"
+        // （曾因此把方块顶面切成 1 px 宽的细线网格），所以用对称差分 + 跨度比值判轮廓。
+        vec2 uv = gl_FragCoord.xy / uViewport;
+        vec2 du = vec2(1.0 / uViewport.x, 0.0);
+        vec2 dv = vec2(0.0, 1.0 / uViewport.y);
+        float ndc_l = texture(uSceneDepth, uv - du).r;
+        float ndc_r = texture(uSceneDepth, uv + du).r;
+        float ndc_d = texture(uSceneDepth, uv - dv).r;
+        float ndc_u = texture(uSceneDepth, uv + dv).r;
+        // 重建不可信时**退回水平面**而不是「不偏移」：不偏移会让相邻像素一个扭一个不扭，
+        // 屏幕上直接变成 1 px 网格状的线框/鬼影（实测过）。退回 up 至少保持连续。
+        bool ok = (ndc_l < kBackgroundDepth) && (ndc_r < kBackgroundDepth) &&
+                  (ndc_d < kBackgroundDepth) && (ndc_u < kBackgroundDepth);
+        if (ok) {
+            float zl = LinearizeDepthNdc(ndc_l, uNear, uFar);
+            float zr = LinearizeDepthNdc(ndc_r, uNear, uFar);
+            float zd = LinearizeDepthNdc(ndc_d, uNear, uFar);
+            float zu = LinearizeDepthNdc(ndc_u, uNear, uFar);
+            // 2 px 跨度内的深度比 > 3 ⇒ 跨轮廓（两个不同表面），法向无意义。
+            float zmin = min(min(zl, zr), min(zd, zu));
+            float zmax = max(max(zl, zr), max(zd, zu));
+            ok = zmax < 3.0 * max(zmin, 1.0e-3);
+            if (ok) {
+                vec3 tx = CameraPosFromDepth(uv + du, zr) -
+                          CameraPosFromDepth(uv - du, zl);
+                vec3 ty = CameraPosFromDepth(uv + dv, zu) -
+                          CameraPosFromDepth(uv - dv, zd);
+                vec3 n_cam = cross(tx, ty);
+                ok = dot(n_cam, n_cam) > 1.0e-12;
+                if (ok) {
+                    n_cam = normalize(n_cam);
+                    // 朝向统一用**视线**判（不能用 n_cam.z：接近侧视的墙面会随机翻）。
+                    vec3 n_world = uCamRight * n_cam.x + uCamUp * n_cam.y + uCamFwd * n_cam.z;
+                    Ng = (dot(n_world, s.rd) > 0.0) ? -n_world : n_world;
+                }
+            }
+        }
+    }
+    // 背景面几乎与折射射线平行 ⇒ 交点对法向极敏感（远端会飞出屏幕）：退回水平面。
+    float t0_ng = dot(T0, Ng);
+    if (!(abs(t0_ng) > 0.3)) {
+        Ng = up;
+        t0_ng = dot(T0, up);
+    }
+    // s0 是「沿折射射线到背景面的距离」。视轴水下段 L_view 是它的同量级代理，
+    // 超过 2×L_view 基本意味着背景面平行于射线（薄物体/掠射墙），截断掉。
+    float s0 = clamp(l_view * dot(s.rd, Ng) / t0_ng, 0.0, 2.0 * l_view);
+    if (!(s0 > 0.0)) {
+        return vec3(0.0);
+    }
+    vec3 dQ = (dT - T0 * (dot(dT, Ng) / t0_ng)) * s0;
 
     // 雅可比在背景点 B 处（X_B = 相机 → B）。
     vec3 Xb = s.rd * s.t + T0 * s0;
