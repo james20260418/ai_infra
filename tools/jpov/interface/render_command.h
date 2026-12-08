@@ -2662,6 +2662,131 @@ struct PickQuery {
     float screen_y = 0.0f;
 };
 
+// ─────────────────────────────────────────────────────────────────────────
+// 云层（**产品接口**）：一种体积介质，走 WBO 透明累积 + 合成器
+// ─────────────────────────────────────────────────────────────────────────
+//
+// 与 `ParticleCloudCommand`（实验接口）的关系：那份是"我自己摆粒子"的调试口，
+// 会保留；**产品调用方只用这一份** —— 说清"云在哪、多厚、多实、风多大"，
+// 布局（几个团、多大、怎么拼）由渲染侧的建筑器决定。
+//
+// ## 物理模型
+//
+// 介质只有两个自由度（其余都是等价表达）：
+//   σ_t  消光系数（1/m）        σ_t = σ_s + σ_a
+//   A    单散射反照率            σ_s = A·σ_t，σ_a = (1−A)·σ_t     （云 ≈ 0.999~1.0）
+// 再加一个相函数各向异性 g（HG，云的强前向散射 = 银边）。
+//
+// 沿视线的辐射传输（单次散射 + 多次散射近似）：
+//   L = ∫ σ_s·[p(θ)·E_sun·T_sun(s) + p_amb·E_amb]·T(s)·D(s) ds
+//   T(s) = exp(−∫₀^s σ_t·ρ ds′)，  ρ ∈ [0,1] = 归一化密度（几何 × 形态 × 噪声）
+//   D(s) = 深度门（见下）、T_sun = 太阳方向的光学厚度（BSM 或逐点）
+// 多次散射用 3 阶 "octave" 近似（每阶 ×0.55 衰减 + 再散射），它决定云内部"透不透"。
+//
+// ## 为什么这几个量是"物理量"而不是旋钮
+//   · σ_t：云有多实（典型积云 0.02~0.05/m；卷云 0.004~0.012/m）
+//   · A：  吸收多少（纯水滴 ≈ 1.0；带沙尘/污染云降到 0.99）
+//   · g：  前向散射（0.8~0.9；g 越大银边越锐）
+//   · coverage / altitude / thickness：**几何**（云在哪、多大一片、多厚）
+//   · erosion / feature_scale / verticality：**形态语言**（花椰菜/丝缕/塔），
+//        不是物理量，但它们决定"密度场长什么样"，所以必须在这里暴露。
+//
+// ## 深度（云与山不能硬边）
+// 云和不透明几何的交界必须是**软的**：在 z_op ± w 内把密度连续融掉，
+//   w = max(soft_depth_m, 0.4% × z_op)   ← 大约 2~4 px
+// 逐**采样**施加（不是最后 alpha 一刀切），这样"云压在山上"是一条柔和融合带，
+// 而不是深度裁剪切出来的直线。t > z_op + w 的采样直接丢弃。
+//
+// ## 近场（穿云不许穿帮）
+// 相机贴近云面时把颜色推向单次散射的渐近色、alpha → 1（**白化**）：
+//   d_surface < near_fade_m     开始过渡
+//   d_surface < near_whiteout_m 完全白化
+// 不能"淡成透明"——那会在相机周围留一个随镜头移动的球形空洞，比穿帮更假。
+//
+// ## 排序与合成
+// 云是**普通透明层**：代表深度 = Σ(t·α)/Σα，交给合成器按深度排序（不能像水皮
+// 那样钉死最前——水皮必然是最近的界面，云不是）。
+// 层上限 4（`kMaxTransparentLayers`）：粒子 / 条带 / 水皮 / **云** 正好占满。
+// SSR（不透明与水面）都以 HDR 颜色为源 ⇒ 云层需要在 `opaque → SSR` 之间先
+// 预合成进 HDR（见设计文档）；本接口不暴露这个时序，由渲染侧决定。
+
+// 云的"型"：只给**默认倾向**（厚度/垂直比/侵蚀/消光），字段可逐项覆盖。
+// 与 UE5 体积云的 4 个 height profile 同构。
+enum class CloudType : int {
+    kCumulus = 0,        // 积云：平底圆顶、厚、边缘花椰菜
+    kStratocumulus = 1,  // 层积云：扁片成海、顶部波浪
+    kAltocumulus = 2,    // 高积云：中等厚度、带状
+    kCirrus = 3,         // 卷云：极薄、丝缕（各向异性）
+};
+
+// 一层的介质（物理量）。
+struct CloudMedium {
+    // 消光系数 σ_t（1/m）。云 0.02~0.05；卷云 0.004~0.012。
+    // > 0 由 Renderer CHECK 拦住（0 会让整层"不存在"，要关请用 enabled=false）。
+    float extinction_1pm = 0.030f;
+    // 单散射反照率 A ∈ (0,1]。纯水滴 ≈ 1.0（吸收可忽略）。
+    float single_scattering_albedo = 0.999f;
+    // HG 各向异性 g ∈ (−1,1)：0.8~0.9 = 强前向（银边）；负值 = 后向瓣。
+    float phase_g = 0.85f;
+    float phase_g_back = -0.25f;   // 双瓣 HG 的后向瓣（0 = 单瓣）
+    // 密度倍率（乘在 ρ 上）。1 = 用形态给的密度；<1 更透（卷云）。
+    float density = 1.0f;
+};
+
+// 一层云：几何 + 介质 + 形态 + 风 + 近场。
+struct CloudLayer {
+    // ── 几何（世界空间，y-up）──
+    CloudType type = CloudType::kStratocumulus;
+    float altitude_m = 2000.0f;    // 云底（凝结高度）
+    float thickness_m = 500.0f;    // 层厚
+    // 云量 0..1：**世界占地面积比**（不是画面白度）。0.3 稀疏 / 0.8 铺满。
+    float coverage = 0.55f;
+
+    // ── 介质 ──
+    CloudMedium medium;
+
+    // ── 形态（决定密度场，不是物理量）──
+    float feature_scale_m = 900.0f;  // 单个云团的特征半宽
+    float erosion = 0.70f;           // 0..1 侵蚀（花椰菜程度 / 边缘碎度）
+    float verticality = 0.45f;       // 高宽比：0.1 扁盘 … 0.9 塔
+    float brightness = 1.35f;        // 曝光补偿（受光面整体亮度）
+
+    // ── 风（吹向；层间可以不同 = 云海的高低层剪切）──
+    float wind_speed_ms = 9.0f;
+    float wind_dir_deg = 90.0f;      // 0 = +x，90 = +z
+    // 噪声各向异性：>1 沿风向拉长（卷云 3~6；其它 1）。
+    float aniso = 1.0f;
+
+    // ── 近场（穿云）──
+    // 到云面距离 < near_fade_m 开始白化，< near_whiteout_m 完全白化（=1）。
+    float near_fade_m = 400.0f;
+    float near_whiteout_m = 120.0f;
+
+    // ── 场的范围（场景摆放；不是介质属性）──
+    float field_radius_m = 16000.0f;   // 铺到多远
+    float field_azimuth_deg = 0.0f;    // 场中心方位（0 = +x）
+    float field_spread_deg = 360.0f;   // 方位张角（360 = 全向）
+};
+
+// 一帧的云（可多层：低层甲板 + 高层薄云）。
+struct CloudCommand {
+    std::vector<CloudLayer> layers;
+    bool enabled = true;             // false = 整条命令跳过（零开销）
+
+    // 软深度：与不透明面的过渡宽度（米）。0 = 关闭（硬切，仅调试用）。
+    // 实际宽度 = max(本值, 0.4% × z_op)，逐米随距离放大。
+    float soft_depth_m = 20.0f;
+
+    // 远场裁剪（米）：超过这个距离的云直接不画（逃逸地平线的雾霾由介质/雾负责）。
+    float max_distance_m = 60000.0f;
+
+    // 质量档（只影响成本，不改变物理语义）。
+    int  view_steps = 96;            // 视线采样数
+    bool bsm = false;                // 光空间阴影（≤16 个云盒；云海尺度默认关）
+
+    uint32_t seed = 0;               // 布局噪声种子（可复现）
+};
+
 // 一次拾取查询的结果（渲染时经 color-ID pass + glReadPixels 得到，
 // 落在 JPOV::last_pick()，供用户下帧 OneIteration 读取）。
 struct PickResult {
@@ -2805,6 +2930,11 @@ struct RenderCommandList {
     // 天球背景。有值时在 3D 物体之前绘制 HDR 环境贴图作为背景，
     // 姿态由 sun.direction 定死（无 sun 时用 HDRI 原方向）。
     std::optional<SkyCommand> sky;
+
+    // 云层（**产品接口**）：体积介质，走 WBO 透明累积 + 合成器。
+    // 只说"云在哪/多厚/多实/风多大"，布局由渲染侧决定。未设置 = 零开销。
+    // ⚠️ 接口先行：渲染侧在下一个 PR 接入（现在设了只会打一条 warning）。
+    std::optional<CloudCommand> cloud;
 
     // 水体（介质）。有值且 medium.enabled 时，合成趟（与雾同一个）沿视线积分
     // 「吸收 + 注入」。未设置 / enabled=false ⇒ 合成趟不因它而跑，零开销零回归。

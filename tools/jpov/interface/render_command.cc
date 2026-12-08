@@ -36,6 +36,7 @@ void RenderCommandList::Clear() {
     particles.clear();
     point_lights.clear();
     point_fogs.clear();
+    cloud.reset();            // 可选命令：跨帧不残留（否则下一帧还在画上一帧的云）
     object_use_default_color = false;
     translucent_strip4s.clear();
     translucent_strip8s.clear();

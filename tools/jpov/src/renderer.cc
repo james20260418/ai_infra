@@ -1733,6 +1733,13 @@ void Renderer::Render(const RenderCommandList& cmds,
             water_atten_ptr = &water_atten;
         }
 
+        // 云层（产品接口）：接口先行的 PR —— 渲染侧还没接线。
+        // 不静默失效：设了就给一条 warning（接入后删掉这段）。
+        if (cmds.cloud.has_value() && cmds.cloud->enabled) {
+            LOG_FIRST_N(WARNING, 1)
+                << "CloudCommand 已设置，但渲染侧尚未接入（接口先行）；本帧不画云层";
+        }
+
         // ---- 第 0.5 步：天光背景（有 sky 指令时）----
         // 先画程序化天光垫底（不写深度、不参与深度测试），3D 物体随后用深度覆盖。
         // 独立 shader program（sky），一帧一次 draw，与 object3d PBR 完全分开。
