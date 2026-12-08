@@ -58,6 +58,16 @@ tools/jpov/release_demos/
    - `--lang zh|en`：启动语言（便于一次出中英两张图）。
 10. **验收尺寸**：至少检查 1280x720、最小尺寸（如 900x600）、以及一个更大尺寸
     （如 1600x900）；中英文各一张；折叠/展开各一张。
+11. **教材化（每个 demo 也是用户照着改的样例）**：
+    - README 按 8 节模板写：一句话 / 画面里有什么 / 核心 20 行在哪 / 3 个「动手改一改」实验 /
+      参数表（物理含义+单位+默认）/ 「看到 X 说明 Y」排错表 / 已知边界 / 下一课（前置+后续）。
+    - 源码用 `// ★ 本 demo 的核心就这 20 行` 标出教学点；面板/相机等 `demo_kit` 部分
+      明确标注「照抄即可，不是本课内容」。
+    - 面板标签用**物理词 + 单位**（如「环境镜面强度 (0–1)」），实现词放注释。
+    - 一屏只讲一件事：多概念场景（如 water）用章节机位 + 面板分组隔离；
+      多层特效（如 particles）必须有单层开关。
+12. **美术统一**：中性灰 PBR + 一个强调色；地面材质三选一；天空用 skylight 的
+    noon/sunset 预设；相机 35–50° FOV + 固定 hero 机位。归档要像一套产品，不是测试场。
 
 ## 三、当前 demo
 
@@ -65,7 +75,8 @@ tools/jpov/release_demos/
 |---|---|---|
 | `skylight` | 标准天光 `SkyCommand`：浊度 / 日月方向 / 季节色温 / 月色 / 夜空 / IBL | [skylight/README.md](skylight/README.md) |
 
-**1.0 的完整清单、分批与验收口径见 [DEMO_LIST.md](DEMO_LIST.md)**（2026-12-08 草案，待拍板）。
+**1.0 的完整清单、场景设计、分批与教材化标准见
+[`docs/jpov_release_demo_design.md`](../docs/jpov_release_demo_design.md)**（2026-12-08 定稿）。
 新 demo 落地前先在那份文件里确认它属于哪一批、依赖哪些公共 API。
 
 ## 四、用法（以 skylight 为例，cwd = 仓库根）
@@ -90,7 +101,7 @@ output\release_demos\skylight\windows\skylight_demo.exe        # Windows
 
 ## 五、新增一个 demo 的步骤
 
-1. 在 [DEMO_LIST.md](DEMO_LIST.md) 里确认它在清单里、属于哪一批；
+1. 在 [demo 设计](../docs/jpov_release_demo_design.md) 里确认它在清单里、属于哪一批；
 2. 复制一个现成 demo 文件夹（如 `skylight/`），目录名改成新 demo 名；
 3. 源码改名为 `<demo 名>_demo.cc`，并把 `build_demo.sh` 顶部的
    `DEMO="<demo 名>"` 改掉（脚本靠它找源文件和产物名）；

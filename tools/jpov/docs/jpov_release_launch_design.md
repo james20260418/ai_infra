@@ -331,7 +331,7 @@ dist/
 ```
 jpov-<version>-<platform>-x86_64/
   include/jpov/jpov.h
-  include/jpov/interface/*.h        ← 22 个头的闭包（含 ui.h），include 已改写为 "jpov/interface/..."
+  include/jpov/interface/*.h        ← 25 个头的闭包（含 ui.h；2026-12-08 补 animation_clip/animation_sampler/skeleton_retarget），include 已改写为 "jpov/interface/..."
   lib/libjpov.a                     ← 合并后的单文件静态库（Linux ELF / Windows COFF）
   lib/pkgconfig/jpov.pc
   lib/cmake/jpov/jpovConfig.cmake
@@ -822,8 +822,8 @@ jpov-1.0.0/
 
 **待定（1.0 前必须拍板）**：1.0 的 demo 清单（目标 6~8 个）尚未定；首批 3 个只是模板，不是全部。
 发布前必须在 §8.5.8 列出最终清单，否则「替换大量 viewer」没有验收口径。
-→ **2026-12-08 起草：[`release_demos/DEMO_LIST.md`](../release_demos/DEMO_LIST.md)**
-（候选 15 个 / 1.0 选 8 个 / 三个待拍板问题），拍板后以那份文件为准。
+→ **2026-12-08 定稿：[`jpov_release_demo_design.md`](jpov_release_demo_design.md)**
+（14 个 demo / 三批 / 场景设计 / llvmpipe 预算 / viewer 覆盖映射 / 教材化标准）。
 
 **与 A/B 验收的接口**：
 
