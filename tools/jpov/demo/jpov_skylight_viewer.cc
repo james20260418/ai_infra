@@ -3754,6 +3754,76 @@ jpov::ParticleCloudCommand BuildRandomCloudSea(uint32_t seed, double view_theta)
 
 // ── 云型风格长廊：按 Danis 给的 4 张参考（团状/片状/稀疏/晚霞）配置 ──────────
 // 用的是**人类可读配置**（interface/cloud_config.h），不是手摆盒子。
+// ── 近距/穿云测试：相机离云面 1500 / 400 / 100 / 40 / 20 m，以及钻进云里 ──
+// 目的：第三人称跟拍飞机穿云时，"云在 20~100 m 还能不能看"。
+int RunCaptureCloudCloseup(const std::string& out_dir) {
+    JPOV::Config cfg;
+    cfg.title  = "JPOV — 云近距/穿云";
+    cfg.width  = jpov_skylight::kViewerWidth;
+    cfg.height = jpov_skylight::kViewerHeight;
+    cfg.headless = true;
+    cfg.fonts = {
+        {"fonts/NotoSansCJK-Regular.ttc", 0, jpov::kFontBuiltinCJK},
+        {"fonts/DejaVuSans.ttf",            0, jpov::kFontBuiltinLatin},
+    };
+    jpov_skylight::SkylightApp app(cfg);
+    app.SetShowPanel(false);
+    app.SetShowScene(false);
+    app.SetSmaa(true, 0.08f);
+    app.Init();
+
+    jpov::WindowInfo winfo;
+    winfo.width  = jpov_skylight::kViewerWidth;
+    winfo.height = jpov_skylight::kViewerHeight;
+    jpov::InputSnapshot input{};
+
+    app.deg_.turbidity = 2.8f;
+    app.deg_.daylight_season = 0.0f;
+    app.deg_.sun_elev_deg = 42.0f;
+    app.deg_.sun_azim_deg = 60.0f;
+
+    // 一朵云放在原点（相机轨道半径 = 到云心距离），半轴 300 m。
+    const float kR = 300.0f;
+    jpov::ParticleCloudCommand cmd;
+    cmd.shape = jpov::CloudParticleShape::kVolumeBox;
+    cmd.integrator = jpov::CloudIntegrator::kAnalyticCore;
+    cmd.sigma = 0.030f;
+    cmd.view_steps = 96;
+    cmd.noise_amp = 0.80f;
+    cmd.feature_m = 110.0f;
+    cmd.brightness = 1.40f;
+    {
+        jpov::CloudParticle p;
+        p.center = {0.0f, 0.0f, 0.0f};
+        p.radii = {kR, kR * 0.8f, kR * 0.9f};
+        p.density = 1.0f;
+        p.seed = 7.0f;
+        p.yaw = 1.0f;
+        p.tilt = 0.2f;
+        p.sun_visibility = 1.0f;
+        cmd.particles.push_back(p);
+    }
+    app.SetParticleCloud(cmd);
+
+    // 到**云面**的距离（负 = 已经钻进去）。
+    const float kSurface[] = {1500.0f, 400.0f, 100.0f, 40.0f, 20.0f, -80.0f};
+    for (float d : kSurface) {
+        app.view_ = jpov_viewer::DefaultView();
+        app.view_.phi = 0.0;
+        app.view_.theta = 0.0;
+        app.view_.R = kR + d;
+        char name[64];
+        std::snprintf(name, sizeof(name), "close_%+05.0fm", static_cast<double>(d));
+        const std::string path = out_dir + "/" + name + ".png";
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, path.c_str());
+        LOG(INFO) << "closeup at " << d << " m from surface (R=" << app.view_.R << ")";
+    }
+    app.ClearParticleCloud();
+    LOG(INFO) << "cloud closeup done: " << out_dir;
+    app.Finalize();
+    return 0;
+}
+
 int RunCaptureCloudStyles(const std::string& out_dir) {
     JPOV::Config cfg;
     cfg.title  = "JPOV — 云海风格（配置驱动）";
@@ -4151,6 +4221,7 @@ int main(int argc, char** argv) {
     std::string cloud_gallery_out_dir;    // --capture-cloud-gallery：形状/层叠长廊
     std::string cloud_sea_out_dir;        // --capture-cloud-sea：随机云海
     std::string cloud_style_out_dir;      // --capture-cloud-styles：4 种云型
+    std::string cloud_close_out_dir;      // --capture-cloud-closeup：近距/穿云
     int cloud_sea_count = 8;              // --cloud-sea-count
     uint32_t cloud_sea_seed = 20261208u;  // --cloud-sea-seed
     // 云海默认关 BSM：256²/48 步的光空间图在 30~50 km 尺度下 texel ≈ 200 m、
@@ -4260,6 +4331,8 @@ int main(int argc, char** argv) {
             bsm_out_dir = argv[i + 1];
         } else if (std::strcmp(argv[i], "--capture-cloud-gallery") == 0 && i + 1 < argc) {
             cloud_gallery_out_dir = argv[i + 1];
+        } else if (std::strcmp(argv[i], "--capture-cloud-closeup") == 0 && i + 1 < argc) {
+            cloud_close_out_dir = argv[i + 1];
         } else if (std::strcmp(argv[i], "--capture-cloud-styles") == 0 && i + 1 < argc) {
             cloud_style_out_dir = argv[i + 1];
         } else if (std::strcmp(argv[i], "--capture-cloud-sea") == 0 && i + 1 < argc) {
@@ -4294,6 +4367,9 @@ int main(int argc, char** argv) {
         } else if (std::strcmp(argv[i], "--outlier-strength") == 0 && i + 1 < argc) {
             outlier_strength = std::strtof(argv[i + 1], nullptr);
         }
+    }
+    if (!cloud_close_out_dir.empty()) {
+        return RunCaptureCloudCloseup(cloud_close_out_dir);
     }
     if (!cloud_style_out_dir.empty()) {
         return RunCaptureCloudStyles(cloud_style_out_dir);
