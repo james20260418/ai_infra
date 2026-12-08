@@ -441,6 +441,11 @@ public:
     // 折射实验：mask 黄色调试叠加（只影响显示，不改任何采样）。
     bool water_refraction_mask_debug_ = false;
     void SetWaterRefractionMaskDebug(bool on) { water_refraction_mask_debug_ = on; }
+    // 折射实验：水下背景折射（法线扰动的一阶导数模型）。scale = 1 ⇒ 物理量。
+    bool water_refraction_on_ = false;
+    float water_refraction_scale_ = 1.0f;
+    void SetWaterRefraction(bool on) { water_refraction_on_ = on; }
+    void SetWaterRefractionScale(float scale) { water_refraction_scale_ = scale; }
     // query 法线钳位开关（与 WaterCommand::ssr_clamp_normal_above_horizon 同义）
     bool water_ssr_clamp_normal_ = true;
     // 降采样倍率**只存 N（1..4）**，`resolution_scale = 1/N` 在唯一的消费点算。
@@ -1230,6 +1235,8 @@ public:
             w.ior = lab_water ? water_cfg_.ior : water_ior_;
             w.skin = water_skin_on_;
             w.refraction_mask_debug = water_refraction_mask_debug_;
+            w.refraction = water_refraction_on_;
+            w.refraction_scale = water_refraction_scale_;
             // 面板允许把 σ 全拖到 0；那等价于「没有介质」，不能让它撞 renderer 的 CHECK
             //（CHECK 是给 API 误用准备的，UI 不该能触发）。全 0 ⇒ 按关闭处理。
             const jpov::Vec3f sa = lab_water ? water_cfg_.sigma_a
@@ -1758,6 +1765,10 @@ private:
                 // 折射实验的 mask 调试：黄色 = 「水皮覆盖 且 水皮在实心背景之前」的像素。
                 ui_.Checkbox("折射 mask 调试（黄色）", &water_refraction_mask_debug_,
                              row(1, 16));
+                // 水下背景折射（法线扰动导数模型）：实测是几 px ~ 几十 px 的摆动。
+                ui_.Checkbox("水下折射（N 扰动导数）", &water_refraction_on_, row(0, 11));
+                ui_.SliderFloat("折射强度（1=物理量）", &water_refraction_scale_,
+                                row(1, 11), 0.0f, 4.0f, 2);
                 // 左列最后一格：水皮开关（与 row(0,1) 的「水体介质」正交）。
                 //   水皮 = 界面层 WBO（反射 / 透射 / 水面高光 / Snell 窗）；
                 //   介质 = 水下体积（吸收 + 单次散射注入）。

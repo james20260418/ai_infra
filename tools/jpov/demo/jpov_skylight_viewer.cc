@@ -2645,6 +2645,82 @@ int RunCaptureRefractionMask(const std::string& out_dir) {
     return 0;
 }
 
+// 水下背景折射的 A/B（场景 3）：同一时刻、同一机位，只切「折射开/关」与强度。
+// 判据：off 必须与改动前逐字节相同；on 的差异应集中在「水下实心」像素上
+// （池底/水下物体边缘会摆），水面以上/天空不动。
+// 用法：jpov_skylight_viewer --capture-refraction <out_dir>
+int RunCaptureRefraction(const std::string& out_dir) {
+    JPOV::Config cfg;
+    cfg.title = "JPOV — 水下折射（法线扰动导数，headless）";
+    cfg.width  = jpov_skylight::kViewerWidth;
+    cfg.height = jpov_skylight::kViewerHeight;
+    cfg.headless = true;
+    cfg.fonts = {
+        {"fonts/NotoSansCJK-Regular.ttc", 0, jpov::kFontBuiltinCJK},
+        {"fonts/DejaVuSans.ttf",            0, jpov::kFontBuiltinLatin},
+    };
+
+    jpov_skylight::SkylightApp app(cfg);
+    app.SetShowPanel(false);
+    app.SetWaterScene(true);
+    app.Init();
+    InstallScene(app);
+    InstallModels(app);
+    InstallPerson(app);
+    app.BuildWaterPeople();
+    app.deg_.turbidity       = jpov_skylight::kTurbidityDef;
+    app.deg_.daylight_season = 0.0f;
+    app.deg_.sun_elev_deg    = 45.0f;
+    app.deg_.sun_azim_deg    = 40.0f;
+    app.SetWaterMedium(true);
+    app.SetSlabDepth(5.0f);
+    app.SetWaterWaves(true);      // 没有波浪就没有法线扰动 ⇒ 没有折射偏移
+    app.SetWaterWaveTime(6.0f);   // 冻结时刻：差异只来自折射
+
+    jpov::WindowInfo winfo;
+    winfo.width  = jpov_skylight::kViewerWidth;
+    winfo.height = jpov_skylight::kViewerHeight;
+    jpov::InputSnapshot input{};
+
+    const float kPi = 3.14159265358979323846f;
+    struct Shot { const char* name; float phi_deg; float R; float theta_deg; };
+    // 两个机位：俯视（池底占画面大）与低角度（掠射，扰动最明显）。
+    const Shot shots[2] = {
+        {"cam35_26m", 35.0f, 26.0f, 34.0f},
+        {"cam18_16m", 18.0f, 16.0f, 34.0f},
+    };
+    for (const Shot& s : shots) {
+        app.view_ = jpov_viewer::DefaultView();
+        app.view_.phi   = s.phi_deg * kPi / 180.0f;
+        app.view_.theta = s.theta_deg * kPi / 180.0f;
+        app.view_.R     = s.R;
+        app.SetWaterRefraction(false);
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                    (out_dir + "/" + s.name + "_off.png").c_str());
+        app.SetWaterRefraction(true);
+        app.SetWaterRefractionScale(1.0f);
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                    (out_dir + "/" + s.name + "_on.png").c_str());
+        app.SetWaterRefractionScale(2.0f);
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                    (out_dir + "/" + s.name + "_on2x.png").c_str());
+        // 平坦水面（波幅 0 ⇒ N 恒朝上）：折射开/关必须逐字节相同 —— 模型的基准。
+        app.SetWaterWaveAmplitudeScale(0.0f);
+        app.SetWaterRefraction(false);
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                    (out_dir + "/" + s.name + "_flat_off.png").c_str());
+        app.SetWaterRefraction(true);
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                    (out_dir + "/" + s.name + "_flat_on.png").c_str());
+        app.SetWaterWaveAmplitudeScale(1.0f);
+        app.SetWaterRefraction(true);
+        LOG(INFO) << "capture: " << out_dir << "/" << s.name << "_{off,on,on2x,flat_off,flat_on}.png";
+    }
+    app.SetWaterRefraction(false);
+    app.Finalize();
+    return 0;
+}
+
 // 贴图坏点 A/B 拍摄（场景 6）：把一张真实照片贴在正对相机的 quad 上，注入椒盐坏点，
 // 同一张坏点图分别「关 / 开」LUT ⇒ 能直接看出修掉了什么、以及有没有误杀结构。
 //
@@ -2747,6 +2823,7 @@ int main(int argc, char** argv) {
     std::string sky_refract_out_dir;
     std::string water_ssr_out_dir;   // --capture-water-ssr：水皮 SSR 的 A/B（场景 4）
     std::string refraction_mask_out_dir;   // --capture-refraction-mask：mask 黄色叠加（场景 3）
+    std::string refraction_out_dir;        // --capture-refraction：折射 A/B（场景 3）
     std::string ocean_lab_out_dir;
     std::string ocean_lab_ui_out_dir;
     bool start_ocean_lab = false;   // --ocean-lab：直接进海面选型场（交互）
@@ -2838,6 +2915,8 @@ int main(int argc, char** argv) {
             water_ssr_out_dir = argv[i + 1];
         } else if (std::strcmp(argv[i], "--capture-refraction-mask") == 0 && i + 1 < argc) {
             refraction_mask_out_dir = argv[i + 1];
+        } else if (std::strcmp(argv[i], "--capture-refraction") == 0 && i + 1 < argc) {
+            refraction_out_dir = argv[i + 1];
         } else if (std::strcmp(argv[i], "--capture-ocean-lab-ui") == 0 && i + 1 < argc) {
             ocean_lab_ui_out_dir = argv[i + 1];
         } else if (std::strcmp(argv[i], "--ocean-config") == 0 && i + 1 < argc) {
@@ -2876,6 +2955,9 @@ int main(int argc, char** argv) {
     }
     if (!env_out_dir.empty()) {
         return RunCaptureEnv(env_out_dir);
+    }
+    if (!refraction_out_dir.empty()) {
+        return RunCaptureRefraction(refraction_out_dir);
     }
     if (!refraction_mask_out_dir.empty()) {
         return RunCaptureRefractionMask(refraction_mask_out_dir);

@@ -1163,6 +1163,12 @@ struct WaterCommand {
     // 只影响画面显示，不改变任何采样与合成结果；默认 false（零回归）。
     bool refraction_mask_debug = false;
 
+    // 实验：水下背景折射（法线扰动的一阶导数模型，Danis 2026-12-08）。
+    // 只在相机在水上、水皮 V2 时生效；默认 false ⇒ 完全走旧路径。
+    bool refraction = false;
+    // 整体强度（1 = 物理量）。物理推导见 src/water/water_refraction_derivative.h。
+    float refraction_scale = 1.0f;
+
     // 水的折射率。用于菲涅尔、全内反射临界角、太阳折射方向、界面增益。
     // 物理值：1.333（20°C 纯水）。取值必须 >= 1（1.0 = 无界面/调试值：不折弯、不反射）。
     float ior = 1.333f;

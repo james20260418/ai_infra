@@ -402,6 +402,7 @@ cc_library(
         "//tools/jpov/src/water:water_medium_math",   # 水体介质（场的第二个来源）
         "//tools/jpov/src/water:water_skin_renderer",  # 水皮（界面层）
         "//tools/jpov/src/water:water_skin_v2_renderer",  # 水皮 V2（多法线采样），与 V1 二选一
+        "//tools/jpov/src/water:water_refraction_warp",         # 背景 HDR 的折射重采样（实验）
         "//tools/jpov/src/water:water_refraction_warp_mask",    # 折射扭曲 mask（实验）
         "//tools/jpov/src/water:water_refraction_mask_overlay",  # mask 黄色调试叠加
         "//tools/jpov/src/strip:strip_renderer",
