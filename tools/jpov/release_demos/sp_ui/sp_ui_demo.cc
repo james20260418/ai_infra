@@ -104,10 +104,17 @@ public:
                            {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f});
         cmds->DrawObject3D(platform_mesh_, platform_material_, {0.0f, 0.12f, 0.0f},
                            {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f});
+        // 两个小方块 + 一堵矮墙：给画面一点层次和影子，不然只有一个方块太空。
+        cmds->DrawObject3D(cube_mesh_, platform_material_, {-1.35f, 0.42f, 0.9f},
+                           {0.0f, 1.0f, 0.0f}, {0.6f, 0.0f, 0.8f}, 0.42f);
+        cmds->DrawObject3D(cube_mesh_, platform_material_, {1.4f, 0.33f, -0.8f},
+                           {0.0f, 1.0f, 0.0f}, {-0.8f, 0.0f, 0.6f}, 0.30f);
+        cmds->DrawObject3D(platform_mesh_, platform_material_, {0.0f, 0.75f, -3.4f},
+                           {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, 1.25f);
         const float roughness = (state_.preset == 0) ? 0.85f
                                 : (state_.preset == 1) ? 0.35f : 0.05f;
         cube_material_ = jpov::PBRMaterial::SolidColorMR(
-            {0.72f, 0.72f, 0.74f, 1.0f}, state_.metallic, roughness);
+            {0.16f, 0.47f, 0.86f, 1.0f}, state_.metallic, roughness);
         // ★ 本 demo 的核心就这 20 行 ────────────────────────────────────────
         cmds->DrawObject3D(cube_mesh_, cube_material_, {0.0f, 0.84f, 0.0f},
                            {0.0f, 1.0f, 0.0f},
@@ -197,6 +204,14 @@ private:
         const float w = std::min(300.0f, winfo.width * 0.28f);
         const float x = winfo.width - w - 24.0f;
         const float card_h = w * 0.56f;
+
+        // 投影：一块无纹理的深色圆角板垫在下面，浮起来才像「同一套光」。
+        jpov::Plate2DCommand shadow;
+        shadow.pos = {x + 4.0f, 28.0f};
+        shadow.size = {w, card_h};
+        shadow.radius = 22.0f;
+        shadow.fill_color = {0.0f, 0.0f, 0.0f, 0.35f};
+        cmds->DrawPlate(shadow);
 
         jpov::Plate2DCommand card;
         card.pos = {x, 24.0f};
