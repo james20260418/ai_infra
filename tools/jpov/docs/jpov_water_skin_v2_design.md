@@ -60,7 +60,7 @@ V1 的近场着色函数 `ShadeAbove()`（`water_skin_shader.h`）本身是对�
 
 ```
 ① ResolveSurfaceForPixelCenter(scene, camera, pixel) -> (pos, N, t)   // 几何，唯一真状态
-② if occluded(t_plane, sceneDepth) discard                            // 可见性
+② if occluded(t, sceneDepth) discard                                  // 可见性（与①同一真交点）
 ③ (C, alpha) = mean_{i=0..S-1} Shade(N_i, rd; Lighting, ior)          // 着色，纯函数
    emit(C, alpha, t*alpha)                                            // WBO 三槽
 ```
