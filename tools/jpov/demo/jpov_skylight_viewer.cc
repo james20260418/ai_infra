@@ -1557,6 +1557,92 @@ int RunCaptureWaterSsr(const std::string& out_dir, const WaterSsrCaptureOpts& op
     return 0;
 }
 
+// 用法：jpov_skylight_viewer --capture-water-scene-hint <out_dir>
+//
+// 场景 3（水体）里水皮 SSR 的「高清喷雾（hint）」A/B（2026-12-08）。
+// 同一机位、同一冻结时刻，只切 `water.ssr.hint_enabled`：
+//   <shot>_ssr_off.png   水皮 SSR 关（纯天光探针）—— 参照
+//   <shot>_hint_off.png  水皮 SSR 开、hint 关（默认行为）
+//   <shot>_hint_on.png   水皮 SSR 开、hint 开（4 邻 Q 核并集重求交）
+// 判据：hint **只 refine 不发现** —— A==0（没有命中）的像素两张图必须逐字节相同；
+// 命中区域的倒影细节应更清晰（不再被 1/N 分辨率糊成块）。
+int RunCaptureWaterSceneHint(const std::string& out_dir) {
+    const float kPi = 3.14159265358979323846f;
+    JPOV::Config cfg;
+    cfg.title = "JPOV — 场景 3 水皮 SSR 喷雾 A/B（headless）";
+    cfg.width  = jpov_skylight::kViewerWidth;
+    cfg.height = jpov_skylight::kViewerHeight;
+    cfg.headless = true;
+    cfg.fonts = {
+        {"fonts/NotoSansCJK-Regular.ttc", 0, jpov::kFontBuiltinCJK},
+        {"fonts/DejaVuSans.ttf",            0, jpov::kFontBuiltinLatin},
+    };
+
+    jpov_skylight::SkylightApp app(cfg);
+    app.SetShowPanel(false);
+    app.SetShowScene(true);
+    app.SetWaterScene(true);
+    app.Init();
+    InstallScene(app);
+    InstallModels(app);
+    InstallPerson(app);
+    app.BuildWaterPeople();
+    // 波浪：水面法线来自波谱 ⇒ SSR 射线逐像素不同（平面水会退化成全屏同一方向）。
+    app.SetWaterWaves(true);
+    app.SetWaterWaveTime(/*wave_time_s=*/6.0f);   // 冻结时刻：三张图只差开关
+    // 可选：WATER_HINT_N=1..4 覆盖水皮 SSR 降采样倍率（默认 2）。N=1 是 hint 的
+    // 负向对照 —— 1:1 没有升采样损失，hint on/off 应几乎逐字节相同。
+    if (const char* v = std::getenv("WATER_HINT_N")) {
+        app.SetWaterSsrDownscaleN(std::strtof(v, nullptr));
+    }
+
+    jpov::WindowInfo winfo;
+    winfo.width  = jpov_skylight::kViewerWidth;
+    winfo.height = jpov_skylight::kViewerHeight;
+    jpov::InputSnapshot input{};
+
+    // 场景 3 可反射的东西：立柱（-8,-8，12 m）、三方块（±6,5 / 1,-6）、两棵树、三个人。
+    struct Shot { const char* name; float phi_deg; float theta_deg; float R; };
+    const Shot kShots[6] = {
+        // 交互默认机位（phi≈14°、theta=45°、R=9.5）：水线附近掠射，三方块全在画内。
+        {"cam14_default", 14.0f, 45.0f, 9.5f},
+        // 朝立柱：相机与立柱连线穿过原点 ⇒ 柱子倒影落在画面中央的水面上。
+        {"cam10_pillar",  10.0f, 225.0f, 22.0f},
+        // 朝高光方块（6, 5）：box 的亮面倒影最容易被"糊块"暴露。
+        {"cam11_box",     11.0f, 50.0f, 20.0f},
+        // 更掠射：SSR 最吃角度的一档（倒影被拉长、细节最多）。
+        {"cam5_graze",     5.0f, 45.0f, 16.0f},
+        // 贴水机位（相机高 ~0.6 m）：水面占满画面下半，倒影面积最大。
+        {"cam3_pillar_low", 3.0f, 225.0f, 12.0f},
+        {"cam3_box_low",    3.0f, 50.0f, 12.0f},
+    };
+
+    for (const Shot& s : kShots) {
+        app.view_ = jpov_viewer::DefaultView();
+        app.view_.phi = s.phi_deg * kPi / 180.0f;
+        app.view_.theta = s.theta_deg * kPi / 180.0f;
+        app.view_.R = s.R;
+
+        app.water_ssr_.enabled = false;
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                    (out_dir + "/" + s.name + "_ssr_off.png").c_str());
+
+        app.water_ssr_.enabled = true;
+        app.water_ssr_.hint_enabled = false;
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                    (out_dir + "/" + s.name + "_hint_off.png").c_str());
+
+        app.water_ssr_.hint_enabled = true;
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                    (out_dir + "/" + s.name + "_hint_on.png").c_str());
+        app.water_ssr_.hint_enabled = false;
+        LOG(INFO) << "capture: " << out_dir << "/" << s.name
+                  << "_{ssr_off,hint_off,hint_on}.png";
+    }
+    app.Finalize();
+    return 0;
+}
+
 int RunCaptureOceanReport(const std::string& out_dir, const std::string& config_path) {
     const float kPi = 3.14159265358979323846f;
     OceanConfig oc;
@@ -2696,6 +2782,7 @@ int main(int argc, char** argv) {
     std::string camera_cross_out_dir;
     std::string sky_refract_out_dir;
     std::string water_ssr_out_dir;   // --capture-water-ssr：水皮 SSR 的 A/B（场景 4）
+    std::string water_scene_hint_out_dir;   // --capture-water-scene-hint：场景 3 水皮 hint A/B
     std::string ocean_lab_out_dir;
     std::string ocean_lab_ui_out_dir;
     bool start_ocean_lab = false;   // --ocean-lab：直接进海面选型场（交互）
@@ -2785,6 +2872,8 @@ int main(int argc, char** argv) {
             ocean_lab_out_dir = argv[i + 1];
         } else if (std::strcmp(argv[i], "--capture-water-ssr") == 0 && i + 1 < argc) {
             water_ssr_out_dir = argv[i + 1];
+        } else if (std::strcmp(argv[i], "--capture-water-scene-hint") == 0 && i + 1 < argc) {
+            water_scene_hint_out_dir = argv[i + 1];
         } else if (std::strcmp(argv[i], "--capture-ocean-lab-ui") == 0 && i + 1 < argc) {
             ocean_lab_ui_out_dir = argv[i + 1];
         } else if (std::strcmp(argv[i], "--ocean-config") == 0 && i + 1 < argc) {
@@ -2823,6 +2912,9 @@ int main(int argc, char** argv) {
     }
     if (!env_out_dir.empty()) {
         return RunCaptureEnv(env_out_dir);
+    }
+    if (!water_scene_hint_out_dir.empty()) {
+        return RunCaptureWaterSceneHint(water_scene_hint_out_dir);
     }
     if (!water_ssr_out_dir.empty()) {
         WaterSsrCaptureOpts opt;
