@@ -2068,6 +2068,24 @@ void Renderer::Render(const RenderCommandList& cmds,
             unsigned int hdr_input_tex = color_tex_hdr_;
             unsigned int hdr_scene_depth_tex = scene_depth_tex_hdr_;
 
+        // 调试（2026-12-08）：把本帧**不透明场景**的视空间深度（MRT#1，R32F）原样落盘。
+        // 用法：JPOV_DUMP_SCENE_DEPTH=/path/depth.f32 ⇒ 文件头 "JPOVDEPTH W H\n" + 原始
+        // float32 行（行序 = 图像行序，左上起）。用于离线核对"这条射线到底命中了谁"。
+        if (const char* dump_path = std::getenv("JPOV_DUMP_SCENE_DEPTH")) {
+            std::vector<float> depth(static_cast<size_t>(fbo_3d_w) * fbo_3d_h, 0.0f);
+            GLint prev_pack = 4;
+            glGetIntegerv(GL_PACK_ALIGNMENT, &prev_pack);
+            glPixelStorei(GL_PACK_ALIGNMENT, 1);
+            glBindTexture(GL_TEXTURE_2D, hdr_scene_depth_tex);
+            glGetTexImage(GL_TEXTURE_2D, 0, GL_RED, GL_FLOAT, depth.data());
+            glPixelStorei(GL_PACK_ALIGNMENT, prev_pack);
+            if (FILE* f = std::fopen(dump_path, "wb")) {
+                std::fprintf(f, "JPOVDEPTH %d %d\n", fbo_3d_w, fbo_3d_h);
+                std::fwrite(depth.data(), sizeof(float), depth.size(), f);
+                std::fclose(f);
+            }
+        }
+
             // 是否运行体积雾合成：本帧有点状雾体才跑（零雾体时整段不来）。
             const bool run_fog = !cmds.point_fogs.empty();
             const bool has_strip_batches =
@@ -2270,6 +2288,28 @@ void Renderer::Render(const RenderCommandList& cmds,
                                 cmds.water->ssr_clamp_normal_above_horizon;
                             water_skin_v2_renderer_.DrawQuery(wsi, query_tuning);
                             const WaterSsrQueryTextures q = water_skin_v2_renderer_.query();
+                            // 调试：把水皮 SSR 的 query 深度（R32F，1 = 无查询）与视空间
+                            // 法线（RGBA16F）原样落盘，供离线核对"射线从哪出发、朝哪走"。
+                            if (const char* qd = std::getenv("JPOV_DUMP_WATER_QUERY")) {
+                                std::vector<float> dbuf(static_cast<size_t>(q.width) *
+                                                        q.height, 0.0f);
+                                glBindTexture(GL_TEXTURE_2D, q.depth_tex);
+                                glGetTexImage(GL_TEXTURE_2D, 0, GL_RED, GL_FLOAT, dbuf.data());
+                                if (FILE* f = std::fopen((std::string(qd) + ".depth").c_str(), "wb")) {
+                                    std::fprintf(f, "JPOVQ %d %d\n", q.width, q.height);
+                                    std::fwrite(dbuf.data(), sizeof(float), dbuf.size(), f);
+                                    std::fclose(f);
+                                }
+                                std::vector<float> nbuf(static_cast<size_t>(q.width) *
+                                                        q.height * 4, 0.0f);
+                                glBindTexture(GL_TEXTURE_2D, q.normal_tex);
+                                glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_FLOAT, nbuf.data());
+                                if (FILE* f = std::fopen((std::string(qd) + ".normal").c_str(), "wb")) {
+                                    std::fprintf(f, "JPOVQN %d %d\n", q.width, q.height);
+                                    std::fwrite(nbuf.data(), sizeof(float), nbuf.size(), f);
+                                    std::fclose(f);
+                                }
+                            }
 
                             SsrCamera ssr_cam;
                             ssr_cam.near_plane = cmds.camera.near;
@@ -2294,6 +2334,11 @@ void Renderer::Render(const RenderCommandList& cmds,
                             const SsrChainResult& ref = water_ssr_chain_.Render(
                                 wsrc, wqry, BuildSsrParams(cmds.water->ssr, ssr_cam));
                             wsi.ssr_reflection_tex = ref.reflection_tex;
+                            // 调试叠加图（抽样 / 单射线）：与实心 SSR 共用同一条
+                            // "tonemap 之后混合"通道。0 = 本帧没有 ⇒ 零回归。
+                            if (ref.hint_debug_tex != 0u) {
+                                ssr_hint_debug_tex = ref.hint_debug_tex;
+                            }
                             // 横向拉丝的依据 = query 的**法线**纹理（着色趟按样本算残差）。
                             // 只在开关打开时挂：关 = 着色趟不采样它 ⇒ 逐字节等于旧行为。
                             if (cmds.water->ssr_streak) {

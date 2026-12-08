@@ -1595,6 +1595,16 @@ int RunCaptureWaterSceneHint(const std::string& out_dir) {
     if (const char* v = std::getenv("WATER_HINT_N")) {
         app.SetWaterSsrDownscaleN(std::strtof(v, nullptr));
     }
+    // 可选：WATER_HINT_DEBUG=1 ⇒ 打开 hint 调试档 5（叠加图）。配合环境变量
+    //   SSR_HINT_DRAW_PX="x,y"（GL 坐标，左下原点）画**指定像素**的单条射线；
+    //   不设 DRAW_PX 时按 SSR_HINT_SAMPLE_STATE / SSR_HINT_SAMPLE 抽样。
+    //   叠加图由 tone map 之后混合，不受曝光影响；不改反射图本身。
+    const bool hint_debug = std::getenv("WATER_HINT_DEBUG") != nullptr;
+    // 可选：WATER_SSR_THICK=<px> 覆盖水皮 SSR 的厚度（SSR 像素）。诊断"射线穿过薄/近物体"
+    // 用：默认 6 px 在近距离会小于一格内的穿透深度 ⇒ 命中被判出局、射线继续往后打。
+    if (const char* v = std::getenv("WATER_SSR_THICK")) {
+        app.water_ssr_.thickness_pixels = std::strtof(v, nullptr);
+    }
 
     jpov::WindowInfo winfo;
     winfo.width  = jpov_skylight::kViewerWidth;
@@ -1629,13 +1639,16 @@ int RunCaptureWaterSceneHint(const std::string& out_dir) {
 
         app.water_ssr_.enabled = true;
         app.water_ssr_.hint_enabled = false;
+        app.water_ssr_.hint_debug = hint_debug ? 5 : 0;
         app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
                     (out_dir + "/" + s.name + "_hint_off.png").c_str());
 
         app.water_ssr_.hint_enabled = true;
+        app.water_ssr_.hint_debug = 0;   // hint_on 保持生产档（只有 off 那张带叠加）
         app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
                     (out_dir + "/" + s.name + "_hint_on.png").c_str());
         app.water_ssr_.hint_enabled = false;
+        app.water_ssr_.hint_debug = 0;
         LOG(INFO) << "capture: " << out_dir << "/" << s.name
                   << "_{ssr_off,hint_off,hint_on}.png";
     }

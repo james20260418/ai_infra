@@ -527,6 +527,29 @@ void SsrUpsample::BuildDebugOverlay(const Inputs& in, int ratio, int state) {
     const int w = in.full_w;
     const int h = in.full_h;
 
+    // 单射线调试：显式像素列表（`SSR_HINT_DRAW_PX`），跳过状态读回与筛选。
+    struct ForcedPx { int x; int y; };
+    std::vector<ForcedPx> forced;
+    if (const char* spec = std::getenv("SSR_HINT_DRAW_PX")) {
+        const char* cur = spec;
+        while (*cur != '\0') {
+            int fx = 0;
+            int fy = 0;
+            int used = 0;
+            if (std::sscanf(cur, "%d,%d%n", &fx, &fy, &used) == 2 && used > 0) {
+                if (fx >= 0 && fy >= 0 && fx < w && fy < h) {
+                    forced.push_back({fx, fy});
+                }
+                cur += used;
+            } else {
+                break;
+            }
+            while (*cur == ';' || *cur == ' ') {
+                ++cur;
+            }
+        }
+    }
+
     // ① 读回状态图（R8UI，1 字节/像素）。这是本档唯一的 CPU⇄GPU 往返，
     //    只在调试档发生；读回的是**本帧**刚画完的结果。
     state_readback_.assign(static_cast<size_t>(w) * h, 0);
@@ -563,7 +586,16 @@ void SsrUpsample::BuildDebugOverlay(const Inputs& in, int ratio, int state) {
     };
     std::vector<Cand> cand;
     cand.reserve(256);
-    for (int y = 0; y < h; ++y) {
+    if (!forced.empty()) {
+        // 强制像素：不做状态/材质筛选（调试的就是"本不该被选的像素"）。
+        for (const ForcedPx& fp : forced) {
+            cand.push_back({0u, fp.x, fp.y, 0});
+        }
+        if (static_cast<int>(cand.size()) > kDebugMaxObjects) {
+            cand.resize(kDebugMaxObjects);
+        }
+    }
+    for (int y = 0; y < h && forced.empty(); ++y) {
         for (int x = 0; x < w; ++x) {
             const unsigned char bits = state_readback_[static_cast<size_t>(y) * w + x];
             if (static_cast<int>(bits & 0x0fu) != state) {
@@ -702,6 +734,13 @@ const SsrUpsample::Outputs& SsrUpsample::Run(const Inputs& in) {
         } else {
             dbg_mode = 1;
         }
+    }
+    // 单射线调试：SSR_HINT_DRAW_PX="x,y[;x,y…]"（GL 坐标，左下原点）—— 直接按给定
+    // 像素画 [起点→命中]、命中点与 4 个 Q 核，跳过状态筛选与抽样。用于回答
+    // "这条射线为什么穿过了前景物体"，与抽样档共用同一张叠加图与绘制代码。
+    const bool forced_px = std::getenv("SSR_HINT_DRAW_PX") != nullptr;
+    if (forced_px) {
+        dbg_mode = 5;
     }
     if (const char* senv = std::getenv("SSR_HINT_SAMPLE_STATE")) {
         dbg_state = std::atoi(senv);
