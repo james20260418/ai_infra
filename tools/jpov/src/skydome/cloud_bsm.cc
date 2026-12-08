@@ -72,7 +72,9 @@ float SceneDensity(vec3 wp, float fp) {
     for (int i = 0; i < 16; ++i) {
         if (i >= uCloudCount) { break; }
         vec3 c = uCloudCenter[i].xyz;
-        vec3 r = uCloudRadii[i].xyz * 1.15;   // 与 CloudVolumeDensity 的 early-out 对齐
+        // 与运行时 march 盒一致：halo 会把可见外形推到 ~1.76×radii，
+        // 只剔到 1.15 会让 BSM 的密度场比画面上的云小一圈（阴影对不上）。
+        vec3 r = uCloudRadii[i].xyz * 1.8;
         if (abs(wp.x - c.x) > r.x || abs(wp.y - c.y) > r.y ||
             abs(wp.z - c.z) > r.z) {
             continue;
@@ -257,12 +259,27 @@ void CloudBsm::Build(const std::vector<CloudParticle>& clouds,
 
     // 深度范围必须覆盖**云群在太阳方向上的投影**，否则低太阳时 dTop 被 clamp，
     // 阴影会出现"贴住某一段"的条带/扇形伪影。
-    depth_range_ = std::max(depth_range_, need * 1.1f);
+    // ⚠️ 沿 L 的展开是 ±need_l（R = depth_range/2），所以 depth_range 必须是 **2×**；
+    //    旧写法 need*1.1 只覆盖 ±0.55·need —— 实测 g1 积云场云沿 L 分布
+    //    [-5911, +4607] m 而 R = 4500 m，两端的云整朵不在任何一条光程里。
+    float need_l = 0.0f;
+    for (const CloudParticle& c : clouds) {
+        const Vec3f d = Sub(c.center, centroid);
+        const float along = d.x() * L.x() + d.y() * L.y() + d.z() * L.z();
+        const float r = std::max(c.radii.x(), std::max(c.radii.y(), c.radii.z()));
+        need_l = std::max(need_l, std::abs(along) + r);
+    }
+    depth_range_ = std::max(depth_range_, 2.2f * need_l);
 
     glUseProgram(prog_);
     const int count = std::min(static_cast<int>(clouds.size()), kMaxClouds);
-    CHECK_LE(static_cast<int>(clouds.size()), kMaxClouds)
-        << "CloudBsm 目前最多支持 " << kMaxClouds << " 个云盒";
+    if (static_cast<int>(clouds.size()) > kMaxClouds) {
+        // 不 crash：云是"可以多画几个"的数据，不是 API 误用。多出来的盒子不参与
+        // 阴影（只影响它们自己/别人的暗部），画面仍可看。
+        LOG(WARNING) << "CloudBsm 只支持 " << kMaxClouds << " 个云盒，本次 "
+                     << clouds.size() << " 个，后 " << (clouds.size() - kMaxClouds)
+                     << " 个不参与阴影";
+    }
     for (int i = 0; i < count; ++i) {
         const CloudParticle& c = clouds[static_cast<size_t>(i)];
         const std::string ci = std::to_string(i);

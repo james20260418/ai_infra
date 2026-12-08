@@ -55,7 +55,9 @@ float CloudVolumeDensity(vec3 wp, vec3 center, vec3 radii, float feature_m,
     // ⚠️ 形状只占盒子的 78%：域扭曲会把轮廓推出 ~20%；若直接用盒子尺寸，
     // 超出部分会被 `|p|>1` 硬切成平面（画面上一刀切的直边）。
     vec3 p = (wp - center) / max(radii * 0.78, vec3(1.0));
-    if (any(greaterThan(abs(p), vec3(1.12)))) { return 0.0; }
+    // 早退界必须包住 halo 的最外缘：旧值 1.12 会把外裙切成一条笔直的平面边
+    //（可见外形最远 ~1.76×radii ⇒ |p| ≈ 2.26）。垂直方向 ≤ ~1.05。
+    if (abs(p.y) > 1.25 || dot(p.xz, p.xz) > 5.0) { return 0.0; }
     float h = p.y * 0.5 + 0.5;
 
     vec3 q = wp / max(feature_m, 1.0) +

@@ -135,6 +135,36 @@ void ParticleCloudRenderer::Draw(const ParticleCloudCommand& cmd,
                                     Vec3f(1.0f, 0.0f, 0.0f));
     const Vec3f up = CrossVec(right, forward);
 
+    // ── 保存调用方状态 ───────────────────────────────────────────────────
+    // 本趟会动：FBO/viewport/program（BSM Build）、depth test/mask、blend、cull、
+    // 以及 0..3 号纹理单元（BSM 的 4 张图）。全部原样还回去 —— 与其它 renderer
+    // 同一纪律，避免"云画完以后谁的纹理/混合被改了"这种跨模块隐式依赖。
+    GLint prev_fbo = 0;
+    GLint prev_viewport[4] = {0, 0, 0, 0};
+    GLint prev_program = 0;
+    GLint prev_active = GL_TEXTURE0;
+    GLint prev_bind[4] = {0, 0, 0, 0};
+    GLint prev_blend_src = GL_ONE;
+    GLint prev_blend_dst = GL_ZERO;
+    GLint prev_blend_eq = GL_FUNC_ADD;
+    GLint prev_depth_mask = GL_TRUE;
+    const GLboolean prev_blend = glIsEnabled(GL_BLEND);
+    const GLboolean prev_depth = glIsEnabled(GL_DEPTH_TEST);
+    const GLboolean prev_cull = glIsEnabled(GL_CULL_FACE);
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prev_fbo);
+    glGetIntegerv(GL_VIEWPORT, prev_viewport);
+    glGetIntegerv(GL_CURRENT_PROGRAM, &prev_program);
+    glGetIntegerv(GL_ACTIVE_TEXTURE, &prev_active);
+    for (int i = 0; i < 4; ++i) {
+        glActiveTexture(GL_TEXTURE0 + i);
+        glGetIntegerv(GL_TEXTURE_BINDING_2D, &prev_bind[i]);
+    }
+    glActiveTexture(static_cast<GLenum>(prev_active));
+    glGetIntegerv(GL_BLEND_SRC_RGB, &prev_blend_src);
+    glGetIntegerv(GL_BLEND_DST_RGB, &prev_blend_dst);
+    glGetIntegerv(GL_BLEND_EQUATION_RGB, &prev_blend_eq);
+    glGetIntegerv(GL_DEPTH_WRITEMASK, &prev_depth_mask);
+
     glUseProgram(prog_);
     glUniformMatrix4fv(glGetUniformLocation(prog_, "uViewProj"), 1, GL_FALSE, view_proj);
     glUniform3f(glGetUniformLocation(prog_, "uCamPos"),
@@ -221,16 +251,22 @@ void ParticleCloudRenderer::Draw(const ParticleCloudCommand& cmd,
         glBindVertexArray(0);
     }
 
+    // ── 还原调用方状态 ──
     for (int i = 0; i < 4; ++i) {
         glActiveTexture(GL_TEXTURE0 + i);
-        glBindTexture(GL_TEXTURE_2D, 0);
+        glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(prev_bind[i]));
     }
-    glActiveTexture(GL_TEXTURE0);
-
-    // 还原：调用方（Renderer）随后会重新打开深度测试/写。
-    glDisable(GL_BLEND);
-    glDepthMask(GL_TRUE);
-    glUseProgram(0);
+    glActiveTexture(static_cast<GLenum>(prev_active));
+    glBlendEquation(static_cast<GLenum>(prev_blend_eq));
+    glBlendFunc(static_cast<GLenum>(prev_blend_src),
+                static_cast<GLenum>(prev_blend_dst));
+    glDepthMask(prev_depth_mask != 0 ? GL_TRUE : GL_FALSE);
+    if (prev_blend != 0) { glEnable(GL_BLEND); } else { glDisable(GL_BLEND); }
+    if (prev_depth != 0) { glEnable(GL_DEPTH_TEST); } else { glDisable(GL_DEPTH_TEST); }
+    if (prev_cull != 0) { glEnable(GL_CULL_FACE); } else { glDisable(GL_CULL_FACE); }
+    glUseProgram(static_cast<GLuint>(prev_program));
+    glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(prev_fbo));
+    glViewport(prev_viewport[0], prev_viewport[1], prev_viewport[2], prev_viewport[3]);
 }
 
 }  // namespace jpov

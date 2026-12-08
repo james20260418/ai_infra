@@ -2714,6 +2714,9 @@ jpov::ParticleCloudCommand BuildParticleCloud(jpov::CloudParticleShape shape,
                  shape == jpov::CloudParticleShape::kLobedEroded) ? 12 : 8;
     if (layout == 1) { steps = 16; }
     cmd.view_steps = steps;
+    // 旧的隐式规则是 (shape>=4)?10:4；现在 sun_taps 是显式契约，这里保持一致。
+    cmd.sun_taps = (shape == jpov::CloudParticleShape::kEroded ||
+                    shape == jpov::CloudParticleShape::kLobedEroded) ? 10 : 4;
     cmd.noise_amp = 0.60f;    // 仅 eroded 用
     cmd.noise_scale = 0.9f;
     cmd.brightness = 1.0f;
@@ -3709,6 +3712,145 @@ int RunCaptureCloudscape(const std::string& out_dir) {
     return 0;
 }
 
+// ── 随机云海（2026-12-08）：一圈扁盒拼成连续云海 + 几座塔，随机光/随机机位 ──
+//
+// 目的不是"验收某个参数"，而是**看整体像不像云**：每次换一套随机种子，
+// 云量/高度/厚度/光照/视向全变。用法：
+//   --capture-cloud-sea <out_dir> [--cloud-sea-count N] [--cloud-sea-seed S]
+//
+// 布局约定：所有盒子绕相机一圈（方位等分 + 抖动），保证任意 theta 都在云里；
+// 海面层统一压在同一条高度带（1700~2100 m），塔从海面长出来。
+jpov::ParticleCloudCommand BuildRandomCloudSea(uint32_t seed, double view_theta) {
+    jpov::ParticleCloudCommand cmd;
+    cmd.shape = jpov::CloudParticleShape::kVolumeBox;
+    cmd.view_steps = 96;
+    cmd.use_bsm = false;   // 云海尺度下 BSM 的光空间图太粗（见 --cloud-sea-bsm）
+    CloudRng rng{seed};
+
+    cmd.sigma      = rng.Range(0.026f, 0.036f);
+    cmd.noise_amp  = rng.Range(0.75f, 0.92f);
+    // 特征尺度按云体比例走（~0.25~0.4 × 半宽）——太大就成"光滑馒头"，没有花椰菜细节。
+    cmd.feature_m  = rng.Range(130.0f, 240.0f);
+    cmd.brightness = rng.Range(1.30f, 1.55f);
+
+    // ⚠️ 云必须放在**相机视野内**：相机绕原点、看向原点，水平前方 = (−sinθ, 0, −cosθ)。
+    // 之前按 360° 均匀撒，60° 画幅只看到 1/6，画面当然是"零星几朵"。
+    const float st = static_cast<float>(std::sin(view_theta));
+    const float ct = static_cast<float>(std::cos(view_theta));
+    const jpov::Vec3f fwd   = {-st, 0.0f, -ct};
+    const jpov::Vec3f right = { ct, 0.0f, -st};
+
+    // 云场：距离对数均匀（近大远小）、横向铺开 ±45% 距离、视角 4°~18°。
+    const int n = 22 + static_cast<int>(rng.Next() * 5.0f);   // 22~26 朵（铺满）
+    for (int i = 0; i < n; ++i) {
+        const float dist = std::exp(rng.Range(std::log(6500.0f),
+                                              std::log(26000.0f)));
+        const float lateral = rng.Range(-0.45f, 0.45f) * dist;
+        const float elev = rng.Range(0.07f, 0.31f);          // 4°~18°
+        const float half_w = dist * rng.Range(0.045f, 0.085f);
+        jpov::CloudParticle p;
+        p.center = {fwd.x() * dist + right.x() * lateral,
+                    dist * std::tan(elev) + rng.Range(-50.0f, 50.0f),
+                    fwd.z() * dist + right.z() * lateral};
+        // 垂直别压太扁：0.5 以下会读成"飞碟/扁盘"（顶被削平）。
+        p.radii = {half_w,
+                   half_w * rng.Range(0.66f, 0.95f),
+                   half_w * rng.Range(0.85f, 1.15f)};
+        p.density = rng.Range(0.82f, 1.05f);
+        p.seed = rng.Next() * 97.0f;
+        cmd.particles.push_back(p);
+    }
+
+    // 2~3 朵"主角"：更近更大，给画面一个视觉锚点。
+    const int n_hero = 2 + static_cast<int>(rng.Next() * 2.0f);
+    for (int i = 0; i < n_hero; ++i) {
+        const float dist = rng.Range(5200.0f, 8200.0f);
+        const float lateral = rng.Range(-0.35f, 0.35f) * dist;
+        const float elev = rng.Range(0.10f, 0.22f);
+        const float half_w = dist * rng.Range(0.075f, 0.105f);
+        jpov::CloudParticle p;
+        p.center = {fwd.x() * dist + right.x() * lateral,
+                    dist * std::tan(elev),
+                    fwd.z() * dist + right.z() * lateral};
+        p.radii = {half_w, half_w * rng.Range(0.70f, 0.95f),
+                   half_w * rng.Range(0.90f, 1.20f)};
+        p.density = rng.Range(0.90f, 1.08f);
+        p.seed = rng.Next() * 97.0f;
+        cmd.particles.push_back(p);
+    }
+    return cmd;
+}
+
+int RunCaptureCloudSea(const std::string& out_dir, int count, uint32_t seed,
+                       bool use_bsm, int view_steps, bool tag_name) {
+    JPOV::Config cfg;
+    cfg.title  = "JPOV — 随机云海";
+    cfg.width  = jpov_skylight::kViewerWidth;
+    cfg.height = jpov_skylight::kViewerHeight;
+    cfg.headless = true;
+    cfg.fonts = {
+        {"fonts/NotoSansCJK-Regular.ttc", 0, jpov::kFontBuiltinCJK},
+        {"fonts/DejaVuSans.ttf",            0, jpov::kFontBuiltinLatin},
+    };
+    jpov_skylight::SkylightApp app(cfg);
+    app.SetShowPanel(false);
+    app.SetShowScene(false);
+    app.SetSmaa(true, 0.08f);
+    app.Init();
+
+    jpov::WindowInfo winfo;
+    winfo.width  = jpov_skylight::kViewerWidth;
+    winfo.height = jpov_skylight::kViewerHeight;
+    jpov::InputSnapshot input{};
+
+    for (int i = 0; i < count; ++i) {
+        const uint32_t shot_seed = seed + static_cast<uint32_t>(i) * 7919u;
+        CloudRng rng{shot_seed ^ 0x5bd1e995u};
+
+        // 相机：以仰视为主（云海铺在远处、画幅底部不露出地面）。
+        // 仰视 24°~36°：画幅底边始终在地平线之上 ⇒ 不出现 demo 的"灰色地板"
+        //（那是天空在地平线以下的填充色，与云无关，但会毁掉整张图）。
+        app.view_ = jpov_viewer::DefaultView();
+        // |φ| ≥ 30° ⇒ 画幅底边在地平线之上（不然底部会出现 demo 的"灰色地板"）。
+        // 下限 -0.54 rad（31°）：fov 60° ⇒ 画幅底边在 +1° 以上，不会露出地平线以下
+        // 的"地面填充色"（那会是一条 16 px 的暗横条，实测过一次）。
+        app.view_.phi   = static_cast<double>(rng.Range(-0.63f, -0.54f));
+        app.view_.theta = static_cast<double>(rng.Range(0.0f, 6.2831853f));
+        app.view_.R     = 12.0;
+
+        const float elev = rng.Range(7.0f, 38.0f);
+        const float azim = rng.Range(0.0f, 360.0f);
+        app.deg_.turbidity       = rng.Range(2.4f, 5.2f);
+        app.deg_.daylight_season = rng.Range(-0.35f, 0.35f);
+        app.deg_.sun_elev_deg    = elev;
+        app.deg_.sun_azim_deg    = azim;
+
+        jpov::ParticleCloudCommand cmd =
+            BuildRandomCloudSea(shot_seed, app.view_.theta);
+        cmd.use_bsm = use_bsm;
+        if (view_steps > 0) {
+            cmd.view_steps = view_steps;
+        }
+        ApplySunVisibility(&cmd, jpov_skylight::DirFromAngles(elev, azim),
+                           cmd.sigma);
+        app.SetParticleCloud(cmd);
+
+        char name[96];
+        const char* tag = tag_name ? (use_bsm ? "_bsm" : "_nobsm") : "";
+        std::snprintf(name, sizeof(name), "sea_%02d_e%02.0f_a%03.0f%s", i,
+                      static_cast<double>(elev), static_cast<double>(azim), tag);
+        const std::string path = out_dir + "/" + name + ".png";
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, path.c_str());
+        LOG(INFO) << "cloud sea " << i << ": " << name
+                  << " boxes=" << cmd.particles.size()
+                  << " sigma=" << cmd.sigma << " feature=" << cmd.feature_m;
+    }
+    app.ClearParticleCloud();
+    LOG(INFO) << "cloud sea capture done: " << out_dir;
+    app.Finalize();
+    return 0;
+}
+
 int RunCaptureParticleClouds(const std::string& out_dir) {
     JPOV::Config cfg;
     cfg.title  = "JPOV — 云体积粒子预实验（headless）";
@@ -3876,6 +4018,14 @@ int main(int argc, char** argv) {
     std::string volume_bench_out_dir;     // --bench-volume-clouds：成本扫谱
     std::string bsm_out_dir;              // --capture-bsm：层叠层云 before/after
     std::string cloud_gallery_out_dir;    // --capture-cloud-gallery：形状/层叠长廊
+    std::string cloud_sea_out_dir;        // --capture-cloud-sea：随机云海
+    int cloud_sea_count = 8;              // --cloud-sea-count
+    uint32_t cloud_sea_seed = 20261208u;  // --cloud-sea-seed
+    // 云海默认关 BSM：256²/48 步的光空间图在 30~50 km 尺度下 texel ≈ 200 m、
+    // 深度量化 ≈ 800 m，比云层厚度还粗 ⇒ 云内出现平行暗带（A/B 实测）。
+    // 要对比时用 --cloud-sea-bsm 1。
+    bool cloud_sea_bsm = false;           // --cloud-sea-bsm 0|1
+    int cloud_sea_steps = 0;              // --cloud-sea-steps（0 = 用生成器的默认）
     std::string outlier_photo_out_dir;
     float outlier_k = 3.0f;          // --outlier-k：MAD 倍数（小=激进）
     float outlier_floor = 0.04f;     // --outlier-floor：tol 的绝对下限（LDR luma）
@@ -3977,6 +4127,17 @@ int main(int argc, char** argv) {
             bsm_out_dir = argv[i + 1];
         } else if (std::strcmp(argv[i], "--capture-cloud-gallery") == 0 && i + 1 < argc) {
             cloud_gallery_out_dir = argv[i + 1];
+        } else if (std::strcmp(argv[i], "--capture-cloud-sea") == 0 && i + 1 < argc) {
+            cloud_sea_out_dir = argv[i + 1];
+        } else if (std::strcmp(argv[i], "--cloud-sea-count") == 0 && i + 1 < argc) {
+            cloud_sea_count = std::atoi(argv[i + 1]);
+        } else if (std::strcmp(argv[i], "--cloud-sea-bsm") == 0 && i + 1 < argc) {
+            cloud_sea_bsm = std::atoi(argv[i + 1]) != 0;
+        } else if (std::strcmp(argv[i], "--cloud-sea-steps") == 0 && i + 1 < argc) {
+            cloud_sea_steps = std::atoi(argv[i + 1]);
+        } else if (std::strcmp(argv[i], "--cloud-sea-seed") == 0 && i + 1 < argc) {
+            cloud_sea_seed = static_cast<uint32_t>(
+                std::strtoul(argv[i + 1], nullptr, 10));
         } else if (std::strcmp(argv[i], "--bench-volume-clouds") == 0 && i + 1 < argc) {
             volume_bench_out_dir = argv[i + 1];
         } else if (std::strcmp(argv[i], "--capture-volume-clouds") == 0 && i + 1 < argc) {
@@ -3996,6 +4157,10 @@ int main(int argc, char** argv) {
         } else if (std::strcmp(argv[i], "--outlier-strength") == 0 && i + 1 < argc) {
             outlier_strength = std::strtof(argv[i + 1], nullptr);
         }
+    }
+    if (!cloud_sea_out_dir.empty()) {
+        return RunCaptureCloudSea(cloud_sea_out_dir, cloud_sea_count, cloud_sea_seed,
+                                  cloud_sea_bsm, cloud_sea_steps, /*tag_name=*/true);
     }
     if (!cloud_gallery_out_dir.empty()) {
         return RunCaptureCloudGallery(cloud_gallery_out_dir);

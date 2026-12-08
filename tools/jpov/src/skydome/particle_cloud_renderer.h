@@ -63,32 +63,43 @@ out float vSeed;
 out vec3 vWorld;
 out float vVisibility;
 
+// march 盒相对 CloudParticle::radii 的放大系数（与 FS 的 kVolumeMarchScale 同值）。
+// 可见外形由 halo 决定，|wp-c| 最远 ~1.76×radii；四边形必须覆盖它。
+const float kVolumeMarchScale = 1.8;
+
 void main() {
     vec2 corner = vec2((gl_VertexID == 1 || gl_VertexID == 3) ? 1.0 : -1.0,
                        (gl_VertexID >= 2) ? 1.0 : -1.0);
-    vec3 rr = aRadiiDensity.xyz;
+    vec3 rr = aRadiiDensity.xyz * kVolumeMarchScale;
     vec2 half_size;
     if (uShape == 7) {
-        // 轴对齐盒：**透视**下的角向包围盒。
-        // 旧实现用「相机基上的支撑函数」当半宽 —— 那是正交投影的精确解；
-        // 透视下靠近相机的角张角远大于中心平面的支撑值，大扁盒（层积云）
-        // 会被 billboard 四边形的顶边**裁成一条直线**（云顶硬边的根因）。
+        // 轴对齐盒：**透视**下的角向包围盒（八角的角向范围投影到中心平面）。
+        // 两个必须处理的退化：
+        //   · 旧实现用「相机基上的支撑函数」当半宽 —— 正交投影才成立；
+        //     透视下近角张角更大，大扁盒会被四边形的顶边裁成一条直线。
+        //   · 只要有角点落在近平面内/相机后方，角向范围就是**无界**（覆盖全屏）；
+        //     旧实现直接 `continue` 掉这些角，于是算出一个偏小的四边形 ⇒
+        //     云上出现一条**矩形硬切边**（实测 g3/云海图右上角）。
         vec3 fwd = normalize(cross(uCamUp, uCamRight));
         float dc = dot(aCenter - uCamPos, fwd);
         float sx = 0.0;
         float sy = 0.0;
+        bool unbounded = false;
         for (int i = 0; i < 8; ++i) {
-            vec3 corner = aCenter + vec3((i & 1) == 0 ? -rr.x : rr.x,
-                                         (i & 2) == 0 ? -rr.y : rr.y,
-                                         (i & 4) == 0 ? -rr.z : rr.z);
-            vec3 v = corner - uCamPos;
+            vec3 c = aCenter + vec3((i & 1) == 0 ? -rr.x : rr.x,
+                                    (i & 2) == 0 ? -rr.y : rr.y,
+                                    (i & 4) == 0 ? -rr.z : rr.z);
+            vec3 v = c - uCamPos;
             float d = dot(v, fwd);
-            if (d > 1.0) {
-                sx = max(sx, abs(dot(v, uCamRight)) / d);
-                sy = max(sy, abs(dot(v, uCamUp)) / d);
+            if (d <= 1.0) {
+                unbounded = true;
+                break;
             }
+            sx = max(sx, abs(dot(v, uCamRight)) / d);
+            sy = max(sy, abs(dot(v, uCamUp)) / d);
         }
-        half_size = vec2(sx, sy) * max(dc, 1.0) * 1.06;
+        // 100 km 的四边形：任何视锥都会被它覆盖（顶点仍在相机前方 ⇒ 正常光栅化）。
+        half_size = unbounded ? vec2(1.0e5) : (vec2(sx, sy) * max(dc, 1.0) * 1.10);
     } else {
         half_size = vec2(max(max(rr.x, rr.y), rr.z) * 1.05);
     }
@@ -144,6 +155,12 @@ uniform vec4     uBsmCascade1;
 uniform float    uBsmDepthRange;
 
 const float kPi = 3.14159265358979;
+// 体积档的 march 盒相对 CloudParticle::radii 的放大系数。
+// 密度场的**可见外形**由 halo 决定：|wp-c| 最远可达 ~1.76×radii
+//（rn ≤ 1.32、halo_w ≤ 1.22、warp 位移 0.3），比 radii 本身还大。
+// march 盒（ray-box / billboard / BSM 剔除）必须把这段也包进来，否则
+// 云会在盒面被切出一条**笔直的平面边**。
+const float kVolumeMarchScale = 1.8;
 
 vec3 RotY(vec3 p, float a) {
     float c = cos(a), s = sin(a);
@@ -239,12 +256,17 @@ float SunOD(vec3 worldPos, float fp) {
     if (disc <= 0.0) { return 0.0; }
     float tExit = (-b + sqrt(disc)) / (2.0 * a);
     if (tExit <= 0.0) { return 0.0; }
-    int sun_steps = (uShape >= 4) ? 10 : 4;
+    // 采样数由命令给（uSunTaps），不再按形状硬编码。
+    int sun_steps = clamp(uSunTaps, 1, 10);
     float dt = tExit / float(sun_steps);
-    float fp_sun = fp * sqrt(a);   // world dt -> local 步长
+    // 带限：dt 是**世界米**，|d| = 局部单位/世界米 ⇒ 太阳步长的局部足迹 = dt·√a。
+    // （旧写法 fp·√a 把两个"每米"量相乘，实际小了 min_radius(400~900) 倍 ⇒ 太阳采样
+    //   去采未解析的高频，阴影出像素级噪点。）
+    float fp_sun = max(fp, dt * sqrt(a));
     float od = 0.0;
     for (int i = 0; i < sun_steps; ++i) {
-        od += DensityLocal(o + d * (dt * (float(i) + 0.5)), fp_sun) * dt;
+        // vDensity：与视线 march 的消光口径一致（缺了它，density<1 的云自阴影被放大 1/density 倍）。
+        od += DensityLocal(o + d * (dt * (float(i) + 0.5)), fp_sun) * vDensity * dt;
     }
     return od;
 }
@@ -291,25 +313,42 @@ float BsmOD(vec3 wp) {
 // 逐点太阳光程（n 个采样；n=10 是全量，n=5 是"只覆盖自身"的短程）。
 float SunTapsN(vec3 wp, float fp, int n) {
     const int kMax = 10;
-    // 覆盖整条弦：球直径 2R；1.5R 只能盖 75%，会系统性低估自阴影，
-    // 于是 BSM 的"额外量"在任何地方都为正 ⇒ 整朵云被默默压暗（A/B 光照不一致）。
-    float sun_step = max(max(vRadii.x, max(vRadii.y, vRadii.z)) * 2.2 /
-                         float(max(n, 1)), 1.0);
+    int taps = clamp(n, 1, kMax);
+    // 光程只覆盖 **wp → 盒外**（slab method）：旧实现把 n 个 tap 均匀撒在
+    // "整条盒弦"上（2·Σ|r·L|），对扁盒等于步长 1.5 km —— 460 m 厚的层云
+    // 只被采到 0~2 次 ⇒ 自阴影忽有忽无，画面上是**平行条带/放射状摩尔纹**。
+    vec3 box_r = vRadii * kVolumeMarchScale;
+    vec3 bp = (wp - vCenter) / box_r;
+    // 方向分量做 epsilon 钳制：1/0 在 GLSL 里是 inf，而 0*inf = NaN 会污染 min/max。
+    vec3 L = sign(uSunDir) * max(abs(uSunDir), vec3(1.0e-6));
+    // ⚠️ bp 是**归一化盒坐标**（半径 1），射线方向在该空间里是 L/box_r（逐分量）。
+    //    所以出盒距离 t = (±1 − bp) · box_r / L —— **必须乘 box_r**。
+    //    （漏了这一项：t_exit 小 box_r 倍 → sun_step 被 1 m 下限钳住 →
+    //      10 个 tap 只扫 10 m ⇒ od_short≈10 ⇒ 云的**自阴影整个消失**。）
+    vec3 tp = (vec3(1.0) - bp) * box_r / L;
+    vec3 tn = (-vec3(1.0) - bp) * box_r / L;
+    float t_exit = min(min(max(tp.x, tn.x), max(tp.y, tn.y)),
+                       max(tp.z, tn.z));
+    if (!(t_exit > 0.0)) { return 0.0; }
+    t_exit = min(t_exit, 1.0e5);
+    float sun_step = max(t_exit / float(taps), 1.0);
+    // 带限：太阳步长（米）换算成特征胞元数；比视线足迹粗时按粗的来。
+    float fp_taps = max(fp, sun_step / max(uFeatureM, 1.0));
     float od = 0.0;
     for (int k = 0; k < kMax; ++k) {
-        if (k >= n) { break; }
+        if (k >= taps) { break; }
         vec3 sp = wp + uSunDir * (sun_step * (float(k) + 0.5));
-        od += VolumeDensity(sp, fp) * sun_step;
+        // 乘 vDensity：与视线 march / BSM 的密度口径统一（否则 density<1 的云阴影过重）。
+        od += VolumeDensity(sp, fp_taps) * vDensity * sun_step;
     }
     return od;
 }
 
-float SunTaps(vec3 wp, float fp) { return SunTapsN(wp, fp, 10); }
-
 void VolumeMain() {
     vec3 rd = normalize(vWorld - uCamPos);
-    vec3 lo = vCenter - vRadii;
-    vec3 hi = vCenter + vRadii;
+    vec3 box_r = vRadii * kVolumeMarchScale;
+    vec3 lo = vCenter - box_r;
+    vec3 hi = vCenter + box_r;
     vec3 inv = 1.0 / rd;
     vec3 ta = (lo - uCamPos) * inv;
     vec3 tb = (hi - uCamPos) * inv;
@@ -321,7 +360,10 @@ void VolumeMain() {
 
     // 上限曾经是 48：大盒/掠视时步长可达 300 m，云顶 140 m 的淡出被整段跳过
     // ⇒ 轮廓变成一条 1 px 硬边。步数必须能随"盒内光程"增长。
-    int steps = clamp(uViewSteps, 6, 256);
+    // march 盒放大到 kVolumeMarchScale 后，步数必须**同比例**放大：
+    // 否则 dt 变大 ⇒ 带限 fp = dt/feature 跟着变粗 ⇒ FbmLod 把细节 octave 全砍掉，
+    // 云会从"絮状花椰菜"退化成光滑馒头（实测：同样 56 步，改盒后细节全丢）。
+    int steps = clamp(int(float(uViewSteps) * kVolumeMarchScale + 0.5), 6, 512);
     float dt = (tExit - tEnter) / float(steps);
     float jitter = Hash13(vec3(gl_FragCoord.xy, vSeed * 17.3 + 5.1));
 
@@ -348,24 +390,27 @@ void VolumeMain() {
         // 抖动 → 亮部发脏）；混合后亮部由短程 march 决定，BSM 只补 >2 OD 的额外遮蔽。
         float od_short = SunTapsN(wp, fp, uSunTaps);
         float od = od_short;
-        // 没有上游遮挡的云（vVisibility==1）完全不查 BSM ⇒ 单朵云逐字节不变。
-        if (uUseBsm != 0 && vVisibility < 0.999) {
+        // 上游遮挡只能有一个来源，否则是双重计数；而且 CPU 的 sun_visibility 是"硬"乘子
+        //（vis≈0 ⇒ 直射直接归零），会完全盖掉 BSM 的贡献（实测 A/B = 0 px）。
+        //   · BSM 开且查表在级联内 ⇒ 用 BSM（含自身 + 上游），sun_vis 置 1；
+        //   · BSM 关 / 查表越界 ⇒ 回退到 CPU 预计算的 sun_visibility。
+        float sun_vis = vVisibility;
+        if (uUseBsm != 0) {
             float od_bsm = BsmOD(wp);
             if (od_bsm >= 0.0) {
-                // BSM 只补"超出本地短程"的额外遮挡；受光面的自阴影仍由
-                // 5 点短程决定（纯 BSM 的 bilinear front/thickness 会让高光发脏）。
-                // 阈值 = "BSM 相对本地自阴影的容差"：
-                // 单朵云时两者本应相等，差异来自 ramp 的均匀密度假设；阈值太小会
-                // 把这点近似误差也当成"额外遮挡"，整朵云变暗。云间阴影的 OD 通常
-                // 是 15~30，所以 6 不会挡掉真正的跨云遮挡。
+                // BSM 只补"超出本地短程"的额外遮挡；受光面的自阴影仍由短程 march 决定
+                //（纯 BSM 的 bilinear front/thickness 会让高光发脏）。
+                // 阈值 6 = "BSM 相对本地自阴影的容差"：单朵云时两者本应相等，差异来自
+                // ramp 的均匀密度假设；云间阴影的 OD 通常 15~30，6 不会挡掉真正的跨云遮挡。
                 od += max(0.0, od_bsm - od_short - 6.0);
+                sun_vis = 1.0;
             }
         }
-        float Tsun = exp(-uSigma * od) * vVisibility;
+        float Tsun = exp(-uSigma * od) * sun_vis;
 
         float ms = 0.0;
         float att = 1.0;
-        float odx = od + (1.0 - vVisibility) * 40.0;
+        float odx = od + (1.0 - sun_vis) * 40.0;
         for (int k = 0; k < 3; ++k) {
             ms += att * exp(-uSigma * odx);
             odx *= 0.55;

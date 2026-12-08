@@ -1813,50 +1813,54 @@ void Renderer::Render(const RenderCommandList& cmds,
             glBindFramebuffer(GL_FRAMEBUFFER, fbo_3d_target);
             glViewport(0, 0, fbo_3d_w, fbo_3d_h);
 
-            // 云体积粒子（预实验）：天空垫底之后、不透明 3D 之前。
-            // 深度测试关 / 不写深度（云永远在远处）；粒子按距离从远到近排序。
-            if (cmds.particle_cloud.has_value() &&
-                !cmds.particle_cloud->particles.empty()) {
-                jpov::Vec3f cloud_sun_dir = jpov::Vec3f(0.0f, 1.0f, 0.0f);
-                jpov::Color cloud_sun_color = {1.0f, 1.0f, 1.0f, 1.0f};
-                if (cmds.sun.has_value()) {
-                    cloud_sun_dir = jpov::Vec3f(-cmds.sun->direction.x(),
-                                                -cmds.sun->direction.y(),
-                                                -cmds.sun->direction.z());
-                    cloud_sun_color = jpov::Color{
-                        cmds.sun->color.r * cmds.sun->intensity,
-                        cmds.sun->color.g * cmds.sun->intensity,
-                        cmds.sun->color.b * cmds.sun->intensity,
-                        1.0f};
-                }
-                jpov::Color cloud_ambient = {0.35f, 0.45f, 0.60f, 1.0f};
-                if (cmds.ambient.has_value()) {
-                    cloud_ambient = jpov::Color{
-                        cmds.ambient->color.r * cmds.ambient->intensity,
-                        cmds.ambient->color.g * cmds.ambient->intensity,
-                        cmds.ambient->color.b * cmds.ambient->intensity,
-                        1.0f};
-                }
-                float cloud_mvp[16];
-                Primitives3DRenderer::BuildMVP(cmds.camera, fbo_3d_w, fbo_3d_h,
-                                               cloud_mvp);
-                const float kDeg2Rad = 3.14159265358979323846f / 180.0f;
-                const float pixel_angle_rad =
-                    2.0f * std::tan(cmds.camera.fov * kDeg2Rad * 0.5f) /
-                    static_cast<float>(fbo_3d_h);
-                particle_cloud_renderer_.Draw(*cmds.particle_cloud, cmds.camera,
-                                              cloud_mvp, cloud_sun_dir,
-                                              cloud_sun_color, cloud_ambient,
-                                              pixel_angle_rad);
-            }
-
-            // 恢复 3D 物体所需的深度状态
+            // 恢复 3D 物体所需的深度状态（天空/探针把深度测试关了）。
             glEnable(GL_DEPTH_TEST);
             glDepthMask(GL_TRUE);
             glDepthFunc(GL_LESS);
             glEnable(GL_CULL_FACE);
             glCullFace(GL_BACK);
             glFrontFace(GL_CCW);
+        }
+
+        // 云体积粒子（预实验）：天空垫底之后、不透明 3D 之前。
+        // 深度测试关 / 不写深度（云永远在远处）；粒子按距离从远到近排序。
+        // ⚠️ 必须在 `cmds.sky` 块**外面**：云不依赖 sky 命令（没有天空也要能画），
+        //    也不能让云的开销被记进 sky pass（ScopedPass 的作用域）。
+        if (cmds.particle_cloud.has_value() &&
+            !cmds.particle_cloud->particles.empty()) {
+            glBindFramebuffer(GL_FRAMEBUFFER, fbo_3d_target);
+            glViewport(0, 0, fbo_3d_w, fbo_3d_h);
+            jpov::Vec3f cloud_sun_dir = jpov::Vec3f(0.0f, 1.0f, 0.0f);
+            jpov::Color cloud_sun_color = {1.0f, 1.0f, 1.0f, 1.0f};
+            if (cmds.sun.has_value()) {
+                cloud_sun_dir = jpov::Vec3f(-cmds.sun->direction.x(),
+                                            -cmds.sun->direction.y(),
+                                            -cmds.sun->direction.z());
+                cloud_sun_color = jpov::Color{
+                    cmds.sun->color.r * cmds.sun->intensity,
+                    cmds.sun->color.g * cmds.sun->intensity,
+                    cmds.sun->color.b * cmds.sun->intensity,
+                    1.0f};
+            }
+            jpov::Color cloud_ambient = {0.35f, 0.45f, 0.60f, 1.0f};
+            if (cmds.ambient.has_value()) {
+                cloud_ambient = jpov::Color{
+                    cmds.ambient->color.r * cmds.ambient->intensity,
+                    cmds.ambient->color.g * cmds.ambient->intensity,
+                    cmds.ambient->color.b * cmds.ambient->intensity,
+                    1.0f};
+            }
+            float cloud_mvp[16];
+            Primitives3DRenderer::BuildMVP(cmds.camera, fbo_3d_w, fbo_3d_h,
+                                           cloud_mvp);
+            const float kDeg2Rad = 3.14159265358979323846f / 180.0f;
+            const float pixel_angle_rad =
+                2.0f * std::tan(cmds.camera.fov * kDeg2Rad * 0.5f) /
+                static_cast<float>(fbo_3d_h);
+            particle_cloud_renderer_.Draw(*cmds.particle_cloud, cmds.camera,
+                                          cloud_mvp, cloud_sun_dir,
+                                          cloud_sun_color, cloud_ambient,
+                                          pixel_angle_rad);
         }
 
         // 先用当前 Camera 计算 MVP（Proj * View，不含 Model）。
