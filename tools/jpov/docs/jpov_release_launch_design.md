@@ -331,7 +331,7 @@ dist/
 ```
 jpov-<version>-<platform>-x86_64/
   include/jpov/jpov.h
-  include/jpov/interface/*.h        ← 22 个头的闭包（含 ui.h），include 已改写为 "jpov/interface/..."
+  include/jpov/interface/*.h        ← 25 个头的闭包（含 ui.h；2026-12-08 补 animation_clip/animation_sampler/skeleton_retarget），include 已改写为 "jpov/interface/..."
   lib/libjpov.a                     ← 合并后的单文件静态库（Linux ELF / Windows COFF）
   lib/pkgconfig/jpov.pc
   lib/cmake/jpov/jpovConfig.cmake
@@ -759,7 +759,8 @@ jpov-1.0.0/
 源码与截图也在里面。`demo_kit.h` 每个 demo 带一份副本（~200 行），不依赖 `demos/` 下的其他目录。
 用户不需要知道 dist 里还有别的 demo。
 
-**源目录约定**：新 demo 一律放 `tools/jpov/demos/<name>/`；现有的 `tools/jpov/demo/`
+**源目录约定**：新 demo 一律放 `tools/jpov/release_demos/<name>/`（2026-12-07 定名；本文早先写的
+`demos/` 是同一件事的旧叫法，以 `release_demos/` 为准）；现有的 `tools/jpov/demo/`
 是旧 viewer 的“工地”，两者不混用 —— 否则「哪些代码是样例、哪些是内部调试」迟早分不清。
 
 #### 8.5.5 资源解析规则（已有基础设施，直接沿用）
@@ -821,6 +822,8 @@ jpov-1.0.0/
 
 **待定（1.0 前必须拍板）**：1.0 的 demo 清单（目标 6~8 个）尚未定；首批 3 个只是模板，不是全部。
 发布前必须在 §8.5.8 列出最终清单，否则「替换大量 viewer」没有验收口径。
+→ **2026-12-08 定稿：[`jpov_release_demo_design.md`](jpov_release_demo_design.md)**
+（14 个 demo / 三批 / 场景设计 / llvmpipe 预算 / viewer 覆盖映射 / 教材化标准）。
 
 **与 A/B 验收的接口**：
 

@@ -21,6 +21,7 @@
 #ifndef JPOV_INTERFACE_ANIMATION_CLIP_H_
 #define JPOV_INTERFACE_ANIMATION_CLIP_H_
 
+#include <string>
 #include <vector>
 
 #include "tools/jpov/interface/skeleton_types.h"
@@ -56,6 +57,21 @@ struct FBXClip {
     float source_unit_meters = 1.0f;  // 源文件单位（metadata，见上；不参与消费方计算）。
     std::vector<SkeletonPose> frames;  // 原始全帧位姿，长度 = 这一段动画的帧数。
 };
+
+// 读取 .fbx → FBXClip（CPU，GL-free；不碰 GL，不要求 Init()）。
+//
+// 与 `LoadGltfSkeleton` 同为“外部资产 → JPOV CPU 容器”的**公共加载入口**：
+// 发布包（dist）里的消费者靠这两个函数拿骨架/动画，不需要 src/ 的内部头。
+//
+// 语义（与 src/fbx_loader.h 同源，不在这里重解释）：
+//   - 长度量在加载边界换算成**米**（Mixamo 厘米源 ×0.01）；出去之后全链路只有米。
+//   - 帧内每骨旋转 = 相对 bind 的**增量**（FBX Lcl Rotation 语义），不重采样、不插值。
+//   - 失败返回 false（可用 LOG 看到原因），*out 不被修改。
+//
+// Pre-condition: out != nullptr。
+// 典型用法：LoadFbxAnimation → SampleClipPose（animation_sampler.h）→
+//           BodyRetargetPose（skeleton_retarget.h）→ JPOV::RegisterSkeleton。
+bool LoadFbxAnimation(const std::string& path, FBXClip* out);
 
 }  // namespace jpov
 

@@ -3,7 +3,7 @@
 
 布局 B（2026-12-07 Danis 拍板）:
   dist/include/jpov/jpov.h
-  dist/include/jpov/interface/<22 个公共头>
+  dist/include/jpov/interface/<25 个公共头>
 即**保留 interface 层级**，而不是把所有头拍平到 jpov/ 下。
 
 同时把仓库内包含路径 `#include "tools/jpov/interface/x.h"` 改写成
@@ -57,6 +57,20 @@ def main() -> None:
     walk("include/jpov/jpov.h")
     # 入口 2：即时模式 UI（demo 面板要用；jpov.h 不 include 它，但它是公共接口）。
     walk("interface/ui.h")
+
+    # 公共「能力」头必须可达 —— 否则头文件写着公共 API，dist 消费者却 include 不到。
+    # 2026-12-08 的动画 API 就是这么漏的：animation_clip/sampler/retarget 三个头
+    # 一直存在，但不在 jpov.h 的闭包里，打包时被静默跳过。
+    # （water_config.h 仍是已知缺口，见 docs/jpov_release_demo_design.md §10；
+    #   补进去时把它加到这个列表，让漏打包变成硬失败。）
+    required = [
+        ("interface/animation_clip.h", "FBXClip / LoadFbxAnimation"),
+        ("interface/animation_sampler.h", "SampleClipPose"),
+        ("interface/skeleton_retarget.h", "BodyRetargetPose"),
+    ]
+    missing = [f"{rel}（{what}）" for rel, what in required if rel not in seen]
+    if missing:
+        fail("公共能力头没进 dist 闭包（jpov.h 少 include？）:\n  " + "\n  ".join(missing))
 
     for rel in closure:
         src = os.path.join(root, rel)
