@@ -41,6 +41,20 @@ bazel build //tools/jpov:jpov_demo.exe --config=windows
 # 产物在 bazel-bin/tools/jpov/jpov_demo.exe
 ```
 
+### 对外功能 demo（demos）
+
+`tools/jpov/release_demos/` 放**成熟能力的对外 demo**（从开发期 viewer 迁移过来）：
+每个 demo 一个文件夹，自带 `build_demo.sh` 作为**唯一入口** —— 默认先
+`export_dist.sh` 出最新发布包，再用它编译 Linux + Windows（`--no-export` 复用现成包）。
+源码单文件、只 include `dist/` 的公共头，静态链接 `libjpov.a`，不经过 Bazel。
+
+```bash
+./tools/jpov/release_demos/skylight/build_demo.sh        # 出包 + 编双平台
+output/release_demos/skylight/linux/skylight_demo        # 直接运行（需要 DISPLAY/WSLg）
+```
+
+详见 [release_demos/README.md](release_demos/README.md)。
+
 ## 平台支持
 
 | 平台 | 状态 | 说明 |
