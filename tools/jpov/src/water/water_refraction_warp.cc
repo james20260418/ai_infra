@@ -34,6 +34,9 @@ uniform vec2 uViewport;      // 3D FBO 尺寸（像素偏移 → uv）
 // water_refraction_nofold.h，这里与它同源）；2 = 简单版：位移梯度上限（≤0.7 px/px）。
 uniform int uNoFold;
 uniform float uNoFoldMinDet;   // 抗折叠阈值（Jacobian 行列式下限；0.05 = 压到 5%）
+// 跨轮廓淡出：源像素背景深度与命中点背景深度差太多 ⇒ 这次采样跨过了另一个表面
+// （同一物体被搬走一份 = 分身）。把位移平滑降到 0，让画面被拉伸而不是复制。
+uniform int uSeamFade;
 layout(location = 0) out vec4 oColor;
 layout(location = 1) out float oDepth;
 
@@ -75,6 +78,16 @@ void main() {
         }
         off *= s;
     }
+    if (uSeamFade != 0 && refr.z > 0.5) {
+        float z_src = texture(uBgDepth, uv).r;
+        float z_hit = texture(uBgDepth, clamp(uv + off / uViewport, vec2(0.0), vec2(1.0))).r;
+        // 天空（1.0）与任何深度都算「跨轮廓」；两者都在前景时按相对差判。
+        float rel = 1.0;
+        if (z_src < 0.999999 && z_hit < 0.999999) {
+            rel = abs(z_hit - z_src) / max(min(z_src, z_hit), 1.0e-4);
+        }
+        off *= 1.0 - smoothstep(0.05, 0.30, rel);
+    }
     vec2 bg_uv = uv;
     if (refr.z > 0.5) {
         // 越界直接 clamp 回屏幕（Danis 2026-12-08：第一版不管连续性/过渡）。
@@ -108,7 +121,7 @@ void WaterRefractionWarp::Finalize() {
 
 void WaterRefractionWarp::Draw(unsigned int bg_color_tex, unsigned int bg_depth_tex,
                                unsigned int refr_tex, unsigned int warp_mask_tex, int w,
-                               int h, int no_fold, float no_fold_min_det) {
+                               int h, int no_fold, float no_fold_min_det, int seam_fade) {
     CHECK(shader_mgr_ != nullptr) << "WaterRefractionWarp::Init 未调用";
     CHECK_NE(bg_color_tex, 0u);
     CHECK_NE(bg_depth_tex, 0u);
@@ -157,6 +170,7 @@ void WaterRefractionWarp::Draw(unsigned int bg_color_tex, unsigned int bg_depth_
                 static_cast<float>(w), static_cast<float>(h));
     glUniform1i(shader_mgr_->GetUniform(prog_, "uNoFold"), no_fold);
     glUniform1f(shader_mgr_->GetUniform(prog_, "uNoFoldMinDet"), no_fold_min_det);
+    glUniform1i(shader_mgr_->GetUniform(prog_, "uSeamFade"), seam_fade);
     glDrawArrays(GL_TRIANGLES, 0, 3);
     glUseProgram(0);
 

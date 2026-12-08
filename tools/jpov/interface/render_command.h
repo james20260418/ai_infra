@@ -1172,6 +1172,9 @@ struct WaterCommand {
     int refraction_no_fold = 0;
     // 抗折叠阈值（Jacobian 行列式下限）。0.05 = 面积压到 5% 才动手；越大越强。
     float refraction_no_fold_min_det = 0.05f;
+    // 跨轮廓淡出（1 = 开）：采样跨过另一张表面时把位移平滑降到 0，
+    // 保证「一个物体最多变形、不会分身」。默认开。
+    bool refraction_seam_fade = true;
 
     // 水的折射率。用于菲涅尔、全内反射临界角、太阳折射方向、界面增益。
     // 物理值：1.333（20°C 纯水）。取值必须 >= 1（1.0 = 无界面/调试值：不折弯、不反射）。

@@ -82,9 +82,10 @@ void WboTarget::Ensure(const WboTargetSpec& spec) {
         CreateTexture(kWboSlotDepth, GL_R32F, GL_RED, false);
     }
     if (spec.with_refraction) {
-        // 折射查找坐标恒 NEAREST：插值会造出一个不存在的命中点。
-        // RGBA16F：xy = 目标 uv；z = 有效（0/1）；w 预留。
-        CreateTexture(kWboSlotRefraction, GL_RGBA16F, GL_RGBA, false);
+        // LINEAR：位移场是平滑的量，插值只会在资格边界上给出「半个偏移」——
+        // 那正是我们要的过渡（NEAREST 会让边界变成一条硬边，画面被劈开）。
+        // RGBA16F：xy = 像素偏移；z = 有效（0/1）；w 预留。
+        CreateTexture(kWboSlotRefraction, GL_RGBA16F, GL_RGBA, true);
     }
 
     glGenFramebuffers(1, &fbo_);

@@ -446,6 +446,7 @@ public:
     float water_refraction_scale_ = 1.0f;
     int water_refraction_no_fold_ = 0;   // 0=关 1=Jacobian 2=梯度上限
     float water_refraction_no_fold_min_det_ = 0.05f;   // 行列式下限（越大越强）
+    bool water_refraction_seam_fade_ = true;           // 跨轮廓淡出（防分身）
     void SetWaterRefraction(bool on) { water_refraction_on_ = on; }
     void SetWaterRefractionScale(float scale) { water_refraction_scale_ = scale; }
     void SetWaterRefractionNoFold(int mode) { water_refraction_no_fold_ = mode; }
@@ -1243,6 +1244,7 @@ public:
             w.refraction_scale = water_refraction_scale_;
             w.refraction_no_fold = water_refraction_no_fold_;
             w.refraction_no_fold_min_det = water_refraction_no_fold_min_det_;
+            w.refraction_seam_fade = water_refraction_seam_fade_;
             // 面板允许把 σ 全拖到 0；那等价于「没有介质」，不能让它撞 renderer 的 CHECK
             //（CHECK 是给 API 误用准备的，UI 不该能触发）。全 0 ⇒ 按关闭处理。
             const jpov::Vec3f sa = lab_water ? water_cfg_.sigma_a
@@ -1785,6 +1787,9 @@ private:
                     ui_.SliderFloat("抗折叠阈值（越大越强）",
                                     &water_refraction_no_fold_min_det_,
                                     row(1, 12), 0.01f, 0.99f, 2);
+                    // 跨轮廓淡出：保证「物体最多变形、不分身」。
+                    ui_.Checkbox("跨轮廓淡出（防分身）", &water_refraction_seam_fade_,
+                                 row(1, 15));
                 }
                 // 左列最后一格：水皮开关（与 row(0,1) 的「水体介质」正交）。
                 //   水皮 = 界面层 WBO（反射 / 透射 / 水面高光 / Snell 窗）；

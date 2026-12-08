@@ -39,9 +39,10 @@ public:
     // no_fold：0 = 关；1 = Jacobian 行列式限幅；2 = 位移梯度上限（0.7 px/px）。
     // no_fold_min_det：Jacobian 行列式下限（0.05 = 压到 5% 面积才限幅；越大越强）。
     // Pre-condition: Init 已调用；四个纹理非 0；w/h 与目标视口一致。
+    // seam_fade：1 = 跨轮廓处把位移平滑淡到 0（防「分身」，只留变形）。
     void Draw(unsigned int bg_color_tex, unsigned int bg_depth_tex,
               unsigned int refr_tex, unsigned int warp_mask_tex, int w, int h,
-              int no_fold, float no_fold_min_det);
+              int no_fold, float no_fold_min_det, int seam_fade);
 
 private:
     ShaderManager* shader_mgr_ = nullptr;

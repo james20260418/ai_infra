@@ -1023,8 +1023,10 @@ void Renderer::EnsureRefrWarpMask(int width, int height) {
     glBindTexture(GL_TEXTURE_2D, refr_warp_mask_tex_);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_R16F, width, height, 0,
                  GL_RED, GL_FLOAT, nullptr);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    // LINEAR（不是 NEAREST）：mask 是 0/1 的资格图，但在 warp 里当门用 —— 边界上
+    // 线性插值把「扭 / 不扭」变成连续的过渡带，否则一条像素宽的硬边会把物体劈成两半。
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     glBindTexture(GL_TEXTURE_2D, 0);
@@ -2556,7 +2558,8 @@ void Renderer::Render(const RenderCommandList& cmds,
                         color_tex_hdr_bgcopy_, hdr_scene_depth_tex, refr_tex,
                         refr_warp_mask_tex_, fbo_3d_w, fbo_3d_h,
                         cmds.water->refraction_no_fold,
-                        cmds.water->refraction_no_fold_min_det);
+                        cmds.water->refraction_no_fold_min_det,
+                        cmds.water->refraction_seam_fade ? 1 : 0);
                     // warp 改了 FBO / viewport / draw buffers ⇒ 恢复合成器要求的现场。
                     glBindFramebuffer(GL_FRAMEBUFFER, fbo_hdr_);
                     glViewport(0, 0, fbo_3d_w, fbo_3d_h);
