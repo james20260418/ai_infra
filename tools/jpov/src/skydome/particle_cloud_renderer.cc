@@ -182,7 +182,8 @@ void ParticleCloudRenderer::Draw(const ParticleCloudCommand& cmd,
         glGetIntegerv(GL_FRAMEBUFFER_BINDING, &saved_fbo);
         glGetIntegerv(GL_VIEWPORT, saved_viewport);
         bsm_.Build(cmd.particles, sun, cam.position, cmd.noise_amp,
-                   cmd.feature_m, cmd.bsm_extent0, cmd.bsm_depth_range);
+                   cmd.feature_m, cmd.bsm_extent0, cmd.bsm_depth_range,
+                   cmd.aniso, cmd.aniso_dir);
         glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(saved_fbo));
         glViewport(saved_viewport[0], saved_viewport[1], saved_viewport[2],
                    saved_viewport[3]);
@@ -214,6 +215,10 @@ void ParticleCloudRenderer::Draw(const ParticleCloudCommand& cmd,
                 std::max(pixel_angle_rad, 1.0e-6f));
     glUniform1f(glGetUniformLocation(prog_, "uFeatureM"),
                 std::max(cmd.feature_m, 1.0f));
+    glUniform2f(glGetUniformLocation(prog_, "uAnisoDir"),
+                cmd.aniso_dir.x(), cmd.aniso_dir.z());
+    glUniform1f(glGetUniformLocation(prog_, "uAniso"),
+                std::max(cmd.aniso, 1.0f));
 
     // BSM uniforms + 纹理单元 0..3（每级 2 张：两段云）。
     glUniform1i(glGetUniformLocation(prog_, "uUseBsm"), cmd.use_bsm ? 1 : 0);

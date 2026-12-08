@@ -58,6 +58,8 @@ uniform vec4  uCloudCenter[16];
 uniform vec4  uCloudRadii[16];
 uniform vec4  uCloudMisc[16];   // (density, seed, feature_m, unused)
 uniform float uNoiseAmp;
+uniform vec2  uAnisoDir;
+uniform float uAniso;
 
 vec3 BsmRight(vec3 L) {
     vec3 ref = (abs(L.y) < 0.9) ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
@@ -81,7 +83,7 @@ float SceneDensity(vec3 wp, float fp) {
         }
         float d = CloudVolumeDensity(wp, uCloudCenter[i].xyz, uCloudRadii[i].xyz,
                                      uCloudMisc[i].z, uCloudMisc[i].y,
-                                     uNoiseAmp, fp);
+                                     uNoiseAmp, fp, uAnisoDir, uAniso);
         sum += d * uCloudMisc[i].x;
     }
     return sum;
@@ -209,7 +211,9 @@ void CloudBsm::Build(const std::vector<CloudParticle>& clouds,
                      float noise_amp,
                      float feature_m,
                      float extent0,
-                     float depth_range) {
+                     float depth_range,
+                     float aniso,
+                     const Vec3f& aniso_dir) {
     CHECK(initialized_) << "CloudBsm::Build: 未 Init";
     if (clouds.empty()) { return; }
     EnsureTargets();
@@ -294,6 +298,8 @@ void CloudBsm::Build(const std::vector<CloudParticle>& clouds,
     glUniform1f(glGetUniformLocation(prog_, "uNoiseAmp"), noise_amp);
     glUniform3f(glGetUniformLocation(prog_, "uSunDir"), L.x(), L.y(), L.z());
     glUniform1f(glGetUniformLocation(prog_, "uDepthRange"), depth_range_);
+    glUniform2f(glGetUniformLocation(prog_, "uAnisoDir"), aniso_dir.x(), aniso_dir.z());
+    glUniform1f(glGetUniformLocation(prog_, "uAniso"), std::max(aniso, 1.0f));
 
     glDisable(GL_DEPTH_TEST);
     glDepthMask(GL_FALSE);

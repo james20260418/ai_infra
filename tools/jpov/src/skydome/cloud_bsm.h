@@ -45,7 +45,9 @@ public:
                float noise_amp,
                float feature_m,
                float extent0,
-               float depth_range);
+               float depth_range,
+               float aniso,
+               const Vec3f& aniso_dir);
 
     unsigned int tex0(int cascade) const;
     unsigned int tex1(int cascade) const;

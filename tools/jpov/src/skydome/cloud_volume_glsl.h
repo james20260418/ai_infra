@@ -50,8 +50,12 @@ float FbmLod(vec3 p, float fp, int octaves) {
 }
 
 // u：local 单位球空间；fp：每个采样在 local 单位下跨过的距离（带限用）。
+// aniso_dir / aniso：沿 aniso_dir 把**噪声坐标**拉长 aniso 倍（1 = 各向同性）。
+//   卷云/丝缕必须靠它：各向同性 fbm 只能给出"白道道"，拉长后才有纤维感。
+//   ⚠️ 它作用在噪声坐标（q.xz）上，不改变云的包围盒 —— 盒子仍按 radii 走。
 float CloudVolumeDensity(vec3 wp, vec3 center, vec3 radii, float feature_m,
-                            float seed, float noise_amp, float fp) {
+                            float seed, float noise_amp, float fp,
+                            vec2 aniso_dir, float aniso) {
     // ⚠️ 形状只占盒子的 78%：域扭曲会把轮廓推出 ~20%；若直接用盒子尺寸，
     // 超出部分会被 `|p|>1` 硬切成平面（画面上一刀切的直边）。
     vec3 p = (wp - center) / max(radii * 0.78, vec3(1.0));
@@ -60,7 +64,17 @@ float CloudVolumeDensity(vec3 wp, vec3 center, vec3 radii, float feature_m,
     if (abs(p.y) > 1.25 || dot(p.xz, p.xz) > 5.0) { return 0.0; }
     float h = p.y * 0.5 + 0.5;
 
-    vec3 q = wp / max(feature_m, 1.0) +
+    // 各向异性：把垂直于 aniso_dir 的分量放大 ⇒ 噪声沿 aniso_dir 被拉长。
+    vec2 rel = wp.xz;
+    const float kAnisoMin = 0.05;
+    if (aniso > 1.0 && dot(aniso_dir, aniso_dir) > kAnisoMin) {
+        vec2 d = normalize(aniso_dir);
+        vec2 perp = vec2(-d.y, d.x);
+        float along = dot(rel, d);
+        float across = dot(rel, perp);
+        rel = d * along + perp * (across * aniso);
+    }
+    vec3 q = vec3(rel.x, wp.y, rel.y) / max(feature_m, 1.0) +
              vec3(seed * 13.0, seed * 7.0, seed * 3.0);
 
     // ① 低频域扭曲：让整体轮廓不是圆柱/椭球（这一条决定"像不像一朵"）。

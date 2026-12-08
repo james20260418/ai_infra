@@ -46,6 +46,7 @@
 #include "tools/jpov/include/jpov/jpov.h"
 #include "tools/jpov/demo/skylight_scene.h"
 #include "tools/jpov/demo/skylight_viewer_app.h"
+#include "tools/jpov/interface/cloud_config.h"
 #include "tools/jpov/demo/viewer_render_preference.h"
 #include "tools/jpov/demo/view_config.h"
 #include "tools/jpov/interface/skeleton_types.h"
@@ -3093,36 +3094,6 @@ int RunBenchVolumeClouds(const std::string& out_dir) {
     return 0;
 }
 
-// 层叠扁长层云：3 层，层间留空隙 —— 专门用来体现 BSM 的 before/after。
-// 局部 10 点光程采样看不到上层（每层只有 440 m 厚）；BSM 会沿太阳方向
-// 穿过**所有**层，把上层的光学厚度压到下层上。
-jpov::ParticleCloudCommand BuildStratusStackScene(uint32_t seed) {
-    jpov::ParticleCloudCommand cmd;
-    cmd.shape = jpov::CloudParticleShape::kVolumeBox;
-    cmd.sigma = 0.030f;
-    cmd.view_steps = 48;
-    cmd.noise_amp = 0.55f;
-    cmd.feature_m = 320.0f;
-    cmd.brightness = 1.55f;
-
-    CloudRng rng{seed};
-    struct Layer { float y; float rx; float ry; float rz; float density; };
-    const Layer layers[] = {
-        {1800.0f, 7200.0f, 240.0f, 7200.0f, 1.00f},
-        {2350.0f, 6800.0f, 210.0f, 6800.0f, 0.95f},
-        {2900.0f, 6400.0f, 250.0f, 6400.0f, 0.90f},
-    };
-    for (const Layer& l : layers) {
-        jpov::CloudParticle p;
-        p.center = {0.0f, l.y, -6200.0f};
-        p.radii = {l.rx, l.ry, l.rz};
-        p.density = l.density;
-        p.seed = rng.Next() * 97.0f;
-        cmd.particles.push_back(p);
-    }
-    return cmd;
-}
-
 // 多朵小团：专门用来单独验证 BSM（形状沿用之前的体积档小云）。
 // 刻意摆一朵**更高、在太阳上游**的小云，让它的影子落在下游的大云上 ——
 // 这样 OFF/ON 的唯一差别就是 BSM。
@@ -3781,6 +3752,164 @@ jpov::ParticleCloudCommand BuildRandomCloudSea(uint32_t seed, double view_theta)
     return cmd;
 }
 
+// ── 云型风格长廊：按 Danis 给的 4 张参考（团状/片状/稀疏/晚霞）配置 ──────────
+// 用的是**人类可读配置**（interface/cloud_config.h），不是手摆盒子。
+int RunCaptureCloudStyles(const std::string& out_dir) {
+    JPOV::Config cfg;
+    cfg.title  = "JPOV — 云海风格（配置驱动）";
+    cfg.width  = jpov_skylight::kViewerWidth;
+    cfg.height = jpov_skylight::kViewerHeight;
+    cfg.headless = true;
+    cfg.fonts = {
+        {"fonts/NotoSansCJK-Regular.ttc", 0, jpov::kFontBuiltinCJK},
+        {"fonts/DejaVuSans.ttf",            0, jpov::kFontBuiltinLatin},
+    };
+    jpov_skylight::SkylightApp app(cfg);
+    app.SetShowPanel(false);
+    app.SetShowScene(false);
+    app.SetSmaa(true, 0.08f);
+    app.Init();
+
+    jpov::WindowInfo winfo;
+    winfo.width  = jpov_skylight::kViewerWidth;
+    winfo.height = jpov_skylight::kViewerHeight;
+    jpov::InputSnapshot input{};
+
+    struct Style {
+        const char* name;
+        jpov::cloud::CloudSeaConfig cloud;
+        float sun_elev_deg;
+        float sun_azim_deg;
+        float turbidity;
+        float season;
+        double view_phi;
+        double view_theta;
+    };
+    auto mk = [](jpov::cloud::CloudType t) {
+        jpov::cloud::CloudSeaConfig c;
+        c.type = t;
+        return c;
+    };
+    std::vector<Style> styles;
+
+    {   // ① 团状：积云场（平底 + 圆顶 + 花椰菜边）
+        Style s{"a_cumulus", mk(jpov::cloud::CloudType::kCumulus),
+                46.0f, 62.0f, 2.6f, 0.0f, -0.52, 0.35};
+        s.cloud.altitude_m = 1750.0f;
+        s.cloud.thickness_m = 1400.0f;
+        s.cloud.coverage = 0.55f;
+        s.cloud.feature_scale_m = 760.0f;
+        s.cloud.verticality = 0.70f;
+        s.cloud.erosion = 0.80f;
+        s.cloud.extinction_1pm = 0.030f;
+        s.cloud.brightness = 1.35f;
+        s.cloud.field_radius_m = 11000.0f;
+        s.cloud.max_puffs = 40;
+        s.cloud.layer_count = 2;
+        s.cloud.layer_spread = 0.30f;
+        s.cloud.layer_altitude_step_m = 1500.0f;
+        styles.push_back(s);
+    }
+    {   // ② 片状：层积云云海（扁、成片、顶部起伏）
+        Style s{"b_sheet", mk(jpov::cloud::CloudType::kStratocumulus),
+                14.0f, 118.0f, 4.2f, -0.1f, -0.610, 0.0};
+        s.cloud.altitude_m = 2000.0f;
+        s.cloud.thickness_m = 420.0f;
+        s.cloud.coverage = 0.88f;
+        s.cloud.feature_scale_m = 1500.0f;
+        s.cloud.verticality = 0.16f;
+        s.cloud.erosion = 0.45f;
+        s.cloud.extinction_1pm = 0.026f;
+        s.cloud.brightness = 1.30f;
+        s.cloud.field_radius_m = 20000.0f;
+        s.cloud.max_puffs = 40;
+        s.cloud.layer_count = 2;
+        s.cloud.layer_spread = 0.22f;
+        s.cloud.layer_altitude_step_m = 2600.0f;
+        styles.push_back(s);
+    }
+    {   // ③ 稀疏：高空卷云 + 稀疏云块
+        Style s{"c_sparse", mk(jpov::cloud::CloudType::kCirrus),
+                6.0f, 96.0f, 5.0f, 0.15f, -0.620, 0.15};
+        s.cloud.altitude_m = 3600.0f;
+        s.cloud.thickness_m = 220.0f;
+        s.cloud.coverage = 0.42f;
+        s.cloud.feature_scale_m = 3000.0f;
+        s.cloud.verticality = 0.09f;
+        s.cloud.erosion = 0.60f;
+        s.cloud.extinction_1pm = 0.014f;
+        s.cloud.density = 0.9f;
+        s.cloud.brightness = 1.25f;
+        s.cloud.field_radius_m = 20000.0f;
+        s.cloud.max_puffs = 30;
+        s.cloud.layer_count = 2;
+        s.cloud.layer_spread = 0.35f;
+        s.cloud.layer_altitude_step_m = 1400.0f;
+        s.cloud.aniso = 4.0f;
+        styles.push_back(s);
+    }
+    {   // ④ 晚霞：高积云带（薄、横向、暖光透边）
+        Style s{"d_sunset", mk(jpov::cloud::CloudType::kAltocumulus),
+                5.0f, 168.0f, 5.0f, 0.25f, -0.590, 0.9};
+        s.cloud.altitude_m = 3000.0f;
+        s.cloud.thickness_m = 380.0f;
+        s.cloud.coverage = 0.62f;
+        s.cloud.feature_scale_m = 1500.0f;
+        s.cloud.verticality = 0.18f;
+        s.cloud.erosion = 0.55f;
+        s.cloud.extinction_1pm = 0.018f;
+        s.cloud.brightness = 1.50f;
+        s.cloud.field_radius_m = 16000.0f;
+        s.cloud.max_puffs = 34;
+        s.cloud.layer_count = 2;
+        s.cloud.layer_spread = 0.30f;
+        s.cloud.layer_altitude_step_m = 1900.0f;
+        styles.push_back(s);
+    }
+
+    for (size_t i = 0; i < styles.size(); ++i) {
+        Style st = styles[i];
+        st.cloud.seed = 20261208u + static_cast<uint32_t>(i) * 977u;
+        app.deg_.turbidity = st.turbidity;
+        app.deg_.daylight_season = st.season;
+        app.deg_.sun_elev_deg = st.sun_elev_deg;
+        app.deg_.sun_azim_deg = st.sun_azim_deg;
+        app.view_ = jpov_viewer::DefaultView();
+        app.view_.phi = st.view_phi;
+        app.view_.theta = st.view_theta;
+        app.view_.R = 12.0;
+
+        // 云场放在镜头正前方 ±55°（作者通常只关心"画得到的那一片"）。
+        // 相机在 (sinθ,·,cosθ)，看向原点 ⇒ 视线方位 = atan2(−cosθ, −sinθ)。
+        // （这里曾经写成 θ+180°，差了 90°：云全跑到画面左边去了。）
+        const double kRad2Deg = 180.0 / 3.14159265358979323846;
+        st.cloud.field_center_az_deg = static_cast<float>(
+            std::atan2(-std::cos(st.view_theta), -std::sin(st.view_theta)) * kRad2Deg);
+        st.cloud.field_spread_deg = 110.0f;
+
+        jpov::cloud::CloudQuality q;
+        q.view_steps = 96;
+        q.bsm = false;
+        jpov::ParticleCloudCommand cmd;
+        jpov::cloud::CloudReadout ro;
+        jpov::cloud::BuildCloudSea(st.cloud, q, /*time_s=*/0.0, &cmd, &ro);
+        ApplySunVisibility(&cmd, jpov_skylight::DirFromAngles(st.sun_elev_deg,
+                                                              st.sun_azim_deg),
+                           cmd.sigma);
+        app.SetParticleCloud(cmd);
+
+        LOG(INFO) << "style " << st.name << ": puffs=" << ro.puffs
+                  << " coverage_actual=" << ro.coverage_actual
+                  << " top=" << ro.layer_top_m << "m bsm=" << ro.bsm_active;
+        const std::string path = out_dir + "/" + st.name + ".png";
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, path.c_str());
+    }
+    app.ClearParticleCloud();
+    LOG(INFO) << "cloud styles done: " << out_dir;
+    app.Finalize();
+    return 0;
+}
+
 int RunCaptureCloudSea(const std::string& out_dir, int count, uint32_t seed,
                        bool use_bsm, int view_steps, bool tag_name, bool analytic) {
     JPOV::Config cfg;
@@ -4021,6 +4150,7 @@ int main(int argc, char** argv) {
     std::string bsm_out_dir;              // --capture-bsm：层叠层云 before/after
     std::string cloud_gallery_out_dir;    // --capture-cloud-gallery：形状/层叠长廊
     std::string cloud_sea_out_dir;        // --capture-cloud-sea：随机云海
+    std::string cloud_style_out_dir;      // --capture-cloud-styles：4 种云型
     int cloud_sea_count = 8;              // --cloud-sea-count
     uint32_t cloud_sea_seed = 20261208u;  // --cloud-sea-seed
     // 云海默认关 BSM：256²/48 步的光空间图在 30~50 km 尺度下 texel ≈ 200 m、
@@ -4130,6 +4260,8 @@ int main(int argc, char** argv) {
             bsm_out_dir = argv[i + 1];
         } else if (std::strcmp(argv[i], "--capture-cloud-gallery") == 0 && i + 1 < argc) {
             cloud_gallery_out_dir = argv[i + 1];
+        } else if (std::strcmp(argv[i], "--capture-cloud-styles") == 0 && i + 1 < argc) {
+            cloud_style_out_dir = argv[i + 1];
         } else if (std::strcmp(argv[i], "--capture-cloud-sea") == 0 && i + 1 < argc) {
             cloud_sea_out_dir = argv[i + 1];
         } else if (std::strcmp(argv[i], "--cloud-sea-count") == 0 && i + 1 < argc) {
@@ -4162,6 +4294,9 @@ int main(int argc, char** argv) {
         } else if (std::strcmp(argv[i], "--outlier-strength") == 0 && i + 1 < argc) {
             outlier_strength = std::strtof(argv[i + 1], nullptr);
         }
+    }
+    if (!cloud_style_out_dir.empty()) {
+        return RunCaptureCloudStyles(cloud_style_out_dir);
     }
     if (!cloud_sea_out_dir.empty()) {
         return RunCaptureCloudSea(cloud_sea_out_dir, cloud_sea_count, cloud_sea_seed,

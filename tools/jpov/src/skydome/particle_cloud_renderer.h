@@ -144,6 +144,15 @@ uniform float uNoiseScale;
 uniform float uBrightness;
 uniform float uPixelAngle;  // 一个像素的角尺寸（弧度）
 uniform float uFeatureM;    // 体积档：噪声基频特征尺度（米）
+uniform vec2  uAnisoDir;    // 噪声各向异性方向（世界 xz，未归一化也行）
+uniform float uAniso;       // >1 = 沿该方向拉长（卷云 3~6，其它 1）
+
+// ── 每实例的形状差异（"不要复制粘贴"）──
+// 云盒只有 center/radii/density/seed 是每实例的；yaw/tilt 对体积档空出来了，
+// 就当作两个**形状变体旋钮**：变体 A 改噪声种子（轮廓/洞口全变），变体 B 改侵蚀强度。
+// 没有它，同一帧里的云就是"同一朵缩放+旋转"，一眼假。
+float ShapeSeed() { return vSeed + fract(vRot.x / 6.2831853) * 61.0; }
+float ShapeAmp()  { return uNoiseAmp * clamp(0.85 + 0.30 * vRot.y, 0.55, 1.35); }
 
 // ── BSM（Beer Shadow Map）──
 uniform int      uUseBsm;
@@ -275,7 +284,8 @@ float SunOD(vec3 worldPos, float fp) {
 // ── 体积档：一个粒子 = 一朵云的包围盒（连续场，不再是一堆球）──
 float VolumeDensity(vec3 wp, float fp) {
     // 与 BSM 生成共用同一份密度（cloud_volume_glsl.h）：单一真相。
-    return CloudVolumeDensity(wp, vCenter, vRadii, uFeatureM, vSeed, uNoiseAmp, fp);
+    return CloudVolumeDensity(wp, vCenter, vRadii, uFeatureM, ShapeSeed(), ShapeAmp(),
+                              fp, uAnisoDir, uAniso);
 }
 
 vec3 BsmRight(vec3 L) {
@@ -467,7 +477,8 @@ float BodyDensity(vec3 wp, float fp, float shape_scale) {
     // shape_scale = 边缘噪声给的形状缩放（轮廓绒边）——作用在半径上，
     // 不是作用在积分域上（后者会把 halo 切出硬边）。
     return CloudVolumeDensity(wp, vCenter, vRadii * shape_scale,
-                              uFeatureM, vSeed, uNoiseAmp, fp);
+                              uFeatureM, ShapeSeed(), ShapeAmp(), fp,
+                              uAnisoDir, uAniso);
 }
 
 // 核的太阳光程（平滑核、4 个 tap；噪声边由调用方乘到不透明度上）。
@@ -514,7 +525,10 @@ void VolumeMainAnalytic() {
                 vec3(vSeed * 13.0, vSeed * 7.0, vSeed * 3.0);
     // fp 下限 0.45：把最高频那一层砍掉（它是 1 spp 边缘盐噪的来源），
     // 绒边的尺度仍然远小于云体，肉眼看不出少了一层。
-    float n_edge = FbmLod(npos, max(fp_edge, 0.45), 4);
+    float n_edge = FbmLod(npos, max(fp_edge, 0.60), 4);
+    // 远处的 1 spp 边缘噪声在屏幕上只有 1~2 px ⇒ 看起来是"噪点"而不是"绒边"。
+    // 按距离淡出**位移**（密度/明暗不受影响），这是最便宜的对症药。
+    float noise_fade = 1.0 - smoothstep(16000.0, 34000.0, t_in);
     // 核的**形状位移**：三个方向各取一次噪声 ⇒ 整个体积被"揉"出团块，
     // 这是一次 O(1) 的域扭曲，等效于把中频细节烘进形状里（而不是每步重算 fbm）。
     // 域扭曲必须是**低频**的（0.8×特征尺度、2 octave）：逐像素的高频位移
@@ -526,13 +540,13 @@ void VolumeMainAnalytic() {
     float nwx = FbmLod(wpos + vec3(17.1, 3.7, 9.3), max(fp_warp, 0.30), 2);
     float nwy = FbmLod(wpos + vec3(5.3, 23.9, 1.7), max(fp_warp, 0.30), 2);
     float nwz = FbmLod(wpos + vec3(11.7, 7.1, 29.3), max(fp_warp, 0.30), 2);
-    vec3 warp = (vec3(nwx, nwy, nwz) - 0.5) * 2.0 * (uFeatureM * 0.25);
+    vec3 warp = (vec3(nwx, nwy, nwz) - 0.5) * 2.0 * (uFeatureM * 0.25 * noise_fade);
 
     // ③ 积分域 = march 盒的进出点（1.8×radii，正好包住 halo）。
     //    不要用"2.2×radii 的椭球"当积分域：它比云的实际支撑长 ~1.5 倍，
     //    6 个样本被摊在多余的空气上，云只占其中 2/3 ⇒ 体积被"摊薄"。
     //    轮廓由密度场决定（形状跟着 n_edge 缩放），不是靠裁积分域。
-    float radius_scale = 1.0 + 0.06 * (n_edge - 0.5) * 2.0;   // 0.94 ~ 1.06
+    float radius_scale = 1.0 + 0.06 * noise_fade * (n_edge - 0.5) * 2.0;
     float t0 = t_in;
     float t1 = t_out;
     if (t1 <= t0) { discard; }
@@ -540,8 +554,11 @@ void VolumeMainAnalytic() {
     // ④ 平滑核的积分：6 个采样（无 fbm）⇒ 便宜且没有带限问题。
     int steps = clamp(uViewSteps / 4, 16, 48);
     float dt = (t1 - t0) / float(steps);
-    // 步数够（≥16）时逐像素抖动会被平均掉，可以留着打散积分条带。
-    float jitter = Hash13(vec3(gl_FragCoord.xy, vSeed * 17.3 + 5.1));
+    // 抖动的两难：逐像素 = 远处"盐粒"；完全不抖 = 薄层出现积分条带（实测 5/10）。
+    // 折中：**2×2 相干抖动 + 0.85 幅度** —— 噪声尺度翻倍（IMAA 可压），
+    // 又能打破步进对齐。根治要 TAA（本项目还没有），这条是最便宜的解。
+    float jitter = 0.5 + (Hash13(vec3(floor(gl_FragCoord.xy * 0.5),
+                                      vSeed * 17.3 + 5.1)) - 0.5) * 0.65;
 
     float airmass = 1.0 / max(uSunDir.y, 0.02);
     vec3 sunCol = uSunColor * exp(-vec3(0.075, 0.190, 0.460) * max(airmass - 1.0, 0.0));

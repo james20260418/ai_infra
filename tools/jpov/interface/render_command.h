@@ -2725,6 +2725,10 @@ struct ParticleCloudCommand {
     float brightness = 1.0f;
     // 体积档的积分方式（其它形状忽略）。
     CloudIntegrator integrator = CloudIntegrator::kMarch;
+    // 噪声各向异性（只对体积档）：沿 aniso_dir（世界 xz）把噪声拉长 aniso 倍。
+    // 1 = 各向同性（积云/层云）；3~6 = 卷云/丝缕（否则只会得到"白道道"）。
+    Vec3f aniso_dir = {1.0f, 0.0f, 0.0f};   // y 忽略
+    float aniso = 1.0f;
     // BSM（Beer Shadow Map）：光空间 2 级级联，把"每步 10 次太阳采样"换成 1 次查表。
     bool use_bsm = false;
     float bsm_extent0 = 14000.0f;  // 级联 0 边长（米）；级联 1 = ×10
