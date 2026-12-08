@@ -633,6 +633,7 @@ Renderer::~Renderer() {
     water_refraction_warp_.Finalize();
     water_refraction_post_.Finalize();
     water_refraction_mask_overlay_.Finalize();
+    water_refraction_warp_mask_.Finalize();
     water_skin_renderer_.Finalize();
     water_skin_v2_renderer_.Finalize();
     water_ssr_chain_.Finalize();
@@ -705,6 +706,7 @@ void Renderer::Destroy3DFBO() {
 }
 
 void Renderer::DestroyHDRFBO() {
+    DestroyRefrWarpMask();
     DestroyRefrPost();
     DestroyRefrWarp();
     DestroyHdrBgCopy();
@@ -1146,6 +1148,51 @@ void Renderer::DestroyRefrPost() {
     fbo_refr_post_h_ = 0;
 }
 
+void Renderer::EnsureRefrWarpMask(int width, int height) {
+    if (fbo_refr_warp_mask_ != 0 && fbo_refr_warp_mask_w_ == width &&
+        fbo_refr_warp_mask_h_ == height) {
+        return;
+    }
+    CHECK_GT(width, 0);
+    CHECK_GT(height, 0);
+    DestroyRefrWarpMask();
+
+    glGenTextures(1, &refr_warp_mask_tex_);
+    glBindTexture(GL_TEXTURE_2D, refr_warp_mask_tex_);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_R16F, width, height, 0,
+                 GL_RED, GL_FLOAT, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glBindTexture(GL_TEXTURE_2D, 0);
+
+    glGenFramebuffers(1, &fbo_refr_warp_mask_);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo_refr_warp_mask_);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                           refr_warp_mask_tex_, 0);
+    const GLenum bufs[1] = {GL_COLOR_ATTACHMENT0};
+    glDrawBuffers(1, bufs);
+    CHECK_EQ(glCheckFramebufferStatus(GL_FRAMEBUFFER), GL_FRAMEBUFFER_COMPLETE)
+        << "refraction warp mask FBO incomplete";
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    fbo_refr_warp_mask_w_ = width;
+    fbo_refr_warp_mask_h_ = height;
+}
+
+void Renderer::DestroyRefrWarpMask() {
+    if (fbo_refr_warp_mask_ != 0) {
+        glDeleteFramebuffers(1, &fbo_refr_warp_mask_);
+        fbo_refr_warp_mask_ = 0;
+    }
+    if (refr_warp_mask_tex_ != 0) {
+        glDeleteTextures(1, &refr_warp_mask_tex_);
+        refr_warp_mask_tex_ = 0;
+    }
+    fbo_refr_warp_mask_w_ = 0;
+    fbo_refr_warp_mask_h_ = 0;
+}
+
 // ---- Shader program 访问器 ----
 // 通过 ShaderManager 按名字获取。GetOrCreate 幂等：首次调用编译+缓存，
 // 后续直接返回缓存的 program，因此可在 Init 和每次 draw 时安全调用。
@@ -1491,6 +1538,7 @@ void Renderer::Init(
     water_refraction_warp_.Init(&shader_mgr_);
     water_refraction_post_.Init(&shader_mgr_);
     water_refraction_mask_overlay_.Init(&shader_mgr_);
+    water_refraction_warp_mask_.Init(&shader_mgr_);
     water_skin_renderer_.Init(&shader_mgr_);
     water_skin_v2_renderer_.Init(&shader_mgr_);
     particle_renderer_.Init(&shader_mgr_);
@@ -2301,6 +2349,8 @@ void Renderer::Render(const RenderCommandList& cmds,
             // 水皮层在集合里的下标（-1 = 没有）。只有**相机在水上**时才把它标成水体层：
             // 约定「水皮一定包住水体」只在水上成立（水下时水皮在相机头顶，前缀不是空的）。
             int water_layer_index = -1;
+            // 本帧的扭曲 mask 是否已算好（mask 图本身是成员、跨帧复用）。
+            bool refr_mask_ready = false;
             if (water_skin_on) {
                 ScopedPass water_skin_timer(this, PassId::kWaterSkin);
                 CHECK(use_hdr) << "水皮需要 tone_mapping=true（HDR + MRT#1 场景深度）";
@@ -2340,7 +2390,6 @@ void Renderer::Render(const RenderCommandList& cmds,
                 wsi.refraction_silhouette_rel = cmds.water->refraction_silhouette_rel;
                 wsi.refraction_debug_offset = cmds.water->refraction_debug_offset;
                 wsi.refraction_debug_jitter_px = cmds.water->refraction_debug_jitter_px;
-                wsi.refraction_waterline_feather_m = cmds.water->refraction_waterline_feather_m;
                 wsi.refraction_high_gain = cmds.water->refraction_high_gain;
                 wsi.medium = water_medium_ptr;
                 // 波浪（法线扰动/高度置换）：enabled=false 或 num_waves=0 ⇒ 纯平面（零回归）。
@@ -2485,6 +2534,32 @@ void Renderer::Render(const RenderCommandList& cmds,
                 glViewport(0, 0, fbo_3d_w, fbo_3d_h);
                 const GLenum mrt_w[2] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1};
                 glDrawBuffers(2, mrt_w);
+
+                // ── 扭曲 mask（Danis 2026-12-08 定）───────────────────────────
+                // mask = 水皮覆盖 且 水皮z + 裕度 < 实心背景z（保守）。
+                // **必须在**水皮 pass 之后算（要读它本帧的 WBO 覆盖/代表深度），
+                // 所以它排在合成链路里、warp 之前：
+                //   源像素 mask = 0 ⇒ 不参与扭曲；命中像素 mask = 0 ⇒ 不是水下实心，不可采。
+                if (cmds.water->waves.v2 && !cam_underwater &&
+                    (cmds.water->refraction || cmds.water->refraction_mask_debug)) {
+                    const TransparentLayer water_layer =
+                        water_skin_v2_renderer_.layer();
+                    if (water_layer.valid()) {
+                        EnsureRefrWarpMask(fbo_3d_w, fbo_3d_h);
+                        glBindFramebuffer(GL_FRAMEBUFFER, fbo_refr_warp_mask_);
+                        glViewport(0, 0, fbo_3d_w, fbo_3d_h);
+                        const GLenum mask_buf[1] = {GL_COLOR_ATTACHMENT0};
+                        glDrawBuffers(1, mask_buf);
+                        water_refraction_warp_mask_.Draw(
+                            water_layer.reveal_tex, water_layer.depth_tex,
+                            hdr_scene_depth_tex, cmds.camera, fbo_3d_w, fbo_3d_h);
+                        refr_mask_ready = true;
+                        // mask pass 改了 FBO / viewport / draw buffers ⇒ 再恢复一次。
+                        glBindFramebuffer(GL_FRAMEBUFFER, fbo_hdr_);
+                        glViewport(0, 0, fbo_3d_w, fbo_3d_h);
+                        glDrawBuffers(2, mrt_w);
+                    }
+                }
             }
 
             if (run_medium_composite) {
@@ -2493,7 +2568,7 @@ void Renderer::Render(const RenderCommandList& cmds,
                 const unsigned int refr_tex = water_skin_v2_renderer_.refraction_tex();
                 const bool water_refraction_on =
                     cmds.water.has_value() && cmds.water->refraction &&
-                    water_layer_index >= 0 && refr_tex != 0;
+                    water_layer_index >= 0 && refr_tex != 0 && refr_mask_ready;
                 const bool refr_post_on =
                     water_refraction_on &&
                     (cmds.water.has_value() && cmds.water->refraction_post);
@@ -2529,7 +2604,8 @@ void Renderer::Render(const RenderCommandList& cmds,
                         cmds.water.has_value() ? cmds.water->refraction_debug_jitter_px : 0.0f;
                     water_refraction_warp_.Draw(color_tex_hdr_bgcopy_,
                                                 hdr_scene_depth_tex, refr_warp_tex,
-                                                fbo_3d_w, fbo_3d_h, refr_jitter_px);
+                                                refr_warp_mask_tex_, fbo_3d_w, fbo_3d_h,
+                                                refr_jitter_px);
                 }
                 glBindFramebuffer(GL_FRAMEBUFFER, fbo_hdr_);
                 glViewport(0, 0, fbo_3d_w, fbo_3d_h);
@@ -2588,11 +2664,12 @@ void Renderer::Render(const RenderCommandList& cmds,
                                                GL_COLOR_ATTACHMENT1};
                 glDrawBuffers(2, mrt_bufs_ff);
                 if (cmds.water.has_value() && cmds.water->refraction_mask_debug &&
-                    refr_warp_tex != 0) {
-                    // mask 调试：黄色高亮“有资格被 twist”的水面像素。
+                    refr_mask_ready) {
+                    // mask 调试：黄色高亮「参与扭曲」的水面像素
+                    // （水皮覆盖 且 水皮在实心之前；天空/水上物体不亮）。
                     const GLenum one_buf[1] = {GL_COLOR_ATTACHMENT0};
                     glDrawBuffers(1, one_buf);
-                    water_refraction_mask_overlay_.Draw(refr_warp_tex,
+                    water_refraction_mask_overlay_.Draw(refr_warp_mask_tex_,
                                                          fbo_3d_w, fbo_3d_h);
                     glDrawBuffers(2, mrt_bufs_ff);
                 }

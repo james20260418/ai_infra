@@ -1,6 +1,8 @@
 // JPOV WaterRefractionPost —— 对折射偏移图做两次 smooth + 一次不折叠平滑。
 //
-// 定位：水皮 pass 产出 raw 偏移图（rg=目标 uv, b=mask），本 pass 读 raw、写 post。
+// 定位：水皮 pass 产出 raw 偏移图（rg=目标 uv, b=conf 贴边置信度），本 pass 读 raw、写 post。
+// 注意：资格 mask（水皮覆盖 且 水皮在实心之前）不在这张图里 —— 它在 warp 里叠
+// （见 water_refraction_warp_mask.h），b 只是几何置信度，用作这里的平滑权重。
 // post 开关在 Renderer 侧决定 warp 用 raw 还是 post；本类只负责 pass 本身。
 // Pre-condition：调用方绑定目标 FBO（RGBA16F，与 raw 同尺寸/同格式），并设置视口。
 

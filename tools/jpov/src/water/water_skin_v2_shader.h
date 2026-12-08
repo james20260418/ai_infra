@@ -100,7 +100,6 @@ uniform float uRefrEdgeFadePx;
 uniform float uRefrMaxOffsetPx;   // ≤0 = 不限
 uniform float uRefrSilhouetteRel; // ≤0 = 关；跨轮廓深度差阈值（相对背景深度）
 uniform int   uRefrDebugOffset;   // 1 = 用连续全局场 + 采样抖动的调试偏移图
-uniform float uRefrWaterlineFeatherM; // 水下源 mask 在水位附近的羽化带（米）
 uniform float uRefrHighGain;        // source: 高频（波面相对平面）增益
 uniform sampler2D   uSceneDepth; // MRT#1 场景深度（gl_FragCoord.z，1.0 = 背景/远平面）
 
@@ -332,23 +331,6 @@ void RejectOccludedV2(WaterSurfaceV2 s, bool skip_depth) {
     }
 }
 
-// 源像素的「水下实心」mask：twist map 的资格判定。
-// 用 uv + 场景深度重建世界点；y 低于水位 ⇒ 1，高于水位 ⇒ 0，水线附近按
-// uRefrWaterlineFeatherM 羽化，避免水线处硬切。天空/水面上方物体 = 0。
-float UnderwaterMaskAt(vec2 uv, float ndc) {
-    if (ndc >= kBackgroundDepth) {
-        return 0.0;
-    }
-    vec2 n = uv * 2.0 - 1.0;
-    vec3 rd = normalize(uCamFwd + n.x * uTanHalfFov * uAspect * uCamRight
-                                + n.y * uTanHalfFov * uCamUp);
-    float view_z = LinearizeDepthNdc(ndc, uNear, uFar);
-    float t = view_z / max(dot(rd, uCamFwd), 1.0e-4);
-    vec3 P = uCamPos + rd * t;
-    float f = max(uRefrWaterlineFeatherM, 1.0e-4);
-    return smoothstep(uWaterLevelY + f, uWaterLevelY - f, P.y);
-}
-
 // ── 背景折射查找（全局厚度 T）──────────────────────────────────────────────
 //
 // 标准廉价做法：水皮法线 → 折射方向 R_t → P = P_s + T·R_t → 投影回屏幕。
@@ -381,12 +363,9 @@ vec4 RefractionLookupV2(WaterSurfaceV2 s) {
         vec2 e = min(target, vec2(1.0) - target);
         float edge_px = min(e.x * uViewport.x, e.y * uViewport.y);
         float edge = smoothstep(0.0, max(uRefrEdgeFadePx, 1.0e-3), edge_px);
-        float d = texture(uSceneDepth, target).r;
-        float m = UnderwaterMaskAt(target, d) * edge;
-        if (m <= 0.0) {
-            return vec4(uv, 0.0, 1.0);
-        }
-        return vec4(mix(uv, target, m), m, 1.0);
+        // 资格 mask 不在这里判：它要读**本趟正在写**的水皮 WBO 深度/覆盖，
+        // 只能在水皮 pass 之后的 warp 里统一 gate（water_refraction_warp_mask.h）。
+        return vec4(mix(uv, target, edge), edge, 1.0);
     }
     if (s.horizon_clamped) {
         return vec4(-1.0);
@@ -424,11 +403,8 @@ vec4 RefractionLookupV2(WaterSurfaceV2 s) {
     // 命中点必须在水面之后（水下背景）。若采样到水面之前的不透明几何
     // （水面上的物体/前景），这不是折射能看到的背景 ⇒ 退回本像素。
     float hit_ndc = texture(uSceneDepth, uv_hit).r;
-    // 只有水下实心像素才有资格被采样；水面上方的物体部分不能当水下背景。
-    float under_mask = UnderwaterMaskAt(uv_hit, hit_ndc);
-    if (under_mask <= 0.0) {
-        return vec4(self_uv, 0.0, 1.0);
-    }
+    // 「命中点是否水下实心」不在本趟判：它要用**本趟正在写**的水皮 WBO 深度/覆盖
+    // 才能算（见 water_refraction_warp_mask.h），在 warp 里用同一张 mask 图统一 gate。
     if (hit_ndc < kBackgroundDepth) {
         float hit_z = LinearizeDepthNdc(hit_ndc, uNear, uFar);
         float surf_z = s.t_plane * dot(s.rd, uCamFwd);
@@ -449,7 +425,7 @@ vec4 RefractionLookupV2(WaterSurfaceV2 s) {
                                      min(1.0, uRefrSilhouetteRel * 3.0), rel);
         }
     }
-    return vec4(mix(self_uv, uv_hit, conf * under_mask), conf * under_mask, 1.0);
+    return vec4(mix(self_uv, uv_hit, conf), conf, 1.0);
 }
 
 // ── 采样：Hammersley 低差异序列（**静态**：不闪、确定性、可复现）──
@@ -535,7 +511,9 @@ layout(location = 0) out vec4  oAccum;    // (C, α)：C 为预乘色（S 个样
 layout(location = 1) out float oReveal;   // α 本身
 layout(location = 3) out float oDepth;    // t · α（**射线距离**，不是视轴深度）
 // 背景折射查找：这一像素透过水面看到背景的哪个 uv；(-1,-1) = 无效。
-layout(location = 4) out vec4  oRefraction;   // rg = 目标 uv, b = mask, a = 1
+layout(location = 4) out vec4  oRefraction;   // rg = 目标 uv, b = conf（贴边淡出）, a = 1
+// b 不再包含「水下实心」资格：那要用本趟自己的 WBO 输出去算，只能在 warp 里叠
+// （见 water_refraction_warp_mask.h）；b 现在是纯几何置信度（post 的平滑权重）。
 
 // WBO 发射（生产程序唯一出口）。att3 必须是**射线距离** t（见 water_skin_shader.h 顶部）。
 // 与输出声明一起放在本片段：query 趟不引用 EmitWBO，也就不需要这些 out 变量。

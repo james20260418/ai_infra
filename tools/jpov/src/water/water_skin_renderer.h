@@ -47,7 +47,6 @@ public:
         // 调试偏移图：连续全局场；采样抖动在 warp 里加。
         bool refraction_debug_offset = false;
         float refraction_debug_jitter_px = 0.0f;
-        float refraction_waterline_feather_m = 0.15f;
         float refraction_high_gain = 1.0f;
         // 水体介质（水下支路的「深海积分反射」要用它；nullptr = 无介质 ⇒ S_P(∞) = 0）。
         const water::WaterMediumSample* medium = nullptr;

@@ -446,7 +446,6 @@ public:
     float water_refraction_silhouette_rel_ = 0.0f; // 跨轮廓深度差阈值（0=关）
     bool  water_refraction_debug_offset_ = false;  // 调试偏移图（连续全局场）
     float water_refraction_debug_jitter_px_ = 0.0f; // 调试采样抖动（像素）
-    float water_refraction_waterline_feather_m_ = 0.15f; // 水下源 mask 羽化（米）
     float water_refraction_high_gain_ = 1.0f;             // source 高频增益
     bool  water_refraction_post_ = false;                // 后处理：两次 smooth + 不折叠
     bool  water_refraction_mask_debug_ = false;          // mask 黄色高亮
@@ -1252,7 +1251,6 @@ public:
             w.refraction_silhouette_rel = water_refraction_silhouette_rel_;
             w.refraction_debug_offset = water_refraction_debug_offset_;
             w.refraction_debug_jitter_px = water_refraction_debug_jitter_px_;
-            w.refraction_waterline_feather_m = water_refraction_waterline_feather_m_;
             w.refraction_high_gain = water_refraction_high_gain_;
             w.refraction_post = water_refraction_post_;
             w.refraction_mask_debug = water_refraction_mask_debug_;
@@ -1796,10 +1794,8 @@ private:
                 ui_.Checkbox("折射调试偏移图", &water_refraction_debug_offset_, row(0, 14));
                 ui_.SliderFloat("折射调试抖动 px", &water_refraction_debug_jitter_px_,
                                 row(1, 10), 0.0f, 8.0f, 1);
-                ui_.SliderFloat("折射水线羽化 m", &water_refraction_waterline_feather_m_,
-                                row(1, 11), 0.0f, 0.5f, 2);
                 ui_.SliderFloat("折射高频增益", &water_refraction_high_gain_,
-                                row(1, 12), 0.0f, 4.0f, 2);
+                                row(1, 11), 0.0f, 4.0f, 2);
                 ui_.Checkbox("折射后处理 (smooth+不折叠)", &water_refraction_post_,
                              row(0, 17));
                 ui_.Checkbox("Mask 调试（黄色）", &water_refraction_mask_debug_,

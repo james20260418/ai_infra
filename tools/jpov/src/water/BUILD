@@ -176,6 +176,26 @@ cc_library(
     linkstatic = 1,
 )
 
+# WaterRefractionWarpMask —— 「参与扭曲」的 mask：水皮覆盖 且 水皮在实心之前。
+cc_library(
+    name = "water_refraction_warp_mask",
+    srcs = ["water_refraction_warp_mask.cc"],
+    hdrs = ["water_refraction_warp_mask.h"],
+    copts = ["-std=c++20"],
+    visibility = ["//tools/jpov:__subpackages__"],
+    deps = [
+        "//tools/jpov/interface:camera",
+        "//tools/jpov/src:shader_manager",
+        "//tools/jpov/src/fog:fog_shader",
+        "@glog_static//:glog",
+    ] + select({
+        "@platforms//os:windows": [
+            "//third_party/gl_loader-mingw:gl_loader",
+        ],
+        "//conditions:default": [],
+    }),
+)
+
 # WaterRefractionPost —— 折射偏移图的两次 smooth + 不折叠平滑。
 cc_library(
     name = "water_refraction_post",

@@ -25,11 +25,11 @@ namespace {
 constexpr const char* kFsMask = R"glsl(
 #version 330 core
 in vec2 vTexCoord;
-uniform sampler2D uRefr;
+uniform sampler2D uMask;
 out vec4 oColor;
 
 void main() {
-    float m = clamp(texture(uRefr, vTexCoord).b, 0.0, 1.0);
+    float m = clamp(texture(uMask, vTexCoord).r, 0.0, 1.0);
     if (m <= 0.0) {
         discard;
     }
@@ -52,9 +52,9 @@ void WaterRefractionMaskOverlay::Finalize() {
     prog_ = 0;
 }
 
-void WaterRefractionMaskOverlay::Draw(unsigned int refr_tex, int w, int h) {
+void WaterRefractionMaskOverlay::Draw(unsigned int mask_tex, int w, int h) {
     CHECK(shader_mgr_ != nullptr) << "WaterRefractionMaskOverlay::Init 未调用";
-    CHECK_NE(refr_tex, 0u);
+    CHECK_NE(mask_tex, 0u);
     CHECK_GT(w, 0);
     CHECK_GT(h, 0);
 
@@ -74,8 +74,8 @@ void WaterRefractionMaskOverlay::Draw(unsigned int refr_tex, int w, int h) {
     glDisable(GL_CULL_FACE);
     glUseProgram(prog_);
     glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, refr_tex);
-    glUniform1i(shader_mgr_->GetUniform(prog_, "uRefr"), 0);
+    glBindTexture(GL_TEXTURE_2D, mask_tex);
+    glUniform1i(shader_mgr_->GetUniform(prog_, "uMask"), 0);
     glDrawArrays(GL_TRIANGLES, 0, 3);
     glUseProgram(0);
 

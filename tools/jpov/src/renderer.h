@@ -24,6 +24,7 @@
 #include "tools/jpov/src/water/water_refraction_warp.h"
 #include "tools/jpov/src/water/water_refraction_post.h"
 #include "tools/jpov/src/water/water_refraction_mask_overlay.h"
+#include "tools/jpov/src/water/water_refraction_warp_mask.h"
 #include "tools/jpov/src/particles/particle_renderer.h"
 #include "tools/jpov/src/strip/strip_renderer.h"
 #include "tools/jpov/src/smaa/smaa_renderer.h"
@@ -207,6 +208,9 @@ private:
     // 折射后处理目标（两次 smooth + 不折叠）。
     unsigned int fbo_refr_post_ = 0, refr_post_tex_ = 0;
     int fbo_refr_post_w_ = 0, fbo_refr_post_h_ = 0;
+    // 「参与扭曲」mask：水皮覆盖 且 水皮z < 实心背景z（保守，见 water_refraction_warp_mask.h）。
+    unsigned int fbo_refr_warp_mask_ = 0, refr_warp_mask_tex_ = 0;
+    int fbo_refr_warp_mask_w_ = 0, fbo_refr_warp_mask_h_ = 0;
 
     // ── 透明累积缓冲（TAB, Transparency Accumulation Buffer）──
     // 「TAB」= 一次 OIT 用的多附件透明累积缓冲（accum/reveal/additive），被粒子 / 体积火 /
@@ -242,6 +246,8 @@ private:
     void DestroyRefrWarp();
     void EnsureRefrPost(int w, int h);
     void DestroyRefrPost();
+    void EnsureRefrWarpMask(int w, int h);
+    void DestroyRefrWarpMask();
     // SSR 属性 pass 的目标（全分辨率 + 复用 HDR 的深度附件）。尺寸/深度句柄变化时重建。
     void EnsureSsrAttrFBO(int w, int h);
     // 把所有 object3d（+ 蒙皮反射体）再画一遍，写视空间法线 + reflector mask
@@ -420,6 +426,7 @@ private:
     WaterRefractionWarp water_refraction_warp_;
     WaterRefractionPost water_refraction_post_;
     WaterRefractionMaskOverlay water_refraction_mask_overlay_;
+    WaterRefractionWarpMask water_refraction_warp_mask_;
     // 水皮（界面层）：只产层，合成交给 fog_composite_ 的「场段 ↔ 层」交替积分。
     // V1 / V2 是**两份独立的 pass**，由 `WaterWaves::v2` 二选一（docs/jpov_water_skin_v2_design.md）。
     WaterSkinRenderer water_skin_renderer_;

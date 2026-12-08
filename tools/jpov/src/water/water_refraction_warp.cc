@@ -28,6 +28,7 @@ in vec2 vTexCoord;
 uniform sampler2D uBgColor;  // 拷出来的背景 HDR（opaque + 实心 SSR）
 uniform sampler2D uBgDepth;  // 背景场景深度（R32F，1.0 = 背景）
 uniform sampler2D uRefr;     // 水皮 att4（RG16F）：(u,v)；x < 0 = 无效
+uniform sampler2D uWarpMask; // 参与扭曲的 mask（R16F）：1 = 有资格
 uniform vec2  uViewport;
 uniform float uJitterPx;     // 调试：采样时的随机像素扰动（0 = 关）
 layout(location = 0) out vec4 oColor;
@@ -42,8 +43,15 @@ float Hash12(vec2 p) {
 void main() {
     vec2 uv = vTexCoord;
     vec2 r = texture(uRefr, uv).rg;
-    vec2 bg_uv = (r.x >= 0.0) ? r : uv;
-    if (r.x >= 0.0 && uJitterPx > 0.0) {
+    // 资格（两处必须同时成立，保守优先）：
+    //   ① 源像素：有水皮，且水皮严格在实心背景之前；
+    //   ② 命中像素：同样有资格 —— 否则采到的不是「水下实心」（天空/水上物体）。
+    // mask 在图里需要读水皮本趟的 WBO 输出，只能在合成链路里算（warp_mask pass）。
+    float gate = (r.x >= 0.0)
+                     ? (texture(uWarpMask, uv).r * texture(uWarpMask, r).r)
+                     : 0.0;
+    vec2 bg_uv = mix(uv, r, gate);
+    if (gate > 0.0 && uJitterPx > 0.0) {
         // 调试抖动只加在采样上；偏移图本身仍是连续场。图像边 48 px 归零。
         vec2 edgev = min(uv, vec2(1.0) - uv) * uViewport;
         float fade = smoothstep(0.0, 48.0, min(edgev.x, edgev.y));
@@ -76,11 +84,13 @@ void WaterRefractionWarp::Finalize() {
 }
 
 void WaterRefractionWarp::Draw(unsigned int bg_color_tex, unsigned int bg_depth_tex,
-                              unsigned int refr_tex, int w, int h, float jitter_px) {
+                              unsigned int refr_tex, unsigned int warp_mask_tex, int w,
+                              int h, float jitter_px) {
     CHECK(shader_mgr_ != nullptr) << "WaterRefractionWarp::Init 未调用";
     CHECK_NE(bg_color_tex, 0u);
     CHECK_NE(bg_depth_tex, 0u);
     CHECK_NE(refr_tex, 0u);
+    CHECK_NE(warp_mask_tex, 0u);
     CHECK_GT(w, 0);
     CHECK_GT(h, 0);
 
@@ -91,6 +101,7 @@ void WaterRefractionWarp::Draw(unsigned int bg_color_tex, unsigned int bg_depth_
     GLint prev_bind0 = 0;
     GLint prev_bind1 = 0;
     GLint prev_bind2 = 0;
+    GLint prev_bind3 = 0;
     glGetIntegerv(GL_ACTIVE_TEXTURE, &prev_active);
     glActiveTexture(GL_TEXTURE0);
     glGetIntegerv(GL_TEXTURE_BINDING_2D, &prev_bind0);
@@ -98,6 +109,8 @@ void WaterRefractionWarp::Draw(unsigned int bg_color_tex, unsigned int bg_depth_
     glGetIntegerv(GL_TEXTURE_BINDING_2D, &prev_bind1);
     glActiveTexture(GL_TEXTURE2);
     glGetIntegerv(GL_TEXTURE_BINDING_2D, &prev_bind2);
+    glActiveTexture(GL_TEXTURE3);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &prev_bind3);
     glActiveTexture(static_cast<GLenum>(prev_active));
 
     glViewport(0, 0, w, h);
@@ -114,6 +127,9 @@ void WaterRefractionWarp::Draw(unsigned int bg_color_tex, unsigned int bg_depth_
     glActiveTexture(GL_TEXTURE2);
     glBindTexture(GL_TEXTURE_2D, refr_tex);
     glUniform1i(shader_mgr_->GetUniform(prog_, "uRefr"), 2);
+    glActiveTexture(GL_TEXTURE3);
+    glBindTexture(GL_TEXTURE_2D, warp_mask_tex);
+    glUniform1i(shader_mgr_->GetUniform(prog_, "uWarpMask"), 3);
     glUniform2f(shader_mgr_->GetUniform(prog_, "uViewport"),
                 static_cast<float>(w), static_cast<float>(h));
     glUniform1f(shader_mgr_->GetUniform(prog_, "uJitterPx"), jitter_px);
@@ -126,6 +142,8 @@ void WaterRefractionWarp::Draw(unsigned int bg_color_tex, unsigned int bg_depth_
     glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(prev_bind1));
     glActiveTexture(GL_TEXTURE2);
     glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(prev_bind2));
+    glActiveTexture(GL_TEXTURE3);
+    glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(prev_bind3));
     glActiveTexture(static_cast<GLenum>(prev_active));
     if (prev_blend != 0) {
         glEnable(GL_BLEND);

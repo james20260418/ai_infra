@@ -40,7 +40,7 @@ void main() {
         return;
     }
 
-    // smooth 1：3x3 高斯（mask 加权）
+    // smooth 1：3x3 高斯（置信度 b 加权）
     vec2 sum1 = vec2(0.0);
     float wsum1 = 0.0;
     for (int y = -1; y <= 1; ++y) {
@@ -53,7 +53,7 @@ void main() {
     }
     vec2 sm1 = (wsum1 > 0.0) ? (sum1 / wsum1) : r0.rg;
 
-    // smooth 2：5x5 盒式（mask 加权）
+    // smooth 2：5x5 盒式（置信度 b 加权）
     vec2 sum2 = vec2(0.0);
     float wsum2 = 0.0;
     for (int y = -2; y <= 2; ++y) {
@@ -79,7 +79,7 @@ void main() {
         sm = avg + normalize(d_px) * (kMaxStepPx / uViewport);
     }
 
-    // mask 原样保留；边缘仍由 raw 的 mask 控制。
+    // b（置信度）原样保留；资格仍由 raw 的 b 控制。
     oColor = vec4(sm, r0.b, 1.0);
 }
 )glsl";

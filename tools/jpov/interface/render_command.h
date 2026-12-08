@@ -1172,8 +1172,6 @@ struct WaterCommand {
     // 调试：不跑物理折射，改用「连续全局场 + 采样抖动」的偏移图（背景 uv 偏移）。
     bool refraction_debug_offset = false;
     float refraction_debug_jitter_px = 0.0f;
-    // 水下源 mask 在 y=水位附近的羽化带（米）；0 = 硬切。
-    float refraction_waterline_feather_m = 0.15f;
     // Source 高频（波面相对平面）增益。
     float refraction_high_gain = 1.0f;
     // 后处理：两次 smooth + 不折叠平滑。
