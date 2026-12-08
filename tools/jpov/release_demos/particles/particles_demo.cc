@@ -44,7 +44,7 @@ struct State {
 constexpr float kPi = 3.14159265358979323846f;
 constexpr float kGroundHalf = 60.0f;
 const jpov::Vec3f kFire = {0.0f, 0.30f, 0.0f};
-const jpov::Vec3f kFountain = {2.9f, 1.05f, 0.2f};
+const jpov::Vec3f kFountain = {2.9f, 0.10f, 0.2f};
 
 // 确定性伪随机：同一份输入每帧/每次运行都一样（截图可复现）。
 float Hash01(uint32_t seed) {
@@ -116,7 +116,7 @@ jpov::Color ColorFor(Kind kind, float age01) {
             jpov::Color c = Ramp(kStops, 5, 1.0f - age01);
             const float fade_in = std::min(1.0f, age01 / 0.05f);
             const float fade_out = 1.0f - std::max(0.0f, (age01 - 0.72f) / 0.28f);
-            c.a = std::clamp(fade_in * fade_out, 0.0f, 1.0f);
+            c.a = std::clamp(fade_in * fade_out * 0.55f, 0.0f, 1.0f);
             return c;
         }
         case Kind::kEmber: {
@@ -169,9 +169,8 @@ public:
         ground_mesh_ = RegisterMesh(demo_kit::GroundQuad(kGroundHalf));
         stone_mesh_ = RegisterMesh(jpov::MeshData::MakeBox(0.22f, 0.16f, 0.22f));
         log_mesh_ = RegisterMesh(jpov::MeshData::MakeBox(0.09f, 0.09f, 0.7f));
-        bowl_mesh_ = RegisterMesh(jpov::MeshData::MakeBox(0.34f, 0.12f, 0.34f));
-        pedestal_mesh_ = RegisterMesh(jpov::MeshData::MakeBox(0.09f, 0.39f, 0.09f));
-        water_surface_mesh_ = RegisterMesh(jpov::MeshData::MakeBox(0.30f, 0.008f, 0.30f));
+        basin_mesh_ = RegisterMesh(jpov::MeshData::MakeBox(0.62f, 0.06f, 0.62f));
+        water_surface_mesh_ = RegisterMesh(jpov::MeshData::MakeBox(0.56f, 0.010f, 0.56f));
         coal_mesh_ = RegisterMesh(jpov::MeshData::MakeBox(0.10f, 0.06f, 0.10f));
         ground_material_ = demo_kit::GrayMaterial(0.22f, 0.0f, 0.75f);
         stone_material_ = demo_kit::GrayMaterial(0.48f, 0.0f, 0.90f);
@@ -183,7 +182,7 @@ public:
             jpov::PBRMaterial::SolidColorMR({0.05f, 0.13f, 0.17f, 1.0f}, 0.6f, 0.05f);
         coal_material_.emissive = {3.2f, 0.85f, 0.16f, 1.0f};
 
-        const std::string fire = demo_kit::FindAsset("assets/flames_v4_12x6.png");
+        const std::string fire = demo_kit::FindAsset("assets/flames_v71_12x6.png");
         const std::string smoke = demo_kit::FindAsset("assets/smoke_12x6.png");
         const std::string water = demo_kit::FindAsset("assets/water_12x6.png");
         const std::string ember = demo_kit::FindAsset("assets/ember.png");
@@ -246,19 +245,15 @@ public:
                  kFire.z() + 0.62f * std::sin(angle)},
                 {0.0f, 1.0f, 0.0f}, {std::cos(angle), 0.0f, std::sin(angle)});
         }
-        cmds->DrawObject3D(log_mesh_, log_material_, {0.0f, 0.16f, 0.0f},
+        cmds->DrawObject3D(log_mesh_, log_material_, {0.0f, 0.10f, 0.0f},
                            {0.0f, 1.0f, 0.0f}, {0.55f, 0.0f, 0.83f});
-        cmds->DrawObject3D(log_mesh_, log_material_, {0.0f, 0.26f, 0.0f},
+        cmds->DrawObject3D(log_mesh_, log_material_, {0.0f, 0.18f, 0.0f},
                            {0.0f, 1.0f, 0.0f}, {-0.83f, 0.0f, 0.55f});
-        cmds->DrawObject3D(pedestal_mesh_, bowl_material_,
-                           {kFountain.x(), 0.39f, kFountain.z()},
+        cmds->DrawObject3D(basin_mesh_, bowl_material_,
+                           {kFountain.x(), 0.06f, kFountain.z()},
                            {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f});
-        cmds->DrawObject3D(bowl_mesh_, bowl_material_,
-                           {kFountain.x(), 0.90f, kFountain.z()},
-                           {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f});
-        // 水盆里的水面：没有它，上面那只盒子读成「实心柱子」而不是「盆」。
         cmds->DrawObject3D(water_surface_mesh_, water_surface_material_,
-                           {kFountain.x(), 1.015f, kFountain.z()},
+                           {kFountain.x(), 0.125f, kFountain.z()},
                            {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f});
         for (int i = 0; i < 9; ++i) {
             const float angle = static_cast<float>(i) * 2.4f;
@@ -318,14 +313,15 @@ private:
                 smoke_tex_, 12, 6};
     }
     LayerSpec WaterCoreSpec() const {
-        return {Kind::kWaterCore, 30.0f, 0.25f, 0.30f, 1.0f, kFountain, 0.02f,
-                2.40f, 2.85f, 0.0f, -6.0f, 0.020f, 0.036f, 4.0f, 26.0f, 0.0f,
+        return {Kind::kWaterCore, 70.0f, 0.25f, 0.30f, 1.0f, kFountain, 0.02f,
+                2.60f, 2.85f, 0.0f, -6.0f, 0.018f, 0.030f, 5.0f, 26.0f, 0.0f,
                 /*align_view=*/true, false, 1.0f, true, /*chain=*/true,
                 water_tex_, 12, 6};
     }
     LayerSpec WaterSplashSpec() const {
-        return {Kind::kWaterSplash, 200.0f, 0.22f, 0.32f, 1.8f, kFountain, 0.03f,
-                0.90f, 1.40f, 0.22f, -9.8f, 0.022f, 0.045f, 1.0f, 22.0f, 0.0f,
+        return {Kind::kWaterSplash, 220.0f, 0.45f, 0.65f, 1.6f,
+                {kFountain.x(), 1.10f, kFountain.z()}, 0.04f,
+                0.20f, 0.75f, 0.55f, -8.0f, 0.085f, 0.130f, 1.0f, 22.0f, 0.0f,
                 /*align_view=*/true, false, 1.0f, true, /*chain=*/true,
                 water_tex_, 12, 6};
     }
@@ -444,7 +440,7 @@ private:
     }
 
     uint32_t ground_mesh_ = 0, stone_mesh_ = 0, log_mesh_ = 0, bowl_mesh_ = 0,
-             pedestal_mesh_ = 0, water_surface_mesh_ = 0, coal_mesh_ = 0;
+             basin_mesh_ = 0, water_surface_mesh_ = 0, coal_mesh_ = 0;
     jpov::PBRMaterial ground_material_, stone_material_, log_material_, bowl_material_,
                      coal_material_, water_surface_material_;
     uint32_t fire_tex_ = 0, smoke_tex_ = 0, water_tex_ = 0, ember_tex_ = 0;

@@ -31,6 +31,12 @@
 
 #include <fcntl.h>
 #include <io.h>
+
+// Win32 的 DrawText 是宏（→ DrawTextA），会把 JPOV::RenderCommandList::DrawText
+// 的调用改写掉（链接期报 undefined reference to DrawTextA）。这里撤掉它。
+#ifdef DrawText
+#undef DrawText
+#endif
 #else
 #include <unistd.h>
 #endif

@@ -69,6 +69,7 @@ cmds->DrawObject3D(floor_mesh_, floors_[i], center, up, front,
 | 补洞 | 形态学补 1 px 缝（治梳齿） | on/off | off |
 | 离群点夹回 | 3×3 方差引导的离群抑制 | on/off | off |
 | à-trous | 边缘保持的多尺度平滑 | on/off | off |
+| 背面命中 | 射线从反射源背面穿出时仍用 SSR 颜色（否则交回 env） | on/off | on |
 | 高清喷雾（hint） | 升采样趟里用低分命中的 Q 做全分辨率重求交，替换 L（只改清晰度，不改覆盖率） | on/off | off |
 
 快捷键：`1` hero 机位（四段全见）、`2` 低机位掠射、`3` 屏幕边界。

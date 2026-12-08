@@ -28,7 +28,7 @@ OUT_ROOT="$REPO_DIR/output/release_demos/$DEMO"
 
 # 本 demo 需要的资产：源路径（相对 tools/jpov/）：目标路径（相对 exe 目录）
 ASSETS=(
-    "assets/fire/mp/flames_pairs_v4_12x6.png:assets/flames_v4_12x6.png"
+    "assets/fire/mp/flames_pairs_v71_12x6.png:assets/flames_v71_12x6.png"
     "assets/smoke/danis_smoke_s5orig_soft_12x6.png:assets/smoke_12x6.png"
     "assets/particles/ember_soft_dot.png:assets/ember.png"
     "assets/water/water_s5_flow_12x6.png:assets/water_12x6.png"

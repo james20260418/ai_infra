@@ -28,6 +28,8 @@ OUT_ROOT="$REPO_DIR/output/release_demos/$DEMO"
 
 # 本 demo 需要的资产：源路径（相对 tools/jpov/）：目标路径（相对 exe 目录）
 ASSETS=(
+    "assets/sp_ui/marble/plate_marble_flipbook_4x4.png:assets/plate_marble_4x4.png"
+    "assets/sp_ui/marble/plate_wave_ripple_4x4.png:assets/plate_wave_ripple_4x4.png"
 )
 
 PLATFORM="all"

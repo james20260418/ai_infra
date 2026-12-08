@@ -21,11 +21,11 @@
 | 元素 | 作用 |
 |---|---|
 | 火塘石圈 + 交叉木柴 | 给火一个「燃料源」，也让软深度有东西可测 |
-| 火焰（外焰 / 内焰 / 芯三层） | `emissive=true` + `kView` + V4 图集（12×6 成对形变）+ Cinematic 温度调色 |
+| 火焰（外焰 / 内焰 / 芯三层） | `emissive=true` + `kView` + **V7.1 F5** 图集（12×6 成对形变）+ Cinematic 温度调色 |
 | 炭床 | 贴地的自发光几何（不是粒子）：火要有「燃料源」 |
 | 火星 | 小尺寸、`kVelocity`、受重力回落 |
 | 烟 | `emissive=false`：走覆盖集，会遮挡天空 |
-| 右侧水花喷泉 | 水柱核心 + 顶点水花两层，共用 S5 FLOW 图集（12×6） |
+| 水花喷泉 | 地面低水盆；水柱核心 + 顶点水花两层，共用 S5 FLOW 图集（12×6），与 particle viewer 同款 |
 | 暖色点光 | 火光把地面和石圈照亮（与 `lighting` 同一套 PointLight） |
 
 ## ③ 核心 20 行在哪
@@ -96,8 +96,8 @@ output/release_demos/particles/linux/particles_demo --capture hero.png
 output\release_demos\particles\windows\particles_demo.exe    # 双击
 ```
 
-资产：`flames_pairs_v4_12x6.png`（1.1 MB，与 particle viewer 的默认火同款）+ `danis_smoke_s5orig_soft_12x6.png`
-（1.6 MB）+ `water_s5_flow_12x6.png`（2.1 MB，水花）+ `ember_soft_dot.png`，随 `build_demo.sh` 拷到 exe 同级 `assets/`。
+资产：`flames_pairs_v71_12x6.png`（1.0 MB，与 particle viewer 的 V7.1 F5 同款）+ `danis_smoke_s5orig_soft_12x6.png`
+（1.6 MB，particle viewer 的「S5 柔边」）+ `water_s5_flow_12x6.png`（2.1 MB，水花）+ `ember_soft_dot.png`，随 `build_demo.sh` 拷到 exe 同级 `assets/`。
 
 **本机（llvmpipe）实测**：**45 ms @1280×720**、**35 ms @960×540**。
 
