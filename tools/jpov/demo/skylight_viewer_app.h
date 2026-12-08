@@ -1762,6 +1762,21 @@ private:
                 // 时间：冻结 + 精确秒数（报障复现用）
                 ui_.Checkbox("波浪 冻结时间", &water_wave_time_freeze_, row(1, 13));
                 ui_.SliderFloat("波浪 时间 s", &water_wave_time_s_, row(1, 14), 0.0f, 120.0f, 2);
+
+                // ── 水皮 SSR（2026-12-08）：场景 3 也给出开关，便于交互 A/B ──
+                // 语义与场景 4 的同名控件一致（两处都写 `water_ssr_`，同一实例）：
+                //   倒影关 = 水面退回纯天光探针；喷雾 = 升采样时用 4 邻 Q 核并集重求交。
+                // 喷雾**只 refine 不发现**：A==0（没命中）的像素逐字节不变。
+                ui_.Checkbox("水皮 SSR 倒影", &water_ssr_.enabled, row(1, 6));
+                ui_.Checkbox("水皮 SSR 喷雾 (hint)", &water_ssr_.hint_enabled, row(1, 7));
+                {
+                    // 1/N 降采样：装置只支持整数 1..4，滑条中途的小数必须夹掉（否则 CHECK abort）。
+                    float ssr_n = static_cast<float>(water_ssr_downscale_n_);
+                    if (ui_.SliderFloat("水皮 SSR 降采样 1/N", &ssr_n, row(1, 8), 1.0f, 4.0f,
+                                        0)) {
+                        SetWaterSsrDownscaleN(ssr_n);
+                    }
+                }
                 return;
             }
             ui_.Checkbox("SSR 屏幕空间反射", &ssr_on_, row(0, 1));
