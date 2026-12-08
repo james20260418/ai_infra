@@ -65,6 +65,9 @@ tools/jpov/release_demos/
 |---|---|---|
 | `skylight` | 标准天光 `SkyCommand`：浊度 / 日月方向 / 季节色温 / 月色 / 夜空 / IBL | [skylight/README.md](skylight/README.md) |
 
+**1.0 的完整清单、分批与验收口径见 [DEMO_LIST.md](DEMO_LIST.md)**（2026-12-08 草案，待拍板）。
+新 demo 落地前先在那份文件里确认它属于哪一批、依赖哪些公共 API。
+
 ## 四、用法（以 skylight 为例，cwd = 仓库根）
 
 ```bash
@@ -87,12 +90,13 @@ output\release_demos\skylight\windows\skylight_demo.exe        # Windows
 
 ## 五、新增一个 demo 的步骤
 
-1. 复制一个现成 demo 文件夹（如 `skylight/`），目录名改成新 demo 名；
-2. 源码改名为 `<demo 名>_demo.cc`，并把 `build_demo.sh` 顶部的
+1. 在 [DEMO_LIST.md](DEMO_LIST.md) 里确认它在清单里、属于哪一批；
+2. 复制一个现成 demo 文件夹（如 `skylight/`），目录名改成新 demo 名；
+3. 源码改名为 `<demo 名>_demo.cc`，并把 `build_demo.sh` 顶部的
    `DEMO="<demo 名>"` 改掉（脚本靠它找源文件和产物名）；
-3. 按「二、UI 与交互」逐条实现（黑底、标题条、语言、折叠、右侧注释、最小尺寸、F3）；
-4. 写本 demo 的 `README.md`（演示什么、操作、验收看什么）；
-5. 在**本文件**第三节的表里加一行。
+4. 按「二、UI 与交互」逐条实现（黑底、标题条、语言、折叠、右侧注释、最小尺寸、F3）；
+5. 写本 demo 的 `README.md`（演示什么、操作、验收看什么）；
+6. 在**本文件**第三节的表里加一行。
 
 ## 六、排错
 
