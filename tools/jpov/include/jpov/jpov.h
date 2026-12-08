@@ -97,6 +97,16 @@ public:
         int         height       = 720;
         bool        resizable    = true;
         bool        fullscreen   = false;
+
+        // 最小窗口尺寸（像素，0 = 不限制，默认不限制 = 老行为）。
+        //
+        // 作用：glfwSetWindowSizeLimits 的最小宽高，用户把窗口拖到更小时会被挡住。
+        // 为什么需要：release demo 的 UI 有「最小可读尺寸」—— 拖得太小，面板会被
+        // 引擎的 F3 debug HUD 压住（HUD 永远画在最上层，应用盖不住）。给一个有
+        // 排版下限的 demo 设上它，比在代码里到处写「窗口太小时不画」干净。
+        // 只对可见窗口生效（headless 的隐藏窗口不设限制）。
+        int         min_width    = 0;
+        int         min_height   = 0;
         bool        show_console = false;  // Windows 下是否显示命令行窗口
 
         // font_entries: 用户注册的字体列表（最多 kMaxFonts 项）

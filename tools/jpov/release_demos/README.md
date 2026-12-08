@@ -1,0 +1,106 @@
+# JPOV Release Demos — 对外功能 demo（行事标准）
+
+这目录放**原子化的功能 demo**：每个 demo 只演示 JPOV 的一个能力，单文件源码、
+只 include 发布包（dist）里的公共头、静态链接 `libjpov.a`。能力成熟后从开发期
+viewer **迁移**到这里；viewer 保持原样、不再加新东西，同一能力不在两边各维护一份。
+
+```
+tools/jpov/release_demos/
+├── README.md              ← 本文件：索引 + **行事标准**（新 demo 必须逐条满足）
+└── skylight/
+    ├── build_demo.sh      ← 这个 demo 的唯一构建入口
+    ├── skylight_demo.cc   ← 源码（只用公共头）
+    └── README.md          ← 这个 demo 看什么、怎么操作、验收看什么
+```
+
+## 一、结构与构建（硬要求）
+
+1. **一个 demo 一个文件夹，各自独立**：文件夹里自带 `build_demo.sh`，那是它唯一的
+   构建入口；上层没有共享脚本（只允许索引 README）。单独拷走一个文件夹就能复现。
+2. `build_demo.sh` 默认行为（与发版一致）：
+   - 先跑 `tools/jpov/package/export_dist.sh` 出**最新**发布包（默认 Linux + Windows）；
+   - 再用该包的公共头 + `libjpov.a` 编译本 demo（**默认双平台出**）；
+   - `--no-export` 跳过 export，复用 `output/jpov_dist/` 下各平台最新的包（快速迭代）；
+   - 支持 `--platform linux|windows|all`、`--version`、`--dist`。
+3. 源码约定：**单文件** `<demo>/<demo>_demo.cc`，只 include `<jpov/...>` 公共头
+   （不许 include `src/`、不许依赖 glog/geom 仓库头）。
+4. 产物：`output/release_demos/<demo>/{linux,windows}/<demo>_demo[.exe]`，
+   旁边自动拷 `fonts/`（`DejaVuSans.ttf` + `NotoSansCJK-Regular.ttc`）。
+5. 构建脚本必须自检：Linux `ldd`、Windows `objdump -p` 里不能再依赖 `libjpov`。
+
+## 二、UI 与交互（硬要求 —— 它是给人看的）
+
+> 下面这些不是「建议」，是新 release demo 的验收线。review 时逐条对。
+
+1. **窗口可拉伸，UI 必须跟着排**：所有坐标来自 `winfo`，不写死；宽度/高度变化时
+   重新计算面板宽、列布局、行高。不允许出现越界、重叠、负尺寸。
+2. **设最小窗口尺寸**：`JPOV::Config::min_width / min_height`（0 = 不限制）。
+   面板有最小可读尺寸，再小就会被引擎的 F3 HUD 压住（**HUD 永远画在主 FBO 最上层，
+   应用盖不住**）。skylight 的最小尺寸是 **900x600**（HUD 约 452x320 + 面板 + 边距）。
+3. **F3 调试面板默认开启**：`Config::debug_overlay = true`。发布 demo 要让人一眼看到
+   硬件/fps/pass 耗时；窗口太矮时由用户按 F3 收起（不要自动关）。
+4. **面板外观**：黑色底板，至少三层（外边框 / 面板底 / 标题条）+ 标题条分隔线；
+   面板与窗口边缘保留固定边距（当前 16 px），底部居中。
+5. **标题条**：左侧标题；右侧依次是**语言按钮**（`[中文]` / `[EN]`，当前语言带方括号）
+   和**折叠按钮**（`收起 / 展开` → `Hide / Show`）。折叠后只留标题条，按钮仍可用。
+6. **每个滑条一行短注释**：布局是「标签（左） + 滑条（中） + 一行短注释（右）」；
+   注释写这个参数「大了会怎样 / 特殊值是什么」，不写实现。窄窗口（面板 < 860 px）
+   自动隐藏注释并加宽标签列，不许让文字压到滑条或超出面板。
+7. **中英文可切换**：所有面向用户的字符串都提供中英两套，走同一个取词函数；
+   切换后标题、标签、注释、按钮、checkbox 全部跟着变，不许留半截中文。
+8. **布局不重叠**：标签宽度按文本实测（或按比例留足），滑条 label 传空由 demo 自己画；
+   复选框行、注释列、标题按钮之间互不覆盖。
+9. **headless 与 UI 截图**：必须支持
+   - `--capture <png>`：干净画面（不带面板，便于对比渲染结果）；
+   - `--ui-capture <png>`：保留面板（检查 UI 布局 / 出文档图）；
+   - `--collapsed`：配合 `--ui-capture`，面板起始为折叠状态（折叠图可复现，不靠手动点）；
+   - `--size <W>x<H>`：换窗口/截图尺寸；
+   - `--lang zh|en`：启动语言（便于一次出中英两张图）。
+10. **验收尺寸**：至少检查 1280x720、最小尺寸（如 900x600）、以及一个更大尺寸
+    （如 1600x900）；中英文各一张；折叠/展开各一张。
+
+## 三、当前 demo
+
+| demo | 演示的能力 | 文档 |
+|---|---|---|
+| `skylight` | 标准天光 `SkyCommand`：浊度 / 日月方向 / 季节色温 / 月色 / 夜空 / IBL | [skylight/README.md](skylight/README.md) |
+
+## 四、用法（以 skylight 为例，cwd = 仓库根）
+
+```bash
+# 出包 + 编 Linux + Windows（默认）
+tools/jpov/release_demos/skylight/build_demo.sh
+
+# 只编（用现成包，秒级迭代）
+tools/jpov/release_demos/skylight/build_demo.sh --no-export
+
+# 只出一个平台 / 指定版本 / 指定现成包
+tools/jpov/release_demos/skylight/build_demo.sh --platform linux
+tools/jpov/release_demos/skylight/build_demo.sh --version 1.0.0
+tools/jpov/release_demos/skylight/build_demo.sh --no-export \
+    --dist output/jpov_dist/jpov-0.0.0-dev-linux-x86_64
+
+# 运行
+output/release_demos/skylight/linux/skylight_demo              # WSL / Linux
+output\release_demos\skylight\windows\skylight_demo.exe        # Windows
+```
+
+## 五、新增一个 demo 的步骤
+
+1. 复制一个现成 demo 文件夹（如 `skylight/`），目录名改成新 demo 名；
+2. 源码改名为 `<demo 名>_demo.cc`，并把 `build_demo.sh` 顶部的
+   `DEMO="<demo 名>"` 改掉（脚本靠它找源文件和产物名）；
+3. 按「二、UI 与交互」逐条实现（黑底、标题条、语言、折叠、右侧注释、最小尺寸、F3）；
+4. 写本 demo 的 `README.md`（演示什么、操作、验收看什么）；
+5. 在**本文件**第三节的表里加一行。
+
+## 六、排错
+
+- **找不到发布包**：去掉 `--no-export` 重新出包；或先跑
+  `tools/jpov/package/export_dist.sh`。
+- **字体缺失 / 面板不显示**：确认 exe 同级有 `fonts/NotoSansCJK-Regular.ttc`；
+  缺 CJK 字体时 demo 会主动关面板（而不是画出方块字）。
+- **窗口拖不小 / 有个最小尺寸**：那是 `Config::min_width/min_height`，有意为之 ——
+  低于它面板和 F3 HUD 会互相压住。
+- **Windows 闪退**：看 exe 同级 `jpov_debug.log`（每次启动截断重写，含 GL 能力、
+  shader 编译、`CHECK failed:` 栈）。调试时可用 `JPOV_DEBUG_LOG_MAX_BYTES` 压小上限。
