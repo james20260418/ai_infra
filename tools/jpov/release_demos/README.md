@@ -71,9 +71,16 @@ tools/jpov/release_demos/
 
 ## 三、当前 demo
 
-| demo | 演示的能力 | 文档 |
-|---|---|---|
-| `skylight` | 标准天光 `SkyCommand`：浊度 / 日月方向 / 季节色温 / 月色 / 夜空 / IBL | [skylight/README.md](skylight/README.md) |
+| demo | 演示的能力 | 批次 | 文档 |
+|---|---|---|---|
+| `skylight` | 标准天光 `SkyCommand`：浊度 / 日月方向 / 季节色温 / 月色 / 夜空 / IBL | 已完成 | [skylight/README.md](skylight/README.md) |
+| `instancing` | `DrawInstancedObject`：一次 draw call 画 N 份 + 逐实例 tint；与逐个 draw 的 A/B | 1 | [instancing/README.md](instancing/README.md) |
+| `lighting` | 点光强度 vs 物理半径（高光带宽）、tile culling A/B、PCF 采样核、曝光 | 1 | [lighting/README.md](lighting/README.md) |
+| `particles` | 广告牌粒子：发光求和 vs 吸收覆盖、朝向、拉伸、软深度（火/烟/余烬/水花） | 1 | [particles/README.md](particles/README.md) |
+| `ui` | 即时模式面板：控件全集 + 最小面板 / 完整调试台 + 中英 + 折叠 | 1 | [ui/README.md](ui/README.md) |
+| `ssr-mirror` | 屏幕空间反射：四段地面的锐→糊→env 阶梯 + 蒙皮/叶卡倒影 + 屏幕边界 | 1 | [ssr-mirror/README.md](ssr-mirror/README.md) |
+
+**批 1（5 个）已全部落地**；批 2/批 3 见设计文档 §11。
 
 **1.0 的完整清单、场景设计、分批与教材化标准见
 [`docs/jpov_release_demo_design.md`](../docs/jpov_release_demo_design.md)**（2026-12-08 定稿）。
@@ -102,7 +109,8 @@ output\release_demos\skylight\windows\skylight_demo.exe        # Windows
 ## 五、新增一个 demo 的步骤
 
 1. 在 [demo 设计](../docs/jpov_release_demo_design.md) 里确认它在清单里、属于哪一批；
-2. 复制一个现成 demo 文件夹（如 `skylight/`），目录名改成新 demo 名；
+2. 复制一个现成 demo 文件夹（如 `instancing/`），目录名改成新 demo 名；
+   它自带 `demo_kit.h`（每个 demo 各存一份，保证单文件夹自包含；改动请同步所有 demo）；
 3. 源码改名为 `<demo 名>_demo.cc`，并把 `build_demo.sh` 顶部的
    `DEMO="<demo 名>"` 改掉（脚本靠它找源文件和产物名）；
 4. 按「二、UI 与交互」逐条实现（黑底、标题条、语言、折叠、右侧注释、最小尺寸、F3）；

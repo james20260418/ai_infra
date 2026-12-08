@@ -1,0 +1,106 @@
+# particles — 发光求和 vs 吸收覆盖
+
+> **一句话**：一批已经解算好的广告牌粒子，怎么分成「发光体」和「吸收体」两条路画。
+
+**前置 / 下一课**：`lighting` → **particles** → `fog`（待补）。
+
+---
+
+## ① 这个 demo 回答什么
+
+`ParticleRenderCommand` 只描述「这批面片怎么画」，四层粒子共用同一套渲染，
+差别只有四个字段：
+
+- `emissive`：`true` = 加法集（求和、不遮挡背景）；`false` = 覆盖集（加权平均、遮挡背景）。
+- `align`：`kVertical`（火苗永远朝上）/ `kVelocity`（火星沿速度）/ `kView`。
+- `stretched`：沿速度拉伸成短线。
+- `soft_depth_m`：贴近地面时线性淡出，消除硬切边。
+
+## ② 画面里有什么（演员表）
+
+| 元素 | 作用 |
+|---|---|
+| 火塘石圈 + 交叉木柴 | 给火一个「燃料源」，也让软深度有东西可测 |
+| 火焰（体焰 + 内焰两层） | `emissive=true` + `kVertical` + flipbook 12×6 |
+| 炭火 | 贴地的小发光点：加法集、`kView` |
+| 余烬 | `kVelocity` + `stretched`：拉成短线 |
+| 烟 | `emissive=false`：走覆盖集，会遮挡天空 |
+| 右侧水花喷泉 | 抛物线的水滴，`kVelocity` + `stretched` + 软深度 |
+| 暖色点光 | 火光把地面和石圈照亮（与 `lighting` 同一套 PointLight） |
+
+## ③ 核心 20 行在哪
+
+`particles_demo.cc`，搜索 `★ 本 demo 的核心就这 20 行`：
+
+```cpp
+jpov::ParticleRenderCommand cmd;
+cmd.particles = std::move(particles);   // 已解算好的面片（模拟在 CPU，本 demo 是解析式）
+cmd.texture_id = fire_tex_;
+cmd.tiles_x = 12;  cmd.tiles_y = 6;  cmd.flipbook = true;
+cmd.align = jpov::AlignMode::kVertical;  // ★ 火苗竖着，不随相机转
+cmd.emissive = true;                     // ★ 发光体：加法集
+cmd.soft_depth_m = 0.35f;                // ★ 贴地淡出
+cmds->DrawParticles(std::move(cmd));
+```
+
+**烟的那份命令只改一行**：`cmd.emissive = false;` —— 从「不遮挡背景的光」变成
+「会遮挡背景的介质」。这一行就是本课最值钱的地方。
+
+## ④ 动手改一改（改一行 → 看什么）
+
+1. 把烟的 `emissive` 改成 `true` → 烟变成一团**不遮挡背景的发光霾**，
+   天空从烟里透出来，体积感消失。
+2. 把火的 `align` 改成 `kView` → 相机绕到低角度时，火苗变成一片贴脸的薄片
+   （所以火必须用 `kVertical`）。
+3. 把 `soft_depth` 拉到 0.02 → 水花落到地面时出现一刀切的硬边；
+   拉回 0.35 硬边消失（代价是粒子在近地面整体变淡）。
+
+## ⑤ 参数表
+
+| 面板标签 | 物理含义 | 范围 | 默认 |
+|---|---|---|---|
+| 火焰 / 余烬 / 烟 / 水花 | 单层开关（教学必须能单看） | on/off | 全开 |
+| 数量倍数 | 每层粒子数乘子（默认合计约 500） | 0.25–3 | 1.0 |
+| 风力 | 横向风，影响烟与余烬的漂移 | 0–2 m/s | 0.6 |
+| 火苗高度 | 上冲速度倍数 | 0.4–2 | 1.0 |
+| 软深度 | 与不透明场景的淡出距离 | 0.02–1 m | 0.35 |
+
+快捷键：`1/2/3/4` = 单看火 / 余烬 / 烟 / 水花（再按一次恢复全部）。
+
+## ⑥ 看到 X 说明 Y
+
+| 看到 | 说明 |
+|---|---|
+| 烟像「发光霾」，不遮挡天空 | `emissive` 忘了设 false（最常见错误） |
+| 粒子贴地一刀切 | 没给 `soft_depth_m`（`nullopt` = 关闭软深度） |
+| 火苗随相机倒向 | `align = kView`，应改 `kVertical` |
+| 火星没有拖尾 | `stretched=false` 或 `stretch_scale` 太小；`stretched` 只对 `kVelocity` 有意义 |
+| flipbook 逐帧跳动 | `frame_blend=false`；默认 true 会做相邻帧交叉混合 |
+| 粒子是白方块 | 贴图没加载（检查 exe 同级 `assets/`），`texture_id=0` 时回退纯色 |
+
+## ⑦ 已知边界
+
+- **模拟不在引擎里**：`ParticleRenderCommand` 只负责画；本 demo 用解析式（按时间
+  直接算位置）保证截图可复现。正式项目可换成自己的发射器。
+- 粒子不写深度、不参与阴影；它们排序在「不透明之后、半透明之前」。
+- 环境雾/远火属于 `fog`（froxel），不是粒子命令 —— 分工见设计文档。
+
+## ⑧ 构建 / 运行 / 下一课
+
+```bash
+tools/jpov/release_demos/particles/build_demo.sh            # 出包 + 双平台
+tools/jpov/release_demos/particles/build_demo.sh --no-export # 只编
+
+output/release_demos/particles/linux/particles_demo
+output/release_demos/particles/linux/particles_demo --capture hero.png
+output\release_demos\particles\windows\particles_demo.exe    # 双击
+```
+
+资产：`flames_pairs_v61_12x6.png`（0.9 MB）+ `danis_smoke_s5orig_soft_12x6.png`
+（1.6 MB）+ `ember_soft_dot.png`，随 `build_demo.sh` 拷到 exe 同级 `assets/`。
+
+**本机（llvmpipe）实测**：**49 ms @1280×720**、**36 ms @960×540**。
+
+### 下一课
+
+`fog`（第二批）—— 环境介质走 froxel，不走广告牌粒子。

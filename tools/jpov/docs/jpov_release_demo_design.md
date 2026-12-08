@@ -1,6 +1,8 @@
 # JPOV Release Demo 设计（1.0 归档展示 + 用户教材）
 
-> 状态：**设计定稿（2026-12-08，Danis 已 review 名录）**。实现按 §11 的批次推进。
+> 状态：**设计定稿（2026-12-08，Danis 已 review 名录）**。批 1（`instancing` / `lighting` /
+> `particles` / `ui` / `ssr-mirror`）**已落地**（2026-12-08，见 `release_demos/`）；
+> 批 2/批 3 按 §11 推进。
 > 相关：[`jpov_release_launch_design.md`](jpov_release_launch_design.md) §8.5（Demo/Example 结构）、
 > [`release_demos/README.md`](../release_demos/README.md)（行事标准）。
 
@@ -333,7 +335,7 @@
 
 | 批次 | demo | 前置 |
 |---|---|---|
-| 1 | `ui`、`particles`、`instancing`、`lighting`、`ssr-mirror` | `demo_kit` + `assets.txt`；叶卡树资产（ssr） |
+| 1 ✅ | `ui`、`particles`、`instancing`、`lighting`、`ssr-mirror` | 已落地：每个 demo 自带 `demo_kit.h` 副本；资产由各 `build_demo.sh` 拷到 exe 同级 |
 | 2 | `water`、`fog`、`strip`、`model`、`picking` | **water_config 头**；模型资产裁剪 |
 | 3 | `canvas2d`、`postfx`、`skinning` | 动画 API（✅ 本 PR） |
 
