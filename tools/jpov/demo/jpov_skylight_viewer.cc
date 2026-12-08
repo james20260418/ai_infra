@@ -1592,6 +1592,11 @@ int RunCaptureWaterSceneHint(const std::string& out_dir) {
     app.SetWaterWaveTime(/*wave_time_s=*/6.0f);   // 冻结时刻：三张图只差开关
     // 可选：WATER_HINT_N=1..4 覆盖水皮 SSR 降采样倍率（默认 2）。N=1 是 hint 的
     // 负向对照 —— 1:1 没有升采样损失，hint on/off 应几乎逐字节相同。
+    // 可选：WATER_HINT_NODISP=1 ⇒ 关掉波浪真位移（法线 only，求交退回平面）。
+    // 用于把「波浪交点 vs 平面交点」这一项单独隔离出来做 A/B。
+    if (std::getenv("WATER_HINT_NODISP") != nullptr) {
+        app.SetWaterWaveDisplacement(false);
+    }
     if (const char* v = std::getenv("WATER_HINT_N")) {
         app.SetWaterSsrDownscaleN(std::strtof(v, nullptr));
     }

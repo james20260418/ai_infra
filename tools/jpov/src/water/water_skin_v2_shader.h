@@ -314,8 +314,8 @@ void RejectOccludedV2(WaterSurfaceV2 s, bool skip_depth) {
         }
         return;
     }
-    // 用**平面**交点距离（不用波浪求交的 t）：后者在掠射时相邻像素能差几公里 ⇒ view_z 抖动。
-    float view_z = s.t_plane * dot(s.rd, uCamFwd);
+    // 用**真交点** s.t（PROTOTYPE）：平面交点只是代理，水表面在 box 后面时必须被剔除。
+    float view_z = s.t * dot(s.rd, uCamFwd);
     if (scene_ndc < kBackgroundDepth) {
         float scene_z = LinearizeDepthNdc(scene_ndc, uNear, uFar);
         if (view_z > scene_z + uDepthBiasM) {
@@ -848,7 +848,7 @@ void main() {
 
     // 深度拒绝：与 RejectOccludedV2 **同一口径**（这里不 discard，只标成"不查询"）。
     float scene_ndc = texture(uSceneDepth, gl_FragCoord.xy / uViewport).r;
-    float view_z = s.t_plane * dot(s.rd, uCamFwd);
+    float view_z = s.t * dot(s.rd, uCamFwd);
     if (scene_ndc < kBackgroundDepth) {
         if (s.horizon_clamped) {
             return;        // 天际线钳位行：任何不透明几何都挡在它前面
