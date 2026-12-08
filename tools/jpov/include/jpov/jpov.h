@@ -43,6 +43,14 @@ struct GLFWwindow;
 #include "tools/jpov/interface/windowed_stat.h"
 #include "tools/jpov/interface/window_info.h"
 
+// 蒙皮/动画的 CPU 侧公共件（2026-12-08 补齐）：上一轮公共接口去 glog/geom 重构
+// （PR #291）把骨架/动画的**加载入口**留在了 src/ 里，dist 消费者拿不到。
+// 这三个头是纯 CPU、GL-free 的：animation_clip（FBXClip + LoadFbxAnimation）、
+// animation_sampler（SampleClipPose）、skeleton_retarget（BodyRetargetPose）。
+#include "tools/jpov/interface/animation_clip.h"
+#include "tools/jpov/interface/animation_sampler.h"
+#include "tools/jpov/interface/skeleton_retarget.h"
+
 namespace jpov {
 // Renderer 是纯实现细节（src/renderer.h）。JPOV 以 unique_ptr 持有它，析构函数
 // 在 jpov.cc 里定义，因此这里只需要前置声明 —— 公开头文件不应把后端实现目录
