@@ -13,7 +13,7 @@
 // 交互：右键拖拽 = 转视角，滚轮 = 缩放，Tab = 面板，F3 = JPOV 调试面板（默认开）；
 //       M = 切换最小/完整布局。
 //
-// 构建：tools/jpov/release_demos/ui/build_demo.sh
+// 构建：tools/jpov/release_demos/sp_ui/build_demo.sh
 
 #include <cmath>
 #include <cstdint>
