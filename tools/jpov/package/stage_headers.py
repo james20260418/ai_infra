@@ -61,12 +61,11 @@ def main() -> None:
     # 公共「能力」头必须可达 —— 否则头文件写着公共 API，dist 消费者却 include 不到。
     # 2026-12-08 的动画 API 就是这么漏的：animation_clip/sampler/retarget 三个头
     # 一直存在，但不在 jpov.h 的闭包里，打包时被静默跳过。
-    # （water_config.h 仍是已知缺口，见 docs/jpov_release_demo_design.md §10；
-    #   补进去时把它加到这个列表，让漏打包变成硬失败。）
     required = [
         ("interface/animation_clip.h", "FBXClip / LoadFbxAnimation"),
         ("interface/animation_sampler.h", "SampleClipPose"),
         ("interface/skeleton_retarget.h", "BodyRetargetPose"),
+        ("interface/water_config.h", "WaterConfig / BuildWater"),
     ]
     missing = [f"{rel}（{what}）" for rel, what in required if rel not in seen]
     if missing:

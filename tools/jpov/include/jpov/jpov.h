@@ -51,6 +51,11 @@ struct GLFWwindow;
 #include "tools/jpov/interface/animation_sampler.h"
 #include "tools/jpov/interface/skeleton_retarget.h"
 
+// 海面「人类可读」配置（2026-12-09 补进 dist）：WaterConfig / BuildWater /
+// WaterQuality / WaterReadout。纯 CPU、只依赖 render_command.h，是 water demo
+// 的唯一入口 —— 没有这个头，dist 消费者只能手搓低层 WaterWaves。
+#include "tools/jpov/interface/water_config.h"
+
 namespace jpov {
 // Renderer 是纯实现细节（src/renderer.h）。JPOV 以 unique_ptr 持有它，析构函数
 // 在 jpov.cc 里定义，因此这里只需要前置声明 —— 公开头文件不应把后端实现目录
