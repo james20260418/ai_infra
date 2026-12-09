@@ -1,8 +1,9 @@
 # JPOV Release Demo 设计（1.0 归档展示 + 用户教材）
 
 > 状态：**设计定稿（2026-12-08，需求方已 review 名录）**。批 1（`instancing` / `lighting` /
-> `particles` / `sp_ui` / `ssr-mirror`）**已落地**（2026-12-08，见 `release_demos/`）；
-> 批 2/批 3 按 §11 推进。
+> `particles` / `sp_ui` / `ssr-mirror`）**已落地**（2026-12-08）；
+> 批 2（`water` / `fog` / `strip` / `model` / `picking`）**已落地**（2026-12-09，
+> `water_config.h` 已进 dist）；批 3 按 §11 推进。
 > 相关：[`jpov_release_launch_design.md`](jpov_release_launch_design.md) §8.5（Demo/Example 结构）、
 > [`release_demos/README.md`](../release_demos/README.md)（行事标准）。
 
@@ -337,7 +338,7 @@
 
 ## 10. 未解决 / 明确不做
 
-1. **`water_config.h` 不在 dist**（阻塞 `water`）：`WaterConfig` / `BuildWater` /
+1. ~~**`water_config.h` 不在 dist**~~（2026-12-09 已修：进 `jpov.h` 闭包 + `required` 硬检查）：`WaterConfig` / `BuildWater` /
    `WaterQuality` / `WaterReadout` 全在这个头里；`render_command.h` 只有低层 `WaterWaves`。
    修法：加入 stage 闭包（纯 CPU、只依赖 `render_command.h`）——**单独一个小 PR**。
 2. **glTF 动画通道不支持**：`LoadGltf` 不读 `animations`；本期动画走 FBX（已有能力）。
@@ -354,7 +355,7 @@
 | 批次 | demo | 前置 |
 |---|---|---|
 | 1 ✅ | `sp_ui`、`particles`、`instancing`、`lighting`、`ssr-mirror` | 已落地：外壳代码内联在各自 `.cc`；资产由各 `build_demo.sh` 拷到 exe 同级 |
-| 2 | `water`、`fog`、`strip`、`model`、`picking` | **water_config 头**；模型资产裁剪 |
+| 2 ✅ | `water`、`fog`、`strip`、`model`、`picking` | 已落地（`water_config.h` 进 dist；模型资产 3.8 MB） |
 | 3 | `canvas2d`、`postfx`、`skinning` | 动画 API（✅ 本 PR） |
 
 先做 `sp_ui` + `particles`：它们小、能把「自带外壳 / 资源收集 / `--selfcheck`」三件横切件压稳。

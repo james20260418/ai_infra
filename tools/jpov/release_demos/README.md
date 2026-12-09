@@ -14,7 +14,12 @@ tools/jpov/release_demos/
 ├── lighting/
 ├── particles/
 ├── sp_ui/
-└── ssr-mirror/
+├── ssr-mirror/
+├── water/                 ← 批 2
+├── fog/
+├── strip/
+├── model/
+└── picking/
 
 每个 <demo>/ 内：
   build_demo.sh      ← 唯一构建入口
@@ -102,8 +107,13 @@ tools/jpov/release_demos/
 | `particles` | 广告牌粒子：发光求和 vs 吸收覆盖、朝向、拉伸、软深度（火/烟/余烬/水花） | 1 | [particles/README.md](particles/README.md) |
 | `sp_ui` | 即时模式面板：控件全集 + 最小面板 / 完整调试台 + 中英 + 折叠 | 1 | [sp_ui/README.md](sp_ui/README.md) |
 | `ssr-mirror` | 屏幕空间反射：四段地面的锐→糊→env 阶梯 + 蒙皮/叶卡倒影 + 屏幕边界 | 1 | [ssr-mirror/README.md](ssr-mirror/README.md) |
+| `water` | 全局水：风/涌 → 谱、逐通道吸收、Snell 窗、水上/水下机位 | 2 | [water/README.md](water/README.md) |
+| `fog` | 盒形体积雾：god ray、自发光、圆角 vs 硬边、nz/tile 画质档 | 2 | [fog/README.md](fog/README.md) |
+| `strip` | 半透明条带：覆盖集 vs 加法集、4/8/16/32 采样 A/B、玻璃壳 fresnel/天光 | 2 | [strip/README.md](strip/README.md) |
+| `model` | 外部 glTF：材质通道档、包围盒自适应、cm/m 单位换算、0.5 m 网格 | 2 | [model/README.md](model/README.md) |
+| `picking` | 三类 renderer 拾取 + 描边（屏空间恒宽、含遮挡外包络） | 2 | [picking/README.md](picking/README.md) |
 
-**批 1（5 个）已全部落地**；批 2/批 3 见设计文档 §11。
+**批 1（5 个）与批 2（5 个）已全部落地**；批 3 见设计文档 §11。
 
 **产物尺寸（2026-12-09 压缩后，双平台合计）**：6 个 demo 由 **694 MB → 109 MB**。
 主要来自三处：编译后 `strip --strip-debug`（30/45 MB → 3.3/6.2 MB）、CJK 子集字体
