@@ -7,7 +7,6 @@
 // ┌─ 链路（从上到下就是一次着色）──────────────────────────────────────────────┐
 // │ ① ResolveSurfaceV2   几何，**永不 discard**，唯一真状态                       │
 // │     · 视线 → rd；**地平线钳位**（|rd.y| < 1 px 拉到水面一侧，天际线那一行不漏）│
-// │     · 平面交点 t_plane（**只用于深度测试**，波浪无关）                       │
 // │     · 波浪求交 t + 中心法线 N + 足迹 footprint（含谱截断）                    │
 // │ ② RejectOccludedV2   唯一 discard 点                                         │
 // │     · !hit / !wave_ok / 场景更近 / **钳位像素：这一像素有几何就 discard**      │
@@ -185,7 +184,6 @@ struct WaterSurfaceV2 {
     bool  hit;            // 射线打中水面（t > 0）
     bool  wave_ok;        // 波浪求交成功（无波浪恒 true）
     float t;              // 中心交点射线参数（欧氏，波浪时 = 二分解）
-    float t_plane;        // 平面交点（深度测试用，波浪无关）
     vec2  pos_xz;         // 中心交点 xz（**波浪局部系**，含高度置换）—— 采样围绕它铺开
     vec3  rd;             // 视线方向（单位）
     vec3  N;              // 中心法线（S=1 时就是它；也是调试可视化用的那个）
@@ -247,7 +245,6 @@ void ResolveSurfaceV2(out WaterSurfaceV2 s) {
     float t_raw = (uWaterLevelY - uCamPos.y) / s.rd.y;
     s.hit = (t_raw > 0.0);
     s.t = max(t_raw, 1.0e-3);   // 不可见的像素用安全值，只为让后续运算有定义
-    s.t_plane = s.t;
 
     s.footprint = WaveFootprint(uCamPos, s.rd, uWaterLevelY, pixel_angle);
     // 椭圆短轴因子：像素在水面上的足迹是**各向异性**的 ——
@@ -314,8 +311,11 @@ void RejectOccludedV2(WaterSurfaceV2 s, bool skip_depth) {
         }
         return;
     }
-    // 用**平面**交点距离（不用波浪求交的 t）：后者在掠射时相邻像素能差几公里 ⇒ view_z 抖动。
-    float view_z = s.t_plane * dot(s.rd, uCamFwd);
+    // 用**真交点** s.t：与表面位置 / query 深度 / SSR 射线起点同口径。
+    // 平面交点只是代理 —— 掠射时波面可比平面交点远 0.3~2.5 m，会把"真实水面已被
+    // 不透明几何挡住"的像素判成水（水皮画到 box 立面上、SSR 射线从 box 内部出发）。
+    // 远场不受影响：谱被像素足迹截断后 WaveSurfaceHit 直接返回平面交点（t 即平面解）。
+    float view_z = s.t * dot(s.rd, uCamFwd);
     if (scene_ndc < kBackgroundDepth) {
         float scene_z = LinearizeDepthNdc(scene_ndc, uNear, uFar);
         if (view_z > scene_z + uDepthBiasM) {
@@ -847,8 +847,9 @@ void main() {
     }
 
     // 深度拒绝：与 RejectOccludedV2 **同一口径**（这里不 discard，只标成"不查询"）。
+    // 交点用 s.t（真交点）—— 与着色趟的表面位置、query 自己写出的深度同源。
     float scene_ndc = texture(uSceneDepth, gl_FragCoord.xy / uViewport).r;
-    float view_z = s.t_plane * dot(s.rd, uCamFwd);
+    float view_z = s.t * dot(s.rd, uCamFwd);
     if (scene_ndc < kBackgroundDepth) {
         if (s.horizon_clamped) {
             return;        // 天际线钳位行：任何不透明几何都挡在它前面
@@ -860,7 +861,7 @@ void main() {
     }
 
     // ① 窗口深度：与 MRT#1 同口径（1/z 线性映射；装置自己再换回 1/z）。
-    //    用波浪求交的 s.t（真交点），不是平面交点的 s.t_plane。
+    //    用波浪求交的 s.t（真交点），不是平面解。
     float z_eye = max(s.t * dot(s.rd, uCamFwd), uNear);
     float ndc_z = (uFar + uNear - 2.0 * uFar * uNear / z_eye) / (uFar - uNear);
     oQueryDepth = vec4(clamp(0.5 * ndc_z + 0.5, 0.0, 1.0), 0.0, 0.0, 0.0);
