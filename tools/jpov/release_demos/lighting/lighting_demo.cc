@@ -14,14 +14,8 @@
 //
 // 构建：tools/jpov/release_demos/lighting/build_demo.sh
 
-#include <cmath>
-#include <cstdint>
-#include <cstdio>
-#include <string>
-#include <vector>
-
 // ── demo 自带外壳（命令行 / 字体 / 相机 / 面板骨架）──────────────────────────
-// 这不是 JPOV 公共 API，也不是给别的 demo 复用的「kit」：这段代码只属于本 demo，
+// 这不是 JPOV 公共 API，也不是给别的 demo 复用的公共组件：这段代码只属于本 demo，
 // 直接在本 .cc 里就地定义。demo 之间唯一共享的是 JPOV 发布包本身（公共头 + libjpov.a）。
 // 外壳代码不是教学内容；要读的是下面标了 `★ 本 demo 的核心就这 N 行` 的那一段。
 // 依赖：jpov/jpov.h + jpov/interface/ui.h（都来自 JPOV 发布包）。
@@ -211,7 +205,7 @@ inline std::string FindAsset(const char* relative) {
 // 字体是 UI 的硬依赖：缺 CJK 时面板整体关掉（而不是画出方块字）。
 // 返回 false = 只有 DejaVu / 什么都没有。
 inline bool RegisterFonts(JPOV::Config* cfg) {
-    // 优先用 demo 子集（6.4 MB，覆盖 GB2312 + 全部 CJK BMP），旧包回退完整 TTC。
+    // 优先用 1.9 MB 的通用规范汉字表子集；旧包没有它时回退完整 TTC。
     std::string cjk = FindAsset("fonts/NotoSansCJK-Regular.otf");
     if (cjk.empty()) {
         cjk = FindAsset("fonts/NotoSansCJK-Regular.ttc");
@@ -244,7 +238,7 @@ inline void PrintGpu(const JPOV& app) {
     std::fflush(stdout);
 }
 
-// ── 相机：绕目标点的 y-up 球面角（所有 demo 同一套手感）──
+// ── 相机：绕目标点的 y-up 球面角（本系列 demo 同一套手感）──
 struct OrbitCamera {
     float phi = 0.30f;    // 仰角（弧度，>0 = 相机高于目标、俯视）
     float theta = 0.60f;  // 方位角（弧度）
@@ -494,7 +488,7 @@ private:
     std::vector<ChromeRect> chrome_;
 };
 
-// ── 场景小工具（所有 demo 共用同一套「中性灰 + 一个强调色」美术约定）──
+// ── 场景小工具（本系列 demo 共用同一套「中性灰 + 一个强调色」美术约定）──
 inline jpov::PBRMaterial GrayMaterial(float value, float metallic,
                                       float roughness) {
     return jpov::PBRMaterial::SolidColorMR({value, value, value, 1.0f}, metallic,
@@ -593,7 +587,7 @@ public:
         std::printf("  \"%s\": %s%s%s%s", name, ok ? "true" : "false",
                     detail.empty() ? "" : ", \"detail\": \"",
                     detail.c_str(), detail.empty() ? "" : "\"");
-        // 逗号由调用方补：这里只在同一次输出里成对打印，简单起见统一加尾逗号。
+        // 每条 check 以逗号结尾；最后一行 JSON 由 Finish() 输出。
         std::printf(",\n");
     }
 
@@ -604,9 +598,9 @@ public:
         return ok_ ? 0 : 1;
     }
 
-    // 渲染产物存在且非空 —— 只证明「画出来了」，不判像素对错（那是 gold 图的事）。
+    // 渲染产物存在且非空 —— 只证明「画出来了」，不判像素对错；
+    // 像素级回归测试负责。
     void CheckRendered(const char* png) {
-        const std::string dir = ExeDir();
         FILE* file = std::fopen(png, "rb");
         long size = 0;
         if (file != nullptr) {
@@ -624,8 +618,6 @@ private:
 };
 
 }  // namespace demo_shell
-
-#include "jpov/jpov.h"
 
 namespace {
 

@@ -9,7 +9,7 @@ viewer **迁移**到这里；viewer 保持原样、不再加新东西，同一�
 ```
 tools/jpov/release_demos/
 ├── README.md              ← 本文件：索引 + **行事标准**（新 demo 必须逐条满足）
-├── skylight/              ← 已有 demo（README 为旧版 6 节，后续补齐 8 节）
+├── skylight/              ← 已有 demo（README 仍是 6 节，待补齐 8 节）
 ├── instancing/
 ├── lighting/
 ├── particles/

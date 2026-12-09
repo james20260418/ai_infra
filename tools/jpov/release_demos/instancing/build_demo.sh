@@ -134,7 +134,7 @@ copy_runtime_assets() {
     mkdir -p "$out/fonts"
     # 字体是 UI 的硬依赖：缺 DejaVu 画不出拉丁字，缺 CJK 面板会整体关掉（demo 的
     # 兜底行为）。构建期就报错，避免交付一个「看起来正常、其实没有面板」的包。
-    # Latin 用 DejaVu；CJK 用 demo 专用子集（6.4 MB，完整 TTC 是 19.5 MB）。
+    # Latin 用 DejaVu；CJK 用通用规范汉字表子集（1.9 MB，完整 TTC 是 19.5 MB）。
     for font in DejaVuSans.ttf; do
         if [[ -f "$JPOV_DIR/fonts/$font" ]]; then
             cp -f "$JPOV_DIR/fonts/$font" "$out/fonts/"

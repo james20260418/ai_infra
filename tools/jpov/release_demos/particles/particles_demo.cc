@@ -3,8 +3,8 @@
 // 这个 demo 回答的问题是：**一批已经解算好的粒子面片，怎么分成「发光」与「吸收」两类画？**
 // 场景 = 黄昏篝火（火 + 火星 + 烟 + 炭床）+ 右侧一座水花喷泉。
 //
-// 火/烟/火星三层**直接照搬 particle viewer 的发射内核与参数**（见 viewer_particles.h：
-// 与 src/particles/particle_system 同源），只保留本场景的火塘石圈基座；
+// 火/烟/火星三层的发射内核与参数照搬开发期粒子查看器的配置
+//（见同目录 viewer_particles.h；它记录了来源与同步关系），只保留本场景的火塘石圈基座；
 // 水花用 S5 FLOW 图集（水柱核心 + 顶点水花两层）。
 //
 // 三个教学点：
@@ -18,14 +18,8 @@
 //
 // 构建：tools/jpov/release_demos/particles/build_demo.sh
 
-#include <cmath>
-#include <cstdint>
-#include <cstdio>
-#include <string>
-#include <vector>
-
 // ── demo 自带外壳（命令行 / 字体 / 相机 / 面板骨架）──────────────────────────
-// 这不是 JPOV 公共 API，也不是给别的 demo 复用的「kit」：这段代码只属于本 demo，
+// 这不是 JPOV 公共 API，也不是给别的 demo 复用的公共组件：这段代码只属于本 demo，
 // 直接在本 .cc 里就地定义。demo 之间唯一共享的是 JPOV 发布包本身（公共头 + libjpov.a）。
 // 外壳代码不是教学内容；要读的是下面标了 `★ 本 demo 的核心就这 N 行` 的那一段。
 // 依赖：jpov/jpov.h + jpov/interface/ui.h（都来自 JPOV 发布包）。
@@ -215,7 +209,7 @@ inline std::string FindAsset(const char* relative) {
 // 字体是 UI 的硬依赖：缺 CJK 时面板整体关掉（而不是画出方块字）。
 // 返回 false = 只有 DejaVu / 什么都没有。
 inline bool RegisterFonts(JPOV::Config* cfg) {
-    // 优先用 demo 子集（6.4 MB，覆盖 GB2312 + 全部 CJK BMP），旧包回退完整 TTC。
+    // 优先用 1.9 MB 的通用规范汉字表子集；旧包没有它时回退完整 TTC。
     std::string cjk = FindAsset("fonts/NotoSansCJK-Regular.otf");
     if (cjk.empty()) {
         cjk = FindAsset("fonts/NotoSansCJK-Regular.ttc");
@@ -248,7 +242,7 @@ inline void PrintGpu(const JPOV& app) {
     std::fflush(stdout);
 }
 
-// ── 相机：绕目标点的 y-up 球面角（所有 demo 同一套手感）──
+// ── 相机：绕目标点的 y-up 球面角（本系列 demo 同一套手感）──
 struct OrbitCamera {
     float phi = 0.30f;    // 仰角（弧度，>0 = 相机高于目标、俯视）
     float theta = 0.60f;  // 方位角（弧度）
@@ -493,7 +487,7 @@ private:
     std::vector<ChromeRect> chrome_;
 };
 
-// ── 场景小工具（所有 demo 共用同一套「中性灰 + 一个强调色」美术约定）──
+// ── 场景小工具（本系列 demo 共用同一套「中性灰 + 一个强调色」美术约定）──
 inline jpov::PBRMaterial GrayMaterial(float value, float metallic,
                                       float roughness) {
     return jpov::PBRMaterial::SolidColorMR({value, value, value, 1.0f}, metallic,
@@ -592,7 +586,7 @@ public:
         std::printf("  \"%s\": %s%s%s%s", name, ok ? "true" : "false",
                     detail.empty() ? "" : ", \"detail\": \"",
                     detail.c_str(), detail.empty() ? "" : "\"");
-        // 逗号由调用方补：这里只在同一次输出里成对打印，简单起见统一加尾逗号。
+        // 每条 check 以逗号结尾；最后一行 JSON 由 Finish() 输出。
         std::printf(",\n");
     }
 
@@ -603,9 +597,9 @@ public:
         return ok_ ? 0 : 1;
     }
 
-    // 渲染产物存在且非空 —— 只证明「画出来了」，不判像素对错（那是 gold 图的事）。
+    // 渲染产物存在且非空 —— 只证明「画出来了」，不判像素对错；
+    // 像素级回归测试负责。
     void CheckRendered(const char* png) {
-        const std::string dir = ExeDir();
         FILE* file = std::fopen(png, "rb");
         long size = 0;
         if (file != nullptr) {
@@ -623,8 +617,6 @@ private:
 };
 
 }  // namespace demo_shell
-
-#include "jpov/jpov.h"
 #include "viewer_particles.h"
 
 namespace {
@@ -636,17 +628,17 @@ struct State {
     bool embers = true;
     bool smoke = true;
     bool splash = true;
-    // 以下四个 = particle viewer 面板上的同名滑条，默认值也照抄 viewer。
+    // 以下四个是发射器的主要可调量；默认值与验收版一致。
     float fire_count = 80.0f;   // [1, 100] 火焰目标存活粒子数
     float fire_size = 0.18f;    // [0.05, 0.5] 火焰单粒子世界尺寸（米）
     float time_scale = 1.0f;    // [0.2, 2] 时间快慢（发射/上浮整体缩放）
-    float soft_depth = 0.08f;   // [0.02, 1] 软深度过渡距离（米，viewer 默认 0.08）
+    float soft_depth = 0.08f;   // [0.02, 1] 软深度过渡距离（米，默认 0.08）
 };
 
 constexpr float kPi = 3.14159265358979323846f;
 constexpr float kGroundHalf = 60.0f;
-// 火塘基座（石圈 + 柴）保留；火焰发射原点 = 基座顶面 + 0.01，与 viewer 的
-// 「fuel 顶面 + 0.01」同一约定（gold 里就是 0.26）。
+// 火塘基座（石圈 + 柴）保留；火焰发射原点 = 基座顶面 + 0.01，
+// 与粒子查看器「燃料块顶面 + 0.01」的约定一致；本场景取 y = 0.26。
 const jpov::Vec3f kFire = {0.0f, 0.26f, 0.0f};
 const jpov::Vec3f kFountain = {2.9f, 0.10f, 0.2f};
 
@@ -766,7 +758,7 @@ public:
                      ember_tex_ != 0;
         panel_.Setup(this, panel_available);
 
-        // 与 particle viewer / particle_gold 同源：三层发射器 + 同款种子 + 240 帧预演。
+        // 三层发射器使用固定种子 + 240 帧预演，保证首帧与截图可复现。
         // 预演让 headless 单帧截图和交互窗口第 0 帧都处在稳定状态。
         fire_emitter_ = demo_particles::ParticleEmitter(ViewerFireConfig());
         smoke_emitter_ = demo_particles::ParticleEmitter(ViewerSmokeConfig());
@@ -861,7 +853,7 @@ public:
     }
 
 private:
-    // ── 发射器配置：逐项照搬 particle viewer / particle_gold 的 MakeFireConfig ———
+    // ── 发射器配置：逐项照搬开发期粒子查看器的 MakeFireConfig（数值与验收版一致）───
     // 唯一的场景适配是 origin：把发射点放在火塘基座顶面，其余参数一个不改。
     demo_particles::EmitterConfig ViewerFireConfig() const {
         demo_particles::EmitterConfig c;
@@ -932,13 +924,13 @@ private:
         demo_particles::EmitterConfig c;
         c.origin = {kFire.x(), kFire.y() + 0.17f, kFire.z()};
         const float life_avg = 0.5f * (0.6f + 1.4f);
-        c.rate = 60.0f / std::max(life_avg, 1e-3f);  // viewer 默认火星数 60
+        c.rate = 60.0f / std::max(life_avg, 1e-3f);  // 验收版火星数 60
         c.shape = demo_particles::ShapeKind::kCone;
         c.radius = 0.10f;
         c.cone_half_angle_deg = 35.0f;
         c.lifetime = {0.6f, 1.4f};
         c.speed = {0.25f, 0.70f};
-        c.size_start = {0.020f * 0.6f, 0.020f};  // viewer 默认火星大小 0.020
+        c.size_start = {0.020f * 0.6f, 0.020f};  // 验收版火星大小 0.020
         c.rotation = {0.0f, 6.2831853f};
         c.gravity = {0.0f, 0.25f, 0.0f};
         c.drag = 0.70f;
@@ -996,7 +988,7 @@ private:
         if (fire_inst_.empty() || fire_tex_ == 0) return;
         std::vector<jpov::ParticleInstance> fire = fire_inst_;
         for (jpov::ParticleInstance& p : fire) {
-            // 温度 → 颜色：与 viewer 的 Cinematic 调色完全一致。
+            // 温度 → 颜色：使用 Cinematic 温度色带（与验收版一致）。
             const float age = std::clamp(p.age01, 0.0f, 1.0f);
             const float tau = std::clamp(1.0f - age, 0.0f, 1.0f);
             jpov::Color c = FireColor(tau);
@@ -1021,7 +1013,7 @@ private:
         if (smoke_inst_.empty() || smoke_tex_ == 0) return;
         std::vector<jpov::ParticleInstance> smoke = smoke_inst_;
         for (jpov::ParticleInstance& p : smoke) {
-            // danis S5 柔边的归一化系数（particle viewer 的 alpha_scale = 0.56）。
+            // S5 柔边烟图集的 alpha 归一化系数 0.56。
             p.color.a = std::clamp(p.color.a * 0.56f, 0.0f, 1.0f);
         }
         jpov::ParticleRenderCommand sc;
@@ -1050,7 +1042,7 @@ private:
     }
     // ★ 核心结束 ────────────────────────────────────────────────────────────
 
-    // Cinematic 温度调色（与 particle viewer 的 FirePaletteColor(1, tau) 同表）。
+    // Cinematic 温度色带（与验收版同表）。
     static jpov::Color FireColor(float tau) {
         static const Stop kStops[] = {
             {0.00f, 0.10f, 0.010f, 0.000f, 1.0f},

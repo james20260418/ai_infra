@@ -21,20 +21,20 @@
 | 元素 | 作用 |
 |---|---|
 | 火塘石圈 + 交叉木柴 | 给火一个「燃料源」，也让软深度有东西可测 |
-| 火焰 | `emissive=true` + `kView` + **V7.1 F5** 图集（12×6 成对形变）+ Cinematic 温度调色；发射逻辑与参数 = particle viewer 同源（`viewer_particles.h`） |
+| 火焰 | `emissive=true` + `kView` + **V7.1 F5** 图集（12×6 成对形变）+ Cinematic 温度调色；发射逻辑与参数来自开发期粒子查看器（`viewer_particles.h`） |
 | 炭床 | 贴地的自发光几何（不是粒子）：火要有「燃料源」 |
 | 火星 | 小尺寸、`kVelocity`、受重力回落（viewer 默认数量/尺寸） |
-| 烟 | 火焰死亡点 spawn、`emissive=false`：走覆盖集，会遮挡天空（danis S5 柔边，alpha×0.56） |
-| 水花喷泉 | 地面低水盆；水柱核心 + 顶点水花两层，共用 S5 FLOW 图集（12×6），与 particle viewer 同款 |
+| 烟 | 火焰死亡点 spawn、`emissive=false`：走覆盖集，会遮挡天空（S5 柔边烟图集，alpha×0.56） |
+| 水花喷泉 | 地面低水盆；水柱核心 + 顶点水花两层，共用 S5 FLOW 图集（12×6），与开发期粒子查看器同款 |
 | 暖色点光 | 火光把地面和石圈照亮（与 `lighting` 同一套 PointLight） |
 
-## ③ 核心 20 行在哪
+## ③ 核心命令在哪
 
 `particles_demo.cc`，搜索 `★ 本 demo 的核心就这三条命令`（`DrawFire` 开头）：
 
 ```cpp
 jpov::ParticleRenderCommand pc;
-pc.particles = std::move(fire);         // 发射器解算出的面片（particle viewer 同源）
+pc.particles = std::move(fire);         // 发射器解算出的面片（与开发期 viewer 同参）
 pc.texture_id = fire_tex_;
 pc.tiles_x = 12;  pc.tiles_y = 6;  pc.flipbook = true;
 pc.align = jpov::AlignMode::kView;      // 面向相机（俯瞰不穿帮）
@@ -43,7 +43,7 @@ pc.soft_depth_m = state_.soft_depth;    // ★ 贴地淡出（默认 0.08）
 cmds->DrawParticles(std::move(pc));
 ```
 
-**烟的那份命令只改一行**：`cmd.emissive = false;` —— 从「不遮挡背景的光」变成
+**烟的那份命令只改一行**：`pc.emissive = false;` —— 从「不遮挡背景的光」变成
 「会遮挡背景的介质」。这一行就是本课最值钱的地方。
 
 ## ④ 动手改一改（改一行 → 看什么）
@@ -97,8 +97,8 @@ output/release_demos/particles/linux/particles_demo --capture hero.png
 output\release_demos\particles\windows\particles_demo.exe    # 双击
 ```
 
-资产：`flames_pairs_v71_12x6.png`（1.0 MB，与 particle viewer 的 V7.1 F5 同款）+ `danis_smoke_s5orig_soft_12x6.png`
-（1.6 MB，particle viewer 的「S5 柔边」）+ `water_s5_flow_12x6.png`（2.1 MB，水花）+ `ember_soft_dot.png`（约 4.8 MB 合计），随 `build_demo.sh` 拷到 exe 同级 `assets/`。
+资产：`flames_pairs_v71_12x6.png`（1.0 MB，V7.1 F5 火焰图集）+ `danis_smoke_s5orig_soft_12x6.png`
+（1.6 MB，S5 柔边烟图集）+ `water_s5_flow_12x6.png`（2.1 MB，水花）+ `ember_soft_dot.png`（约 4.8 MB 合计），随 `build_demo.sh` 拷到 exe 同级 `assets/`。
 
 **本机（llvmpipe）实测**：**≈44 ms @1280×720**、**≈34 ms @960×540**（波动 ±15%）。
 

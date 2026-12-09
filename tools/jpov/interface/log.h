@@ -35,9 +35,9 @@ enum class LogSeverity {
   kFatal = 3,
 };
 
-// 初始化 glog（每个进程一次）。必须在任何日志/断言之前调用：
-// 未初始化时 glog 不打印栈帧，`F...` 只有一行消息；初始化后才能落盘/符号化。
-// 由 JPOV::Init() 调用；用户自己初始化过 glog 时保持用户的配置。
+// 初始化 glog（每个进程一次），必须在任何日志/断言之前调用。
+// 未初始化时，FATAL/CHECK 只打印一行消息，没有栈帧；初始化后才会输出栈回溯。
+// JPOV::Init() 会自动调用；如果调用方已经初始化过 glog，则保留调用方的配置。
 void InitLogging();
 
 // 记录一条非致命日志（Info / Warning / Error）。

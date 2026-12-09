@@ -5,10 +5,12 @@
 # 字符集 = 《通用规范汉字表》(2013) 8105 字（第三方数据，见 togscc-8105.txt，
 # MIT，来源 github.com/jaywcjlove/table-of-general-standard-chinese-characters）
 #          + ASCII / Latin-1
-#          + 常用标点与符号块（箭头、数学、带圈数字、制表符、几何图形、全角）
+#          + 常用标点与符号块
+#            （箭头、数学、带圈数字、制表符、几何图形、全角）
 #
-# 不再扫描 demo 源码/README，所以新增文案不会改变字体、也不需要重新生成；
-# 8105 字覆盖常用/次常用/姓氏地名科技用字，demo UI 与文本输入都用这一份。
+# 字符集只来自上面的字表和通用符号块，与 demo 文案无关；
+# 8105 字覆盖常用/次常用/姓氏地名科技用字；
+# demo UI 与文本输入都用这一份。
 #
 # 依赖：fonttools（pip install fonttools）；只在生成时用，构建 demo 不需要。
 # 用法：
@@ -57,4 +59,4 @@ pyftsubset "$SRC" \
     --layout-features=''
 
 ls -lh "$OUT"
-echo "字表来源：通用规范汉字表(2013) 8105 字，见 togscc-8105.txt / togscc-LICENSE.txt"
+echo "字表来源：通用规范汉字表(2013) 8105 字；见 togscc-8105.txt / togscc-LICENSE.txt"

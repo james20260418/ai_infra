@@ -1,13 +1,10 @@
-// viewer_particles.h — 与 particle viewer 同源的粒子发射/模拟内核（demo 本地拷贝）
+// viewer_particles.h — 广告牌粒子的发射 / 模拟内核（本 demo 私有）
 //
-// 为什么是拷贝：release demo 只能用发布包（dist）的公共头编译，而 ParticleEmitter
-// 住在 tools/jpov/src/particles/particle_system.{h,cc}（不在 dist）。为了让本 demo
-// 里火焰/烟/火星的**发射逻辑与参数**和 tools/jpov/demo/jpov_particle_viewer 完全
-// 一致，这里把那个内核原样搬过来，只做两件事：
-//   1. 去掉 glog / CHECK（demo 不引入日志依赖）；
-//   2. 换到 demo_particles 命名空间（避免与将来公开的同名类型 ODR 冲突）。
-// 逻辑（随机数、锥形采样、湍流、积分、flipbook 解帧）逐行照抄，未改行为。
-// 以后内核有改动，请以 src/particles/particle_system.{h,cc} 为准同步本文件。
+// 用途：把 EmitterConfig 按时间推进成一批 ParticleInstance，交给 DrawParticles 绘制。
+// 这份实现与引擎的 src/particles/particle_system.{h,cc} 同源；release demo 只能
+// 使用发布包的公共头，所以保留一份拷贝，只去掉 glog/CHECK 并换到 demo_particles
+// 命名空间。随机数、锥形采样、湍流、积分、flipbook 解帧的行为都与引擎版一致。
+// 如果引擎版有改动，以引擎版为准同步本文件。
 
 #ifndef JPOV_RELEASE_DEMOS_PARTICLES_VIEWER_PARTICLES_H_
 #define JPOV_RELEASE_DEMOS_PARTICLES_VIEWER_PARTICLES_H_

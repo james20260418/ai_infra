@@ -19,7 +19,7 @@
   而是**替换整个面板的底板**。
 - **按钮也是整键皮**：每颗按钮 = 一张 4×4 钢面扫光翻书（`plate_button_steel_4x4.png`），
   hover / pressed 不换图、只换 tint；normal → hover 用 `hover_ratio` + `0.35 s` 做
-  **延迟渐变**（和 `tools/jpov/sp_ui` 的 `SpButtonSkin` 同一行为），不再出现默认扁平按钮。
+  **延迟渐变**：`hover_ratio` + 0.35 s 线性过渡，hover 渐亮、pressed 直落；不再出现默认扁平按钮。
 - 其它控件统一换成 sp_ui 配色：深蓝灰底 + 银边 + 暖铜强调（圆角 8 / 银边 1.5），
   滑条轨道、复选框、输入框、下拉都跟面板同一套材质语言。
 
