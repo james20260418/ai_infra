@@ -2559,7 +2559,11 @@ void Renderer::Render(const RenderCommandList& cmds,
                         refr_warp_mask_tex_, fbo_3d_w, fbo_3d_h,
                         cmds.water->refraction_no_fold,
                         cmds.water->refraction_no_fold_min_det,
-                        cmds.water->refraction_seam_fade ? 1 : 0);
+                        cmds.water->refraction_seam_fade ? 1 : 0,
+                        cmds.camera.near, cmds.camera.far,
+                        0.5f * static_cast<float>(fbo_3d_h) /
+                            std::tan(0.5f * cmds.camera.fov * 3.14159265358979323846f /
+                                     180.0f));
                     // warp 改了 FBO / viewport / draw buffers ⇒ 恢复合成器要求的现场。
                     glBindFramebuffer(GL_FRAMEBUFFER, fbo_hdr_);
                     glViewport(0, 0, fbo_3d_w, fbo_3d_h);

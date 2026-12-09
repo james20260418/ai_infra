@@ -450,6 +450,7 @@ public:
     void SetWaterRefraction(bool on) { water_refraction_on_ = on; }
     void SetWaterRefractionScale(float scale) { water_refraction_scale_ = scale; }
     void SetWaterRefractionNoFold(int mode) { water_refraction_no_fold_ = mode; }
+    void SetWaterRefractionSeamFade(bool on) { water_refraction_seam_fade_ = on; }
     void SetWaterRefractionNoFoldMinDet(float v) { water_refraction_no_fold_min_det_ = v; }
     // query 法线钳位开关（与 WaterCommand::ssr_clamp_normal_above_horizon 同义）
     bool water_ssr_clamp_normal_ = true;

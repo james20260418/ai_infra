@@ -2684,10 +2684,12 @@ int RunCaptureRefraction(const std::string& out_dir) {
 
     const float kPi = 3.14159265358979323846f;
     struct Shot { const char* name; float phi_deg; float R; float theta_deg; };
-    // 两个机位：俯视（池底占画面大）与低角度（掠射，扰动最明显）。
-    const Shot shots[2] = {
-        {"cam35_26m", 35.0f, 26.0f, 34.0f},
-        {"cam18_16m", 18.0f, 16.0f, 34.0f},
+    // 「面向全部视角」矩阵：仰角 8°（贴水掠射）→ 45°（俯视），距离 12→40 m。
+    const Shot shots[8] = {
+        {"p08_r14", 8.0f, 14.0f, 34.0f},   {"p08_r26", 8.0f, 26.0f, 34.0f},
+        {"p18_r16", 18.0f, 16.0f, 34.0f},  {"p18_r40", 18.0f, 40.0f, 34.0f},
+        {"p30_r12", 30.0f, 12.0f, 34.0f},  {"p30_r30", 30.0f, 30.0f, 34.0f},
+        {"p45_r20", 45.0f, 20.0f, 34.0f},  {"p60_r35", 60.0f, 35.0f, 34.0f},
     };
     for (const Shot& s : shots) {
         app.view_ = jpov_viewer::DefaultView();
@@ -2698,42 +2700,20 @@ int RunCaptureRefraction(const std::string& out_dir) {
         app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
                     (out_dir + "/" + s.name + "_off.png").c_str());
         app.SetWaterRefraction(true);
+        for (float scale : {1.0f, 2.0f}) {
+            app.SetWaterRefractionScale(scale);
+            app.SetWaterRefractionNoFold(0);
+            const std::string sc = (scale == 1.0f) ? "s1" : "s2";
+            app.SetWaterRefractionSeamFade(true);
+            app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                        (out_dir + "/" + s.name + "_" + sc + "_seam.png").c_str());
+            app.SetWaterRefractionSeamFade(false);
+            app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                        (out_dir + "/" + s.name + "_" + sc + "_noseam.png").c_str());
+            app.SetWaterRefractionSeamFade(true);
+        }
         app.SetWaterRefractionScale(1.0f);
-        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
-                    (out_dir + "/" + s.name + "_on.png").c_str());
-        app.SetWaterRefractionScale(2.0f);
-        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
-                    (out_dir + "/" + s.name + "_on2x.png").c_str());
-        // 抗折叠（2x 最容易看出折叠）。
-        app.SetWaterRefractionNoFold(1);
-        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
-                    (out_dir + "/" + s.name + "_on2x_nofold1.png").c_str());
-        // 强档（阈值 0.5）：让抗折叠真正咬上去，用来看它到底改了什么。
-        app.SetWaterRefractionNoFold(1);
-        app.SetWaterRefractionNoFoldMinDet(0.5f);
-        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
-                    (out_dir + "/" + s.name + "_on2x_nofold1_strong.png").c_str());
-        app.SetWaterRefractionNoFoldMinDet(0.05f);
-        app.SetWaterRefractionNoFold(0);
-        // 1x + Jacobian 限幅（真看效果时用这组）。
-        app.SetWaterRefractionScale(1.0f);
-        app.SetWaterRefractionNoFold(1);
-        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
-                    (out_dir + "/" + s.name + "_on_nofold1.png").c_str());
-        app.SetWaterRefractionNoFold(0);
-        // 平坦水面（波幅 0 ⇒ N 恒朝上）：折射开/关必须逐字节相同 —— 模型的基准。
-        app.SetWaterWaveAmplitudeScale(0.0f);
-        app.SetWaterRefraction(false);
-        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
-                    (out_dir + "/" + s.name + "_flat_off.png").c_str());
-        app.SetWaterRefraction(true);
-        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
-                    (out_dir + "/" + s.name + "_flat_on.png").c_str());
-        app.SetWaterWaveAmplitudeScale(1.0f);
-        app.SetWaterRefraction(true);
-        LOG(INFO) << "capture: " << out_dir << "/" << s.name
-                  << "_{off,on,on2x,on2x_nofold1,on2x_nofold1_strong,"
-                     "on_nofold1,flat_off,flat_on}.png";
+        LOG(INFO) << "capture: " << out_dir << "/" << s.name << "_*";
     }
     app.SetWaterRefraction(false);
     app.Finalize();
