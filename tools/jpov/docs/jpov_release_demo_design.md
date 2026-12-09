@@ -52,8 +52,8 @@
 | 项 | 上限 | 说明 |
 |---|---|---|
 | `main.cc` | 教学部分 ≤ 300 行 | 外壳代码内联、不计入；**不抽公共头、不跨 demo 共享** |
-| demo 可执行文件 | Linux ≤3 MB / Windows ≤4.5 MB | 编译后 `strip --strip-unneeded`；不 strip 时 30/45 MB |
-| demo 字体 | GB 子集 1.6 MB（sp_ui 6.4 MB） | `NotoSansCJK-DemoSubset{,-GB}.otf`；完整 TTC 19.5 MB 只给开发期 viewer |
+| demo 可执行文件 | Linux ≤3.5 MB / Windows ≤6.5 MB | 编译后 `strip --strip-debug`（保留符号）；不 strip 时 30/45 MB |
+| demo 字体 | 1.9 MB | `NotoSansCJK-DemoSubset.otf` = 通用规范汉字表 8105 字 + Latin/符号；完整 TTC 19.5 MB 只给开发期 viewer |
 | 演员/模型 | ≤ 8 个 | 场景要能一眼读完 |
 | 单 demo 资产 | ≤ 5 MB（water/model ≤ 8 MB） | 贴图 ≤ 1024²；模型按需裁剪 |
 | 首帧 | ≤ 500 ms | 启动不许卡死（llvmpipe 编译 shader 计入） |

@@ -40,12 +40,14 @@ tools/jpov/release_demos/
    旁边自动拷 `fonts/`（`DejaVuSans.ttf` + `NotoSansCJK-Regular.otf` 子集）、本 demo 的
    `assets/` 和源码目录里的 `README.md`；构建前会清掉旧的 `assets/`/日志/bench 图。
 5. 构建脚本必须自检：Linux `ldd`、Windows `objdump -p` 里不能再依赖 `libjpov`。
-6. **产物尺寸**：编译后必须 `strip --strip-unneeded`（Linux / MinGW 各一次；
-   30 MB → ~2.9 MB，45 MB → ~4.2 MB）。CJK 字体用 `tools/jpov/fonts/` 的子集：
-   - 无文本输入的 demo：`NotoSansCJK-DemoSubset-GB.otf`（1.6 MB，GB2312 + UI 文案）；
-   - 有文本输入的 demo（`sp_ui`）：`NotoSansCJK-DemoSubset.otf`（6.4 MB，全部 CJK BMP）。
+6. **产物尺寸**：编译后必须 `strip --strip-debug`（Linux / MinGW 各一次；
+   只去 DWARF、保留符号表：30 MB → ~3.3 MB，45 MB → ~6.2 MB，崩溃栈仍有函数名）。
+   CJK 字体统一用 `tools/jpov/fonts/NotoSansCJK-DemoSubset.otf`（约 1.9 MB）：
+   字符集 = **《通用规范汉字表》(2013) 8105 字**（第三方数据，MIT，见
+   `tools/jpov/fonts/togscc-8105.txt`）+ ASCII/Latin + 常用符号块；
+   **不扫描 demo 源码**，所有 demo（含 `sp_ui` 文本输入）共用这一份。
    完整 `NotoSansCJK-Regular.ttc`（19.5 MB）只给开发期 viewer，不进 release demo。
-   重新生成子集：`tools/jpov/fonts/make_demo_font.sh`（需要 fonttools）。
+   重新生成：`tools/jpov/fonts/make_demo_font.sh`（需要 fonttools，仅生成时用）。
 
 ## 二、UI 与交互 + 教材化（硬要求 —— 它是给人看、给人抄的）
 
@@ -103,10 +105,11 @@ tools/jpov/release_demos/
 
 **批 1（5 个）已全部落地**；批 2/批 3 见设计文档 §11。
 
-**产物尺寸（2026-12-09 压缩后，双平台合计）**：6 个 demo 由 **694 MB → 111 MB**。
-主要来自三处：编译后 `strip --strip-unneeded`（30/45 MB → 2.9/4.2 MB）、CJK 子集字体
-（19.5 MB → 1.6/6.4 MB）、构建前清理旧 assets/日志/bench 图。剩余大头是
-每平台一份 fonts（约 37 MB）和 assets（particles 4.8 MB / ssr 3.0 MB / sp_ui 2.3 MB 各两份）。
+**产物尺寸（2026-12-09 压缩后，双平台合计）**：6 个 demo 由 **694 MB → 109 MB**。
+主要来自三处：编译后 `strip --strip-debug`（30/45 MB → 3.3/6.2 MB）、CJK 子集字体
+（19.5 MB → 1.9 MB，6 个 demo 共用同一套字表）、构建前清理旧 assets/日志/bench 图。
+剩余大头是每平台一份 fonts（约 31 MB）、exe（约 55 MB）和 assets（particles 4.8 MB /
+ssr 3.0 MB / sp_ui 2.3 MB 各两份）。
 
 **1.0 的完整清单、场景设计、分批与教材化标准见
 [`docs/jpov_release_demo_design.md`](../docs/jpov_release_demo_design.md)**（2026-12-08 定稿）。

@@ -24,7 +24,7 @@ JPOV_DIR="$(cd "$HERE/../.." && pwd)"
 REPO_DIR="$(cd "$JPOV_DIR/../.." && pwd)"
 
 DEMO="sp_ui"                             # 本目录的 demo 名（源文件 = ${DEMO}_demo.cc）
-CJK_FONT="NotoSansCJK-DemoSubset.otf"   # sp_ui 有文本输入，用全量 6.4MB；其余用 GB2312 1.6MB
+CJK_FONT="NotoSansCJK-DemoSubset.otf"   # 通用规范汉字表 8105 字子集（约 1.9MB）
 OUT_ROOT="$REPO_DIR/output/release_demos/$DEMO"
 
 # 本 demo 需要的资产：源路径（相对 tools/jpov/）：目标路径（相对 exe 目录）
@@ -184,8 +184,8 @@ build_linux() {
         -L"$dist/lib" -ljpov \
         -lGL -lX11 -lXrandr -lXinerama -lXcursor -lXi -lXrender -ldl -lpthread -lm \
         -o "$out/${DEMO}_demo"
-    # release 产物全剥离：30 MB → ~2.9 MB。
-    strip --strip-unneeded "$out/${DEMO}_demo"
+    # 只去 debug 段、保留符号表：30 MB → ~3.3 MB（崩溃栈仍有函数名）。
+    strip --strip-debug "$out/${DEMO}_demo"
     # 注意：不能写 `ldd | grep -q` —— grep 提前退出会让 ldd 吃 SIGPIPE，
     # 在 `set -o pipefail` 下整条管道返回 141，检查会被静默跳过。先收全量输出。
     local deps
@@ -213,8 +213,8 @@ build_windows() {
         -L"$dist/lib" -ljpov \
         -static -lopengl32 -lwinmm -lgdi32 -luser32 -lkernel32 -lws2_32 -lpthread -lm \
         -o "$out/${DEMO}_demo.exe"
-    # release 产物全剥离：45 MB → ~4.2 MB。
-    x86_64-w64-mingw32-strip --strip-unneeded "$out/${DEMO}_demo.exe"
+    # 只去 debug 段、保留符号表：45 MB → ~6.2 MB（崩溃栈仍有函数名）。
+    x86_64-w64-mingw32-strip --strip-debug "$out/${DEMO}_demo.exe"
     local deps
     deps="$(x86_64-w64-mingw32-objdump -p "$out/${DEMO}_demo.exe" \
         2>/dev/null || true)"
