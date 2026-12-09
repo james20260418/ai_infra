@@ -209,7 +209,11 @@ inline std::string FindAsset(const char* relative) {
 // 字体是 UI 的硬依赖：缺 CJK 时面板整体关掉（而不是画出方块字）。
 // 返回 false = 只有 DejaVu / 什么都没有。
 inline bool RegisterFonts(JPOV::Config* cfg) {
-    const std::string cjk = FindAsset("fonts/NotoSansCJK-Regular.ttc");
+    // 优先用 demo 子集（6.4 MB，覆盖 GB2312 + 全部 CJK BMP），旧包回退完整 TTC。
+    std::string cjk = FindAsset("fonts/NotoSansCJK-Regular.otf");
+    if (cjk.empty()) {
+        cjk = FindAsset("fonts/NotoSansCJK-Regular.ttc");
+    }
     const std::string latin = FindAsset("fonts/DejaVuSans.ttf");
     // Config::FontEntry 只存 const char*，路径必须活到 Init 之后 ⇒ 静态存储。
     static std::string cjk_path;

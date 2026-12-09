@@ -37,9 +37,15 @@ tools/jpov/release_demos/
    公共头 + 同目录私有头（不许 include `src/`、不许依赖 glog/geom 仓库头、不许跨 demo
    include）。
 4. 产物：`output/release_demos/<demo>/{linux,windows}/<demo>_demo[.exe]`，
-   旁边自动拷 `fonts/`（`DejaVuSans.ttf` + `NotoSansCJK-Regular.ttc`）、本 demo 的
+   旁边自动拷 `fonts/`（`DejaVuSans.ttf` + `NotoSansCJK-Regular.otf` 子集）、本 demo 的
    `assets/` 和源码目录里的 `README.md`；构建前会清掉旧的 `assets/`/日志/bench 图。
 5. 构建脚本必须自检：Linux `ldd`、Windows `objdump -p` 里不能再依赖 `libjpov`。
+6. **产物尺寸**：编译后必须 `strip --strip-unneeded`（Linux / MinGW 各一次；
+   30 MB → ~2.9 MB，45 MB → ~4.2 MB）。CJK 字体用 `tools/jpov/fonts/` 的子集：
+   - 无文本输入的 demo：`NotoSansCJK-DemoSubset-GB.otf`（1.6 MB，GB2312 + UI 文案）；
+   - 有文本输入的 demo（`sp_ui`）：`NotoSansCJK-DemoSubset.otf`（6.4 MB，全部 CJK BMP）。
+   完整 `NotoSansCJK-Regular.ttc`（19.5 MB）只给开发期 viewer，不进 release demo。
+   重新生成子集：`tools/jpov/fonts/make_demo_font.sh`（需要 fonttools）。
 
 ## 二、UI 与交互 + 教材化（硬要求 —— 它是给人看、给人抄的）
 
@@ -97,6 +103,11 @@ tools/jpov/release_demos/
 
 **批 1（5 个）已全部落地**；批 2/批 3 见设计文档 §11。
 
+**产物尺寸（2026-12-09 压缩后，双平台合计）**：6 个 demo 由 **694 MB → 111 MB**。
+主要来自三处：编译后 `strip --strip-unneeded`（30/45 MB → 2.9/4.2 MB）、CJK 子集字体
+（19.5 MB → 1.6/6.4 MB）、构建前清理旧 assets/日志/bench 图。剩余大头是
+每平台一份 fonts（约 37 MB）和 assets（particles 4.8 MB / ssr 3.0 MB / sp_ui 2.3 MB 各两份）。
+
 **1.0 的完整清单、场景设计、分批与教材化标准见
 [`docs/jpov_release_demo_design.md`](../docs/jpov_release_demo_design.md)**（2026-12-08 定稿）。
 新 demo 落地前先在那份文件里确认它属于哪一批、依赖哪些公共 API。
@@ -137,7 +148,7 @@ output\release_demos\skylight\windows\skylight_demo.exe        # Windows
 
 - **找不到发布包**：去掉 `--no-export` 重新出包；或先跑
   `tools/jpov/package/export_dist.sh`。
-- **字体缺失 / 面板不显示**：确认 exe 同级有 `fonts/NotoSansCJK-Regular.ttc`；
+- **字体缺失 / 面板不显示**：确认 exe 同级有 `fonts/NotoSansCJK-Regular.otf`；
   缺 CJK 字体时 demo 会主动关面板（而不是画出方块字）。
 - **窗口拖不小 / 有个最小尺寸**：那是 `Config::min_width/min_height`，有意为之 ——
   低于它面板和 F3 HUD 会互相压住。

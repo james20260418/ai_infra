@@ -24,6 +24,7 @@ JPOV_DIR="$(cd "$HERE/../.." && pwd)"
 REPO_DIR="$(cd "$JPOV_DIR/../.." && pwd)"
 
 DEMO="skylight"                       # 本目录的 demo 名（源文件 = ${DEMO}_demo.cc）
+CJK_FONT="NotoSansCJK-DemoSubset-GB.otf"   # sp_ui 有文本输入，用全量 6.4MB；其余用 GB2312 1.6MB
 OUT_ROOT="$REPO_DIR/output/release_demos/$DEMO"
 
 PLATFORM="all"
@@ -123,10 +124,12 @@ fi
 copy_runtime_assets() {
     local out="$1"
     local font missing=0
+    rm -rf "$out/assets" "$out/fonts"
+    rm -f "$out/jpov_debug.log" "$out/jpov_bench.png" "$out/jpov_selfcheck.png"
     mkdir -p "$out/fonts"
     # 字体是 UI 的硬依赖：缺 DejaVu 画不出拉丁字，缺 CJK 面板会整体关掉（demo 的
     # 兜底行为）。构建期就报错，避免交付一个「看起来正常、其实没有面板」的包。
-    for font in DejaVuSans.ttf NotoSansCJK-Regular.ttc; do
+    for font in DejaVuSans.ttf; do
         if [[ -f "$JPOV_DIR/fonts/$font" ]]; then
             cp -f "$JPOV_DIR/fonts/$font" "$out/fonts/"
         else
@@ -135,7 +138,16 @@ copy_runtime_assets() {
             missing=1
         fi
     done
+    if [[ -f "$JPOV_DIR/fonts/NotoSansCJK-DemoSubset.otf" ]]; then
+        cp -f "$JPOV_DIR/fonts/NotoSansCJK-DemoSubset.otf" \
+            "$out/fonts/NotoSansCJK-Regular.otf"
+    else
+        printf '错误: 缺少字体 %s\n' \
+            "$JPOV_DIR/fonts/$CJK_FONT" >&2
+        missing=1
+    fi
     (( missing == 0 )) || exit 1
+    cp -f "$HERE/README.md" "$out/README.md"
 }
 
 # ── 3) 编译 ────────────────────────────────────────────────────────────────
@@ -150,6 +162,7 @@ build_linux() {
         -L"$dist/lib" -ljpov \
         -lGL -lX11 -lXrandr -lXinerama -lXcursor -lXi -lXrender -ldl -lpthread -lm \
         -o "$out/${DEMO}_demo"
+    strip --strip-unneeded "$out/${DEMO}_demo"
     # 注意：不能写 `ldd | grep -q` —— grep 提前退出会让 ldd 吃 SIGPIPE，
     # 在 `set -o pipefail` 下整条管道返回 141，检查会被静默跳过。先收全量输出。
     local deps
@@ -177,6 +190,7 @@ build_windows() {
         -L"$dist/lib" -ljpov \
         -static -lopengl32 -lwinmm -lgdi32 -luser32 -lkernel32 -lws2_32 -lpthread -lm \
         -o "$out/${DEMO}_demo.exe"
+    x86_64-w64-mingw32-strip --strip-unneeded "$out/${DEMO}_demo.exe"
     local deps
     deps="$(x86_64-w64-mingw32-objdump -p "$out/${DEMO}_demo.exe" \
         2>/dev/null || true)"
