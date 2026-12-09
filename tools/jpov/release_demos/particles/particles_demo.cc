@@ -1137,6 +1137,13 @@ private:
         ember_inst_ = std::move(ember);
     }
 
+    // ★ 本 demo 的核心就这三条命令 ────────────────────────────────────────
+    // 同一批已解算的广告牌，区别只有四个字段：
+    //   emissive      发光求和（火/火星） vs 吸收覆盖（烟）
+    //   align         面片朝向（kView / kVelocity）
+    //   stretched     沿速度拉伸
+    //   soft_depth_m  靠近地面时淡出
+    // 三个 Draw* 函数各给其中一种组合；水花走下面的解析式 Emit（不是本课重点）。
     void DrawFire(jpov::RenderCommandList* cmds) {
         if (fire_inst_.empty() || fire_tex_ == 0) return;
         std::vector<jpov::ParticleInstance> fire = fire_inst_;
@@ -1157,6 +1164,7 @@ private:
         pc.tiles_y = 6;
         pc.flipbook = true;
         pc.align = jpov::AlignMode::kView;
+        pc.emissive = true;  // ★ 发光体：加法集（不遮挡背景）
         pc.soft_depth_m = state_.soft_depth;
         cmds->DrawParticles(std::move(pc));
     }
@@ -1192,6 +1200,7 @@ private:
         ec.soft_depth_m = state_.soft_depth;
         cmds->DrawParticles(std::move(ec));
     }
+    // ★ 核心结束 ────────────────────────────────────────────────────────────
 
     // Cinematic 温度调色（与 particle viewer 的 FirePaletteColor(1, tau) 同表）。
     static jpov::Color FireColor(float tau) {
@@ -1219,12 +1228,7 @@ private:
                 water_tex_, 12, 6};
     }
 
-    // ★ 本 demo 的核心就这 20 行 ────────────────────────────────────────────
-    // 一条命令 = 一层粒子。各层的区别只有四个字段：
-    //   emissive      发光求和 vs 吸收覆盖
-    //   align         面片朝向（kView / kVelocity）
-    //   stretched     沿速度拉伸
-    //   soft_depth_m  靠近地面时淡出
+    // 水花喷泉：解析式按时间算位置（教学重点是渲染命令，不是发射器）。
     void Emit(const LayerSpec& spec, float t, jpov::RenderCommandList* cmds,
               float variant = 0.0f) {
         const int count = std::max(1, static_cast<int>(spec.count));
@@ -1298,7 +1302,6 @@ private:
         cmd.soft_depth_m = state_.soft_depth;
         cmds->DrawParticles(std::move(cmd));
     }
-    // ★ 核心结束 ────────────────────────────────────────────────────────────
 
     void SoloLayer(int layer) {
         bool* flags[4] = {&state_.fire, &state_.embers, &state_.smoke, &state_.splash};

@@ -95,7 +95,7 @@ output/release_demos/instancing/linux/instancing_demo --capture hero.png
 output\release_demos\instancing\windows\instancing_demo.exe      # 双击即可
 ```
 
-**本机（llvmpipe）实测**：默认 64 → **47 ms @1280×720**、**39 ms @960×540**；
+**本机（llvmpipe）实测**：默认 64 → **≈37 ms @1280×720**、**≈33 ms @960×540**（波动 ±15%；距 30 ms 预算略高，已记入 P8 review）；
 2000 档明显变慢（面板有警告，属教学对照）。
 
 ### 下一课

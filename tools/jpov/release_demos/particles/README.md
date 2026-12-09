@@ -30,17 +30,17 @@
 
 ## ③ 核心 20 行在哪
 
-`particles_demo.cc`，搜索 `★ 本 demo 的核心就这 20 行`：
+`particles_demo.cc`，搜索 `★ 本 demo 的核心就这三条命令`（`DrawFire` 开头）：
 
 ```cpp
-jpov::ParticleRenderCommand cmd;
-cmd.particles = std::move(particles);   // 发射器解算出的面片（particle viewer 同源）
-cmd.texture_id = fire_tex_;
-cmd.tiles_x = 12;  cmd.tiles_y = 6;  cmd.flipbook = true;
-cmd.align = jpov::AlignMode::kView;      // 面向相机（俯瞰不穿帮）
-cmd.emissive = true;                     // ★ 发光体：加法集
-cmd.soft_depth_m = 0.08f;                // ★ 贴地淡出（viewer 默认 0.08）
-cmds->DrawParticles(std::move(cmd));
+jpov::ParticleRenderCommand pc;
+pc.particles = std::move(fire);         // 发射器解算出的面片（particle viewer 同源）
+pc.texture_id = fire_tex_;
+pc.tiles_x = 12;  pc.tiles_y = 6;  pc.flipbook = true;
+pc.align = jpov::AlignMode::kView;      // 面向相机（俯瞰不穿帮）
+pc.emissive = true;                     // ★ 发光体：加法集
+pc.soft_depth_m = state_.soft_depth;    // ★ 贴地淡出（默认 0.08）
+cmds->DrawParticles(std::move(pc));
 ```
 
 **烟的那份命令只改一行**：`cmd.emissive = false;` —— 从「不遮挡背景的光」变成
@@ -98,9 +98,9 @@ output\release_demos\particles\windows\particles_demo.exe    # 双击
 ```
 
 资产：`flames_pairs_v71_12x6.png`（1.0 MB，与 particle viewer 的 V7.1 F5 同款）+ `danis_smoke_s5orig_soft_12x6.png`
-（1.6 MB，particle viewer 的「S5 柔边」）+ `water_s5_flow_12x6.png`（2.1 MB，水花）+ `ember_soft_dot.png`，随 `build_demo.sh` 拷到 exe 同级 `assets/`。
+（1.6 MB，particle viewer 的「S5 柔边」）+ `water_s5_flow_12x6.png`（2.1 MB，水花）+ `ember_soft_dot.png`（约 4.8 MB 合计），随 `build_demo.sh` 拷到 exe 同级 `assets/`。
 
-**本机（llvmpipe）实测**：**45 ms @1280×720**、**35 ms @960×540**。
+**本机（llvmpipe）实测**：**≈44 ms @1280×720**、**≈34 ms @960×540**（波动 ±15%）。
 
 ### 下一课
 

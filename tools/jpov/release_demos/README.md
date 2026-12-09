@@ -1,16 +1,26 @@
 # JPOV Release Demos — 对外功能 demo（行事标准）
 
-这目录放**原子化的功能 demo**：每个 demo 只演示 JPOV 的一个能力，单文件源码、
+这目录放**原子化的功能 demo**：每个 demo 只演示 JPOV 的一个能力，
 只 include 发布包（dist）里的公共头、静态链接 `libjpov.a`。能力成熟后从开发期
 viewer **迁移**到这里；viewer 保持原样、不再加新东西，同一能力不在两边各维护一份。
+**demo 之间不共享任何源码/头**：外壳（命令行/字体/相机/面板）内联在各自的
+`<demo>_demo.cc` 里；唯一共享的是 JPOV 发布包本身。
 
 ```
 tools/jpov/release_demos/
 ├── README.md              ← 本文件：索引 + **行事标准**（新 demo 必须逐条满足）
-└── skylight/
-    ├── build_demo.sh      ← 这个 demo 的唯一构建入口
-    ├── skylight_demo.cc   ← 源码（只用公共头）
-    └── README.md          ← 这个 demo 看什么、怎么操作、验收看什么
+├── skylight/              ← 已有 demo（README 为旧版 6 节，后续补齐 8 节）
+├── instancing/
+├── lighting/
+├── particles/
+├── sp_ui/
+└── ssr-mirror/
+
+每个 <demo>/ 内：
+  build_demo.sh      ← 唯一构建入口
+  <demo>_demo.cc     ← 源码 + 自带外壳（只用公共头）
+  assets/            ← 本 demo 需要的资产（有的 demo 没有）
+  README.md          ← 看什么 / 怎么操作 / 验收
 ```
 
 ## 一、结构与构建（硬要求）
@@ -22,10 +32,13 @@ tools/jpov/release_demos/
    - 再用该包的公共头 + `libjpov.a` 编译本 demo（**默认双平台出**）；
    - `--no-export` 跳过 export，复用 `output/jpov_dist/` 下各平台最新的包（快速迭代）；
    - 支持 `--platform linux|windows|all`、`--version`、`--dist`。
-3. 源码约定：**单文件** `<demo>/<demo>_demo.cc`，只 include `<jpov/...>` 公共头
-   （不许 include `src/`、不许依赖 glog/geom 仓库头）。
+3. 源码约定：**默认单文件** `<demo>/<demo>_demo.cc`；允许同目录的 **demo 私有头**
+   （如 `particles/viewer_particles.h`，只给这一个 demo 用）。只 include `<jpov/...>`
+   公共头 + 同目录私有头（不许 include `src/`、不许依赖 glog/geom 仓库头、不许跨 demo
+   include）。
 4. 产物：`output/release_demos/<demo>/{linux,windows}/<demo>_demo[.exe]`，
-   旁边自动拷 `fonts/`（`DejaVuSans.ttf` + `NotoSansCJK-Regular.ttc`）。
+   旁边自动拷 `fonts/`（`DejaVuSans.ttf` + `NotoSansCJK-Regular.ttc`）、本 demo 的
+   `assets/` 和源码目录里的 `README.md`；构建前会清掉旧的 `assets/`/日志/bench 图。
 5. 构建脚本必须自检：Linux `ldd`、Windows `objdump -p` 里不能再依赖 `libjpov`。
 
 ## 二、UI 与交互 + 教材化（硬要求 —— 它是给人看、给人抄的）

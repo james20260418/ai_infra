@@ -28,7 +28,6 @@ OUT_ROOT="$REPO_DIR/output/release_demos/$DEMO"
 
 # 本 demo 需要的资产：源路径（相对 tools/jpov/）：目标路径（相对 exe 目录）
 ASSETS=(
-    "assets/sp_ui/marble/plate_marble_flipbook_4x4.png:assets/plate_marble_4x4.png"
     "assets/sp_ui/marble/plate_wave_ripple_4x4.png:assets/plate_wave_ripple_4x4.png"
     "assets/sp_ui/button/plate_button_steel_4x4.png:assets/button_steel_4x4.png"
 )
@@ -130,6 +129,9 @@ fi
 copy_runtime_assets() {
     local out="$1"
     local font missing=0
+    # 产物目录是构建脚本独占的：先清掉上一次的资产/日志，避免旧文件混进交付包。
+    rm -rf "$out/assets"
+    rm -f "$out/jpov_debug.log" "$out/jpov_bench.png"
     mkdir -p "$out/fonts"
     # 字体是 UI 的硬依赖：缺 DejaVu 画不出拉丁字，缺 CJK 面板会整体关掉（demo 的
     # 兜底行为）。构建期就报错，避免交付一个「看起来正常、其实没有面板」的包。
@@ -155,6 +157,9 @@ copy_runtime_assets() {
         mkdir -p "$(dirname "$dst")"
         cp -f "$src" "$dst"
     done
+
+    # 交付目录自带说明：拿到 output/ 单个文件夹的人不用回仓库找 README。
+    cp -f "$HERE/README.md" "$out/README.md"
 }
 
 # ── 3) 编译 ────────────────────────────────────────────────────────────────

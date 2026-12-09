@@ -95,7 +95,7 @@ output/release_demos/lighting/linux/lighting_demo --capture hero.png
 output\release_demos\lighting\windows\lighting_demo.exe     # 双击
 ```
 
-**本机（llvmpipe）实测**：**42 ms @1280×720**、**38 ms @960×540**。
+**本机（llvmpipe）实测**：**≈41 ms @1280×720**、**≈34 ms @960×540**（波动 ±15%）。
 
 ### 下一课
 

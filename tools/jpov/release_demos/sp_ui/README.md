@@ -127,7 +127,7 @@ output/release_demos/sp_ui/linux/sp_ui_demo --ui-capture panel.png   # 带面板
 output\release_demos\sp_ui\windows\sp_ui_demo.exe                     # 双击
 ```
 
-**本机（llvmpipe）实测**：**49 ms @1280×720**、**39 ms @960×540**。
+**本机（llvmpipe）实测**：**≈42 ms @1280×720**、**≈32 ms @960×540**（波动 ±15%）。
 
 ### 下一课
 

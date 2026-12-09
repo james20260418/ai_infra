@@ -106,7 +106,7 @@ output\release_demos\ssr-mirror\windows\ssr-mirror_demo.exe     # 双击
 
 资产：`mixamo_male.glb`（0.9 MB，蒙皮）+ `willow_small.glb`（2.1 MB，叶卡树）。
 
-**本机（llvmpipe）实测**：**75 ms @1280×720**（N=2 / 220 px）、**49 ms @960×540**。
+**本机（llvmpipe）实测**：**≈76 ms @1280×720**（N=2 / 220 px）、**≈62 ms @960×540**（波动 ±15%）。
 
 ### 下一课
 
