@@ -63,7 +63,7 @@ for (const jpov::GltfPrimitive& prim : model_.primitives) {
 | 模型缩放 | `state_.scale_mul` | 0.1–10 | 1.0 | 显示缩放（不改变"单位"语义） |
 | 太阳仰角 | `SkyParams::sun_dir` | 2–80° | 42° | 直射光方向 |
 | 环境镜面 | `EnvSpecular` | 0–2 | 0.6 | 天光探针强度（0 = 关） |
-| 1 m 网格 | `state_.grid_on` | 开/关 | 开 | 0.5 m 参考格 |
+| 0.5 m 网格 | `state_.grid_on` | 开/关 | 开 | 0.5 m 参考格（21×21 条） |
 
 ## ⑥ 看到 X 说明 Y
 

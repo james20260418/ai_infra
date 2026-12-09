@@ -73,6 +73,7 @@ waves_.v2_sample_count = state_.v2_samples;
 | 吸收 R/G | `medium.sigma_a` | 0–1.5 / 0–0.4 | 0.50 / 0.054 | 1/m；红光最先消失 |
 | 浑浊 σs | `medium.sigma_s` | 0–0.5 | 0.04 | 1/m；越大越浑（散射） |
 | 机位 | — | 3 档 | 水上 | 单课隔离（水上/水下/近景） |
+| 质量档 | `WaterQuality` + `waves.v2_sample_count` + `ssr.resolution_scale` | 低/中/高 | 中 | 低=1 采样/1÷3；中=2/1÷2；高=4/1÷1 |
 | 曝光 EV | `RenderCommandList::exposure` | −3–2 | 0 | 2^EV |
 
 ## ⑥ 看到 X 说明 Y

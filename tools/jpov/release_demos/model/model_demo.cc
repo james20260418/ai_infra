@@ -866,7 +866,7 @@ private:
                       0, "度", "degrees");
         panel_.Slider(1, 1, "环境镜面", "Env specular", &state_.env_scale, 0.0f, 2.0f,
                       2, "0=关", "0=off");
-        panel_.Check(2, 1, "1 m 网格", "1 m grid", &state_.grid_on);
+        panel_.Check(2, 1, "0.5 m 网格", "0.5 m grid", &state_.grid_on);
         panel_.End(cmds);
     }
 
