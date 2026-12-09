@@ -276,28 +276,9 @@ struct OrbitCamera {
     }
 };
 
-// ── 面板骨架 ────────────────────────────────────────────────────────────────
-// 面板底板主题：默认是三层黑底；给了材质就是 sp_ui 那种「流水板材」外观
-// （Plate2D：圆角 + 边框剖面 + 材质翻书/平铺，一次 draw call）。
-struct PanelPlateTheme {
-    bool enabled = false;
-    uint32_t texture = 0;
-    int tiles_x = 1;
-    int tiles_y = 1;
-    float fps = 0.0f;
-    float tiling_x = 1.0f;
-    float tiling_y = 1.0f;
-    jpov::Color body_tint = {0.10f, 0.12f, 0.17f, 0.95f};
-    jpov::Color title_tint = {0.05f, 0.06f, 0.09f, 0.97f};
-    jpov::Color border_color = {0.72f, 0.76f, 0.86f, 1.0f};
-    float border_width = 9.0f;
-    float radius = 18.0f;
-};
-
+// ── 面板骨架（只包含本 demo 用到的功能；不共享给其它 demo）──────────────
 class Panel {
 public:
-    void SetPlateTheme(const PanelPlateTheme& theme) { plate_theme_ = theme; }
-
     void Setup(JPOV* app, bool available) {
         app_ = app;
         available_ = available;
@@ -307,24 +288,17 @@ public:
         }
     }
 
-    bool available() const { return available_; }
     bool visible() const { return available_ && visible_; }
     void set_visible(bool visible) { visible_ = available_ && visible; }
-    bool collapsed() const { return collapsed_; }
     void set_collapsed(bool collapsed) { collapsed_ = collapsed; }
-    Lang lang() const { return lang_; }
     void set_lang(Lang lang) { lang_ = lang; }
     const char* Tr(const char* zh, const char* en) const {
         return lang_ == Lang::kZh ? zh : en;
     }
-    jpov::Ui& ui() { return ui_; }
-
     // 画外壳 + 计算布局。返回 true = 面板展开（调用方可以往行里放控件）。
-    // content_rows = 内容网格行数（不含标题条）；每行可放 1–2 列。
     bool Begin(const jpov::InputSnapshot& input, const jpov::WindowInfo& winfo,
                const char* title_zh, const char* title_en, int content_rows,
                float max_width = 940.0f) {
-        expanded_ = false;
         if (!visible_) {
             return false;
         }
@@ -349,70 +323,15 @@ public:
         if (y < kMargin) {
             y = kMargin;
         }
-        panel_x_ = x;
-        panel_y_ = y;
-        panel_w_ = panel_w;
-        title_h_ = kTitleH;
 
-        jpov::RenderCommandList* unused = nullptr;
-        (void)unused;
         chrome_ = {};
-        plates_ = {};
-        if (plate_theme_.enabled) {
-            // sp_ui 主题：一块圆角板材（材质翻书/平铺）+ 银边剖面 + 投影。
-            // Plate2D 的 radius 受「短边一半」约束（非法值会直接 CHECK 崩溃）。
-            // 折叠后底板高度只有标题条那么高，主题半径 18 会超过 15 —— 按每块板
-            // 自己的尺寸夹一次，展开/折叠/窗口缩放都不会踩线。
-            const auto plate_radius = [&](float w, float h) {
-                return std::min(plate_theme_.radius, 0.5f * std::min(w, h));
-            };
-            const float t = static_cast<float>(app_->GetJPOVTime().elapsed_seconds);
-            jpov::Plate2DCommand shadow;
-            shadow.pos = {x + 4.0f, y + 5.0f};
-            shadow.size = {panel_w, panel_h};
-            shadow.radius = plate_radius(panel_w, panel_h);
-            shadow.fill_color = {0.0f, 0.0f, 0.0f, 0.42f};
-            plates_.push_back(shadow);
-
-            jpov::Plate2DCommand body;
-            body.pos = {x, y};
-            body.size = {panel_w, panel_h};
-            body.radius = plate_radius(panel_w, panel_h);
-            body.fill.texture_id = plate_theme_.texture;
-            body.fill.tiling = {plate_theme_.tiling_x, plate_theme_.tiling_y};
-            body.fill.flipbook = {plate_theme_.tiles_x, plate_theme_.tiles_y,
-                                  plate_theme_.fps};
-            body.fill_color = plate_theme_.body_tint;
-            body.border_width = plate_theme_.border_width;
-            body.border_bump = 1.0f;
-            body.border_fade = 3.0f;
-            body.border_color = plate_theme_.border_color;
-            body.time_seconds = t;
-            plates_.push_back(body);
-
-            // 标题条：同材质、更暗的 tint（保证白字可读）。
-            jpov::Plate2DCommand title;
-            title.pos = {x, y};
-            title.size = {panel_w, kTitleH + 6.0f};
-            title.radius = plate_radius(panel_w, kTitleH + 6.0f) * 0.6f;
-            title.fill.texture_id = plate_theme_.texture;
-            title.fill.tiling = {plate_theme_.tiling_x, plate_theme_.tiling_y};
-            title.fill.flipbook = {plate_theme_.tiles_x, plate_theme_.tiles_y,
-                                   plate_theme_.fps};
-            title.fill_color = plate_theme_.title_tint;
-            title.time_seconds = t;
-            plates_.push_back(title);
-            PushChrome({x, y + kTitleH - 1.0f}, {panel_w, 1.0f},
-                       {0.55f, 0.60f, 0.70f, 0.55f});
-        } else {
-            // 三层黑底（外框 / 底板 / 标题条 + 分隔线）。
-            PushChrome({x - 1.0f, y - 1.0f}, {panel_w + 2.0f, panel_h + 2.0f},
-                       {0.26f, 0.26f, 0.28f, 1.0f});
-            PushChrome({x, y}, {panel_w, panel_h}, {0.015f, 0.015f, 0.018f, 0.96f});
-            PushChrome({x, y}, {panel_w, kTitleH}, {0.075f, 0.075f, 0.085f, 1.0f});
-            PushChrome({x, y + kTitleH - 1.0f}, {panel_w, 1.0f},
-                       {0.22f, 0.22f, 0.25f, 1.0f});
-        }
+        // 三层黑底（外框 / 底板 / 标题条 + 分隔线）。
+        PushChrome({x - 1.0f, y - 1.0f}, {panel_w + 2.0f, panel_h + 2.0f},
+                   {0.26f, 0.26f, 0.28f, 1.0f});
+        PushChrome({x, y}, {panel_w, panel_h}, {0.015f, 0.015f, 0.018f, 0.96f});
+        PushChrome({x, y}, {panel_w, kTitleH}, {0.075f, 0.075f, 0.085f, 1.0f});
+        PushChrome({x, y + kTitleH - 1.0f}, {panel_w, 1.0f},
+                   {0.22f, 0.22f, 0.25f, 1.0f});
 
         jpov::UiTheme theme = jpov::UiTheme::Default(16.0f);
         theme.font_alias = "ui";
@@ -420,7 +339,6 @@ public:
             static_cast<float>(app_->GetJPOVTime().dt_seconds * 1000.0);
         ui_.Begin(input, theme, winfo.width, winfo.height, dt_ms);
 
-        // 标题条：标题 + [中文]/[EN] + 收起/展开。
         const float btn_h = kTitleH - 8.0f;
         const float btn_y = y + 4.0f;
         const float collapse_w = 74.0f;
@@ -452,7 +370,6 @@ public:
         if (collapsed_) {
             return false;
         }
-        expanded_ = true;
         two_columns_ = (panel_w >= 620.0f);
         with_hint_ = (panel_w >= 860.0f);
         col_gap_ = 18.0f;
@@ -469,15 +386,12 @@ public:
             slider_w_ = col_w_ - label_w_ - kInnerGap;
         }
         inner_gap_ = kInnerGap;
-        rows_y_ = y + title_h_ + 8.0f;
+        rows_y_ = y + kTitleH + 8.0f;
         return true;
     }
 
     // 外壳的 2D 指令要排在控件之前：Begin 里先存着，End 时统一追加。
     void End(jpov::RenderCommandList* cmds) {
-        for (const auto& plate : plates_) {
-            cmds->DrawPlate(plate);
-        }
         for (const auto& rect : chrome_) {
             cmds->DrawRect(rect.pos, rect.size, rect.color);
         }
@@ -493,8 +407,6 @@ public:
     }
     float ColW() const { return col_w_; }
     float RowH() const { return row_h_; }
-    float InnerX() const { return inner_x_; }
-    float InnerW() const { return inner_w_; }
     jpov::UiRect Cell(int row, int col) const {
         return {{ColX(col), RowY(row)}, {col_w_, row_h_}};
     }
@@ -506,8 +418,7 @@ public:
         }
     }
 
-    // 一行滑条：标签带数值 + 轨道 + 右侧短注释。label 传空给 SliderFloat
-    //（它默认把 "label: value" 画在轨道正中，会被句柄压住）。
+    // 一行滑条：标签带数值 + 轨道 + 右侧短注释。
     void Slider(int row, int col, const char* zh, const char* en, float* value,
                 float min_v, float max_v, int decimals, const char* zh_hint,
                 const char* en_hint) {
@@ -528,20 +439,6 @@ public:
 
     bool Check(int row, int col, const char* zh, const char* en, bool* value) {
         return ui_.Checkbox(Tr(zh, en), value, Cell(row, col));
-    }
-
-    bool Button(int row, int col, const char* zh, const char* en) {
-        return ui_.Button(Tr(zh, en), Cell(row, col));
-    }
-
-    bool Combo(int row, int col, const char* zh, const char* en, int* selected,
-               const std::vector<const char*>& items) {
-        return ui_.Combo(Tr(zh, en), selected, items, Cell(row, col));
-    }
-
-    void TextRow(int row, int col, const char* zh, const char* en) {
-        const jpov::UiRect cell = Cell(row, col);
-        Label(Tr(zh, en), cell.pos.x(), cell.pos.y(), cell.size.x());
     }
 
     float MeasureTextWidth(const char* text, float font_size) const {
@@ -572,15 +469,10 @@ private:
     bool available_ = false;
     bool visible_ = false;
     bool collapsed_ = false;
-    bool expanded_ = false;
     bool compact_ = false;
     bool two_columns_ = false;
     bool with_hint_ = false;
     Lang lang_ = Lang::kZh;
-    float panel_x_ = 0.0f;
-    float panel_y_ = 0.0f;
-    float panel_w_ = 0.0f;
-    float title_h_ = 0.0f;
     float pad_ = 14.0f;
     float row_h_ = 27.0f;
     float row_gap_ = 6.0f;
@@ -594,8 +486,6 @@ private:
     float inner_gap_ = 8.0f;
     float rows_y_ = 0.0f;
     std::vector<ChromeRect> chrome_;
-    std::vector<jpov::Plate2DCommand> plates_;
-    PanelPlateTheme plate_theme_;
 };
 
 // ── 场景小工具（所有 demo 共用同一套「中性灰 + 一个强调色」美术约定）──
@@ -701,10 +591,6 @@ public:
         std::printf(",\n");
     }
 
-    void Stat(const char* name, double value) {
-        std::printf("  \"%s\": %.3f,\n", name, value);
-    }
-
     int Finish() {
         std::printf("{\"demo\": \"%s\", \"ok\": %s}\n", demo_,
                     ok_ ? "true" : "false");
@@ -786,7 +672,6 @@ public:
         panel_.set_lang(Lang::kZh);
     }
 
-    void SetState(const State& state) { state_ = state; }
     void SetPanelVisible(bool visible) { panel_.set_visible(visible); }
     void SetPanelCollapsed(bool collapsed) { panel_.set_collapsed(collapsed); }
     void SetLanguage(Lang lang) { panel_.set_lang(lang); }

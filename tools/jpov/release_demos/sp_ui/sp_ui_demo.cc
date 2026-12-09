@@ -328,12 +328,9 @@ public:
         }
     }
 
-    bool available() const { return available_; }
     bool visible() const { return available_ && visible_; }
     void set_visible(bool visible) { visible_ = available_ && visible; }
-    bool collapsed() const { return collapsed_; }
     void set_collapsed(bool collapsed) { collapsed_ = collapsed; }
-    Lang lang() const { return lang_; }
     void set_lang(Lang lang) { lang_ = lang; }
     const char* Tr(const char* zh, const char* en) const {
         return lang_ == Lang::kZh ? zh : en;
@@ -345,7 +342,6 @@ public:
     bool Begin(const jpov::InputSnapshot& input, const jpov::WindowInfo& winfo,
                const char* title_zh, const char* title_en, int content_rows,
                float max_width = 940.0f) {
-        expanded_ = false;
         if (!visible_) {
             return false;
         }
@@ -370,11 +366,6 @@ public:
         if (y < kMargin) {
             y = kMargin;
         }
-        panel_x_ = x;
-        panel_y_ = y;
-        panel_w_ = panel_w;
-        title_h_ = kTitleH;
-
         jpov::RenderCommandList* unused = nullptr;
         (void)unused;
         chrome_ = {};
@@ -487,7 +478,6 @@ public:
         if (collapsed_) {
             return false;
         }
-        expanded_ = true;
         two_columns_ = (panel_w >= 620.0f);
         with_hint_ = (panel_w >= 860.0f);
         col_gap_ = 18.0f;
@@ -504,7 +494,7 @@ public:
             slider_w_ = col_w_ - label_w_ - kInnerGap;
         }
         inner_gap_ = kInnerGap;
-        rows_y_ = y + title_h_ + 8.0f;
+        rows_y_ = y + kTitleH + 8.0f;
         return true;
     }
 
@@ -527,9 +517,6 @@ public:
         return inner_x_ + (col == 0 ? 0.0f : col_w_ + col_gap_);
     }
     float ColW() const { return col_w_; }
-    float RowH() const { return row_h_; }
-    float InnerX() const { return inner_x_; }
-    float InnerW() const { return inner_w_; }
     jpov::UiRect Cell(int row, int col) const {
         return {{ColX(col), RowY(row)}, {col_w_, row_h_}};
     }
@@ -613,11 +600,6 @@ public:
         return ui_.Combo(Tr(zh, en), selected, items, Cell(row, col));
     }
 
-    void TextRow(int row, int col, const char* zh, const char* en) {
-        const jpov::UiRect cell = Cell(row, col);
-        Label(Tr(zh, en), cell.pos.x(), cell.pos.y(), cell.size.x());
-    }
-
     float MeasureTextWidth(const char* text, float font_size) const {
         return app_ ? app_->MeasureTextWidth("ui", text ? text : "", font_size)
                     : 0.0f;
@@ -686,15 +668,10 @@ private:
     bool available_ = false;
     bool visible_ = false;
     bool collapsed_ = false;
-    bool expanded_ = false;
     bool compact_ = false;
     bool two_columns_ = false;
     bool with_hint_ = false;
     Lang lang_ = Lang::kZh;
-    float panel_x_ = 0.0f;
-    float panel_y_ = 0.0f;
-    float panel_w_ = 0.0f;
-    float title_h_ = 0.0f;
     float pad_ = 14.0f;
     float row_h_ = 27.0f;
     float row_gap_ = 6.0f;
@@ -826,10 +803,6 @@ public:
         std::printf(",\n");
     }
 
-    void Stat(const char* name, double value) {
-        std::printf("  \"%s\": %.3f,\n", name, value);
-    }
-
     int Finish() {
         std::printf("{\"demo\": \"%s\", \"ok\": %s}\n", demo_,
                     ok_ ? "true" : "false");
@@ -937,7 +910,6 @@ public:
     void SetPanelVisible(bool visible) { panel_.set_visible(visible); }
     void SetPanelCollapsed(bool collapsed) { panel_.set_collapsed(collapsed); }
     void SetLanguage(Lang lang) { panel_.set_lang(lang); }
-    void SetState(const State& state) { state_ = state; }
 
     void OneIteration(int64_t frame_count, const jpov::InputSnapshot& input,
                       const jpov::WindowInfo& winfo,
