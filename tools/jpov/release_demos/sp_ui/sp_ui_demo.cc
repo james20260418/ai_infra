@@ -56,17 +56,28 @@ public:
         ground_mesh_ = RegisterMesh(demo_kit::GroundQuad(40.0f));
         platform_material_ = demo_kit::GrayMaterial(0.34f, 0.0f, 0.85f);
         ground_material_ = demo_kit::GrayMaterial(0.26f, 0.0f, 0.95f);
-        // 材质展示卡用到的两张 4×4 翻书图集（UI 的「厉害」就在这里体现）。
-        const std::string marble =
-            demo_kit::FindAsset("assets/plate_marble_4x4.png");
+        // sp_ui 主题：面板底板就是一块「流水板材」（4×4 波形翻书 + 银边剖面）。
         const std::string wave =
             demo_kit::FindAsset("assets/plate_wave_ripple_4x4.png");
         jpov::TextureOptions opts;
-        opts.repeat = true;   // 板材要平铺 + 滚动
-        marble_tex_ = marble.empty() ? 0 : RegisterTexture(marble, opts);
+        opts.repeat = true;
         wave_tex_ = wave.empty() ? 0 : RegisterTexture(wave, opts);
 
         panel_.Setup(this, panel_available);
+        if (wave_tex_ != 0) {
+            demo_kit::PanelPlateTheme theme;
+            theme.enabled = true;
+            theme.texture = wave_tex_;
+            theme.tiles_x = 4;
+            theme.tiles_y = 4;
+            theme.fps = 8.0f;          // 流水速度
+            theme.tiling_x = 2.0f;     // 横向平铺两次
+            theme.tiling_y = 1.0f;
+            theme.body_tint = {0.10f, 0.13f, 0.18f, 0.955f};
+            theme.title_tint = {0.05f, 0.07f, 0.10f, 0.97f};
+            theme.border_color = {0.74f, 0.78f, 0.88f, 1.0f};
+            panel_.SetPlateTheme(theme);
+        }
     }
 
     void SetPanelVisible(bool visible) { panel_.set_visible(visible); }
@@ -120,8 +131,6 @@ public:
                            {0.0f, 1.0f, 0.0f},
                            {std::sin(angle_), 0.0f, std::cos(angle_)});
         // ★ 核心结束（面板代码在下面，属于「怎么搭 UI」，不是渲染教学内容）
-
-        DrawMaterialCards(winfo, cmds);
     }
 
 private:
@@ -196,59 +205,6 @@ private:
         panel_.End(cmds);
     }
 
-    // ★ UI 的「厉害」：两块板材（Plate2D）—— 一块 4×4 翻书、一块平铺+滚动，
-    //   全部在一次 draw call 里完成，圆角/边框/材质都是解析 SDF，不是贴图九宫格。
-    void DrawMaterialCards(const jpov::WindowInfo& winfo,
-                           jpov::RenderCommandList* cmds) {
-        const float t = static_cast<float>(GetJPOVTime().elapsed_seconds);
-        const float w = std::min(300.0f, winfo.width * 0.28f);
-        const float x = winfo.width - w - 24.0f;
-        const float card_h = w * 0.56f;
-
-        // 投影：一块无纹理的深色圆角板垫在下面，浮起来才像「同一套光」。
-        jpov::Plate2DCommand shadow;
-        shadow.pos = {x + 4.0f, 28.0f};
-        shadow.size = {w, card_h};
-        shadow.radius = 22.0f;
-        shadow.fill_color = {0.0f, 0.0f, 0.0f, 0.35f};
-        cmds->DrawPlate(shadow);
-
-        jpov::Plate2DCommand card;
-        card.pos = {x, 24.0f};
-        card.size = {w, card_h};
-        card.radius = 22.0f;
-        card.fill.texture_id = marble_tex_;
-        card.fill.flipbook = {4, 4, 24.0f};   // 大理石流动：4×4、24 fps
-        card.border_width = 9.0f;
-        card.border_bump = 1.0f;              // 完整圆管剖面 = 假 3D 银边
-        card.border_fade = 4.0f;
-        card.border_color = {0.78f, 0.80f, 0.86f, 1.0f};
-        card.time_seconds = t;
-        cmds->DrawPlate(card);
-
-        jpov::Plate2DCommand strip;
-        strip.pos = {x, 24.0f + card_h + 12.0f};
-        strip.size = {w, 54.0f};
-        strip.radius = 14.0f;
-        strip.fill.texture_id = wave_tex_;
-        strip.fill.flipbook = {4, 4, 8.0f};
-        strip.fill.tiling = {3.0f, 1.0f};     // 横向平铺 3 次
-        strip.fill.scroll = {t * 0.18f, 0.0f};  // 持续滚动
-        strip.border_width = 3.0f;
-        strip.border_color = {0.45f, 0.50f, 0.60f, 1.0f};
-        strip.time_seconds = t;
-        cmds->DrawPlate(strip);
-
-        const jpov::Color caption = {0.92f, 0.94f, 0.98f, 1.0f};
-        cmds->DrawText(panel_.Tr("板材：4×4 大理石翻书", "Plate: 4x4 marble flipbook"),
-                       {x + 4.0f, 24.0f + card_h + 72.0f}, 15.0f, caption,
-                       jpov::TextAlignment::kTopLeft, "ui");
-        cmds->DrawText(panel_.Tr("板材：水波平铺 + 滚动", "Plate: tiled + scrolling"),
-                       {x + 4.0f, 24.0f + card_h + 94.0f}, 15.0f, caption,
-                       jpov::TextAlignment::kTopLeft, "ui");
-    }
-
-    uint32_t marble_tex_ = 0;
     uint32_t wave_tex_ = 0;
     uint32_t cube_mesh_ = 0;
     uint32_t platform_mesh_ = 0;

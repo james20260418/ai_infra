@@ -267,8 +267,27 @@ struct OrbitCamera {
 };
 
 // ── 面板骨架 ────────────────────────────────────────────────────────────────
+// 面板底板主题：默认是三层黑底；给了材质就是 sp_ui 那种「流水板材」外观
+// （Plate2D：圆角 + 边框剖面 + 材质翻书/平铺，一次 draw call）。
+struct PanelPlateTheme {
+    bool enabled = false;
+    uint32_t texture = 0;
+    int tiles_x = 1;
+    int tiles_y = 1;
+    float fps = 0.0f;
+    float tiling_x = 1.0f;
+    float tiling_y = 1.0f;
+    jpov::Color body_tint = {0.10f, 0.12f, 0.17f, 0.95f};
+    jpov::Color title_tint = {0.05f, 0.06f, 0.09f, 0.97f};
+    jpov::Color border_color = {0.72f, 0.76f, 0.86f, 1.0f};
+    float border_width = 9.0f;
+    float radius = 18.0f;
+};
+
 class Panel {
 public:
+    void SetPlateTheme(const PanelPlateTheme& theme) { plate_theme_ = theme; }
+
     void Setup(JPOV* app, bool available) {
         app_ = app;
         available_ = available;
@@ -327,14 +346,57 @@ public:
 
         jpov::RenderCommandList* unused = nullptr;
         (void)unused;
-        // 三层黑底（外框 / 底板 / 标题条 + 分隔线）。
         chrome_ = {};
-        PushChrome({x - 1.0f, y - 1.0f}, {panel_w + 2.0f, panel_h + 2.0f},
-                   {0.26f, 0.26f, 0.28f, 1.0f});
-        PushChrome({x, y}, {panel_w, panel_h}, {0.015f, 0.015f, 0.018f, 0.96f});
-        PushChrome({x, y}, {panel_w, kTitleH}, {0.075f, 0.075f, 0.085f, 1.0f});
-        PushChrome({x, y + kTitleH - 1.0f}, {panel_w, 1.0f},
-                   {0.22f, 0.22f, 0.25f, 1.0f});
+        plates_ = {};
+        if (plate_theme_.enabled) {
+            // sp_ui 主题：一块圆角板材（材质翻书/平铺）+ 银边剖面 + 投影。
+            const float t = static_cast<float>(app_->GetJPOVTime().elapsed_seconds);
+            jpov::Plate2DCommand shadow;
+            shadow.pos = {x + 4.0f, y + 5.0f};
+            shadow.size = {panel_w, panel_h};
+            shadow.radius = plate_theme_.radius;
+            shadow.fill_color = {0.0f, 0.0f, 0.0f, 0.42f};
+            plates_.push_back(shadow);
+
+            jpov::Plate2DCommand body;
+            body.pos = {x, y};
+            body.size = {panel_w, panel_h};
+            body.radius = plate_theme_.radius;
+            body.fill.texture_id = plate_theme_.texture;
+            body.fill.tiling = {plate_theme_.tiling_x, plate_theme_.tiling_y};
+            body.fill.flipbook = {plate_theme_.tiles_x, plate_theme_.tiles_y,
+                                  plate_theme_.fps};
+            body.fill_color = plate_theme_.body_tint;
+            body.border_width = plate_theme_.border_width;
+            body.border_bump = 1.0f;
+            body.border_fade = 3.0f;
+            body.border_color = plate_theme_.border_color;
+            body.time_seconds = t;
+            plates_.push_back(body);
+
+            // 标题条：同材质、更暗的 tint（保证白字可读）。
+            jpov::Plate2DCommand title;
+            title.pos = {x, y};
+            title.size = {panel_w, kTitleH + 6.0f};
+            title.radius = plate_theme_.radius * 0.6f;
+            title.fill.texture_id = plate_theme_.texture;
+            title.fill.tiling = {plate_theme_.tiling_x, plate_theme_.tiling_y};
+            title.fill.flipbook = {plate_theme_.tiles_x, plate_theme_.tiles_y,
+                                   plate_theme_.fps};
+            title.fill_color = plate_theme_.title_tint;
+            title.time_seconds = t;
+            plates_.push_back(title);
+            PushChrome({x, y + kTitleH - 1.0f}, {panel_w, 1.0f},
+                       {0.55f, 0.60f, 0.70f, 0.55f});
+        } else {
+            // 三层黑底（外框 / 底板 / 标题条 + 分隔线）。
+            PushChrome({x - 1.0f, y - 1.0f}, {panel_w + 2.0f, panel_h + 2.0f},
+                       {0.26f, 0.26f, 0.28f, 1.0f});
+            PushChrome({x, y}, {panel_w, panel_h}, {0.015f, 0.015f, 0.018f, 0.96f});
+            PushChrome({x, y}, {panel_w, kTitleH}, {0.075f, 0.075f, 0.085f, 1.0f});
+            PushChrome({x, y + kTitleH - 1.0f}, {panel_w, 1.0f},
+                       {0.22f, 0.22f, 0.25f, 1.0f});
+        }
 
         jpov::UiTheme theme = jpov::UiTheme::Default(16.0f);
         theme.font_alias = "ui";
@@ -397,6 +459,9 @@ public:
 
     // 外壳的 2D 指令要排在控件之前：Begin 里先存着，End 时统一追加。
     void End(jpov::RenderCommandList* cmds) {
+        for (const auto& plate : plates_) {
+            cmds->DrawPlate(plate);
+        }
         for (const auto& rect : chrome_) {
             cmds->DrawRect(rect.pos, rect.size, rect.color);
         }
@@ -513,6 +578,8 @@ private:
     float inner_gap_ = 8.0f;
     float rows_y_ = 0.0f;
     std::vector<ChromeRect> chrome_;
+    std::vector<jpov::Plate2DCommand> plates_;
+    PanelPlateTheme plate_theme_;
 };
 
 // ── 场景小工具（所有 demo 共用同一套「中性灰 + 一个强调色」美术约定）──

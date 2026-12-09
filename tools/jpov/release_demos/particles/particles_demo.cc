@@ -130,13 +130,17 @@ jpov::Color ColorFor(Kind kind, float age01) {
             return Ramp(kStops, 5, age01);
         }
         case Kind::kSmoke: {
+            // danis S5 柔边：色带照抄 particle viewer 的 MakeSmokeConfig，
+            // alpha 再乘该烟类型的归一化系数 0.56（见 kSmokeTexes）。
             static const Stop kStops[] = {
                 {0.00f, 0.10f, 0.10f, 0.12f, 0.10f},
                 {0.15f, 0.12f, 0.12f, 0.14f, 0.38f},
                 {0.60f, 0.16f, 0.16f, 0.18f, 0.26f},
                 {1.00f, 0.20f, 0.20f, 0.22f, 0.00f},
             };
-            return Ramp(kStops, 4, age01);
+            jpov::Color c = Ramp(kStops, 4, age01);
+            c.a *= 0.56f;
+            return c;
         }
         case Kind::kWaterCore: {
             static const Stop kStops[] = {
@@ -306,9 +310,12 @@ private:
                 1.0f, true, false, ember_tex_, 1, 1};
     }
     LayerSpec SmokeSpec() const {
-        return {Kind::kSmoke, 40.0f, 2.4f, 3.4f, 0.5f,
-                {kFire.x(), kFire.y() + 1.20f, kFire.z()}, 0.12f, 0.35f, 0.55f,
-                0.0f, 0.30f, 0.10f, 0.24f, 2.4f, 12.0f, 0.55f,
+        // 参数逐项照抄 particle viewer 的 MakeSmokeConfig + danis S5 柔边：
+        // 出生在火焰上方 0.55、极慢上浮（0.14–0.30 m/s）、寿命 2.4–3.4s、
+        // 尺寸 0.08–0.14 出生后放大到 3.4 倍、kView、吸收介质（emissive=false）。
+        return {Kind::kSmoke, 260.0f, 2.4f, 3.4f, 0.5f,
+                {kFire.x(), 1.35f, kFire.z()}, 0.10f, 0.14f, 0.30f,
+                0.0f, 0.30f, 0.08f, 0.14f, 3.78f, 12.0f, 0.55f,
                 /*align_view=*/true, false, 1.0f, false, /*chain=*/true,
                 smoke_tex_, 12, 6};
     }
