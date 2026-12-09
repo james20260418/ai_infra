@@ -2346,6 +2346,11 @@ void Renderer::Render(const RenderCommandList& cmds,
                 // 折射强度（0 = 关）。只被水上支路的 RefractionOffsetPx() 消费。
                 wsi.refraction_scale =
                     cmds.water->refraction ? cmds.water->refraction_scale : 0.0f;
+                wsi.refraction_pno_px =
+                    cmds.water->refraction
+                        ? cmds.water->refraction_pno_strength *
+                              static_cast<float>(fbo_3d_h)
+                        : 0.0f;
                 wsi.medium = water_medium_ptr;
                 // 波浪（法线扰动/高度置换）：enabled=false 或 num_waves=0 ⇒ 纯平面（零回归）。
                 wsi.waves = cmds.water->waves.enabled ? &cmds.water->waves : nullptr;

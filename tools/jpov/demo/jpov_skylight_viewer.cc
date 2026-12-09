@@ -2712,7 +2712,26 @@ int RunCaptureRefraction(const std::string& out_dir) {
                         (out_dir + "/" + s.name + "_" + sc + "_noseam.png").c_str());
             app.SetWaterRefractionSeamFade(true);
         }
+        // PNO 强度扫档（1x，seam 开）：看「位移上限」这根唯一参数的手感。
         app.SetWaterRefractionScale(1.0f);
+        for (float strength : {0.10f, 0.25f, 0.50f}) {
+            app.SetWaterRefractionPnoStrength(strength);
+            char buf[64];
+            std::snprintf(buf, sizeof(buf), "_pno%02d.png",
+                          static_cast<int>(strength * 100.0f + 0.5f));
+            app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                        (out_dir + "/" + s.name + buf).c_str());
+        }
+        app.SetWaterRefractionPnoStrength(0.25f);
+        // 平坦水面（波幅 0 ⇒ N 恒朝上）：PNO 位移必须恒为 0 ⇒ 开/关逐字节相同。
+        app.SetWaterWaveAmplitudeScale(0.0f);
+        app.SetWaterRefraction(false);
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                    (out_dir + "/" + s.name + "_flat_off.png").c_str());
+        app.SetWaterRefraction(true);
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                    (out_dir + "/" + s.name + "_flat_on.png").c_str());
+        app.SetWaterWaveAmplitudeScale(1.0f);
         LOG(INFO) << "capture: " << out_dir << "/" << s.name << "_*";
     }
     app.SetWaterRefraction(false);

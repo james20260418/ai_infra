@@ -1163,10 +1163,13 @@ struct WaterCommand {
     // 只影响画面显示，不改变任何采样与合成结果；默认 false（零回归）。
     bool refraction_mask_debug = false;
 
-    // 实验：水下背景折射（法线扰动的一阶导数模型，Danis 2026-12-08）。
+    // 实验：水下背景折射（PNO：Pixel Normal Offset，Danis 2026-12-09）。
     // 只在相机在水上、水皮 V2 时生效；默认 false ⇒ 完全走旧路径。
     bool refraction = false;
-    // 整体强度（1 = 物理量）。物理推导见 src/water/water_refraction_derivative.h。
+    // PNO 强度（占屏高的比例）：位移(px) = 屏高 × 强度 × 法线水平扰动（|dN_h| ≤ 1）。
+    // 与视角、距离、near/far、水下光程全都无关；0 = 关。0.25 = 默认观感。
+    float refraction_pno_strength = 0.25f;
+    // 整体强度倍率（1 = 默认；0 = 关）。
     float refraction_scale = 1.0f;
     // 抗折叠：0 = 关；1 = 按位移场 Jacobian 行列式逐像素限幅；2 = 位移梯度上限。
     int refraction_no_fold = 0;

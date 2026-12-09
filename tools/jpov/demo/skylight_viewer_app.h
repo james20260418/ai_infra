@@ -443,12 +443,14 @@ public:
     void SetWaterRefractionMaskDebug(bool on) { water_refraction_mask_debug_ = on; }
     // 折射实验：水下背景折射（法线扰动的一阶导数模型）。scale = 1 ⇒ 物理量。
     bool water_refraction_on_ = false;
+    float water_refraction_pno_strength_ = 0.25f;   // PNO 位移上限 / 屏高
     float water_refraction_scale_ = 1.0f;
     int water_refraction_no_fold_ = 0;   // 0=关 1=Jacobian 2=梯度上限
     float water_refraction_no_fold_min_det_ = 0.05f;   // 行列式下限（越大越强）
     bool water_refraction_seam_fade_ = true;           // 跨轮廓淡出（防分身）
     void SetWaterRefraction(bool on) { water_refraction_on_ = on; }
     void SetWaterRefractionScale(float scale) { water_refraction_scale_ = scale; }
+    void SetWaterRefractionPnoStrength(float v) { water_refraction_pno_strength_ = v; }
     void SetWaterRefractionNoFold(int mode) { water_refraction_no_fold_ = mode; }
     void SetWaterRefractionSeamFade(bool on) { water_refraction_seam_fade_ = on; }
     void SetWaterRefractionNoFoldMinDet(float v) { water_refraction_no_fold_min_det_ = v; }
@@ -1242,6 +1244,7 @@ public:
             w.skin = water_skin_on_;
             w.refraction_mask_debug = water_refraction_mask_debug_;
             w.refraction = water_refraction_on_;
+            w.refraction_pno_strength = water_refraction_pno_strength_;
             w.refraction_scale = water_refraction_scale_;
             w.refraction_no_fold = water_refraction_no_fold_;
             w.refraction_no_fold_min_det = water_refraction_no_fold_min_det_;
@@ -1774,10 +1777,12 @@ private:
                 // 折射实验的 mask 调试：黄色 = 「水皮覆盖 且 水皮在实心背景之前」的像素。
                 ui_.Checkbox("折射 mask 调试（黄色）", &water_refraction_mask_debug_,
                              row(1, 16));
-                // 水下背景折射（法线扰动导数模型）：实测是几 px ~ 几十 px 的摆动。
-                ui_.Checkbox("水下折射（N 扰动导数）", &water_refraction_on_, row(0, 11));
-                ui_.SliderFloat("折射强度（1=物理量）", &water_refraction_scale_,
-                                row(1, 11), 0.0f, 4.0f, 2);
+                // 水下背景折射：PNO（Pixel Normal Offset）——法线水平扰动的屏幕 2D 偏移，
+                // 位移有上限（屏高比例），与视角/距离无关。
+                ui_.Checkbox("水下折射（PNO）", &water_refraction_on_, row(0, 11));
+                // 唯一参数：位移 = 屏高 × 强度 × (法线水平扰动)。0.25 = 常规观感。
+                ui_.SliderFloat("PNO 强度", &water_refraction_pno_strength_,
+                                row(1, 11), 0.0f, 1.0f, 2);
                 {
                     // 抗折叠（Jacobian 行列式限幅，见 src/water/water_refraction_nofold.h）。
                     // 用复选框而不是下拉：下拉列表恒朝下展开，放在面板底部会展开到屏幕外。

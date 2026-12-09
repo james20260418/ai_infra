@@ -38,8 +38,11 @@ public:
         float env_scale = 1.0f;             // 天光反射消费量（= EnvSpecular::sky_scale）
         float level_y = 0.0f;               // 水面世界高度（米）
         float ior = water::kWaterIorDefault;  // 水的折射率（> 0）
-        // 背景折射「法线扰动导数」模型的整体强度（1 = 物理量；0 = 关）。
-        // 只被水上支路消费（见 water_refraction_derivative.h）。
+        // 水下折射（PNO）：uPnoPx = 屏高 × 比例（像素）。0 = 关。
+        // 位移 = uPnoPx × 法线水平扰动（|dN_h| ≤ 1）⇒ 天然有界。
+        // 只被水上支路的 RefractionOffsetPx() 消费。
+        float refraction_pno_px = 0.0f;
+        // 整体强度倍率（1 = PNO 默认；0 = 关）。
         float refraction_scale = 0.0f;
         // 水体介质（水下支路的「深海积分反射」要用它；nullptr = 无介质 ⇒ S_P(∞) = 0）。
         const water::WaterMediumSample* medium = nullptr;

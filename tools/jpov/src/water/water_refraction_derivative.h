@@ -43,7 +43,10 @@
 // 求交 + 投影」的暴力解对拍：tilt ≤ 0.5° 相对误差 < 0.5%，1° < 1.5%（差值 O(ε²)）。
 //
 // ⚠️ 模型假设：① 水面平整是基准；② 水下背景按水平面处理；③ 只保留一阶项。
-//    GLSL 同源实现：water_skin_v2_shader.h 的 RefractionOffsetPx()（改一处必须改另一处）。
+// ⚠️ **2026-12-09 起，渲染不再消费本模型**：Danis 拍板先换 PNO（Pixel Normal Offset，
+//    见 water_skin_v2_shader.h 的 RefractionOffsetPx()）——位移 ∝ 水下光程与掠射角，
+//    换视角就涨到几十上百像素，是「不保稳」的根源。本文件保留为物理参考 + 单测，
+//    不是当前 GLSL 的同源实现（两者已经不同）。
 
 #ifndef JPOV_SRC_WATER_WATER_REFRACTION_DERIVATIVE_H_
 #define JPOV_SRC_WATER_WATER_REFRACTION_DERIVATIVE_H_
