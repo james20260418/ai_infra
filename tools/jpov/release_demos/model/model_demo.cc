@@ -702,7 +702,7 @@ public:
         jpov::GltfLoadOptions options;
         options.unit_meters = (state_.unit_index == 0)
                                   ? spec.authored_unit_m
-                                  : ((state_.unit_index == 1) ? 0.01f : 1.0f);
+                                  : ((state_.unit_index == 1) ? 0.01f : 0.001f);
         model_ = LoadGltf(asset_dir_ + spec.path, options);
         bounds_.valid = model_.bounds_valid;
         if (bounds_.valid) {
@@ -850,8 +850,9 @@ private:
         if (panel_.Combo(0, 0, "模型", "Model", &state_.model_index, names)) {
             LoadModel();
         }
+        // 三档都对应**真实会遇到的**资产单位：自述（glTF 规范默认米）/ 厘米 / 毫米。
         const std::vector<const char*> units = {
-            panel_.Tr("按文件自述", "as authored"), "cm → m", "m → m"};
+            panel_.Tr("按文件自述", "as authored"), "cm → m", "mm → m"};
         if (panel_.Combo(1, 0, "长度单位", "Unit", &state_.unit_index, units)) {
             LoadModel();
         }
@@ -878,7 +879,7 @@ private:
 
     struct State {
         int model_index = 0;
-        int unit_index = 0;      // 0 = 资产自述，1 = cm，2 = m
+        int unit_index = 0;      // 0 = 资产自述（米），1 = cm，2 = mm
         int material_mode = 0;
         float scale_mul = 1.0f;
         float sun_elev = 42.0f;
