@@ -44,6 +44,12 @@ void InitLogging() {
             // 不要另外在 /tmp 建日志文件。
             FLAGS_logtostderr = true;
             google::InitGoogleLogging("jpov");
+#if !defined(_WIN32)
+            // Linux 没有 JPOV 自己的未捕获异常 filter（Windows 有
+            // JpovUnhandledExceptionFilter）。装 glog 的信号处理器，
+            // 让 SIGSEGV/SIGFPE/SIGBUS 也把栈写进 stderr（= jpov_debug.log）。
+            google::InstallFailureSignalHandler();
+#endif
         }
     });
 }
