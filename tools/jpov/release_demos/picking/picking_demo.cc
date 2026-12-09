@@ -636,7 +636,7 @@ using demo_shell::Lang;
 
 // ── 拾取 id 分段（>0 才可拾取；三大 renderer 各占一段，便于从 HUD 读出来）──
 constexpr uint32_t kIdManBase = 101;     // 蒙皮：101..102
-constexpr uint32_t kIdPlantBase = 201;   // 静态实例：201..204
+constexpr uint32_t kIdCrateBase = 201;   // 静态实例：201..204
 constexpr uint32_t kIdStoolBase = 301;   // object3d：301..302
 
 constexpr float kGroundHalf = 5000.0f;  // 远大于可见范围：地面边缘不能出现在画面里
@@ -787,7 +787,7 @@ private:
             inst.transform.up = {0.0f, 1.0f, 0.0f};
             inst.transform.front = {0.0f, 0.0f, 1.0f};
             inst.transform.scale = 1.0f;
-            inst.picking_id = kIdPlantBase + static_cast<uint32_t>(i);
+            inst.picking_id = kIdCrateBase + static_cast<uint32_t>(i);
             crate_instances_.push_back(inst);
         }
     }
