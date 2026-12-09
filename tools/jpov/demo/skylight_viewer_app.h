@@ -443,17 +443,18 @@ public:
     void SetWaterRefractionMaskDebug(bool on) { water_refraction_mask_debug_ = on; }
     // 折射实验：水下背景折射（法线扰动的一阶导数模型）。scale = 1 ⇒ 物理量。
     bool water_refraction_on_ = false;
-    float water_refraction_pno_strength_ = 0.25f;   // PNO 位移上限 / 屏高
     float water_refraction_scale_ = 1.0f;
-    int water_refraction_no_fold_ = 0;   // 0=关 1=Jacobian 2=梯度上限
-    float water_refraction_no_fold_min_det_ = 0.05f;   // 行列式下限（越大越强）
-    bool water_refraction_seam_fade_ = true;           // 跨轮廓淡出（防分身）
+    // 保连续：0 = 关；1 = 高斯（σ px）；2 = 硬限幅（相邻位移差 ≤ px）。
+    int water_refraction_smooth_mode_ = 1;
+    float water_refraction_gauss_sigma_px_ = 2.0f;
+    float water_refraction_max_gap_px_ = 2.0f;
+    bool water_refraction_seam_fade_ = false;          // 跨轮廓淡出（默认关：与保连续互相打架）
     void SetWaterRefraction(bool on) { water_refraction_on_ = on; }
     void SetWaterRefractionScale(float scale) { water_refraction_scale_ = scale; }
-    void SetWaterRefractionPnoStrength(float v) { water_refraction_pno_strength_ = v; }
-    void SetWaterRefractionNoFold(int mode) { water_refraction_no_fold_ = mode; }
+    void SetWaterRefractionSmoothMode(int mode) { water_refraction_smooth_mode_ = mode; }
     void SetWaterRefractionSeamFade(bool on) { water_refraction_seam_fade_ = on; }
-    void SetWaterRefractionNoFoldMinDet(float v) { water_refraction_no_fold_min_det_ = v; }
+    void SetWaterRefractionGaussSigma(float v) { water_refraction_gauss_sigma_px_ = v; }
+    void SetWaterRefractionMaxGap(float v) { water_refraction_max_gap_px_ = v; }
     // query 法线钳位开关（与 WaterCommand::ssr_clamp_normal_above_horizon 同义）
     bool water_ssr_clamp_normal_ = true;
     // 降采样倍率**只存 N（1..4）**，`resolution_scale = 1/N` 在唯一的消费点算。
@@ -1244,10 +1245,10 @@ public:
             w.skin = water_skin_on_;
             w.refraction_mask_debug = water_refraction_mask_debug_;
             w.refraction = water_refraction_on_;
-            w.refraction_pno_strength = water_refraction_pno_strength_;
             w.refraction_scale = water_refraction_scale_;
-            w.refraction_no_fold = water_refraction_no_fold_;
-            w.refraction_no_fold_min_det = water_refraction_no_fold_min_det_;
+            w.refraction_smooth_mode = water_refraction_smooth_mode_;
+            w.refraction_gauss_sigma_px = water_refraction_gauss_sigma_px_;
+            w.refraction_max_gap_px = water_refraction_max_gap_px_;
             w.refraction_seam_fade = water_refraction_seam_fade_;
             // 面板允许把 σ 全拖到 0；那等价于「没有介质」，不能让它撞 renderer 的 CHECK
             //（CHECK 是给 API 误用准备的，UI 不该能触发）。全 0 ⇒ 按关闭处理。
@@ -1777,22 +1778,25 @@ private:
                 // 折射实验的 mask 调试：黄色 = 「水皮覆盖 且 水皮在实心背景之前」的像素。
                 ui_.Checkbox("折射 mask 调试（黄色）", &water_refraction_mask_debug_,
                              row(1, 16));
-                // 水下背景折射：PNO（Pixel Normal Offset）——法线水平扰动的屏幕 2D 偏移，
-                // 位移有上限（屏高比例），与视角/距离无关。
-                ui_.Checkbox("水下折射（PNO）", &water_refraction_on_, row(0, 11));
-                // 唯一参数：位移 = 屏高 × 强度 × (法线水平扰动)。0.25 = 常规观感。
-                ui_.SliderFloat("PNO 强度", &water_refraction_pno_strength_,
-                                row(1, 11), 0.0f, 1.0f, 2);
+                // 水下背景折射：水面法线扰动的一阶导数模型（只用**水皮法线**，
+                // 背景按水平面），偏移场 LINEAR 采样。
+                ui_.Checkbox("水下折射（法线导数）", &water_refraction_on_, row(0, 11));
+                ui_.SliderFloat("折射强度（1=物理量）", &water_refraction_scale_,
+                                row(1, 11), 0.0f, 4.0f, 2);
                 {
-                    // 抗折叠（Jacobian 行列式限幅，见 src/water/water_refraction_nofold.h）。
-                    // 用复选框而不是下拉：下拉列表恒朝下展开，放在面板底部会展开到屏幕外。
-                    bool nofold_on = water_refraction_no_fold_ != 0;
-                    if (ui_.Checkbox("抗折叠（Jacobian 限幅）", &nofold_on, row(0, 14))) {
-                        water_refraction_no_fold_ = nofold_on ? 1 : 0;
+                    // 保连续：两种算法，互斥。用复选框而不是下拉（面板底部展开会出屏）。
+                    bool gauss_on = water_refraction_smooth_mode_ == 1;
+                    if (ui_.Checkbox("保连续：高斯", &gauss_on, row(0, 12))) {
+                        water_refraction_smooth_mode_ = gauss_on ? 1 : 0;
                     }
-                    ui_.SliderFloat("抗折叠阈值（越大越强）",
-                                    &water_refraction_no_fold_min_det_,
-                                    row(1, 12), 0.01f, 0.99f, 2);
+                    ui_.SliderFloat("高斯 σ (px)", &water_refraction_gauss_sigma_px_,
+                                    row(1, 6), 0.35f, 6.0f, 2);
+                    bool gap_on = water_refraction_smooth_mode_ == 2;
+                    if (ui_.Checkbox("保连续：硬限幅", &gap_on, row(1, 7))) {
+                        water_refraction_smooth_mode_ = gap_on ? 2 : 0;
+                    }
+                    ui_.SliderFloat("相邻最大差 (px)", &water_refraction_max_gap_px_,
+                                    row(1, 8), 0.0f, 8.0f, 2);
                     // 跨轮廓淡出：保证「物体最多变形、不分身」。
                     ui_.Checkbox("跨轮廓淡出（防分身）", &water_refraction_seam_fade_,
                                  row(1, 15));

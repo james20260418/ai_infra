@@ -2702,7 +2702,6 @@ int RunCaptureRefraction(const std::string& out_dir) {
         app.SetWaterRefraction(true);
         for (float scale : {1.0f, 2.0f}) {
             app.SetWaterRefractionScale(scale);
-            app.SetWaterRefractionNoFold(0);
             const std::string sc = (scale == 1.0f) ? "s1" : "s2";
             app.SetWaterRefractionSeamFade(true);
             app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
@@ -2712,17 +2711,31 @@ int RunCaptureRefraction(const std::string& out_dir) {
                         (out_dir + "/" + s.name + "_" + sc + "_noseam.png").c_str());
             app.SetWaterRefractionSeamFade(true);
         }
-        // PNO 强度扫档（1x，seam 开）：看「位移上限」这根唯一参数的手感。
+        // 保连续扫档（1x，seam 关）：无 / 高斯 σ{1,2,4,8} / 硬限幅 {1,2,4}px。
         app.SetWaterRefractionScale(1.0f);
-        for (float strength : {0.10f, 0.25f, 0.50f}) {
-            app.SetWaterRefractionPnoStrength(strength);
+        app.SetWaterRefractionSeamFade(false);
+        app.SetWaterRefractionSmoothMode(0);
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                    (out_dir + "/" + s.name + "_sm0.png").c_str());
+        app.SetWaterRefractionSmoothMode(1);
+        for (float sg : {1.0f, 2.0f, 4.0f, 8.0f}) {
+            app.SetWaterRefractionGaussSigma(sg);
             char buf[64];
-            std::snprintf(buf, sizeof(buf), "_pno%02d.png",
-                          static_cast<int>(strength * 100.0f + 0.5f));
+            std::snprintf(buf, sizeof(buf), "_gauss%02d.png", static_cast<int>(sg));
             app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
                         (out_dir + "/" + s.name + buf).c_str());
         }
-        app.SetWaterRefractionPnoStrength(0.25f);
+        app.SetWaterRefractionGaussSigma(2.0f);
+        app.SetWaterRefractionSmoothMode(2);
+        for (float gp : {1.0f, 2.0f, 4.0f}) {
+            app.SetWaterRefractionMaxGap(gp);
+            char buf[64];
+            std::snprintf(buf, sizeof(buf), "_gap%02d.png", static_cast<int>(gp));
+            app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                        (out_dir + "/" + s.name + buf).c_str());
+        }
+        app.SetWaterRefractionMaxGap(2.0f);
+        app.SetWaterRefractionSmoothMode(1);
         // 平坦水面（波幅 0 ⇒ N 恒朝上）：PNO 位移必须恒为 0 ⇒ 开/关逐字节相同。
         app.SetWaterWaveAmplitudeScale(0.0f);
         app.SetWaterRefraction(false);
@@ -2739,7 +2752,7 @@ int RunCaptureRefraction(const std::string& out_dir) {
     return 0;
 }
 
-// 面板截图（场景 3）：确认「水下折射 / 抗折叠」这些控件确实画在面板里、没出屏。
+// 面板截图（场景 3）：确认「水下折射 / 保连续」这些控件确实画在面板里、没出屏。
 // 用法：jpov_skylight_viewer --capture-refraction-ui <out_dir>
 int RunCaptureRefractionUI(const std::string& out_dir) {
     JPOV::Config cfg;
@@ -2772,7 +2785,6 @@ int RunCaptureRefractionUI(const std::string& out_dir) {
     app.SetWaterWaveTime(6.0f);
     app.SetWaterRefraction(true);
     app.SetWaterRefractionScale(2.0f);
-    app.SetWaterRefractionNoFold(1);
 
     jpov::WindowInfo winfo;
     winfo.width  = jpov_skylight::kViewerWidth;

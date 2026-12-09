@@ -30,10 +30,14 @@ uniform sampler2D uBgDepth;  // 背景场景深度（R32F，1.0 = 背景/远平�
 uniform sampler2D uRefr;     // 水皮 att4（RGBA16F）：xy = **像素偏移**；z = 有效（1/0）
 uniform sampler2D uWarpMask; // 参与扭曲的 mask（R16F）：1 = 有资格
 uniform vec2 uViewport;      // 3D FBO 尺寸（像素偏移 → uv）
-// 抗折叠：0 = 关；1 = 按位移场的 Jacobian 行列式逐像素限幅（算法见
-// water_refraction_nofold.h，这里与它同源）；2 = 简单版：位移梯度上限（≤0.7 px/px）。
-uniform int uNoFold;
-uniform float uNoFoldMinDet;   // 抗折叠阈值（Jacobian 行列式下限；0.05 = 压到 5%）
+// 保连续（位移场的空间平滑）：0 = 关；1 = 高斯；2 = 硬限幅（相邻像素差 ≤ uMaxGapPx）。
+// 目的：位移场是「屏幕像素 → 背景采样点」的映射，相邻像素的位移差太大 ⇒ 采样点跳变
+// ⇒ 撕裂/折叠型重影。两种做法：
+//   · 高斯：对位移场做 1 像素步长的加权平均（σ = uGaussSigmaPx，越大越平）；
+//   · 硬限幅：把本像素位移拉回「4 邻均值 ± uMaxGapPx」内（单趟局部 Lipschitz 限制）。
+uniform int uSmoothMode;
+uniform float uGaussSigmaPx;   // 高斯 σ（像素）
+uniform float uMaxGapPx;       // 硬限幅：相邻像素位移差上限（像素）
 // 跨轮廓淡出（防分身）：判据见 SeamEdgeDistancePx()。
 uniform int uSeamFade;
 uniform float uNear;
@@ -168,43 +172,70 @@ float SeamMaskEdgePx(vec2 uv, vec2 off_px) {
     return len;
 }
 
+
+// ── 位移场采样 / 保连续 ────────────────────────────────────────────────────
+// uRefr 是 LINEAR 采样的 RGBA16F（xy = 像素偏移，z = 有效位）⇒ 纹素内天然插值。
+// 保连续沿 1/2 像素步长取邻域，全部只对「有效」的邻居计权（无效邻居不把场拉向 0；
+// 边界处的收边由跨轮廓淡出负责）。
+vec2 OffsetAt(vec2 uv, out float valid) {
+    vec4 r = texture(uRefr, uv);
+    valid = (r.z > 0.5) ? 1.0 : 0.0;
+    return r.xy;
+}
+
+vec2 SmoothOffset(vec2 uv, vec2 off0) {
+    vec2 d = 1.0 / uViewport;
+    if (uSmoothMode == 1) {
+        // 高斯：4 轴 × 两圈（半径 = σ 与 2σ），权重 exp(-r²/2σ²)。
+        // 半径随 σ 缩放 ⇒ 这根旋钮真的改变平滑尺度（不是只改权重）。
+        float sg = max(uGaussSigmaPx, 0.5);
+        float w1 = exp(-0.5);   // r = 1σ
+        float w2 = exp(-2.0);   // r = 2σ
+        float wsum = 1.0;
+        vec2 acc = off0;
+        for (int i = 0; i < 4; ++i) {
+            vec2 dir = (i == 0) ? vec2(1.0, 0.0)
+                     : (i == 1) ? vec2(-1.0, 0.0)
+                     : (i == 2) ? vec2(0.0, 1.0) : vec2(0.0, -1.0);
+            float v1;
+            acc += OffsetAt(uv + dir * (d * sg), v1) * (w1 * v1);
+            wsum += w1 * v1;
+            float v2;
+            acc += OffsetAt(uv + dir * (d * 2.0 * sg), v2) * (w2 * v2);
+            wsum += w2 * v2;
+        }
+        return acc / max(wsum, 1.0e-4);
+    }
+    // 硬限幅（单趟局部 Lipschitz 限制）：把本像素位移夹进「每个有效 4 邻的
+    // [nb_i − gap, nb_i + gap]」的交集里。gap 单位是像素。
+    float gap = max(uMaxGapPx, 0.0);
+    vec2 lo = vec2(-1.0e9);
+    vec2 hi = vec2(1.0e9);
+    float n = 0.0;
+    for (int i = 0; i < 4; ++i) {
+        vec2 dir = (i == 0) ? vec2(1.0, 0.0)
+                 : (i == 1) ? vec2(-1.0, 0.0)
+                 : (i == 2) ? vec2(0.0, 1.0) : vec2(0.0, -1.0);
+        float v;
+        vec2 o = OffsetAt(uv + dir * d, v);
+        if (v > 0.5) {
+            lo = max(lo, o - gap);
+            hi = min(hi, o + gap);
+            n += 1.0;
+        }
+    }
+    if (n < 1.0) {
+        return off0;   // 邻域没有有效位移 ⇒ 不限制（免得把边界凭空拉向 0）
+    }
+    return clamp(off0, lo, hi);
+}
+
 void main() {
     vec2 uv = vTexCoord;
     vec4 refr = texture(uRefr, uv);
     vec2 off = (refr.z > 0.5) ? refr.xy : vec2(0.0);
-    if (uNoFold != 0) {
-        // dFdx/dFdy 是「每像素」的变化量，与偏移同为像素单位 ⇒ 直接就是 J = I + ∇d 的 ∇d。
-        vec2 gx = dFdx(off);
-        vec2 gy = dFdy(off);
-        float s = 1.0;
-        if (uNoFold == 1) {
-            float a = gx.x;
-            float b = gy.x;
-            float c = gx.y;
-            float d = gy.y;
-            float tr = a + d;
-            float det = a * d - b * c;
-            float kMinDet = clamp(uNoFoldMinDet, 1.0e-3, 0.999);
-            float cc = 1.0 - kMinDet;
-            if (abs(det) < 1.0e-6) {
-                s = (tr < 0.0) ? clamp(-cc / tr, 0.0, 1.0) : 1.0;
-            } else {
-                float disc = tr * tr - 4.0 * det * cc;
-                if (disc >= 0.0) {
-                    float sq = sqrt(disc);
-                    float r1 = (-tr - sq) / (2.0 * det);
-                    float r2 = (-tr + sq) / (2.0 * det);
-                    float lo = min(r1, r2);
-                    float hi = max(r1, r2);
-                    s = (lo > 0.0) ? lo : ((hi > 0.0) ? hi : 1.0);
-                    s = clamp(s, 0.0, 1.0);
-                }
-            }
-        } else {
-            float m = max(max(abs(gx.x), abs(gx.y)), max(abs(gy.x), abs(gy.y)));
-            s = (m > 1.0e-6) ? clamp(0.7 / m, 0.0, 1.0) : 1.0;
-        }
-        off *= s;
+    if (uSmoothMode != 0 && refr.z > 0.5) {
+        off = SmoothOffset(uv, off);
     }
     if (uSeamFade != 0 && refr.z > 0.5 && dot(off, off) > 0.0) {
         float len = length(off);
@@ -248,8 +279,9 @@ void WaterRefractionWarp::Finalize() {
 
 void WaterRefractionWarp::Draw(unsigned int bg_color_tex, unsigned int bg_depth_tex,
                                unsigned int refr_tex, unsigned int warp_mask_tex, int w,
-                               int h, int no_fold, float no_fold_min_det, int seam_fade,
-                               float near_plane, float far_plane, float focal_px) {
+                               int h, int smooth_mode, float gauss_sigma_px,
+                               float max_gap_px, int seam_fade, float near_plane,
+                               float far_plane, float focal_px) {
     CHECK(shader_mgr_ != nullptr) << "WaterRefractionWarp::Init 未调用";
     CHECK_NE(bg_color_tex, 0u);
     CHECK_NE(bg_depth_tex, 0u);
@@ -296,8 +328,9 @@ void WaterRefractionWarp::Draw(unsigned int bg_color_tex, unsigned int bg_depth_
     glUniform1i(shader_mgr_->GetUniform(prog_, "uWarpMask"), 3);
     glUniform2f(shader_mgr_->GetUniform(prog_, "uViewport"),
                 static_cast<float>(w), static_cast<float>(h));
-    glUniform1i(shader_mgr_->GetUniform(prog_, "uNoFold"), no_fold);
-    glUniform1f(shader_mgr_->GetUniform(prog_, "uNoFoldMinDet"), no_fold_min_det);
+    glUniform1i(shader_mgr_->GetUniform(prog_, "uSmoothMode"), smooth_mode);
+    glUniform1f(shader_mgr_->GetUniform(prog_, "uGaussSigmaPx"), gauss_sigma_px);
+    glUniform1f(shader_mgr_->GetUniform(prog_, "uMaxGapPx"), max_gap_px);
     glUniform1i(shader_mgr_->GetUniform(prog_, "uSeamFade"), seam_fade);
     glUniform1f(shader_mgr_->GetUniform(prog_, "uNear"), near_plane);
     glUniform1f(shader_mgr_->GetUniform(prog_, "uFar"), far_plane);

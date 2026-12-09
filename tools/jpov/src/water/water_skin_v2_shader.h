@@ -438,20 +438,32 @@ uniform samplerCube uEnvCube;  // 天光探针（大气色，不含日月盘）
 // ④ 雅可比取在背景点 B（不是当前像素！透视缩短项与 B 偏离画面中心成正比）
 //    Δpx = f_px·[ dQ·axis − ndc_B·(tan_h·[aspect,1])·(dQ·fwd) ] / z_q
 //
-// ── 水下折射：PNO（Pixel Normal Offset）—— Danis 2026-12-09 定 ─────────────
-// 非物理、**有界**的屏幕 2D 偏移（UE 对大面积水面推荐的同名模式）：
-//     Δpx = uPnoPx · ( dN_h·camRight , dN_h·camUp )
-//     dN_h = (N − (0,1,0)) 去掉竖直分量 —— 只有「水面倾斜」的切线部分参与位移。
-// 参数只有 1 个：uPnoPx（像素，CPU 侧 = 屏高 × 强度比例）。
-//   |dN_h| ≤ 1 ⇒ 位移天然 ≤ uPnoPx，与视角、距离、near/far、水下光程全都无关。
-// 旧模型（下面这行注释指的文件）是物理的「法线扰动一阶导数」：位移 ∝ 水下光程
-// 与 1/cos(掠射角)，换个视角或离得远一点就涨到几十上百像素 —— 那才是「不保稳」的根源。
-// 该模型保留为 CPU 参考 + 单测（water_refraction_derivative.h），**不再被渲染消费**。
-uniform float uPnoPx;      // PNO 位移上限（像素）；0 = 关
-uniform float uRefrScale;  // 整体强度倍率（1 = 默认；0 = 关）
+// uRefrScale：整体强度旋钮（1 = 物理量，0 = 关）。
+// 返回：(offset_px.xy, valid)。valid = 0 ⇒ 本像素不偏移（天空 / 无水下实心 / 掠射）。
+uniform float uRefrScale;
 
 vec3 RefractionOffsetPx(WaterSurfaceV2 s) {
-    if (!(uPnoPx > 0.0) || !(uRefrScale != 0.0) || !(uWaterIor > 1.0)) {
+    if (!(uRefrScale != 0.0) || !(uWaterIor > 1.0)) {
+        return vec3(0.0);
+    }
+    vec3 up = vec3(0.0, 1.0, 0.0);
+    float c_i = -dot(s.rd, up);
+    if (!(c_i > 1.0e-4)) {
+        return vec3(0.0);
+    }
+    float n2 = uWaterIor * uWaterIor;
+    float k = 1.0 - (1.0 - c_i * c_i) / n2;
+    if (!(k > 1.0e-6)) {
+        return vec3(0.0);
+    }
+    float c_t = sqrt(k);
+    float a = c_i / uWaterIor - c_t;
+    vec3 T0 = s.rd / uWaterIor + up * a;
+    vec3 eps = s.N - up;   // 一阶切向扰动（N 已归一化）
+    vec3 dT = a * (eps + up * (dot(eps, s.rd) / (uWaterIor * c_t)));
+
+    float fwd_dot = dot(s.rd, uCamFwd);
+    if (!(fwd_dot > 1.0e-4)) {
         return vec3(0.0);
     }
     // 背景必须是水下实心：天空（远平面）没有「透过水面看到的东西」可采。
@@ -459,10 +471,34 @@ vec3 RefractionOffsetPx(WaterSurfaceV2 s) {
     if (!(scene_ndc < kBackgroundDepth)) {
         return vec3(0.0);
     }
-    vec3 dN = s.N - vec3(0.0, 1.0, 0.0);
-    dN.y = 0.0;   // 法向分量只改「看得多深」，不进屏幕位移（PNO 的口径）
-    vec2 off_px = uPnoPx * vec2(dot(dN, uCamRight), dot(dN, uCamUp));
-    return vec3(off_px * uRefrScale, 1.0);
+    float solid_z = LinearizeDepthNdc(scene_ndc, uNear, uFar);
+    float water_z = s.t * fwd_dot;
+    if (!(solid_z > water_z)) {
+        return vec3(0.0);
+    }
+    float l_view = (solid_z - water_z) / fwd_dot;
+
+    // 背景按**水平面**处理（Danis 2026-12-08：深度重建法向那一版实测更脏，已撤回）。
+    // 记一笔量化结论：背景面真是 30° 斜壁 / 竖壁时，用水平法向的位移误差 18% / 38%
+    //（CPU 参考曾用暴力解对拍过）；但屏幕空间重建的 Ng 在轮廓上不可信，得不偿失。
+    float s0 = l_view * (c_i / c_t);
+    vec3 dQ = (dT + T0 * (dot(dT, up) / c_t)) * s0;
+
+    // 雅可比在背景点 B 处（X_B = 相机 → B）。
+    vec3 Xb = s.rd * s.t + T0 * s0;
+    float z_q = dot(Xb, uCamFwd);
+    if (!(z_q > 1.0e-3)) {
+        return vec3(0.0);
+    }
+    float tan_h = uTanHalfFov;
+    float ndc_x = dot(Xb, uCamRight) / (z_q * tan_h * uAspect);
+    float ndc_y = dot(Xb, uCamUp) / (z_q * tan_h);
+    float f_px = 0.5 * uViewport.y / max(tan_h, 1.0e-4);
+    float dQf = dot(dQ, uCamFwd);
+    vec2 off = vec2(
+        f_px * (dot(dQ, uCamRight) - ndc_x * tan_h * uAspect * dQf) / z_q,
+        f_px * (dot(dQ, uCamUp) - ndc_y * tan_h * dQf) / z_q);
+    return vec3(off * uRefrScale, 1.0);
 }
 
 // ── SSR（水皮镜面项的"替换估计器"，2026-11-27）──

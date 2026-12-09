@@ -36,16 +36,16 @@ public:
 
     // 全屏 warp。refr.z = 0 = 无有效查找（原样使用本像素 uv）。
     // warp_mask_tex 是「参与扭曲」的 mask（R16F）：源像素或命中像素任一为 0 ⇒ 不扭曲。
-    // no_fold：0 = 关；1 = Jacobian 行列式限幅；2 = 位移梯度上限（0.7 px/px）。
-    // no_fold_min_det：Jacobian 行列式下限（0.05 = 压到 5% 面积才限幅；越大越强）。
+    // smooth_mode：保连续（位移场平滑）0 = 关；1 = 高斯；2 = 硬限幅。
+    // gauss_sigma_px：高斯 σ（像素）。max_gap_px：硬限幅的相邻位移差上限（像素）。
     // Pre-condition: Init 已调用；四个纹理非 0；w/h 与目标视口一致。
     // seam_fade：1 = 跨轮廓淡出（防「分身」）。判据是同一段位移上 1/z_view 步长的
     // 离群值（与视角/距离/场景尺度无关），命中后把位移截断在轮廓之前 ⇒ 只压缩、不复制。
     // near/far/focal_px：相机深度映射参数；focal_px = 0.5*h / tan(fovY/2)。
     void Draw(unsigned int bg_color_tex, unsigned int bg_depth_tex,
               unsigned int refr_tex, unsigned int warp_mask_tex, int w, int h,
-              int no_fold, float no_fold_min_det, int seam_fade,
-              float near_plane, float far_plane, float focal_px);
+              int smooth_mode, float gauss_sigma_px, float max_gap_px,
+              int seam_fade, float near_plane, float far_plane, float focal_px);
 
 private:
     ShaderManager* shader_mgr_ = nullptr;

@@ -159,7 +159,6 @@ cc_library(
     name = "water_refraction_derivative",
     hdrs = [
         "water_refraction_derivative.h",
-        "water_refraction_nofold.h",
     ],
     visibility = ["//tools/jpov:__subpackages__"],
     deps = [
