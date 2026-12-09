@@ -11,6 +11,7 @@
 #include "tools/jpov/interface/log.h"
 
 #include <cstdlib>
+#include <mutex>
 
 #include <glog/logging.h>
 
@@ -35,6 +36,24 @@ google::LogSeverity ToGlogSeverity(LogSeverity severity) {
 
 }  // namespace
 
+void InitLogging() {
+  static std::once_flag once;
+  std::call_once(once, [] {
+    if (!google::IsGoogleLoggingInitialized()) {
+      // JPOV 自己把 stderr 重定向到 jpov_debug.log；glog 只写 stderr，
+      // 不再另外在 /tmp 建日志文件。
+      FLAGS_logtostderr = true;
+      google::InitGoogleLogging("jpov");
+#if !defined(_WIN32)
+      // Linux 没有 JPOV 自己的未捕获异常 filter（Windows 有
+      // JpovUnhandledExceptionFilter）。装 glog 的信号处理器，
+      // 让 SIGSEGV/SIGFPE/SIGBUS 也把栈写进 stderr（= jpov_debug.log）。
+      google::InstallFailureSignalHandler();
+#endif
+    }
+  });
+}
+
 LogMessage::~LogMessage() {
   const std::string message = stream_.str();
   if (severity_ == LogSeverity::kFatal) {
@@ -52,11 +71,13 @@ void LogNonFatal(LogSeverity severity, const char* file, int line,
 }
 
 void LogFatal(const char* file, int line, const std::string& message) {
-  google::LogMessage log_message(file, line, google::GLOG_FATAL);
-  log_message.stream() << message;
-  // google::LogMessage 在析构时会 abort，但这里显式先 flush + abort：
-  // 一是保证 [[noreturn]] 语义，二是避免编译器把后面的代码当作可达。
-  log_message.Flush();
+  {
+    google::LogMessage log_message(file, line, google::GLOG_FATAL);
+    log_message.stream() << message;
+    // 让析构走 glog 的 Fail()：flush + 栈回溯 + abort。
+    // 如果先 Flush() 再 abort()，会跳过析构，Fail() 不执行，栈回溯不会打印。
+  }
+  // 理论上不可达（上面的析构会 abort）；只为满足 [[noreturn]] 的静态语义。
   std::abort();
 }
 

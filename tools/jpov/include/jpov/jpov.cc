@@ -496,6 +496,9 @@ JPOV::~JPOV() {
 }
 
 void JPOV::Init() {
+    // glog 必须先初始化：否则 FATAL/CHECK 只有一行消息、没有栈帧；
+    // 且启动日志会带 "Logging before InitGoogleLogging()" 警告。
+    jpov::internal::InitLogging();
     CHECK(!initialized_) << "JPOV already initialized. Call Finalize() first.";
 
     // 日志落盘必须排在所有 LOG 之前：Windows 双击运行时没有可看的控制台，

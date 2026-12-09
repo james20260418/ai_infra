@@ -1,16 +1,26 @@
 # JPOV Release Demos — 对外功能 demo（行事标准）
 
-这目录放**原子化的功能 demo**：每个 demo 只演示 JPOV 的一个能力，单文件源码、
+这目录放**原子化的功能 demo**：每个 demo 只演示 JPOV 的一个能力，
 只 include 发布包（dist）里的公共头、静态链接 `libjpov.a`。能力成熟后从开发期
 viewer **迁移**到这里；viewer 保持原样、不再加新东西，同一能力不在两边各维护一份。
+**demo 之间不共享任何源码/头**：外壳（命令行/字体/相机/面板）内联在各自的
+`<demo>_demo.cc` 里；唯一共享的是 JPOV 发布包本身。
 
 ```
 tools/jpov/release_demos/
 ├── README.md              ← 本文件：索引 + **行事标准**（新 demo 必须逐条满足）
-└── skylight/
-    ├── build_demo.sh      ← 这个 demo 的唯一构建入口
-    ├── skylight_demo.cc   ← 源码（只用公共头）
-    └── README.md          ← 这个 demo 看什么、怎么操作、验收看什么
+├── skylight/              ← 已有 demo（README 仍是 6 节，待补齐 8 节）
+├── instancing/
+├── lighting/
+├── particles/
+├── sp_ui/
+└── ssr-mirror/
+
+每个 <demo>/ 内：
+  build_demo.sh      ← 唯一构建入口
+  <demo>_demo.cc     ← 源码 + 自带外壳（只用公共头）
+  assets/            ← 本 demo 需要的资产（有的 demo 没有）
+  README.md          ← 看什么 / 怎么操作 / 验收
 ```
 
 ## 一、结构与构建（硬要求）
@@ -22,11 +32,22 @@ tools/jpov/release_demos/
    - 再用该包的公共头 + `libjpov.a` 编译本 demo（**默认双平台出**）；
    - `--no-export` 跳过 export，复用 `output/jpov_dist/` 下各平台最新的包（快速迭代）；
    - 支持 `--platform linux|windows|all`、`--version`、`--dist`。
-3. 源码约定：**单文件** `<demo>/<demo>_demo.cc`，只 include `<jpov/...>` 公共头
-   （不许 include `src/`、不许依赖 glog/geom 仓库头）。
+3. 源码约定：**默认单文件** `<demo>/<demo>_demo.cc`；允许同目录的 **demo 私有头**
+   （如 `particles/viewer_particles.h`，只给这一个 demo 用）。只 include `<jpov/...>`
+   公共头 + 同目录私有头（不许 include `src/`、不许依赖 glog/geom 仓库头、不许跨 demo
+   include）。
 4. 产物：`output/release_demos/<demo>/{linux,windows}/<demo>_demo[.exe]`，
-   旁边自动拷 `fonts/`（`DejaVuSans.ttf` + `NotoSansCJK-Regular.ttc`）。
+   旁边自动拷 `fonts/`（`DejaVuSans.ttf` + `NotoSansCJK-Regular.otf` 子集）、本 demo 的
+   `assets/` 和源码目录里的 `README.md`；构建前会清掉旧的 `assets/`/日志/bench 图。
 5. 构建脚本必须自检：Linux `ldd`、Windows `objdump -p` 里不能再依赖 `libjpov`。
+6. **产物尺寸**：编译后必须 `strip --strip-debug`（Linux / MinGW 各一次；
+   只去 DWARF、保留符号表：30 MB → ~3.3 MB，45 MB → ~6.2 MB，崩溃栈仍有函数名）。
+   CJK 字体统一用 `tools/jpov/fonts/NotoSansCJK-DemoSubset.otf`（约 1.9 MB）：
+   字符集 = **《通用规范汉字表》(2013) 8105 字**（第三方数据，MIT，见
+   `tools/jpov/fonts/togscc-8105.txt`）+ ASCII/Latin + 常用符号块；
+   **不扫描 demo 源码**，所有 demo（含 `sp_ui` 文本输入）共用这一份。
+   完整 `NotoSansCJK-Regular.ttc`（19.5 MB）只给开发期 viewer，不进 release demo。
+   重新生成：`tools/jpov/fonts/make_demo_font.sh`（需要 fonttools，仅生成时用）。
 
 ## 二、UI 与交互 + 教材化（硬要求 —— 它是给人看、给人抄的）
 
@@ -61,8 +82,10 @@ tools/jpov/release_demos/
 11. **教材化（每个 demo 也是用户照着改的样例）**：
     - README 按 8 节模板写：一句话 / 画面里有什么 / 核心 20 行在哪 / 3 个「动手改一改」实验 /
       参数表（物理含义+单位+默认）/ 「看到 X 说明 Y」排错表 / 已知边界 / 下一课（前置+后续）。
-    - 源码用 `// ★ 本 demo 的核心就这 20 行` 标出教学点；面板/相机等 `demo_kit` 部分
-      明确标注「照抄即可，不是本课内容」。
+    - 源码用 `// ★ 本 demo 的核心就这 20 行` 标出教学点；面板/相机等外壳代码
+      直接写在本 .cc 里（不共享），并标注「照抄即可，不是本课内容」。
+    - **不设 demo 公共头**：demo 之间唯一共享的是 JPOV 发布包（公共头 + libjpov.a）。
+      每个 demo 的外壳代码只属于它自己，避免新人误以为 `demo_kit` 是 JPOV 的主体。
     - 面板标签用**物理词 + 单位**（如「环境镜面强度 (0–1)」），实现词放注释。
     - 一屏只讲一件事：多概念场景（如 water）用章节机位 + 面板分组隔离；
       多层特效（如 particles）必须有单层开关。
@@ -71,9 +94,22 @@ tools/jpov/release_demos/
 
 ## 三、当前 demo
 
-| demo | 演示的能力 | 文档 |
-|---|---|---|
-| `skylight` | 标准天光 `SkyCommand`：浊度 / 日月方向 / 季节色温 / 月色 / 夜空 / IBL | [skylight/README.md](skylight/README.md) |
+| demo | 演示的能力 | 批次 | 文档 |
+|---|---|---|---|
+| `skylight` | 标准天光 `SkyCommand`：浊度 / 日月方向 / 季节色温 / 月色 / 夜空 / IBL | 已完成 | [skylight/README.md](skylight/README.md) |
+| `instancing` | `DrawInstancedObject`：一次 draw call 画 N 份 + 逐实例 tint；与逐个 draw 的 A/B | 1 | [instancing/README.md](instancing/README.md) |
+| `lighting` | 点光强度 vs 物理半径（高光带宽）、tile culling A/B、PCF 采样核、曝光 | 1 | [lighting/README.md](lighting/README.md) |
+| `particles` | 广告牌粒子：发光求和 vs 吸收覆盖、朝向、拉伸、软深度（火/烟/余烬/水花） | 1 | [particles/README.md](particles/README.md) |
+| `sp_ui` | 即时模式面板：控件全集 + 最小面板 / 完整调试台 + 中英 + 折叠 | 1 | [sp_ui/README.md](sp_ui/README.md) |
+| `ssr-mirror` | 屏幕空间反射：四段地面的锐→糊→env 阶梯 + 蒙皮/叶卡倒影 + 屏幕边界 | 1 | [ssr-mirror/README.md](ssr-mirror/README.md) |
+
+**批 1（5 个）已全部落地**；批 2/批 3 见设计文档 §11。
+
+**产物尺寸（2026-12-09 压缩后，双平台合计）**：6 个 demo 由 **694 MB → 109 MB**。
+主要来自三处：编译后 `strip --strip-debug`（30/45 MB → 3.3/6.2 MB）、CJK 子集字体
+（19.5 MB → 1.9 MB，6 个 demo 共用同一套字表）、构建前清理旧 assets/日志/bench 图。
+剩余大头是每平台一份 fonts（约 31 MB）、exe（约 55 MB）和 assets（particles 4.8 MB /
+ssr 3.0 MB / sp_ui 2.3 MB 各两份）。
 
 **1.0 的完整清单、场景设计、分批与教材化标准见
 [`docs/jpov_release_demo_design.md`](../docs/jpov_release_demo_design.md)**（2026-12-08 定稿）。
@@ -102,7 +138,9 @@ output\release_demos\skylight\windows\skylight_demo.exe        # Windows
 ## 五、新增一个 demo 的步骤
 
 1. 在 [demo 设计](../docs/jpov_release_demo_design.md) 里确认它在清单里、属于哪一批；
-2. 复制一个现成 demo 文件夹（如 `skylight/`），目录名改成新 demo 名；
+2. 复制一个现成 demo 文件夹（如 `instancing/`），目录名改成新 demo 名；
+   外壳代码（命令行/字体/相机/面板）直接内联在 `<demo>_demo.cc` 里，不抽公共头；
+   每个 demo 只依赖 JPOV 发布包，自带 `build_demo.sh` / `assets/` / `fonts/`；
 3. 源码改名为 `<demo 名>_demo.cc`，并把 `build_demo.sh` 顶部的
    `DEMO="<demo 名>"` 改掉（脚本靠它找源文件和产物名）；
 4. 按「二、UI 与交互」逐条实现（黑底、标题条、语言、折叠、右侧注释、最小尺寸、F3）；
@@ -113,7 +151,7 @@ output\release_demos\skylight\windows\skylight_demo.exe        # Windows
 
 - **找不到发布包**：去掉 `--no-export` 重新出包；或先跑
   `tools/jpov/package/export_dist.sh`。
-- **字体缺失 / 面板不显示**：确认 exe 同级有 `fonts/NotoSansCJK-Regular.ttc`；
+- **字体缺失 / 面板不显示**：确认 exe 同级有 `fonts/NotoSansCJK-Regular.otf`；
   缺 CJK 字体时 demo 会主动关面板（而不是画出方块字）。
 - **窗口拖不小 / 有个最小尺寸**：那是 `Config::min_width/min_height`，有意为之 ——
   低于它面板和 F3 HUD 会互相压住。

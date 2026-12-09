@@ -672,7 +672,10 @@ std::string g_font_latin_path;
 
 // 返回是否找到 CJK 字体（只有 DejaVu 时中文标签画不出来 ⇒ 关面板）。
 bool RegisterFonts(JPOV::Config* cfg /*output*/) {
-    const std::string cjk = FindAsset("fonts/NotoSansCJK-Regular.ttc");
+    std::string cjk = FindAsset("fonts/NotoSansCJK-Regular.otf");
+    if (cjk.empty()) {
+        cjk = FindAsset("fonts/NotoSansCJK-Regular.ttc");
+    }
     g_font_ui_path = cjk.empty() ? FindAsset("fonts/DejaVuSans.ttf") : cjk;
     g_font_latin_path = FindAsset("fonts/DejaVuSans.ttf");
     if (!g_font_ui_path.empty()) {

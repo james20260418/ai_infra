@@ -1,6 +1,8 @@
 # JPOV Release Demo 设计（1.0 归档展示 + 用户教材）
 
-> 状态：**设计定稿（2026-12-08，Danis 已 review 名录）**。实现按 §11 的批次推进。
+> 状态：**设计定稿（2026-12-08，需求方已 review 名录）**。批 1（`instancing` / `lighting` /
+> `particles` / `sp_ui` / `ssr-mirror`）**已落地**（2026-12-08，见 `release_demos/`）；
+> 批 2/批 3 按 §11 推进。
 > 相关：[`jpov_release_launch_design.md`](jpov_release_launch_design.md) §8.5（Demo/Example 结构）、
 > [`release_demos/README.md`](../release_demos/README.md)（行事标准）。
 
@@ -8,7 +10,7 @@
 
 - **14 个 demo** 覆盖现有 viewer 的展示职责：**12 个必做 + 2 个补齐**（`canvas2d` / `postfx`）。
   加已完成的 `skylight`，1.0 展示面就是这批。
-- **三批**：批 1 = 轻量/模板（`ui`、`particles`、`instancing`、`lighting`、`ssr-mirror`）；
+- **三批**：批 1 = 轻量/模板（`sp_ui`、`particles`、`instancing`、`lighting`、`ssr-mirror`）；
   批 2 = 旗舰与收尾（`water`、`fog`、`strip`、`model`、`picking`）；
   批 3 = `canvas2d` / `postfx` / `skinning`。
 - **动画 API 本 PR 补齐**（§9）：dist 从 22 头扩到 25 头，`LoadGltfSkeleton` / `LoadFbxAnimation`
@@ -28,7 +30,8 @@
 **成功判据（验收时逐条对）**：
 
 1. 一个没看过 JPOV 的图形程序员，**30 分钟内**能跑起 3 个 demo 并说出它们分别演示什么。
-2. 每个 demo 的 `main.cc` ≤ 300 行（不含 `demo_kit.h`），且**只 include `<jpov/...>`**。
+2. 每个 demo 的**教学部分** ≤ 300 行；外壳代码（命令行/字体/相机/面板）内联在同一 `.cc` 里、
+   明确标注为「demo 自带外壳」；**只 include `<jpov/...>`（+ 同目录 demo 私有头）**，不 include 其它 demo 的文件。
 3. 每个 demo 能在 **llvmpipe / 1280×720** 下以默认参数流畅交互（目标见 §3）。
 4. 每个 demo 有 `--capture` 的 hero 图 + `--selfcheck` 的可判失败输出。
 5. 删掉对应 viewer 后，用户资料里没有任何「只有那个 viewer 才能看」的能力。
@@ -48,7 +51,9 @@
 
 | 项 | 上限 | 说明 |
 |---|---|---|
-| `main.cc` | ≤ 300 行 | 不含 `demo_kit.h`；超了说明是两个 demo |
+| `main.cc` | 教学部分 ≤ 300 行 | 外壳代码内联、不计入；**不抽公共头、不跨 demo 共享** |
+| demo 可执行文件 | Linux ≤3.5 MB / Windows ≤6.5 MB | 编译后 `strip --strip-debug`（保留符号）；不 strip 时 30/45 MB |
+| demo 字体 | 1.9 MB | `NotoSansCJK-DemoSubset.otf` = 通用规范汉字表 8105 字 + Latin/符号；完整 TTC 19.5 MB 只给开发期 viewer |
 | 演员/模型 | ≤ 8 个 | 场景要能一眼读完 |
 | 单 demo 资产 | ≤ 5 MB（water/model ≤ 8 MB） | 贴图 ≤ 1024²；模型按需裁剪 |
 | 首帧 | ≤ 500 ms | 启动不许卡死（llvmpipe 编译 shader 计入） |
@@ -72,7 +77,7 @@
 | 4 | `lighting` | 材质阶梯 + 点光 tile + 阴影 A/B | jpov_demo 光照部分 | 1 |
 | 5 | `fog` | 局部 box 雾：god ray / 自发光 / 圆角 | fog_viewer | 2 |
 | 6 | `particles` | 火/烟/余烬/水花：发光 vs 吸收 | particle_viewer | 1 |
-| 7 | `ui` | 控件全集 + 中英 + 折叠 | ui_demo、sp_ui_demo | 1 |
+| 7 | `sp_ui` | 控件全集 + 中英 + 折叠 | ui_demo、sp_ui_demo | 1 |
 | 8 | `strip` | 半透明条带 + 采样档 A/B | strip_viewer | 2 |
 | 9 | `instancing` | 一次 draw 画 N 份，per-instance 状态 | 无（架构演示） | 1 |
 | 10 | `model` | 真实 glTF：材质通道 / 包围盒 / 单位 | model_viewer | 2 |
@@ -92,7 +97,7 @@
 - **必须体现**：天光梯度、日月切换、季节色温、夜空双色、IBL 探针、太阳阴影方向。
 - **参考价值**：面板规范（三层黑底、标题条、中英、折叠、右侧注释）从这里复制。
 
-### 5.2 `ssr-mirror`（Danis 点名）
+### 5.2 `ssr-mirror`（需求方点名）
 
 - **场景**：20×20 m 平台，沿 X **四段各 5 m**：镜面(metal=1,r=0.02) / 金属(1,0.30) /
   光滑石砖(0,0.20) / 粗糙岩石(0,0.85)。镜面段前站**蓝人**（mixamo_male，蒙皮站姿），
@@ -109,7 +114,7 @@
 - **验收图**：四段对比（SSR on/off）、蓝人倒影特写、叶卡特写、屏外消失对照。
 - **预算**：1280×720 / N=2 / 220 px，目标 ≤150 ms；960×540 低档。
 
-### 5.3 `water`（Danis 点名：全局水）
+### 5.3 `water`（需求方点名：全局水）
 
 - **场景**：一整片海面（**全局一个 water 平面**），风 8 m/s、涌 0.4 m / 8 s；**荷兰帆船**
   在 60–90 m（必须在屏幕内）；**蓝人**站在近处礁石/小码头上；低太阳（glitter）。
@@ -134,6 +139,9 @@
 - **面板**：每灯 intensity/physical_radius/linear_radius/color；太阳角度/强度；ambient 三色；
   tile_culling；PCF 档；曝光。
 - **预算**：≤80 ms。
+- **落地差异（2026-12-09 定稿）**：面板只暴露「选中灯」的 intensity / physical_radius /
+  linear_radius + 太阳仰角 + tile_culling + PCF + 曝光；灯色固定三色、太阳强度/ambient
+  三色未做旋钮（场景里由天光统一给，避免和 tile/材质阶梯混成两个变量）。
 
 ### 5.5 `fog`
 
@@ -149,13 +157,21 @@
 - **场景**：黄昏篝火（火 + 余烬 + 烟柱）+ 右侧小水花喷泉；湿润地面；一盏火光点光。
 - **必须体现**：发光层加法不遮背景；烟走覆盖集正确遮挡；软深度与地面无硬切；
   flipbook 帧混合不闪；火星沿速度拉伸；粒子数/寿命。
-- **面板**：每层 emissive 开关、soft_depth、align/stretch、flipbook 速度、数量/尺寸/寿命、风。
+- **面板**：粒子数 / 火焰尺寸 / 时间快慢 / 软深度 + 四层开关（火/火星/烟/水花）。
 - **隔离**：**「只看火 / 只看烟 / 只看水花」三个开关**（教学必须能单看一层）。
-- **预算**：默认 2k 粒子，上限 8k，≤80 ms；资产 ≤3 MB。
+- **预算**：≤80 ms；资产 ≤5 MB。
+- **落地差异（2026-12-09 定稿）**：火/烟/火星改成与 particle viewer 同源的发射器
+  （`viewer_particles.h`，逐行照抄 `src/particles/particle_system` + 原参数 + 240 帧预演）；
+  按验收决定删掉风力旋钮，也不再暴露寿命/flipbook 速度（用 viewer 调好的固定值）。
+  实际默认约 400 个粒子（火 80 / 火星 60 / 烟按死亡点 spawn / 水花 290），
+  资产 4.8 MB（V7.1 火 1.0 + S5 烟 1.6 + S5 水 2.1 + 火星点 0.004 MB）。
 
-### 5.7 `ui`
+### 5.7 `sp_ui`
 
-- **场景**：一个自转 PBR 方块 + 地台做背景；面板 = 全控件 + 实时 Log + 2 个电机子面板。
+- **场景**：一个自转 PBR 方块 + 地台做背景；面板 = 常用控件 + 2 个电机子面板。
+- **落地差异（2026-12-09 定稿）**：不做实时 Log / 色块（验收要求「别加面板」）；
+  面板底板与按钮统一成 sp_ui 的流水板材 + 整键钢面皮（按钮 hover 0.35 s 延迟渐变）。
+  场景额外加两个小方块 + 一堵矮墙给画面层次。
 - **必须体现**：滑条/复选/Combo/输入框/色块/按钮全部可用；输入光标与编辑；Combo 弹层不越界；
   折叠；中英；尺寸变化重排；文本实测宽度（滑条 label 传空）。
 - **教材化**：提供「最小面板（5 个控件）」与「完整调试台」两种布局，前者是 80% 用户真正需要的。
@@ -172,6 +188,9 @@
 
 - **场景**：默认 **64** 个同 mesh（人形或方块）排成阵；滑条 1–2000；per-instance tint；
   可选每帧旋转（默认关）。
+- **落地差异（2026-12-09 定稿）**：默认自转 0.6 rad/s（给归档图动感，可拖到 0）；
+  per-instance 只演示 center/tint，scale 固定 1.0（没有单独旋钮）；实测默认 64 约 39 ms，
+  未达 30 ms 目标（见 P8 review）。
 - **必须体现**：**一次 draw call**；per-instance 变换/tint/scale；与 object3d 画质一致；
   数量-帧率曲线；attribute 不串位。
 - **教学 A/B**：「逐个 `DrawObject3D` vs 一次 `DrawInstancedObject`」的画质/耗时对照。
@@ -206,7 +225,7 @@
 - **场景**：图元全家桶（polyline/rect/circle/arc/roundrect/fillrect/strip2d/plate/image/text）
   + 文字对齐矩阵 + 平滑折线 vs 直折线 A/B。
 - **必须体现**：坐标/拉伸/blend/裁剪；文字对齐与中文；Plate SDF 材质；平滑 pass 的逐点 alpha。
-- **价值**：这是「hello world」入口，也是 `ui` 的前置课。
+- **价值**：这是「hello world」入口，也是 `sp_ui` 的前置课。
 
 ### 5.14 `postfx`
 
@@ -220,7 +239,7 @@
 |---|---|---|
 | `jpov_skylight_viewer` | 拆进 `skylight` / `ssr-mirror` / `water` / `lighting` / `postfx` / `instancing` / `skinning` | 拆完留精简版做 lab |
 | `jpov_demo` | `canvas2d` | 删 |
-| `jpov_ui_demo` / `jpov_sp_ui_demo` | `ui` + `canvas2d`（Plate） | 删 |
+| `jpov_ui_demo` / `jpov_sp_ui_demo` | `sp_ui` + `canvas2d`（Plate） | 删 |
 | `jpov_model_viewer` | `model` | 删 |
 | `jpov_fbx_viewer` | `skinning` | 删（本 PR 已补 API） |
 | `jpov_particle_viewer` | `particles` | 删 |
@@ -239,7 +258,7 @@
 
 | # | 事项 | 说明 |
 |---|---|---|
-| P1 | `demo_kit.h` | header-only：面板骨架 / 相机 / 截图 / 语言 / 折叠；每个 demo 复制一份，不做共享运行时 |
+| P1 | demo 自带外壳 | 面板骨架 / 相机 / 截图 / 语言 / 折叠：**直接内联在每个 `<demo>_demo.cc`**；不抽公共头、不共享，demo 之间唯一共享的是 JPOV 发布包 |
 | P2 | `assets.txt` + 构建期收集 | 每 demo 自带最小 `assets/`；构建时按清单从 `tools/jpov/assets/` 拷；相对 exe 解析 |
 | P3 | `--selfcheck` | 固定场景 N 帧 → stdout JSON（`ok/checks/stats`）+ 失败非零退出；进 A 套件 |
 | P4 | `screenshot.png` | 每 demo 一张 hero 图，与代码同版本 |
@@ -258,12 +277,12 @@
 3. **错误示范比正确示范值钱**：每个 demo README 都有「看到 X = 说明 Y」排错表
    （反射全黑=没设 env、水下发灰=忘了 tone map、描边被切=用了不带遮挡的掩膜…）。
 4. **核心 20 行必须能被指出来**：源码里用 `// ★ 本 demo 的核心就这 20 行` 标出真正的教学点；
-   其余（面板/相机）明确标注「这是 `demo_kit`，照抄即可，不是本课内容」。
+   其余（面板/相机）明确标注「这是本 demo 自带外壳（不共享），照抄即可，不是本课内容」。
    否则读者会把 250 行面板当成「JPOV 的写法」。
 5. **面板标签用物理词 + 单位**：`环境镜面强度 (0–1)` 而不是 `env_scale`；
    `粗糙度 cutoff (0–1)` 而不是 `ssr_rough_cutoff`。实现词放第二行或注释。
 6. **一屏只讲一件事**：`water` 的四个概念（谱/吸收/水下/SSR）用「章节机位 + 面板分组」隔离；
-   `particles` 必须有单层开关；`ui` 提供「最小面板」模式。默认画面不许是「什么都有」的汤。
+   `particles` 必须有单层开关；`sp_ui` 提供「最小面板」模式。默认画面不许是「什么都有」的汤。
 7. **美术统一**：共用一套中性灰 PBR + 一个强调色、地面材质三选一、天空用 skylight 的
    noon/sunset 预设、相机 35–50° FOV、固定 hero 机位。归档要像一套产品，不是 14 个测试场。
 
@@ -327,24 +346,25 @@
    用 vegetation v2 工具生成，入库到 demo 资产。
 4. **不做**：`soft_mesh`（模拟在演进）、`refraction`（已暂停）、`ssr` 独立 demo
    （合并进 `ssr-mirror`）。
-5. **`demo_kit.h` 抽取时机**：批 1 的第一个 demo 落地时抽，从 skylight 的 250 行面板代码提炼。
+5. **不抽 demo 公共头**：外壳代码随每个 demo 内联（从 skylight 的面板代码各自提炼），
+   避免新人误以为某个 `demo_kit` 是 JPOV 的主体、把 app 建在 demo 上。
 
 ## 11. 批次与依赖
 
 | 批次 | demo | 前置 |
 |---|---|---|
-| 1 | `ui`、`particles`、`instancing`、`lighting`、`ssr-mirror` | `demo_kit` + `assets.txt`；叶卡树资产（ssr） |
+| 1 ✅ | `sp_ui`、`particles`、`instancing`、`lighting`、`ssr-mirror` | 已落地：外壳代码内联在各自 `.cc`；资产由各 `build_demo.sh` 拷到 exe 同级 |
 | 2 | `water`、`fog`、`strip`、`model`、`picking` | **water_config 头**；模型资产裁剪 |
 | 3 | `canvas2d`、`postfx`、`skinning` | 动画 API（✅ 本 PR） |
 
-先做 `ui` + `particles`：它们小、能把 `demo_kit` / 资源收集 / `--selfcheck` 三件横切件压稳。
+先做 `sp_ui` + `particles`：它们小、能把「自带外壳 / 资源收集 / `--selfcheck`」三件横切件压稳。
 
 ## 12. 验收清单（每个 demo 合入前）
 
-- [ ] `main.cc` ≤ 300 行，只 include `<jpov/...>`；
+- [ ] `main.cc` 教学部分 ≤ 300 行，只 include `<jpov/...>`（+ 同目录私有头）；外壳内联且标注；
 - [ ] 1280×720 / 960×540 都能跑；README 记实测 ms；
 - [ ] `--capture`（无面板）+ `--ui-capture`（带面板）+ `--size` + `--lang` + `--selfcheck`；
 - [ ] README 按 §8 模板写满 8 节，含 3 个实验与排错表；
-- [ ] 源码标出「核心 20 行」，`demo_kit` 部分明确标注非教学内容；
+- [ ] 源码标出「核心 20 行」，自带外壳部分明确标注非教学内容、不跨 demo 共享；
 - [ ] 资产 ≤ 预算，双击可跑（相对 exe 解析）；
 - [ ] 覆盖映射（§6）里对应的 viewer 能力逐条对得上。
