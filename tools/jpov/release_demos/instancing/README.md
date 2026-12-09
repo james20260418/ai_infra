@@ -40,7 +40,7 @@ cmds->DrawInstancedObject(mesh, material, instances);   // ★ 一次命令 = �
 **渲染约定与 `DrawObject3D` 逐字一致**：实例局部 `+Y→up`、`+Z→front`、
 `+X = cross(up,front)`，`scale` 先缩顶点 —— 所以两种画法的画面应当完全重合。
 
-面板 / 相机是 `demo_kit.h`，**不是本课内容**，照抄即可。
+面板 / 相机是源码里的「demo 自带外壳」段（只属于本 demo，不共享），**不是本课内容**，照抄即可。
 
 ## ④ 动手改一改（改一行 → 看什么）
 

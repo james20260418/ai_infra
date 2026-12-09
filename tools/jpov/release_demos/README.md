@@ -61,8 +61,10 @@ tools/jpov/release_demos/
 11. **教材化（每个 demo 也是用户照着改的样例）**：
     - README 按 8 节模板写：一句话 / 画面里有什么 / 核心 20 行在哪 / 3 个「动手改一改」实验 /
       参数表（物理含义+单位+默认）/ 「看到 X 说明 Y」排错表 / 已知边界 / 下一课（前置+后续）。
-    - 源码用 `// ★ 本 demo 的核心就这 20 行` 标出教学点；面板/相机等 `demo_kit` 部分
-      明确标注「照抄即可，不是本课内容」。
+    - 源码用 `// ★ 本 demo 的核心就这 20 行` 标出教学点；面板/相机等外壳代码
+      直接写在本 .cc 里（不共享），并标注「照抄即可，不是本课内容」。
+    - **不设 demo 公共头**：demo 之间唯一共享的是 JPOV 发布包（公共头 + libjpov.a）。
+      每个 demo 的外壳代码只属于它自己，避免新人误以为 `demo_kit` 是 JPOV 的主体。
     - 面板标签用**物理词 + 单位**（如「环境镜面强度 (0–1)」），实现词放注释。
     - 一屏只讲一件事：多概念场景（如 water）用章节机位 + 面板分组隔离；
       多层特效（如 particles）必须有单层开关。
@@ -110,7 +112,8 @@ output\release_demos\skylight\windows\skylight_demo.exe        # Windows
 
 1. 在 [demo 设计](../docs/jpov_release_demo_design.md) 里确认它在清单里、属于哪一批；
 2. 复制一个现成 demo 文件夹（如 `instancing/`），目录名改成新 demo 名；
-   它自带 `demo_kit.h`（每个 demo 各存一份，保证单文件夹自包含；改动请同步所有 demo）；
+   外壳代码（命令行/字体/相机/面板）直接内联在 `<demo>_demo.cc` 里，不抽公共头；
+   每个 demo 只依赖 JPOV 发布包，自带 `build_demo.sh` / `assets/` / `fonts/`；
 3. 源码改名为 `<demo 名>_demo.cc`，并把 `build_demo.sh` 顶部的
    `DEMO="<demo 名>"` 改掉（脚本靠它找源文件和产物名）；
 4. 按「二、UI 与交互」逐条实现（黑底、标题条、语言、折叠、右侧注释、最小尺寸、F3）；

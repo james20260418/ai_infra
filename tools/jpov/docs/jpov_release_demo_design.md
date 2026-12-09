@@ -30,7 +30,8 @@
 **成功判据（验收时逐条对）**：
 
 1. 一个没看过 JPOV 的图形程序员，**30 分钟内**能跑起 3 个 demo 并说出它们分别演示什么。
-2. 每个 demo 的 `main.cc` ≤ 300 行（不含 `demo_kit.h`），且**只 include `<jpov/...>`**。
+2. 每个 demo 的**教学部分** ≤ 300 行；外壳代码（命令行/字体/相机/面板）内联在同一 `.cc` 里、
+   明确标注为「demo 自带外壳」；**只 include `<jpov/...>`（+ 同目录 demo 私有头）**，不 include 其它 demo 的文件。
 3. 每个 demo 能在 **llvmpipe / 1280×720** 下以默认参数流畅交互（目标见 §3）。
 4. 每个 demo 有 `--capture` 的 hero 图 + `--selfcheck` 的可判失败输出。
 5. 删掉对应 viewer 后，用户资料里没有任何「只有那个 viewer 才能看」的能力。
@@ -50,7 +51,7 @@
 
 | 项 | 上限 | 说明 |
 |---|---|---|
-| `main.cc` | ≤ 300 行 | 不含 `demo_kit.h`；超了说明是两个 demo |
+| `main.cc` | 教学部分 ≤ 300 行 | 外壳代码内联、不计入；**不抽公共头、不跨 demo 共享** |
 | 演员/模型 | ≤ 8 个 | 场景要能一眼读完 |
 | 单 demo 资产 | ≤ 5 MB（water/model ≤ 8 MB） | 贴图 ≤ 1024²；模型按需裁剪 |
 | 首帧 | ≤ 500 ms | 启动不许卡死（llvmpipe 编译 shader 计入） |
@@ -241,7 +242,7 @@
 
 | # | 事项 | 说明 |
 |---|---|---|
-| P1 | `demo_kit.h` | header-only：面板骨架 / 相机 / 截图 / 语言 / 折叠；每个 demo 复制一份，不做共享运行时 |
+| P1 | demo 自带外壳 | 面板骨架 / 相机 / 截图 / 语言 / 折叠：**直接内联在每个 `<demo>_demo.cc`**；不抽公共头、不共享，demo 之间唯一共享的是 JPOV 发布包 |
 | P2 | `assets.txt` + 构建期收集 | 每 demo 自带最小 `assets/`；构建时按清单从 `tools/jpov/assets/` 拷；相对 exe 解析 |
 | P3 | `--selfcheck` | 固定场景 N 帧 → stdout JSON（`ok/checks/stats`）+ 失败非零退出；进 A 套件 |
 | P4 | `screenshot.png` | 每 demo 一张 hero 图，与代码同版本 |
@@ -260,7 +261,7 @@
 3. **错误示范比正确示范值钱**：每个 demo README 都有「看到 X = 说明 Y」排错表
    （反射全黑=没设 env、水下发灰=忘了 tone map、描边被切=用了不带遮挡的掩膜…）。
 4. **核心 20 行必须能被指出来**：源码里用 `// ★ 本 demo 的核心就这 20 行` 标出真正的教学点；
-   其余（面板/相机）明确标注「这是 `demo_kit`，照抄即可，不是本课内容」。
+   其余（面板/相机）明确标注「这是本 demo 自带外壳（不共享），照抄即可，不是本课内容」。
    否则读者会把 250 行面板当成「JPOV 的写法」。
 5. **面板标签用物理词 + 单位**：`环境镜面强度 (0–1)` 而不是 `env_scale`；
    `粗糙度 cutoff (0–1)` 而不是 `ssr_rough_cutoff`。实现词放第二行或注释。
@@ -329,24 +330,25 @@
    用 vegetation v2 工具生成，入库到 demo 资产。
 4. **不做**：`soft_mesh`（模拟在演进）、`refraction`（已暂停）、`ssr` 独立 demo
    （合并进 `ssr-mirror`）。
-5. **`demo_kit.h` 抽取时机**：批 1 的第一个 demo 落地时抽，从 skylight 的 250 行面板代码提炼。
+5. **不抽 demo 公共头**：外壳代码随每个 demo 内联（从 skylight 的面板代码各自提炼），
+   避免新人误以为某个 `demo_kit` 是 JPOV 的主体、把 app 建在 demo 上。
 
 ## 11. 批次与依赖
 
 | 批次 | demo | 前置 |
 |---|---|---|
-| 1 ✅ | `sp_ui`、`particles`、`instancing`、`lighting`、`ssr-mirror` | 已落地：每个 demo 自带 `demo_kit.h` 副本；资产由各 `build_demo.sh` 拷到 exe 同级 |
+| 1 ✅ | `sp_ui`、`particles`、`instancing`、`lighting`、`ssr-mirror` | 已落地：外壳代码内联在各自 `.cc`；资产由各 `build_demo.sh` 拷到 exe 同级 |
 | 2 | `water`、`fog`、`strip`、`model`、`picking` | **water_config 头**；模型资产裁剪 |
 | 3 | `canvas2d`、`postfx`、`skinning` | 动画 API（✅ 本 PR） |
 
-先做 `sp_ui` + `particles`：它们小、能把 `demo_kit` / 资源收集 / `--selfcheck` 三件横切件压稳。
+先做 `sp_ui` + `particles`：它们小、能把「自带外壳 / 资源收集 / `--selfcheck`」三件横切件压稳。
 
 ## 12. 验收清单（每个 demo 合入前）
 
-- [ ] `main.cc` ≤ 300 行，只 include `<jpov/...>`；
+- [ ] `main.cc` 教学部分 ≤ 300 行，只 include `<jpov/...>`（+ 同目录私有头）；外壳内联且标注；
 - [ ] 1280×720 / 960×540 都能跑；README 记实测 ms；
 - [ ] `--capture`（无面板）+ `--ui-capture`（带面板）+ `--size` + `--lang` + `--selfcheck`；
 - [ ] README 按 §8 模板写满 8 节，含 3 个实验与排错表；
-- [ ] 源码标出「核心 20 行」，`demo_kit` 部分明确标注非教学内容；
+- [ ] 源码标出「核心 20 行」，自带外壳部分明确标注非教学内容、不跨 demo 共享；
 - [ ] 资产 ≤ 预算，双击可跑（相对 exe 解析）；
 - [ ] 覆盖映射（§6）里对应的 viewer 能力逐条对得上。

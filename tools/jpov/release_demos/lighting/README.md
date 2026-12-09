@@ -44,7 +44,7 @@ cmds->shadow_pcf.mode = ...;                          // ★ 3×3 网格 / 黄�
 cmds->exposure = std::pow(2.0f, state_.ev);            // 摄影曝光（tone map 前）
 ```
 
-面板/相机是 `demo_kit.h`，**不是本课内容**。
+面板/相机是源码里的「demo 自带外壳」段（只属于本 demo，不共享），**不是本课内容**。
 
 ## ④ 动手改一改（改一行 → 看什么）
 

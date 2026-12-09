@@ -165,7 +165,7 @@ build_linux() {
     mkdir -p "$out"
     log "Linux: 编译 ${DEMO}（dist=$(basename "$dist")）"
     g++ -std=c++20 -O2 -Wall -Wextra \
-        -I"$dist/include" -I"$HERE" \
+        -I"$dist/include" \
         "$HERE/${DEMO}_demo.cc" \
         -L"$dist/lib" -ljpov \
         -lGL -lX11 -lXrandr -lXinerama -lXcursor -lXi -lXrender -ldl -lpthread -lm \
@@ -192,7 +192,7 @@ build_windows() {
     # （与 .bazelrc 的 build:windows 同一约定）。
     x86_64-w64-mingw32-g++ -std=c++20 -O2 -Wall -Wextra -D_USE_MATH_DEFINES= \
         -mwindows \
-        -I"$dist/include" -I"$HERE" \
+        -I"$dist/include" \
         "$HERE/${DEMO}_demo.cc" \
         -L"$dist/lib" -ljpov \
         -static -lopengl32 -lwinmm -lgdi32 -luser32 -lkernel32 -lws2_32 -lpthread -lm \
