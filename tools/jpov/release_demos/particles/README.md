@@ -21,10 +21,10 @@
 | 元素 | 作用 |
 |---|---|
 | 火塘石圈 + 交叉木柴 | 给火一个「燃料源」，也让软深度有东西可测 |
-| 火焰（外焰 / 内焰 / 芯三层） | `emissive=true` + `kView` + **V7.1 F5** 图集（12×6 成对形变）+ Cinematic 温度调色 |
+| 火焰 | `emissive=true` + `kView` + **V7.1 F5** 图集（12×6 成对形变）+ Cinematic 温度调色；发射逻辑与参数 = particle viewer 同源（`viewer_particles.h`） |
 | 炭床 | 贴地的自发光几何（不是粒子）：火要有「燃料源」 |
-| 火星 | 小尺寸、`kVelocity`、受重力回落 |
-| 烟 | `emissive=false`：走覆盖集，会遮挡天空 |
+| 火星 | 小尺寸、`kVelocity`、受重力回落（viewer 默认数量/尺寸） |
+| 烟 | 火焰死亡点 spawn、`emissive=false`：走覆盖集，会遮挡天空（danis S5 柔边，alpha×0.56） |
 | 水花喷泉 | 地面低水盆；水柱核心 + 顶点水花两层，共用 S5 FLOW 图集（12×6），与 particle viewer 同款 |
 | 暖色点光 | 火光把地面和石圈照亮（与 `lighting` 同一套 PointLight） |
 
@@ -34,12 +34,12 @@
 
 ```cpp
 jpov::ParticleRenderCommand cmd;
-cmd.particles = std::move(particles);   // 已解算好的面片（模拟在 CPU，本 demo 是解析式）
+cmd.particles = std::move(particles);   // 发射器解算出的面片（particle viewer 同源）
 cmd.texture_id = fire_tex_;
 cmd.tiles_x = 12;  cmd.tiles_y = 6;  cmd.flipbook = true;
 cmd.align = jpov::AlignMode::kView;      // 面向相机（俯瞰不穿帮）
 cmd.emissive = true;                     // ★ 发光体：加法集
-cmd.soft_depth_m = 0.35f;                // ★ 贴地淡出
+cmd.soft_depth_m = 0.08f;                // ★ 贴地淡出（viewer 默认 0.08）
 cmds->DrawParticles(std::move(cmd));
 ```
 
@@ -53,17 +53,17 @@ cmds->DrawParticles(std::move(cmd));
 2. 把火的 `align` 改成 `kVertical` → 相机绕到俯视时，火苗变成一条扁线
    （所以火用 `kView`）。
 3. 把 `soft_depth` 拉到 0.02 → 水花落到地面时出现一刀切的硬边；
-   拉回 0.35 硬边消失（代价是粒子在近地面整体变淡）。
+   拉回 0.08 硬边消失（代价是粒子在近地面整体变淡）。
 
 ## ⑤ 参数表
 
 | 面板标签 | 物理含义 | 范围 | 默认 |
 |---|---|---|---|
 | 火焰 / 余烬 / 烟 / 水花 | 单层开关（教学必须能单看） | on/off | 全开 |
-| 数量倍数 | 每层粒子数乘子（默认合计约 500） | 0.25–3 | 1.0 |
-| 风力 | 横向风，影响烟与余烬的漂移 | 0–2 m/s | 0.6 |
-| 火苗高度 | 上冲速度倍数 | 0.4–2 | 1.0 |
-| 软深度 | 与不透明场景的淡出距离 | 0.02–1 m | 0.35 |
+| 粒子数 | 火焰目标存活粒子数（= viewer 同名滑条） | 1–100 | 80 |
+| 火焰尺寸 | 火焰单粒子世界尺寸（米） | 0.05–0.5 | 0.18 |
+| 时间快慢 | 发射/上浮整体时间缩放 | 0.2–2 | 1.0 |
+| 软深度 | 与不透明场景的淡出距离 | 0.02–1 m | 0.08 |
 
 快捷键：`1/2/3/4` = 单看火 / 余烬 / 烟 / 水花（再按一次恢复全部）。
 
@@ -80,8 +80,9 @@ cmds->DrawParticles(std::move(cmd));
 
 ## ⑦ 已知边界
 
-- **模拟不在引擎里**：`ParticleRenderCommand` 只负责画；本 demo 用解析式（按时间
-  直接算位置）保证截图可复现。正式项目可换成自己的发射器。
+- **模拟与渲染分离**：`ParticleRenderCommand` 只负责画。火/烟/火星的发射器
+  （`viewer_particles.h`，与 `src/particles/particle_system` 同源）+ 固定种子 +
+  240 帧预演保证截图可复现；水花仍是解析式。
 - 粒子不写深度、不参与阴影；它们排序在「不透明之后、半透明之前」。
 - 环境雾/远火属于 `fog`（froxel），不是粒子命令 —— 分工见设计文档。
 

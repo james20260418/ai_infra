@@ -350,18 +350,24 @@ public:
         plates_ = {};
         if (plate_theme_.enabled) {
             // sp_ui 主题：一块圆角板材（材质翻书/平铺）+ 银边剖面 + 投影。
+            // Plate2D 的 radius 受「短边一半」约束（非法值会直接 CHECK 崩溃）。
+            // 折叠后底板高度只有标题条那么高，主题半径 18 会超过 15 —— 按每块板
+            // 自己的尺寸夹一次，展开/折叠/窗口缩放都不会踩线。
+            const auto plate_radius = [&](float w, float h) {
+                return std::min(plate_theme_.radius, 0.5f * std::min(w, h));
+            };
             const float t = static_cast<float>(app_->GetJPOVTime().elapsed_seconds);
             jpov::Plate2DCommand shadow;
             shadow.pos = {x + 4.0f, y + 5.0f};
             shadow.size = {panel_w, panel_h};
-            shadow.radius = plate_theme_.radius;
+            shadow.radius = plate_radius(panel_w, panel_h);
             shadow.fill_color = {0.0f, 0.0f, 0.0f, 0.42f};
             plates_.push_back(shadow);
 
             jpov::Plate2DCommand body;
             body.pos = {x, y};
             body.size = {panel_w, panel_h};
-            body.radius = plate_theme_.radius;
+            body.radius = plate_radius(panel_w, panel_h);
             body.fill.texture_id = plate_theme_.texture;
             body.fill.tiling = {plate_theme_.tiling_x, plate_theme_.tiling_y};
             body.fill.flipbook = {plate_theme_.tiles_x, plate_theme_.tiles_y,
@@ -378,7 +384,7 @@ public:
             jpov::Plate2DCommand title;
             title.pos = {x, y};
             title.size = {panel_w, kTitleH + 6.0f};
-            title.radius = plate_theme_.radius * 0.6f;
+            title.radius = plate_radius(panel_w, kTitleH + 6.0f) * 0.6f;
             title.fill.texture_id = plate_theme_.texture;
             title.fill.tiling = {plate_theme_.tiling_x, plate_theme_.tiling_y};
             title.fill.flipbook = {plate_theme_.tiles_x, plate_theme_.tiles_y,

@@ -3,8 +3,9 @@
 // 这个 demo 回答的问题是：**一批已经解算好的粒子面片，怎么分成「发光」与「吸收」两类画？**
 // 场景 = 黄昏篝火（火 + 火星 + 烟 + 炭床）+ 右侧一座水花喷泉。
 //
-// 火的配置**照抄 particle viewer 的最好看一档**：V4 手绘火焰图集（12×6 成对形变）
-// + Cinematic 温度调色 + kView 朝向；水花用 S5 FLOW 图集（水柱核心 + 顶点水花两层）。
+// 火/烟/火星三层**直接照搬 particle viewer 的发射内核与参数**（见 viewer_particles.h：
+// 与 src/particles/particle_system 同源），只保留本场景的火塘石圈基座；
+// 水花用 S5 FLOW 图集（水柱核心 + 顶点水花两层）。
 //
 // 三个教学点：
 //   ① **发光体求和、吸收体求覆盖**：火/水花走 emissive=true（不遮挡背景，叠加变亮）；
@@ -25,6 +26,7 @@
 
 #include "demo_kit.h"
 #include "jpov/jpov.h"
+#include "viewer_particles.h"
 
 namespace {
 
@@ -35,15 +37,18 @@ struct State {
     bool embers = true;
     bool smoke = true;
     bool splash = true;
-    float density = 1.0f;     // [0.25, 3] 每层数量倍数
-    float wind = 0.6f;        // [0, 2]  横向风（米/秒）
-    float fire_height = 1.0f; // [0.4, 2] 火苗上冲速度倍数
-    float soft_depth = 0.35f; // [0.02, 1] 软深度过渡距离（米）
+    // 以下四个 = particle viewer 面板上的同名滑条，默认值也照抄 viewer。
+    float fire_count = 80.0f;   // [1, 100] 火焰目标存活粒子数
+    float fire_size = 0.18f;    // [0.05, 0.5] 火焰单粒子世界尺寸（米）
+    float time_scale = 1.0f;    // [0.2, 2] 时间快慢（发射/上浮整体缩放）
+    float soft_depth = 0.08f;   // [0.02, 1] 软深度过渡距离（米，viewer 默认 0.08）
 };
 
 constexpr float kPi = 3.14159265358979323846f;
 constexpr float kGroundHalf = 60.0f;
-const jpov::Vec3f kFire = {0.0f, 0.30f, 0.0f};
+// 火塘基座（石圈 + 柴）保留；火焰发射原点 = 基座顶面 + 0.01，与 viewer 的
+// 「fuel 顶面 + 0.01」同一约定（gold 里就是 0.26）。
+const jpov::Vec3f kFire = {0.0f, 0.26f, 0.0f};
 const jpov::Vec3f kFountain = {2.9f, 0.10f, 0.2f};
 
 // 确定性伪随机：同一份输入每帧/每次运行都一样（截图可复现）。
@@ -201,6 +206,18 @@ public:
         assets_ok_ = fire_tex_ != 0 && smoke_tex_ != 0 && water_tex_ != 0 &&
                      ember_tex_ != 0;
         panel_.Setup(this, panel_available);
+
+        // 与 particle viewer / particle_gold 同源：三层发射器 + 同款种子 + 240 帧预演。
+        // 预演让 headless 单帧截图和交互窗口第 0 帧都处在稳定状态。
+        fire_emitter_ = demo_particles::ParticleEmitter(ViewerFireConfig());
+        smoke_emitter_ = demo_particles::ParticleEmitter(ViewerSmokeConfig());
+        ember_emitter_ = demo_particles::ParticleEmitter(ViewerEmberConfig());
+        fire_emitter_.Reset(20261019u);
+        smoke_emitter_.Reset(20261015u);
+        ember_emitter_.Reset(20261019u);
+        for (int i = 0; i < 240; ++i) {
+            StepEmitters(1.0f / 60.0f);
+        }
     }
 
     void SetPanelVisible(bool visible) { panel_.set_visible(visible); }
@@ -270,55 +287,214 @@ public:
                 0.7f + 0.9f * Hash01(static_cast<uint32_t>(i) * 31u + 7u));
         }
 
-        const float t = static_cast<float>(GetJPOVTime().elapsed_seconds);
-        if (state_.fire) {
-            Emit(FireSpec(0), t, cmds, 0.0f);
-            Emit(FireSpec(1), t, cmds, 0.37f);
-            Emit(FireSpec(2), t, cmds, 0.71f);
-        }
-        if (state_.embers) Emit(EmberSpec(), t, cmds);
-        if (state_.smoke) Emit(SmokeSpec(), t, cmds);
+        const float dt = std::min(
+            static_cast<float>(GetJPOVTime().dt_seconds), 0.05f) *
+            state_.time_scale;
+        StepEmitters(dt);
+
+        if (state_.fire) DrawFire(cmds);
+        if (state_.embers) DrawEmbers(cmds);
+        if (state_.smoke) DrawSmoke(cmds);
         if (state_.splash) {
+            const float t = static_cast<float>(GetJPOVTime().elapsed_seconds);
             Emit(WaterCoreSpec(), t, cmds);
             Emit(WaterSplashSpec(), t, cmds);
         }
     }
 
 private:
-    // ── 参数表：数值抄自 tools/jpov/demo/particle_viewer_app.h 的「最好看」档 ──
-    // 火焰分三片：外焰 / 内焰 / 芯。三片共用同一张图集、只差数量/尺寸/速度，
-    // 叠在一起才有「几条舌头互相舔」的内部结构，而不是一整团发光雾。
-    LayerSpec FireSpec(int layer) const {
-        if (layer == 1) {
-            return {Kind::kFire, 70.0f, 0.55f, 0.90f, 1.7f, kFire, 0.10f,
-                    2.10f, 3.10f, 0.0f, 0.50f, 0.20f, 0.30f, 1.0f, 26.0f, 0.0f,
-                    true, false, 1.0f, true, true, fire_tex_, 12, 6};
+    // ── 发射器配置：逐项照搬 particle viewer / particle_gold 的 MakeFireConfig ———
+    // 唯一的场景适配是 origin：把发射点放在火塘基座顶面，其余参数一个不改。
+    demo_particles::EmitterConfig ViewerFireConfig() const {
+        demo_particles::EmitterConfig c;
+        c.origin = kFire;
+        const float life_avg = 0.5f * (0.75f + 1.10f);
+        c.rate = state_.fire_count / std::max(life_avg, 1e-3f);
+        c.shape = demo_particles::ShapeKind::kCone;
+        c.radius = 0.10f;
+        c.cone_half_angle_deg = 32.0f;
+        c.lifetime = {0.75f, 1.10f};
+        c.speed = {0.20f, 0.45f};
+        c.size_start = {state_.fire_size * 0.6f, state_.fire_size};
+        c.rotation = {0.0f, 6.2831853f};
+        c.rotation_speed = {-1.4f, 1.4f};
+        c.rotation_speed_decay = 0.85f;
+        c.gravity = {0.0f, 0.55f, 0.0f};
+        c.drag = 1.0f;
+        c.noise_enabled = true;
+        c.noise_amp = 0.9f;
+        c.noise_freq = 1.8f;
+        c.use_color_over_life = false;
+        c.use_size_over_life = false;
+        c.flipbook = true;
+        c.tiles_x = 12;
+        c.tiles_y = 6;
+        c.sheet_time_mode = demo_particles::SheetTimeMode::kPairMorph;
+        c.pair_len = 12;
+        c.start_frame_random = true;
+        c.align = jpov::AlignMode::kView;
+        return c;
+    }
+    demo_particles::EmitterConfig ViewerSmokeConfig() const {
+        demo_particles::EmitterConfig c;
+        c.origin = {kFire.x(), kFire.y() + 0.25f, kFire.z()};
+        c.rate = 0.0f;  // 只在火焰粒子死亡处 spawn
+        c.shape = demo_particles::ShapeKind::kCone;
+        c.radius = 0.10f;
+        c.cone_half_angle_deg = 26.0f;
+        c.lifetime = {2.4f, 3.4f};
+        c.speed = {0.14f, 0.30f};
+        c.size_start = {0.08f, 0.14f};
+        c.rotation = {0.0f, 6.2831853f};
+        c.gravity = {0.0f, 0.30f, 0.0f};
+        c.drag = 0.55f;
+        c.noise_enabled = true;
+        c.noise_amp = 0.5f;
+        c.noise_freq = 1.1f;
+        c.use_color_over_life = true;
+        c.color_over_life.keys = {
+            {0.00f, {0.10f, 0.10f, 0.12f, 0.10f}},
+            {0.15f, {0.12f, 0.12f, 0.14f, 0.38f}},
+            {0.60f, {0.16f, 0.16f, 0.18f, 0.26f}},
+            {1.00f, {0.20f, 0.20f, 0.22f, 0.00f}},
+        };
+        c.use_size_over_life = true;
+        c.size_curve.keys = {{0.0f, 0.90f}, {0.5f, 2.00f}, {1.0f, 3.40f}};
+        c.flipbook = true;
+        c.tiles_x = 12;
+        c.tiles_y = 6;
+        c.sheet_time_mode = demo_particles::SheetTimeMode::kPairMorph;
+        c.pair_len = 12;
+        c.start_frame_random = true;
+        c.align = jpov::AlignMode::kView;
+        c.emissive = false;
+        return c;
+    }
+    demo_particles::EmitterConfig ViewerEmberConfig() const {
+        demo_particles::EmitterConfig c;
+        c.origin = {kFire.x(), kFire.y() + 0.17f, kFire.z()};
+        const float life_avg = 0.5f * (0.6f + 1.4f);
+        c.rate = 60.0f / std::max(life_avg, 1e-3f);  // viewer 默认火星数 60
+        c.shape = demo_particles::ShapeKind::kCone;
+        c.radius = 0.10f;
+        c.cone_half_angle_deg = 35.0f;
+        c.lifetime = {0.6f, 1.4f};
+        c.speed = {0.25f, 0.70f};
+        c.size_start = {0.020f * 0.6f, 0.020f};  // viewer 默认火星大小 0.020
+        c.rotation = {0.0f, 6.2831853f};
+        c.gravity = {0.0f, 0.25f, 0.0f};
+        c.drag = 0.70f;
+        c.noise_enabled = true;
+        c.noise_amp = 1.2f;
+        c.noise_freq = 2.2f;
+        c.use_color_over_life = true;
+        c.color_over_life.keys = {
+            {0.00f, {1.80f, 1.40f, 0.60f, 0.00f}},
+            {0.10f, {2.00f, 1.50f, 0.55f, 1.00f}},
+            {0.45f, {1.40f, 0.55f, 0.08f, 0.90f}},
+            {0.75f, {0.80f, 0.12f, 0.02f, 0.55f}},
+            {1.00f, {0.25f, 0.02f, 0.00f, 0.00f}},
+        };
+        c.use_size_over_life = true;
+        c.size_curve.keys = {{0.0f, 0.60f}, {0.30f, 1.00f}, {1.0f, 0.30f}};
+        c.flipbook = false;
+        c.texture_id = 0;
+        c.align = jpov::AlignMode::kVelocity;
+        return c;
+    }
+
+    void StepEmitters(float dt) {
+        fire_emitter_.SetConfig(ViewerFireConfig());
+        std::vector<jpov::Vec3f> deaths;
+        std::vector<jpov::ParticleInstance> fire;
+        fire_emitter_.Update(dt, &fire, &deaths);
+
+        smoke_emitter_.SetConfig(ViewerSmokeConfig());
+        for (const jpov::Vec3f& d : deaths) {
+            if (sub_rng_.Next01() < 0.55f) {
+                smoke_emitter_.SpawnAt(d);
+            }
         }
-        if (layer == 2) {
-            return {Kind::kFire, 45.0f, 0.70f, 1.00f, 1.1f, kFire, 0.34f,
-                    1.10f, 1.90f, 0.0f, 0.65f, 0.30f, 0.44f, 1.0f, 18.0f, 0.0f,
-                    true, false, 1.0f, true, true, fire_tex_, 12, 6};
+        std::vector<jpov::ParticleInstance> smoke;
+        smoke_emitter_.Update(dt, &smoke);
+
+        ember_emitter_.SetConfig(ViewerEmberConfig());
+        std::vector<jpov::ParticleInstance> ember;
+        ember_emitter_.Update(dt, &ember);
+
+        fire_inst_ = std::move(fire);
+        smoke_inst_ = std::move(smoke);
+        ember_inst_ = std::move(ember);
+    }
+
+    void DrawFire(jpov::RenderCommandList* cmds) {
+        if (fire_inst_.empty() || fire_tex_ == 0) return;
+        std::vector<jpov::ParticleInstance> fire = fire_inst_;
+        for (jpov::ParticleInstance& p : fire) {
+            // 温度 → 颜色：与 viewer 的 Cinematic 调色完全一致。
+            const float age = std::clamp(p.age01, 0.0f, 1.0f);
+            const float tau = std::clamp(1.0f - age, 0.0f, 1.0f);
+            jpov::Color c = FireColor(tau);
+            const float fade_in = std::min(1.0f, age / 0.05f);
+            const float fade_out = 1.0f - std::max(0.0f, (age - 0.72f) / 0.28f);
+            c.a = std::clamp(fade_in * fade_out, 0.0f, 1.0f);
+            p.color = c;
         }
-        return {Kind::kFire, 120.0f, 0.70f, 1.05f, 1.3f, kFire, 0.24f,
-                1.60f, 2.60f, 0.0f, 0.60f, 0.28f, 0.44f, 1.0f, 22.0f, 0.0f,
-                true, false, 1.0f, true, true, fire_tex_, 12, 6};
+        jpov::ParticleRenderCommand pc;
+        pc.particles = std::move(fire);
+        pc.texture_id = fire_tex_;
+        pc.tiles_x = 12;
+        pc.tiles_y = 6;
+        pc.flipbook = true;
+        pc.align = jpov::AlignMode::kView;
+        pc.soft_depth_m = state_.soft_depth;
+        cmds->DrawParticles(std::move(pc));
     }
-    LayerSpec EmberSpec() const {
-        return {Kind::kEmber, 90.0f, 0.6f, 1.4f, 1.0f,
-                {kFire.x(), kFire.y() + 0.40f, kFire.z()}, 0.14f, 0.9f, 1.6f,
-                0.0f, -1.2f, 0.018f, 0.032f, 1.0f, 0.0f, 0.8f, false, false,
-                1.0f, true, false, ember_tex_, 1, 1};
+
+    void DrawSmoke(jpov::RenderCommandList* cmds) {
+        if (smoke_inst_.empty() || smoke_tex_ == 0) return;
+        std::vector<jpov::ParticleInstance> smoke = smoke_inst_;
+        for (jpov::ParticleInstance& p : smoke) {
+            // danis S5 柔边的归一化系数（particle viewer 的 alpha_scale = 0.56）。
+            p.color.a = std::clamp(p.color.a * 0.56f, 0.0f, 1.0f);
+        }
+        jpov::ParticleRenderCommand sc;
+        sc.particles = std::move(smoke);
+        sc.texture_id = smoke_tex_;
+        sc.tiles_x = 12;
+        sc.tiles_y = 6;
+        sc.flipbook = true;
+        sc.align = jpov::AlignMode::kView;
+        sc.emissive = false;  // 烟 = 吸收介质：覆盖，不遮挡背景
+        sc.soft_depth_m = state_.soft_depth;
+        cmds->DrawParticles(std::move(sc));
     }
-    LayerSpec SmokeSpec() const {
-        // 参数逐项照抄 particle viewer 的 MakeSmokeConfig + danis S5 柔边：
-        // 出生在火焰上方 0.55、极慢上浮（0.14–0.30 m/s）、寿命 2.4–3.4s、
-        // 尺寸 0.08–0.14 出生后放大到 3.4 倍、kView、吸收介质（emissive=false）。
-        return {Kind::kSmoke, 260.0f, 2.4f, 3.4f, 0.5f,
-                {kFire.x(), 1.35f, kFire.z()}, 0.10f, 0.14f, 0.30f,
-                0.0f, 0.30f, 0.08f, 0.14f, 3.78f, 12.0f, 0.55f,
-                /*align_view=*/true, false, 1.0f, false, /*chain=*/true,
-                smoke_tex_, 12, 6};
+
+    void DrawEmbers(jpov::RenderCommandList* cmds) {
+        if (ember_inst_.empty() || ember_tex_ == 0) return;
+        jpov::ParticleRenderCommand ec;
+        ec.particles = ember_inst_;
+        ec.texture_id = ember_tex_;
+        ec.flipbook = false;
+        ec.align = jpov::AlignMode::kVelocity;
+        ec.stretched = true;
+        ec.stretch_scale = 3.0f;
+        ec.soft_depth_m = state_.soft_depth;
+        cmds->DrawParticles(std::move(ec));
     }
+
+    // Cinematic 温度调色（与 particle viewer 的 FirePaletteColor(1, tau) 同表）。
+    static jpov::Color FireColor(float tau) {
+        static const Stop kStops[] = {
+            {0.00f, 0.10f, 0.010f, 0.000f, 1.0f},
+            {0.25f, 0.70f, 0.090f, 0.010f, 1.0f},
+            {0.50f, 1.20f, 0.380f, 0.040f, 1.0f},
+            {0.75f, 1.55f, 0.820f, 0.180f, 1.0f},
+            {1.00f, 1.80f, 1.550f, 1.150f, 1.0f},
+        };
+        return Ramp(kStops, 5, tau);
+    }
+
     LayerSpec WaterCoreSpec() const {
         return {Kind::kWaterCore, 70.0f, 0.25f, 0.30f, 1.0f, kFountain, 0.02f,
                 2.60f, 2.85f, 0.0f, -6.0f, 0.018f, 0.030f, 5.0f, 26.0f, 0.0f,
@@ -341,7 +517,7 @@ private:
     //   soft_depth_m  靠近地面时淡出
     void Emit(const LayerSpec& spec, float t, jpov::RenderCommandList* cmds,
               float variant = 0.0f) {
-        const int count = std::max(1, static_cast<int>(spec.count * state_.density));
+        const int count = std::max(1, static_cast<int>(spec.count));
         std::vector<jpov::ParticleInstance> particles;
         particles.reserve(static_cast<size_t>(count));
         for (int i = 0; i < count; ++i) {
@@ -355,8 +531,7 @@ private:
             const float angle = 6.2831853f * Hash01(seed + 17u);
             const float radius = spec.radius * std::sqrt(Hash01(seed + 31u));
             float rise = spec.rise_min + (spec.rise_max - spec.rise_min) * r1;
-            if (spec.kind == Kind::kFire) rise *= state_.fire_height;
-            const float wind = state_.wind * spec.wind;
+            const float wind = 0.0f;  // 风不是 particle viewer 的参数，已移除
             const float horizontal = spec.outward * age;
             // 湍流：没有它，所有粒子沿直线上升 ⇒ 叠成一团光滑的「火柱」。
             // 幅度随年龄增长（底部聚拢、顶部散开），三轴各给一个不同频率的正弦。
@@ -436,11 +611,12 @@ private:
         panel_.Check(1, 0, "火星（2）", "Embers (2)", &state_.embers);
         panel_.Check(2, 0, "烟（3）", "Smoke (3)", &state_.smoke);
         panel_.Check(3, 0, "水花（4）", "Splash (4)", &state_.splash);
-        panel_.Slider(0, 1, "数量倍数", "Density", &state_.density, 0.25f, 3.0f, 2,
-                      "每层粒子数", "particles per layer");
-        panel_.Slider(1, 1, "风力", "Wind", &state_.wind, 0.0f, 2.0f, 2, "米/秒", "m/s");
-        panel_.Slider(2, 1, "火苗高度", "Flame height", &state_.fire_height, 0.4f,
-                      2.0f, 2, "上冲速度", "rise speed");
+        panel_.Slider(0, 1, "粒子数", "Count", &state_.fire_count, 1.0f, 100.0f, 0,
+                      "火焰存活粒子", "live fire particles");
+        panel_.Slider(1, 1, "火焰尺寸", "Fire size", &state_.fire_size, 0.05f, 0.5f,
+                      2, "米", "m");
+        panel_.Slider(2, 1, "时间快慢", "Time scale", &state_.time_scale, 0.2f, 2.0f,
+                      2, "倍速", "x");
         panel_.Slider(3, 1, "软深度", "Soft depth", &state_.soft_depth, 0.02f, 1.0f,
                       2, "米：贴地淡出", "m: fade near ground");
         panel_.End(cmds);
@@ -452,6 +628,13 @@ private:
                      coal_material_, water_surface_material_;
     uint32_t fire_tex_ = 0, smoke_tex_ = 0, water_tex_ = 0, ember_tex_ = 0;
     bool assets_ok_ = false;
+    demo_particles::ParticleEmitter fire_emitter_;
+    demo_particles::ParticleEmitter smoke_emitter_;
+    demo_particles::ParticleEmitter ember_emitter_;
+    demo_particles::Rng sub_rng_{20261015u};
+    std::vector<jpov::ParticleInstance> fire_inst_;
+    std::vector<jpov::ParticleInstance> smoke_inst_;
+    std::vector<jpov::ParticleInstance> ember_inst_;
     demo_kit::Panel panel_;
     demo_kit::OrbitCamera camera_{0.20f, 0.55f, 5.8f, 45.0f, {0.6f, 0.9f, 0.0f}};
     State state_;
