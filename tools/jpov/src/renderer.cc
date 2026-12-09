@@ -633,6 +633,7 @@ Renderer::~Renderer() {
     water_skin_renderer_.Finalize();
     water_skin_v2_renderer_.Finalize();
     water_ssr_chain_.Finalize();
+    cloud_renderer_.Finalize();
     particle_renderer_.Finalize();
     strip_renderer_.Finalize();
     smaa_renderer_.Finalize();
@@ -1348,6 +1349,7 @@ void Renderer::Init(
     fog_composite_.Init(&shader_mgr_, water::kWaterMediumGlsl);
     water_skin_renderer_.Init(&shader_mgr_);
     water_skin_v2_renderer_.Init(&shader_mgr_);
+    cloud_renderer_.Init(&shader_mgr_);
     particle_renderer_.Init(&shader_mgr_);
     strip_renderer_.Init(&shader_mgr_);
     smaa_renderer_.Init(&shader_mgr_);
@@ -1539,6 +1541,7 @@ void Renderer::Render(const RenderCommandList& cmds,
     // 水体也必须在里面：水皮是 3D 空间里的一层（要 MRT#1 场景深度 + HDR），
     // 漏掉会让「只配了 water、没有 sky/物体/粒子」的帧整块跳过 3D ⇒ 水**静默不画**。
     bool has_3d = cmds.sky.has_value() || cmds.water.has_value() ||
+                  (cmds.cloud.has_value() && cmds.cloud->enabled) ||
                   !cmds.particles.empty();
     for (const auto& [type, idx] : cmds.order) {
         (void)idx;
@@ -1731,13 +1734,6 @@ void Renderer::Render(const RenderCommandList& cmds,
             water_atten = water::BuildUnderwaterAttenuation(
                 water_medium, water_atten_ambient, water_atten_sun && water_medium.has_sun);
             water_atten_ptr = &water_atten;
-        }
-
-        // 云层（产品接口）：接口先行的 PR —— 渲染侧还没接线。
-        // 不静默失效：设了就给一条 warning（接入后删掉这段）。
-        if (cmds.cloud.has_value() && cmds.cloud->enabled) {
-            LOG_FIRST_N(WARNING, 1)
-                << "CloudCommand 已设置，但渲染侧尚未接入（接口先行）；本帧不画云层";
         }
 
         // ---- 第 0.5 步：天光背景（有 sky 指令时）----
@@ -2084,12 +2080,48 @@ void Renderer::Render(const RenderCommandList& cmds,
             // 否则 WBO 白画，条带/粒子会整块消失）。三条透明 pass（粒子 / 条带 / 水皮）
             // 全部走这一个合成器，口径统一（2026-11-27 Danis 定）。
             const bool run_medium_composite = run_fog || water_skin_on || water_medium_on ||
-                                              !cmds.particles.empty() || has_strip_batches;
+                                              !cmds.particles.empty() || has_strip_batches ||
+                                              (cmds.cloud.has_value() && cmds.cloud->enabled);
 
             // ── 透明层集合：粒子 / 条带 / 水皮三家共用（合成器按代表深度排序）──
             //    为什么不各自 Composite 进 HDR：那样它们会变成「背景」，介质/雾只能按
             //    **不透明几何**的深度衰减它们 —— 开阔水体里 z_op→∞ ⇒ T→0 ⇒ 整条被擦掉。
             TransparentLayerSet layers;
+
+            // ── 体积云（CloudCommand）—— 产品接口的唯一消费点。──
+            //    只画进自持 WBO（accum/reveal/depth），作为透明层交给合成趟。
+            //    云是最远的一层，但合成器按代表深度排序，不依赖这里的先后。
+            if (cmds.cloud.has_value() && cmds.cloud->enabled) {
+                ScopedPass cloud_timer(this, PassId::kCloud);
+                CHECK(use_hdr) << "云层需要 tone_mapping=true（HDR + MRT#1 场景深度）";
+
+                Vec3f sun_toward{0.0f, 1.0f, 0.0f};
+                Color sun_hdr{0.0f, 0.0f, 0.0f, 1.0f};
+                if (eff_sun.has_value()) {
+                    const Vec3f sd = eff_sun->direction;   // 传播方向
+                    const float sl = std::sqrt(sd.x() * sd.x() + sd.y() * sd.y() +
+                                               sd.z() * sd.z());
+                    if (sl > 1.0e-8f) {
+                        sun_toward = Vec3f{-sd.x() / sl, -sd.y() / sl, -sd.z() / sl};
+                        sun_hdr = Color{eff_sun->color.r * eff_sun->intensity,
+                                        eff_sun->color.g * eff_sun->intensity,
+                                        eff_sun->color.b * eff_sun->intensity, 1.0f};
+                    }
+                }
+                const Color ambient_hdr{ambient_color.r * ambient_intensity,
+                                        ambient_color.g * ambient_intensity,
+                                        ambient_color.b * ambient_intensity, 1.0f};
+                // 一个像素的角尺寸（垂直方向）：云盒抗锯齿/带限的唯一尺度输入。
+                const float pixel_angle =
+                    2.0f * std::tan(0.5f * cam.fov * 3.14159265358979323846f / 180.0f) /
+                    static_cast<float>(fbo_3d_h);
+
+                cloud_renderer_.Begin(fbo_3d_w, fbo_3d_h);
+                cloud_renderer_.Draw(*cmds.cloud, cam, mvp_, sun_toward, sun_hdr,
+                                     ambient_hdr, pixel_angle, hdr_scene_depth_tex,
+                                     fbo_3d_w, fbo_3d_h);
+                layers.Add(cloud_renderer_.layer());
+            }
 
             // ── 广告牌粒子（WBO 分级纹理，1/2 分辨率）—— 与条带/体积火同套 WBO 代数。
             //    只画进 1/2 WBO FBO（accum/reveal/additive/depth），把结果作为一个透明层

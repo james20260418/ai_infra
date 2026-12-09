@@ -291,6 +291,49 @@ cc_library(
     linkstatic = 1,
 )
 
+# 云布局 — 「12 个美术旋钮 + 时间」→ 一批体积云盒（GL-free、可单测）
+cc_library(
+    name = "cloud_layout",
+    srcs = ["skydome/cloud_layout.cc"],
+    hdrs = ["skydome/cloud_layout.h"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "//tools/jpov/interface:render_command",
+        "@glog_static//:glog",
+    ],
+    copts = ["-std=c++20"],
+    linkstatic = 1,
+)
+
+# CloudRenderer — 体积云 pass（WBO 透明层；密度场在 cloud_volume_glsl.h）
+cc_library(
+    name = "cloud_renderer",
+    srcs = ["skydome/cloud_renderer.cc"],
+    hdrs = [
+        "skydome/cloud_renderer.h",
+        "skydome/cloud_volume_glsl.h",
+    ],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":cloud_layout",
+        ":instance_buffer",
+        ":shader_manager",
+        ":transparent_layer",
+        "//tools/jpov/src/wbo:wbo_target",
+        "//tools/jpov/src/wbo:wbo_shader",
+        "//tools/jpov/interface:camera",
+        "//tools/jpov/interface:render_command",
+        "@glog_static//:glog",
+    ] + select({
+        "@platforms//os:windows": [
+            "//third_party/gl_loader-mingw:gl_loader",
+        ],
+        "//conditions:default": [],
+    }),
+    copts = ["-std=c++20"],
+    linkstatic = 1,
+)
+
 # GltfSaver — CPU 资产（MeshData + 材质 + 可选骨架）→ 自洽 .glb（GL-free）
 cc_library(
     name = "gltf_saver",
@@ -392,6 +435,7 @@ cc_library(
         "//tools/jpov/src/skeleton:skeleton_renderer",
         ":shader_manager",
         ":sky_renderer",
+        ":cloud_renderer",
         ":env_specular",
         "//tools/jpov/src/ssr:ssr_opaque_reflection",
         "//tools/jpov/src/ssr:ssr_chain",        # 水皮自己的 SSR 装置实例

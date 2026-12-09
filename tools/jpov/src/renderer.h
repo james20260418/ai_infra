@@ -39,6 +39,7 @@
 #include "tools/jpov/src/skeleton/skeleton_renderer.h"
 #include "tools/jpov/src/shader_manager.h"
 #include "tools/jpov/src/skydome/sky_renderer.h"
+#include "tools/jpov/src/skydome/cloud_renderer.h"
 #include "tools/jpov/src/skeleton/skeleton_manager.h"
 #include "tools/jpov/src/skeleton/skinning_shader.h"
 #include "tools/jpov/src/texture_manager.h"
@@ -400,6 +401,8 @@ private:
     // V1 / V2 是**两份独立的 pass**，由 `WaterWaves::v2` 二选一（docs/jpov_water_skin_v2_design.md）。
     WaterSkinRenderer water_skin_renderer_;
     WaterSkinV2Renderer water_skin_v2_renderer_;
+    // 体积云（CloudCommand）：只产 WBO 透明层，合成交给 fog_composite_。
+    CloudRenderer cloud_renderer_;
     ParticleRenderer particle_renderer_;
     // 半透明条带（effect pass，与粒子平级）。
     StripRenderer strip_renderer_;

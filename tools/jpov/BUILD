@@ -671,6 +671,34 @@ cc_binary(
     ],
 )
 
+# 云层调试查看器：skylight 场景 + CloudCommand 的 12 个旋钮。
+cc_binary(
+    name = "jpov_cloud_viewer",
+    srcs = ["demo/jpov_cloud_viewer.cc"],
+    deps = [
+        "//tools/jpov/include/jpov:jpov",
+        "//tools/jpov/interface:ui",
+    ],
+    target_compatible_with = [
+        "@platforms//os:linux",
+        "@platforms//cpu:x86_64",
+    ],
+)
+
+cc_binary(
+    name = "jpov_cloud_viewer.exe",
+    srcs = ["demo/jpov_cloud_viewer.cc"],
+    deps = [
+        "//tools/jpov/include/jpov:jpov",
+        "//tools/jpov/interface:ui",
+    ],
+    linkopts = ["-mwindows"],
+    target_compatible_with = [
+        "@platforms//os:windows",
+        "@platforms//cpu:x86_64",
+    ],
+)
+
 # 半透明条带查看器（Strip3D）：一批三条带 = 一次 draw call，验收 WBO 覆盖集混合。
 cc_library(
     name = "strip_viewer_app",

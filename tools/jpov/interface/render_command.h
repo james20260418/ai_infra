@@ -2777,12 +2777,22 @@ struct CloudCommand {
     // 实际宽度 = max(本值, 0.4% × z_op)，逐米随距离放大。
     float soft_depth_m = 20.0f;
 
+    // 本帧的动画时间（秒）。由宿主从 FrameTime::elapsed_seconds 填。
+    // **不是美术旋钮**：它只驱动风的平流（云盒按 wind_speed × time_s 滚动）。
+    // 放在命令里而不是渲染器成员里：RenderCommandList 是自包含快照，
+    // 录下来回放时时间序列必须同源；否则暂停/重放时云会瞬移。
+    double time_s = 0.0;
+
     // 远场裁剪（米）：超过这个距离的云直接不画（逃逸地平线的雾霾由介质/雾负责）。
     float max_distance_m = 60000.0f;
 
     // 质量档（只影响成本，不改变物理语义）。
-    int  view_steps = 96;            // 视线采样数
-    bool bsm = false;                // 光空间阴影（≤16 个云盒；云海尺度默认关）
+    // 质量档：`view_steps` 是"视线采样数"的请求值；云盒 march 按其 1/4 执行
+    //（盒内是连续场，4 倍步长仍收敛，省下来的预算留给像素细节）。
+    int  view_steps = 96;
+    // 光空间阴影（BSM）。**当前版本尚未实现**：设为 true 会打一次 warning 并忽略，
+    // 不静默假装生效。见 docs/jpov_cloud_pass_design.md。
+    bool bsm = false;
 
     uint32_t seed = 0;               // 布局噪声种子（可复现）
 };

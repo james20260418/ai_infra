@@ -29,6 +29,7 @@ enum class PassId : int {
     kObject3d,
     kSkeleton,
     kSsrOpaque,
+    kCloud,
     kParticle,
     kStrip,
     kWaterSkin,
@@ -52,6 +53,7 @@ constexpr const char* PassName(PassId id) {
         case PassId::kObject3d:  return "object3d";
         case PassId::kSkeleton:  return "skeleton";
         case PassId::kSsrOpaque: return "ssr_opaque";
+        case PassId::kCloud:     return "cloud";
         case PassId::kParticle:  return "particle";
         case PassId::kStrip:     return "strip";
         case PassId::kWaterSkin: return "water_skin";
