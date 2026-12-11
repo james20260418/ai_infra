@@ -132,9 +132,13 @@ fi
 copy_runtime_assets() {
     local out="$1"
     local font missing=0
-    # 产物目录是构建脚本独占的：先清掉上一次的资产/日志，避免旧文件混进交付包。
+    # 产物目录是构建脚本独占的：先清掉上一次的资产；旧日志转存 .prev（崩溃现场）。
     rm -rf "$out/assets" "$out/fonts"
-    rm -f "$out/jpov_debug.log" "$out/jpov_bench.png" "$out/jpov_selfcheck.png"
+    # 旧日志不要直接删：崩溃现场可能就躺在里面（构建前先转存一份 .prev）。
+    if [[ -f "$out/jpov_debug.log" ]]; then
+        mv -f "$out/jpov_debug.log" "$out/jpov_debug.log.prev"
+    fi
+    rm -f "$out/jpov_bench.png" "$out/jpov_selfcheck.png"
     mkdir -p "$out/fonts"
     # 字体是 UI 的硬依赖：缺 DejaVu 画不出拉丁字，缺 CJK 面板会整体关掉（demo 的
     # 兜底行为）。构建期就报错，避免交付一个「看起来正常、其实没有面板」的包。
