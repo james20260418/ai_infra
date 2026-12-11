@@ -30,6 +30,9 @@ cc_library(
         "//tools/jpov/interface:render_preference",
         "//tools/jpov/interface:windowed_stat",
         "//tools/jpov/interface:window_info",
+        # 海面配置（2026-12-09 进 dist）：jpov.h include water_config.h，
+        # 不加这条 Bazel 会按「未声明的头」直接报错。
+        "//tools/jpov/interface:water_config",
     ] + select({
         "@platforms//os:windows": ["@glfw_mingw//:glfw"],
         "//conditions:default": ["@glfw_static//:glfw"],

@@ -128,9 +128,21 @@ fi
 copy_runtime_assets() {
     local out="$1"
     local font missing=0
-    # 产物目录是构建脚本独占的：先清掉上一次的资产/日志，避免旧文件混进交付包。
+    # 产物目录是构建脚本独占的：先清掉上一次的资产；旧日志按下方规则归档。
     rm -rf "$out/assets" "$out/fonts"
-    rm -f "$out/jpov_debug.log" "$out/jpov_bench.png" "$out/jpov_selfcheck.png"
+    # 旧日志不要直接删：崩溃现场可能就躺在里面。只有命中致命标记才留档
+    # （时间戳文件，保留最近 5 份）；普通运行的日志照旧删掉，不占空间。
+    if [[ -f "$out/jpov_debug.log" ]]; then
+        if grep -qE '(^F[0-9]{8} |\*\*\* (Check failure|SIG(SEGV|ABRT|BUS|FPE|ILL))|terminate called (after throwing|without an active exception)|Assertion .* failed)' \
+            "$out/jpov_debug.log"; then
+            ts="$(date -r "$out/jpov_debug.log" +%Y%m%d-%H%M%S)"
+            mv -f "$out/jpov_debug.log" "$out/jpov_debug.log.crash.$ts.log"
+        else
+            rm -f "$out/jpov_debug.log"
+        fi
+        ls -1t "$out"/jpov_debug.log.crash.*.log 2>/dev/null | tail -n +6 | xargs -r rm -f || true
+    fi
+    rm -f "$out/jpov_bench.png" "$out/jpov_selfcheck.png"
     mkdir -p "$out/fonts"
     # 字体是 UI 的硬依赖：缺 DejaVu 画不出拉丁字，缺 CJK 面板会整体关掉（demo 的
     # 兜底行为）。构建期就报错，避免交付一个「看起来正常、其实没有面板」的包。

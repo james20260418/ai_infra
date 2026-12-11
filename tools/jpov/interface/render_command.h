@@ -723,6 +723,11 @@ struct EnvSpecular {
     // 天光消费量 [0,1]：1 = 全部消费天光（物理值），0 = 完全不消费（**完全关闭**：
     // Renderer 不渲探针、不上传 uniform，与未设置该字段等价；不代表“等价但照旧付费”）。
     //
+    // Pre-condition: `sky_scale ∈ [0,1]`（闭区间）。这是硬契约，不是建议值：
+    //   越界（包括 NaN）会在 Render 建探针前 CHECK 失败并 abort（`renderer.cc`），
+    //   上传 uniform 前 `UploadEnvSpecular` 还会再查一次。UI 滑条的范围必须
+    //   与这里一致（曾因滑条开到 2.0、点中部 ≈1.004 直接崩）。
+    //
     // **全局**旋钮，不是 per-object：per-obstacle 的“这个物体能看见多少天光”
     //（墙角的金属该暗、开阔处的该亮）计划由更强的体素光场接管，本版不做。
     // 因此这里只有一个标量，没有任何 per-command 字段。

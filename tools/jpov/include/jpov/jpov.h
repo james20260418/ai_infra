@@ -51,6 +51,11 @@ struct GLFWwindow;
 #include "tools/jpov/interface/animation_sampler.h"
 #include "tools/jpov/interface/skeleton_retarget.h"
 
+// 海面「人类可读」配置（2026-12-09 补进 dist）：WaterConfig / BuildWater /
+// WaterQuality / WaterReadout。纯 CPU、只依赖 render_command.h，是 water demo
+// 的唯一入口 —— 没有这个头，dist 消费者只能手搓低层 WaterWaves。
+#include "tools/jpov/interface/water_config.h"
+
 namespace jpov {
 // Renderer 是纯实现细节（src/renderer.h）。JPOV 以 unique_ptr 持有它，析构函数
 // 在 jpov.cc 里定义，因此这里只需要前置声明 —— 公开头文件不应把后端实现目录
@@ -180,6 +185,9 @@ public:
         //
         // 每个可见窗口的 JPOV app **默认**把 stderr 重定向到 exe 同级
         // `jpov_debug.log`（每次 Init 截断重写，运行中超过上限自动截断）。
+        // 下一次 Init 前会检查旧日志尾部：命中致命标记（JPOV_CHECK / glog CHECK /
+        // assert / terminate / SIGSEGV 等）才归档成
+        // `jpov_debug.log.crash.<时间戳>.log`（保留最近 5 份）；普通运行不留额外文件。
         // 所有 `JPOV_LOG_*` / glog / 第三方库输出 / CHECK 崩溃栈 / 未捕获异常
         // 都走同一条通路 —— 这是发布后定位闪退的第一入口。
         //

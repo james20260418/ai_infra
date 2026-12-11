@@ -846,7 +846,10 @@ void SkeletonRenderer::DrawSkinnedMeshSelected(
     InstanceBuffer& instance_partial_buf,
     InstanceBuffer& instance_partial_lag_buf,
     InstanceBuffer& instance_pos_lag_buf) {
-    CHECK(pick_id_map != nullptr);
+    // pick_id_map == nullptr 是**合法**调用：高亮 pass 复用本函数做「整批掩膜」栅格化，
+    // 不需要 id 映射（本函数下面所有 id 相关代码都已经按 nullptr 分支跳过）。
+    // 这里原来有一条无条件 CHECK(pick_id_map != nullptr)，导致「未做过任何拾取就先高亮
+    // 一个蒙皮批次」在 DrawHighlightPass 里直接 abort（2026-12-09 在 picking demo 发现）。
     const GPUMesh* mesh = mesh_mgr.GetMesh(cmd.mesh_id);
     CHECK(mesh != nullptr) << "DrawSkinnedMeshSelected: mesh_id " << cmd.mesh_id << " 未注册";
     CHECK_GT(mesh->vao, 0u);

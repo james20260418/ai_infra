@@ -19,6 +19,10 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <ctime>
+#include <filesystem>
+#include <utility>
+#include <vector>
 #include <cstdlib>
 #include <cstring>
 #include <string>
@@ -274,6 +278,170 @@ void RestoreStderrAndClose() {
     g_log_max_bytes = 0;
 }
 
+// ── 崩溃日志归档 ────────────────────────────────────────────────────────────
+// 目标：崩溃现场要活到被查看；非崩溃的运行不留额外文件。
+//
+// 做法：下一次 Init 打开新日志之前，先看一眼旧日志的**尾部**（最后 256 KB，
+// 崩溃栈一定在这里）。命中致命标记才把它改名成
+//   jpov_debug.log.crash.<YYYYmmdd-HHMMSS>.log
+// 并只保留最近 kMaxCrashArchives 份；没命中就让 OpenSecureLogFile 照旧截断。
+//
+// 覆盖范围（关键）：Init 之后 stderr 是**进程级**重定向，所以不只是 JPOV 自己：
+//   · JPOV_CHECK* / JPOV_LOG_FATAL     → glog 的 F 行
+//   · 用户自己的 glog CHECK / LOG(FATAL) → 同一个 stderr → 同一份日志
+//   · assert()                          → "Assertion ... failed"
+//   · std::terminate                    → "terminate called ..."
+//   · SIGSEGV/SIGABRT/...               → glog 信号栈 "*** SIGSEGV ..."
+// 不覆盖：用户把失败信息写到 stdout/自己的文件，或裸 abort() 且不留任何消息。
+constexpr size_t kLogTailScanBytes = 256u * 1024u;
+constexpr int kMaxCrashArchives = 5;
+
+bool LogTailLooksCrashed(const std::string& path) {
+    std::FILE* file = std::fopen(path.c_str(), "rb");
+    if (file == nullptr) {
+        return false;
+    }
+    std::fseek(file, 0, SEEK_END);
+    const long size = std::ftell(file);
+    if (size <= 0) {
+        std::fclose(file);
+        return false;
+    }
+    const size_t scan = std::min(static_cast<size_t>(size), kLogTailScanBytes);
+    std::fseek(file, size - static_cast<long>(scan), SEEK_SET);
+    std::string tail(scan, '\0');
+    const size_t read = std::fread(&tail[0], 1, scan, file);
+    std::fclose(file);
+    tail.resize(read);
+
+    static const char* kMarkers[] = {
+        "*** Check failure stack trace",
+        "*** SIGSEGV",
+        "*** SIGABRT",
+        "*** SIGBUS",
+        "*** SIGFPE",
+        "*** SIGILL",
+        "terminate called after throwing",
+        "terminate called without an active exception",
+        "Assertion `",
+        "Assertion failed",
+    };
+    for (const char* marker : kMarkers) {
+        if (tail.find(marker) != std::string::npos) {
+            return true;
+        }
+    }
+    // glog 的致命行：行首 F + 8 位日期 + 空格（如 F20261211 10:37:58...）。
+    for (size_t i = 0; i < tail.size(); ++i) {
+        if (tail[i] != 'F' || (i != 0 && tail[i - 1] != '\n')) {
+            continue;
+        }
+        if (i + 9 >= tail.size()) {
+            break;
+        }
+        bool digits = true;
+        for (int k = 0; k < 8; ++k) {
+            if (tail[i + 1 + k] < '0' || tail[i + 1 + k] > '9') {
+                digits = false;
+                break;
+            }
+        }
+        if (digits && tail[i + 9] == ' ') {
+            return true;
+        }
+    }
+    return false;
+}
+
+std::string CrashArchiveTimestamp(std::time_t t) {
+    std::tm tm{};
+#if defined(_WIN32)
+    // Init 阶段单线程；MinGW 的 localtime_s 签名不统一，直接用 localtime。
+    const std::tm* local = std::localtime(&t);
+    if (local != nullptr) {
+        tm = *local;
+    }
+#else
+    localtime_r(&t, &tm);
+#endif
+    char buf[32] = {0};
+    std::strftime(buf, sizeof(buf), "%Y%m%d-%H%M%S", &tm);
+    return std::string(buf);
+}
+
+void PruneCrashArchives(const std::string& path) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const fs::path log_path(path);
+    const fs::path dir = log_path.parent_path().empty() ? fs::path(".")
+                                                        : log_path.parent_path();
+    const std::string base = log_path.filename().string() + ".crash.";
+    std::vector<std::pair<fs::file_time_type, fs::path>> archives;
+    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        const std::string name = it->path().filename().string();
+        if (name.size() <= base.size() + 4 || name.rfind(base, 0) != 0 ||
+            name.compare(name.size() - 4, 4, ".log") != 0) {
+            continue;
+        }
+        // 单条取时间失败不影响其它条（共用 ec 会让整个目录扫描提前中止）。
+        std::error_code time_ec;
+        const auto mtime = fs::last_write_time(it->path(), time_ec);
+        if (time_ec) {
+            continue;
+        }
+        archives.emplace_back(mtime, it->path());
+    }
+    if (static_cast<int>(archives.size()) <= kMaxCrashArchives) {
+        return;
+    }
+    std::sort(archives.begin(), archives.end(),
+              [](const auto& a, const auto& b) { return a.first > b.first; });
+    for (size_t i = static_cast<size_t>(kMaxCrashArchives); i < archives.size(); ++i) {
+        fs::remove(archives[i].second, ec);
+    }
+}
+
+void ArchivePreviousLogIfCrashed(const std::string& path) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    // 每次启动都顺手修剪一次（不是只在产生新档时），保证上限是硬的。
+    PruneCrashArchives(path);
+    if (!fs::is_regular_file(path, ec)) {
+        return;
+    }
+#if !defined(_WIN32)
+    // 不搬符号链接/多硬链接：避免把攻击者预置的链接改名。
+    struct stat st;
+    if (lstat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode) || st.st_nlink != 1) {
+        return;
+    }
+#endif
+    if (!LogTailLooksCrashed(path)) {
+        return;
+    }
+    const auto mtime = fs::last_write_time(path, ec);
+    std::time_t when = std::time(nullptr);
+    if (!ec) {
+        // file_time_type → system_clock（C++20 的 clock_cast 在 MinGW 上不稳，
+        // 用 now() 差值换算，精度到秒足够）。
+        const auto sys = std::chrono::time_point_cast<std::chrono::system_clock::duration>(
+            mtime - fs::file_time_type::clock::now() + std::chrono::system_clock::now());
+        when = std::chrono::system_clock::to_time_t(sys);
+    }
+    std::string dest = path + ".crash." + CrashArchiveTimestamp(when) + ".log";
+    for (int i = 1; fs::exists(dest, ec) && i < 100; ++i) {
+        dest = path + ".crash." + CrashArchiveTimestamp(when) + "-" + std::to_string(i) + ".log";
+    }
+    fs::rename(path, dest, ec);
+    if (ec) {
+        // 改名失败时旧日志会在下一次打开时被截断（现场丢失），至少留个提示。
+        LOG(WARNING) << "崩溃日志归档失败：" << path << " -> " << dest << " (" << ec.message()
+                     << ")";
+        return;
+    }
+    PruneCrashArchives(path);
+}
+
 // 打开日志并接管 stderr。返回实际路径（失败返回空串）。
 std::string OpenDebugLog(const char* requested, size_t max_bytes) {
     // 一个进程只支持一份日志；重复 Init 时先把上一份收掉（避免 fd/偏移错乱）。
@@ -282,14 +450,18 @@ std::string OpenDebugLog(const char* requested, size_t max_bytes) {
     }
     std::string path = (requested != nullptr) ? ResolveLogPath(requested)
                                               : DefaultDebugLogPath();
+    ArchivePreviousLogIfCrashed(path);
     FILE* file = OpenSecureLogFile(path);
+    bool fell_back = false;
     if (file == nullptr) {
 #if defined(_WIN32)
         // exe 在 \\wsl$ / 网络盘 / 只读目录时落不了盘 ⇒ 退到 %TEMP%。
         char temp_dir[MAX_PATH] = {0};
         if (GetTempPathA(MAX_PATH, temp_dir) > 0) {
             path = std::string(temp_dir) + "jpov_debug.log";
+            ArchivePreviousLogIfCrashed(path);
             file = OpenSecureLogFile(path);
+            fell_back = (file != nullptr);
         }
 #else
         // 不用固定的 /tmp/jpov_debug.log：同名符号链接可被其他用户预先放置。
@@ -297,12 +469,20 @@ std::string OpenDebugLog(const char* requested, size_t max_bytes) {
         path = std::string((tmp != nullptr && tmp[0] != '\0') ? tmp : "/tmp") +
                "/jpov_debug." + std::to_string(static_cast<unsigned>(getuid())) +
                ".log";
+        ArchivePreviousLogIfCrashed(path);
         file = OpenSecureLogFile(path);
+        fell_back = (file != nullptr);
 #endif
     }
     if (file == nullptr) {
         LOG(WARNING) << "debug 日志文件打开失败（保持只写 stderr）";
         return std::string();
+    }
+    // 「崩溃了但找不到 log」最常见的原因就是这里悄悄换了路径：exe 所在目录
+    // 不可写（CI 产物解包、只读挂载、网络盘）⇒ 日志落到了临时目录。把实际
+    // 路径打到 stderr 一次，用户报告问题时不用猜。
+    if (fell_back) {
+        LOG(WARNING) << "debug 日志：默认路径不可写，已改用 " << path;
     }
 
     std::setvbuf(file, nullptr, _IONBF, 0);
@@ -328,6 +508,8 @@ std::string OpenDebugLog(const char* requested, size_t max_bytes) {
     std::setvbuf(stderr, nullptr, _IONBF, 0);
     g_log_stream = file;
     g_log_max_bytes = max_bytes;
+    // 日志第一行就写清「我是谁」：报告问题时不用再猜路径/是否发生了 fallback。
+    LOG(INFO) << "debug 日志: " << path;
     LOG(INFO) << "debug log: " << path
               << (max_bytes == 0 ? "（不限制大小）" : "（超限自动截断）");
     return path;
