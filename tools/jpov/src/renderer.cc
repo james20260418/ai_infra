@@ -475,10 +475,14 @@ uniform int   uOutlinePx;    // 边框像素宽（>=1，<= kMaxR）
 const int kMaxR = 8;
 void main() {
     ivec2 p = ivec2(gl_FragCoord.xy);
+    ivec2 sz = textureSize(uMask, 0);
     float covered = 0.0;
     for (int dx = -kMaxR; dx <= kMaxR; ++dx) {
         if (dx < -uOutlinePx || dx > uOutlinePx) continue;
-        if (texelFetch(uMask, p + ivec2(dx, 0), 0).r > 0.5) {
+        // texelFetch 越界是未定义值（可能读出垃圾 → 屏幕边缘出现假边），显式跳过。
+        ivec2 q = p + ivec2(dx, 0);
+        if (q.x < 0 || q.x >= sz.x || q.y < 0 || q.y >= sz.y) continue;
+        if (texelFetch(uMask, q, 0).r > 0.5) {
             covered = 1.0;
             break;
         }
@@ -500,11 +504,15 @@ uniform vec3  uColor;        // 边框颜色（线性）
 const int kMaxR = 8;
 void main() {
     ivec2 p = ivec2(gl_FragCoord.xy);
+    ivec2 sz = textureSize(uMask, 0);
     float center = texelFetch(uMask, p, 0).r;
     float covered = 0.0;
     for (int dy = -kMaxR; dy <= kMaxR; ++dy) {
         if (dy < -uOutlinePx || dy > uOutlinePx) continue;
-        if (texelFetch(uDilateH, p + ivec2(0, dy), 0).r > 0.5) {
+        // 同水平趟：越界 texelFetch 未定义，显式跳过。
+        ivec2 q = p + ivec2(0, dy);
+        if (q.x < 0 || q.x >= sz.x || q.y < 0 || q.y >= sz.y) continue;
+        if (texelFetch(uDilateH, q, 0).r > 0.5) {
             covered = 1.0;
             break;
         }
