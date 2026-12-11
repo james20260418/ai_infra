@@ -983,11 +983,13 @@ private:
         //   1 采样 A/B：只用 柔边 + 平滑（其余开关对画面零影响）；
         //   2 覆盖集 vs 加法集：帘子参数写死，所有开关都不适用。
         const Mode mode = static_cast<Mode>(state_.mode);
+        // 行数 = 场景下拉 + 该场景实际画出来的控件行。少算一行就会溢出底板
+        // （采样场景的两个 toggle 曾经画到第 3 行，底板只按 2 行算）。
         int content_rows = 5;
         if (mode == Mode::kSampling) {
-            content_rows = 2;
+            content_rows = 3;   // 下拉 + 柔边 + 平滑
         } else if (mode == Mode::kBlend) {
-            content_rows = 1;
+            content_rows = 2;   // 下拉 + 说明文字
         }
         if (!panel_.Begin(input, winfo, "JPOV 半透明条带 Demo",
                           "JPOV Translucent Strip Demo", content_rows)) {
@@ -1024,7 +1026,7 @@ private:
         } else {
             panel_.Label(panel_.Tr("该场景为固定对照，无可调参数",
                                    "fixed A/B scene, no controls"),
-                         panel_.ColX(0), panel_.RowY(0), panel_.ColW());
+                         panel_.ColX(0), panel_.RowY(1), panel_.ColW());
         }
         panel_.End(cmds);
     }
