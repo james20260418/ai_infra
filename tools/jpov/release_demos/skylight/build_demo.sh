@@ -125,9 +125,17 @@ copy_runtime_assets() {
     local out="$1"
     local font missing=0
     rm -rf "$out/assets" "$out/fonts"
-    # 旧日志不要直接删：崩溃现场可能就躺在里面（构建前先转存一份 .prev）。
+    # 旧日志不要直接删：崩溃现场可能就躺在里面。只有命中致命标记才留档
+    # （时间戳文件，保留最近 5 份）；普通运行的日志照旧删掉，不占空间。
     if [[ -f "$out/jpov_debug.log" ]]; then
-        mv -f "$out/jpov_debug.log" "$out/jpov_debug.log.prev"
+        if grep -qE '(^F[0-9]{8} |\*\*\* (Check failure|SIG(SEGV|ABRT|BUS|FPE|ILL))|terminate called (after throwing|without an active exception)|Assertion .* failed)' \
+            "$out/jpov_debug.log"; then
+            ts="$(date -r "$out/jpov_debug.log" +%Y%m%d-%H%M%S)"
+            mv -f "$out/jpov_debug.log" "$out/jpov_debug.log.crash.$ts.log"
+        else
+            rm -f "$out/jpov_debug.log"
+        fi
+        ls -1t "$out"/jpov_debug.log.crash.*.log 2>/dev/null | tail -n +6 | xargs -r rm -f || true
     fi
     rm -f "$out/jpov_bench.png" "$out/jpov_selfcheck.png"
     mkdir -p "$out/fonts"

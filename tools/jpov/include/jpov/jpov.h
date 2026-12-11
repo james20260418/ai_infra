@@ -184,8 +184,10 @@ public:
         // ---- 标准 debug 日志（"行车记录仪"）----
         //
         // 每个可见窗口的 JPOV app **默认**把 stderr 重定向到 exe 同级
-        // `jpov_debug.log`（每次 Init 截断重写，运行中超过上限自动截断；
-        // 上一份日志转存为 `jpov_debug.log.prev`，避免下一次启动把崩溃现场抹掉）。
+        // `jpov_debug.log`（每次 Init 截断重写，运行中超过上限自动截断）。
+        // 下一次 Init 前会检查旧日志尾部：命中致命标记（JPOV_CHECK / glog CHECK /
+        // assert / terminate / SIGSEGV 等）才归档成
+        // `jpov_debug.log.crash.<时间戳>.log`（保留最近 5 份）；普通运行不留额外文件。
         // 所有 `JPOV_LOG_*` / glog / 第三方库输出 / CHECK 崩溃栈 / 未捕获异常
         // 都走同一条通路 —— 这是发布后定位闪退的第一入口。
         //
