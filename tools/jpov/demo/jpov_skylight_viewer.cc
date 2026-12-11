@@ -2595,6 +2595,129 @@ int RunCaptureUnderwater(const std::string& out_dir) {
     return 0;
 }
 
+// 折射实验：只切「背景 HDR 采样 uv 偏置」的 before/after（V1 合成器 + warp pass）。
+// 用法：jpov_skylight_viewer --capture-refraction-warp <out_dir>
+int RunCaptureRefractionWarp(const std::string& out_dir) {
+    JPOV::Config cfg;
+    cfg.title = "JPOV — 折射背景 uv 偏置 A/B（headless）";
+    cfg.width  = jpov_skylight::kViewerWidth;
+    cfg.height = jpov_skylight::kViewerHeight;
+    cfg.headless = true;
+    cfg.fonts = {
+        {"fonts/NotoSansCJK-Regular.ttc", 0, jpov::kFontBuiltinCJK},
+        {"fonts/DejaVuSans.ttf",            0, jpov::kFontBuiltinLatin},
+    };
+
+    jpov_skylight::SkylightApp app(cfg);
+    app.SetShowPanel(false);
+    app.SetWaterScene(true);
+    app.Init();
+    InstallScene(app);
+    InstallModels(app);
+    InstallPerson(app);
+    app.BuildWaterPeople();
+    app.view_ = jpov_viewer::DefaultView();
+    app.view_.phi   = 0.62;
+    app.view_.theta = 0.6;
+    app.view_.R     = 26.0;
+    app.deg_.turbidity       = jpov_skylight::kTurbidityDef;
+    app.deg_.daylight_season = 0.0f;
+    app.deg_.sun_elev_deg    = 45.0f;
+    app.deg_.sun_azim_deg    = 40.0f;
+    app.SetWaterMedium(true);
+    app.SetSlabDepth(5.0f);
+    app.SetWaterWaveTime(6.0f);
+    // 纯背景 uv 偏置实验：先把水皮 SSR 关掉，避免倒影和位移混在一起。
+    app.SetWaterSsr(false);
+
+    jpov::WindowInfo winfo;
+    winfo.width  = jpov_skylight::kViewerWidth;
+    winfo.height = jpov_skylight::kViewerHeight;
+    jpov::InputSnapshot input{};
+
+    app.SetWaterRefraction(false);
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                (out_dir + "/refr_warp_off.png").c_str());
+    app.SetWaterRefraction(true);
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                (out_dir + "/refr_warp_on.png").c_str());
+    // 对照：把水皮 SSR 倒影打开，看“残影”是不是倒影而不是背景偏移。
+    app.SetWaterSsr(true);
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                (out_dir + "/refr_warp_on_ssr.png").c_str());
+    LOG(INFO) << "water refraction warp A/B captured to " << out_dir;
+    app.Finalize();
+    return 0;
+}
+
+// 折射偏移图调试（2026-12-07）：不跑物理折射，用「连续全局场 + 采样抖动」的
+// 背景 uv 偏移图来单独测试合成 pass（尤其水体介质的光程）。
+// 输出：offset_debug_off/base/jitter.png；base 的偏移图见 workspace 的 offset_*.png。
+int RunCaptureRefractionOffsetDebug(const std::string& out_dir) {
+    JPOV::Config cfg;
+    cfg.title = "JPOV — 折射偏移图调试（headless）";
+    cfg.width  = jpov_skylight::kViewerWidth;
+    cfg.height = jpov_skylight::kViewerHeight;
+    cfg.headless = true;
+    cfg.fonts = {
+        {"fonts/NotoSansCJK-Regular.ttc", 0, jpov::kFontBuiltinCJK},
+        {"fonts/DejaVuSans.ttf",            0, jpov::kFontBuiltinLatin},
+    };
+    jpov_skylight::SkylightApp app(cfg);
+    app.SetShowPanel(false);
+    app.SetWaterScene(true);
+    app.Init();
+    InstallScene(app);
+    InstallModels(app);
+    InstallPerson(app);
+    app.BuildWaterPeople();
+    app.view_ = jpov_viewer::DefaultView();
+    app.view_.phi   = 0.62;
+    app.view_.theta = 0.6;
+    app.view_.R     = 26.0;
+    app.deg_.turbidity       = jpov_skylight::kTurbidityDef;
+    app.deg_.daylight_season = 0.0f;
+    app.deg_.sun_elev_deg    = 45.0f;
+    app.deg_.sun_azim_deg    = 40.0f;
+    app.SetWaterMedium(true);
+    app.SetSlabDepth(5.0f);
+    app.SetWaterWaveTime(6.0f);
+    app.SetWaterSsr(false);
+
+    jpov::WindowInfo winfo;
+    winfo.width  = jpov_skylight::kViewerWidth;
+    winfo.height = jpov_skylight::kViewerHeight;
+    jpov::InputSnapshot input{};
+
+    app.SetWaterRefraction(false);
+    app.SetWaterRefractionDebug(false, 0.0f);
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                (out_dir + "/offset_debug_off.png").c_str());
+    app.SetWaterRefraction(true);
+    app.SetWaterRefractionDebug(true, 0.0f);
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                (out_dir + "/offset_debug_base.png").c_str());
+    app.SetWaterRefractionDebug(true, 1.5f);
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                (out_dir + "/offset_debug_jitter.png").c_str());
+    // Source（平面低频 + 波面高频）+ post + mask debug。
+    app.SetWaterWaves(true);
+    app.SetWaterRefractionDebug(true, 0.0f);
+    app.SetWaterRefractionPost(false);
+    app.SetWaterRefractionMaskDebug(false);
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                (out_dir + "/source_raw.png").c_str());
+    app.SetWaterRefractionPost(true);
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                (out_dir + "/source_post.png").c_str());
+    app.SetWaterRefractionMaskDebug(true);
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                (out_dir + "/source_mask.png").c_str());
+    LOG(INFO) << "refraction offset debug captured to " << out_dir;
+    app.Finalize();
+    return 0;
+}
+
 // 贴图坏点 A/B 拍摄（场景 6）：把一张真实照片贴在正对相机的 quad 上，注入椒盐坏点，
 // 同一张坏点图分别「关 / 开」LUT ⇒ 能直接看出修掉了什么、以及有没有误杀结构。
 //
@@ -2698,6 +2821,8 @@ int main(int argc, char** argv) {
     std::string water_ssr_out_dir;   // --capture-water-ssr：水皮 SSR 的 A/B（场景 4）
     std::string ocean_lab_out_dir;
     std::string ocean_lab_ui_out_dir;
+    std::string refraction_warp_out_dir;   // --capture-refraction-warp
+    std::string refraction_offset_debug_out_dir;  // --capture-refraction-offset-debug
     bool start_ocean_lab = false;   // --ocean-lab：直接进海面选型场（交互）
     float water_ssr_truncate_px = -1.0f;        // --water-ssr-truncate：两族同值（<0 = 用默认）
     float water_ssr_truncate_main_px = -1.0f;   // --water-ssr-truncate-main：只主波
@@ -2787,6 +2912,10 @@ int main(int argc, char** argv) {
             water_ssr_out_dir = argv[i + 1];
         } else if (std::strcmp(argv[i], "--capture-ocean-lab-ui") == 0 && i + 1 < argc) {
             ocean_lab_ui_out_dir = argv[i + 1];
+        } else if (std::strcmp(argv[i], "--capture-refraction-warp") == 0 && i + 1 < argc) {
+            refraction_warp_out_dir = argv[i + 1];
+        } else if (std::strcmp(argv[i], "--capture-refraction-offset-debug") == 0 && i + 1 < argc) {
+            refraction_offset_debug_out_dir = argv[i + 1];
         } else if (std::strcmp(argv[i], "--ocean-config") == 0 && i + 1 < argc) {
             ocean_config_path = argv[i + 1];
         } else if (std::strcmp(argv[i], "--ocean-time") == 0 && i + 1 < argc) {
@@ -2835,6 +2964,12 @@ int main(int argc, char** argv) {
         opt.ship_distance_m = ship_distance_m;
         opt.downscale_n = water_ssr_downscale_n;
         return RunCaptureWaterSsr(water_ssr_out_dir, opt);
+    }
+    if (!refraction_offset_debug_out_dir.empty()) {
+        return RunCaptureRefractionOffsetDebug(refraction_offset_debug_out_dir);
+    }
+    if (!refraction_warp_out_dir.empty()) {
+        return RunCaptureRefractionWarp(refraction_warp_out_dir);
     }
     if (!ocean_lab_ui_out_dir.empty()) {
         return RunCaptureOceanLab(ocean_lab_ui_out_dir, /*show_ui=*/true, ocean_time_s,

@@ -438,6 +438,24 @@ public:
     // 默认都开（旧行为逐字节不变）。
     // 水皮 SSR 的整份配置（**独立**于实心场景的 ssr_；默认开，见 DefaultWaterSsrConfig）。
     jpov::SsrConfig water_ssr_ = jpov::DefaultWaterSsrConfig();
+    // 折射实验：只改背景 HDR 的采样 uv（原 V1 合成器之前一趟 warp）。
+    bool water_refraction_on_ = false;
+    float water_refraction_thickness_m_ = 2.0f;   // 全局 T（米）
+    float water_refraction_edge_fade_px_ = 24.0f; // 贴边淡出（全分辨率像素）
+    float water_refraction_max_offset_px_ = 64.0f; // 单像素最大偏移
+    float water_refraction_silhouette_rel_ = 0.0f; // 跨轮廓深度差阈值（0=关）
+    bool  water_refraction_debug_offset_ = false;  // 调试偏移图（连续全局场）
+    float water_refraction_debug_jitter_px_ = 0.0f; // 调试采样抖动（像素）
+    float water_refraction_high_gain_ = 1.0f;             // source 高频增益
+    bool  water_refraction_post_ = false;                // 后处理：两次 smooth + 不折叠
+    bool  water_refraction_mask_debug_ = false;          // mask 黄色高亮
+    void SetWaterRefraction(bool on) { water_refraction_on_ = on; }
+    void SetWaterRefractionDebug(bool on, float jitter_px) {
+        water_refraction_debug_offset_ = on;
+        water_refraction_debug_jitter_px_ = jitter_px;
+    }
+    void SetWaterRefractionPost(bool on) { water_refraction_post_ = on; }
+    void SetWaterRefractionMaskDebug(bool on) { water_refraction_mask_debug_ = on; }
     // query 法线钳位开关（与 WaterCommand::ssr_clamp_normal_above_horizon 同义）
     bool water_ssr_clamp_normal_ = true;
     // 降采样倍率**只存 N（1..4）**，`resolution_scale = 1/N` 在唯一的消费点算。
@@ -1226,6 +1244,16 @@ public:
             w.depth_m = lab_water ? water_cfg_.depth_m : jpov::water::kOceanDeepDepthM;
             w.ior = lab_water ? water_cfg_.ior : water_ior_;
             w.skin = water_skin_on_;
+            w.refraction = water_refraction_on_;
+            w.refraction_thickness_m = water_refraction_thickness_m_;
+            w.refraction_edge_fade_px = water_refraction_edge_fade_px_;
+            w.refraction_max_offset_px = water_refraction_max_offset_px_;
+            w.refraction_silhouette_rel = water_refraction_silhouette_rel_;
+            w.refraction_debug_offset = water_refraction_debug_offset_;
+            w.refraction_debug_jitter_px = water_refraction_debug_jitter_px_;
+            w.refraction_high_gain = water_refraction_high_gain_;
+            w.refraction_post = water_refraction_post_;
+            w.refraction_mask_debug = water_refraction_mask_debug_;
             // 面板允许把 σ 全拖到 0；那等价于「没有介质」，不能让它撞 renderer 的 CHECK
             //（CHECK 是给 API 误用准备的，UI 不该能触发）。全 0 ⇒ 按关闭处理。
             const jpov::Vec3f sa = lab_water ? water_cfg_.sigma_a
@@ -1385,7 +1413,7 @@ private:
         // 多给的行变成顶部一片空白。
         // ⚠️ 改某个面板的 row 索引时，只需改对应的那个常量。
         constexpr int kOceanLabPanelRows = 22;   // 场景4：row(0,0..13,14..21) + row(1,0..20)
-        constexpr int kWaterPanelRows    = 16;   // 场景3：row(0,0..13) + row(1,0..15)
+        constexpr int kWaterPanelRows    = 18;   // 场景3：row(0,0..17) + row(1,0..16)
         constexpr int kUnderwaterRows    = 10;   // 场景5：row(0,0..9)
         // 场景0/1/2/6：row(0,0..19) + row(1,0..15)；row(1,15) 是场景6 专用的坏点密度档
         constexpr int kDefaultPanelRows  = 20;
@@ -1751,6 +1779,27 @@ private:
                                 row(0, 10), 0.0f, 3.0f, 2);
                 ui_.Checkbox("波浪 真位移 (关=只改法线)", &water_waves_.displacement,
                              row(0, 13));
+                // 折射实验：勾上 = 原 V1 合成器之前把背景 HDR 的采样 uv 换成折射 uv。
+                ui_.Checkbox("折射（背景 uv 偏置）", &water_refraction_on_, row(0, 11));
+                // 水皮 pass 自己的 SSR 总闸（对照：重影是否来自倒影）。
+                ui_.Checkbox("水皮 SSR 倒影", &water_ssr_.enabled, row(0, 12));
+                ui_.SliderFloat("折射厚度 T m", &water_refraction_thickness_m_,
+                                row(1, 6), 0.0f, 20.0f, 2);
+                ui_.SliderFloat("折射边缘淡出 px", &water_refraction_edge_fade_px_,
+                                row(1, 7), 0.0f, 128.0f, 0);
+                ui_.SliderFloat("折射最大偏移 px", &water_refraction_max_offset_px_,
+                                row(1, 8), 0.0f, 256.0f, 0);
+                ui_.SliderFloat("折射轮廓阈值", &water_refraction_silhouette_rel_,
+                                row(1, 9), 0.0f, 0.6f, 2);
+                ui_.Checkbox("折射调试偏移图", &water_refraction_debug_offset_, row(0, 14));
+                ui_.SliderFloat("折射调试抖动 px", &water_refraction_debug_jitter_px_,
+                                row(1, 10), 0.0f, 8.0f, 1);
+                ui_.SliderFloat("折射高频增益", &water_refraction_high_gain_,
+                                row(1, 11), 0.0f, 4.0f, 2);
+                ui_.Checkbox("折射后处理 (smooth+不折叠)", &water_refraction_post_,
+                             row(0, 17));
+                ui_.Checkbox("Mask 调试（黄色）", &water_refraction_mask_debug_,
+                             row(1, 16));
                 // 左列最后一格：水皮开关（与 row(0,1) 的「水体介质」正交）。
                 //   水皮 = 界面层 WBO（反射 / 透射 / 水面高光 / Snell 窗）；
                 //   介质 = 水下体积（吸收 + 单次散射注入）。

@@ -175,3 +175,81 @@ cc_library(
     copts = ["-std=c++20"],
     linkstatic = 1,
 )
+
+# WaterRefractionWarpMask —— 「参与扭曲」的 mask：水皮覆盖 且 水皮在实心之前。
+cc_library(
+    name = "water_refraction_warp_mask",
+    srcs = ["water_refraction_warp_mask.cc"],
+    hdrs = ["water_refraction_warp_mask.h"],
+    copts = ["-std=c++20"],
+    visibility = ["//tools/jpov:__subpackages__"],
+    deps = [
+        "//tools/jpov/interface:camera",
+        "//tools/jpov/src:shader_manager",
+        "//tools/jpov/src/fog:fog_shader",
+        "@glog_static//:glog",
+    ] + select({
+        "@platforms//os:windows": [
+            "//third_party/gl_loader-mingw:gl_loader",
+        ],
+        "//conditions:default": [],
+    }),
+)
+
+# WaterRefractionPost —— 折射偏移图的两次 smooth + 不折叠平滑。
+cc_library(
+    name = "water_refraction_post",
+    srcs = ["water_refraction_post.cc"],
+    hdrs = ["water_refraction_post.h"],
+    copts = ["-std=c++20"],
+    visibility = ["//tools/jpov:__subpackages__"],
+    deps = [
+        "//tools/jpov/src:shader_manager",
+        "//tools/jpov/src/fog:fog_shader",
+        "@glog_static//:glog",
+    ] + select({
+        "@platforms//os:windows": [
+            "//third_party/gl_loader-mingw:gl_loader",
+        ],
+        "//conditions:default": [],
+    }),
+)
+
+# WaterRefractionMaskOverlay —— mask 调试：黄色高亮。
+cc_library(
+    name = "water_refraction_mask_overlay",
+    srcs = ["water_refraction_mask_overlay.cc"],
+    hdrs = ["water_refraction_mask_overlay.h"],
+    copts = ["-std=c++20"],
+    visibility = ["//tools/jpov:__subpackages__"],
+    deps = [
+        "//tools/jpov/src:shader_manager",
+        "//tools/jpov/src/fog:fog_shader",
+        "@glog_static//:glog",
+    ] + select({
+        "@platforms//os:windows": [
+            "//third_party/gl_loader-mingw:gl_loader",
+        ],
+        "//conditions:default": [],
+    }),
+)
+
+# WaterRefractionWarp —— 折射实验：只把背景 HDR 的采样 uv 换掉（原 V1 合成器前的一趟）。
+cc_library(
+    name = "water_refraction_warp",
+    srcs = ["water_refraction_warp.cc"],
+    hdrs = ["water_refraction_warp.h"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "//tools/jpov/src:shader_manager",
+        "//tools/jpov/src/fog:fog_shader",
+        "@glog_static//:glog",
+    ] + select({
+        "@platforms//os:windows": [
+            "//third_party/gl_loader-mingw:gl_loader",
+        ],
+        "//conditions:default": [],
+    }),
+    copts = ["-std=c++20"],
+    linkstatic = 1,
+)

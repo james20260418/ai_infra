@@ -1159,6 +1159,26 @@ struct WaterCommand {
     // 用途：把「水皮 / 介质 / 天球」拆开看对齐（地平线归谁、Snell 窗归谁）。
     bool skin = true;
 
+    // 实验：折射只改「背景 HDR 的采样 uv」——在**原 V1 合成器**之前插一趟
+    // 全屏 warp，把背景色从 `uv` 换成水皮写出的折射 uv；合成器的 L/T/介质/层
+    // 一律不动。默认 false（before）；viewer 面板可开（after）。
+    bool refraction = false;
+    // 折射实验的全局厚度 T（米）与贴边淡出宽度（全分辨率像素）。
+    float refraction_thickness_m = 2.0f;
+    float refraction_edge_fade_px = 24.0f;
+    float refraction_max_offset_px = 64.0f;   // 单像素最大偏移（防掠射/大 T 拉飞）
+    // >0：命中点与当前像素背景深度的相对差超过它 ⇒ 视为跨轮廓采样，淡回未折射。
+    float refraction_silhouette_rel = 0.0f;
+    // 调试：不跑物理折射，改用「连续全局场 + 采样抖动」的偏移图（背景 uv 偏移）。
+    bool refraction_debug_offset = false;
+    float refraction_debug_jitter_px = 0.0f;
+    // Source 高频（波面相对平面）增益。
+    float refraction_high_gain = 1.0f;
+    // 后处理：两次 smooth + 不折叠平滑。
+    bool refraction_post = false;
+    // mask 调试：黄色高亮有资格被 twist 的水面像素。
+    bool refraction_mask_debug = false;
+
     // 水的折射率。用于菲涅尔、全内反射临界角、太阳折射方向、界面增益。
     // 物理值：1.333（20°C 纯水）。取值必须 >= 1（1.0 = 无界面/调试值：不折弯、不反射）。
     float ior = 1.333f;

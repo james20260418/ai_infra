@@ -93,6 +93,13 @@ uniform float uAspect;       // 宽/高
 uniform float uNear;
 uniform float uFar;
 uniform float uDepthBiasM;       // 水面与场景深度的比较容差（米）
+// 折射：全局厚度（米）与贴边淡出宽度（全分辨率像素）。
+uniform float uRefrThicknessM;
+uniform float uRefrEdgeFadePx;
+uniform float uRefrMaxOffsetPx;   // ≤0 = 不限
+uniform float uRefrSilhouetteRel; // ≤0 = 关；跨轮廓深度差阈值（相对背景深度）
+uniform int   uRefrDebugOffset;   // 1 = 用连续全局场 + 采样抖动的调试偏移图
+uniform float uRefrHighGain;        // source: 高频（波面相对平面）增益
 uniform sampler2D   uSceneDepth; // MRT#1 场景深度（gl_FragCoord.z，1.0 = 背景/远平面）
 
 // ── 太阳（解析 GGX，盘状光源）──
@@ -324,6 +331,103 @@ void RejectOccludedV2(WaterSurfaceV2 s, bool skip_depth) {
     }
 }
 
+// ── 背景折射查找（全局厚度 T）──────────────────────────────────────────────
+//
+// 标准廉价做法：水皮法线 → 折射方向 R_t → P = P_s + T·R_t → 投影回屏幕。
+// T 是一个全局常数（米），不是逐像素背景平面；所以 uv 场连续，box 会整体位移。
+// 边界：uv_hit 出屏 ⇒ conf=0，退回本像素 uv（不采样屏外/不 clamp 拉边）。
+// 近屏边 24 px 内 conf 平滑降为 0，避免硬切。
+vec4 RefractionLookupV2(WaterSurfaceV2 s) {
+    // Source：平面折射（低频）+ 波面相对平面的额外 uv 扰动（高频）。
+    // 低频 = 平面法线的折射偏移；高频 = 实际波面法线与平面法线的折射差 × 增益。
+    if (uRefrDebugOffset != 0) {
+        vec2 uv = gl_FragCoord.xy / uViewport;
+        float f_px = 0.5 * uViewport.y / max(uTanHalfFov, 1.0e-4);
+        float z = max(s.t * dot(s.rd, uCamFwd), uNear);
+        float eta = 1.0 / uWaterIor;
+        vec3 R_flat = refract(s.rd, vec3(0.0, 1.0, 0.0), eta);
+        vec3 R_wave = refract(s.rd, s.N, eta);
+        vec2 off_flat = vec2(dot(R_flat, uCamRight), dot(R_flat, uCamUp))
+                        * (f_px * uRefrThicknessM / z);
+        vec2 off_wave = vec2(dot(R_wave, uCamRight), dot(R_wave, uCamUp))
+                        * (f_px * uRefrThicknessM / z);
+        vec2 off = off_flat + uRefrHighGain * (off_wave - off_flat);
+        float off_len = length(off);
+        if (uRefrMaxOffsetPx > 0.0 && off_len > uRefrMaxOffsetPx) {
+            off *= uRefrMaxOffsetPx / off_len;
+        }
+        vec2 target = uv + off / uViewport;
+        if (target.x < 0.0 || target.x > 1.0 || target.y < 0.0 || target.y > 1.0) {
+            return vec4(uv, 0.0, 1.0);
+        }
+        vec2 e = min(target, vec2(1.0) - target);
+        float edge_px = min(e.x * uViewport.x, e.y * uViewport.y);
+        float edge = smoothstep(0.0, max(uRefrEdgeFadePx, 1.0e-3), edge_px);
+        // 资格 mask 不在这里判：它要读**本趟正在写**的水皮 WBO 深度/覆盖，
+        // 只能在水皮 pass 之后的 warp 里统一 gate（water_refraction_warp_mask.h）。
+        return vec4(mix(uv, target, edge), edge, 1.0);
+    }
+    if (s.horizon_clamped) {
+        return vec4(-1.0);
+    }
+    if (!(uWaterIor > 1.0) || !(uRefrThicknessM > 0.0)) {
+        return vec4(-1.0);
+    }
+    vec3 R_t = refract(s.rd, s.N, 1.0 / uWaterIor);
+    if (!(R_t.y < -1.0e-4)) {
+        return vec4(-1.0);   // 折射射线不往下：没有水下背景
+    }
+    // 标准 cheap：把 R_t 投到屏幕，按「厚度 T / 水面深度 z」缩放成 2D uv 偏移。
+    // 不逐像素投影 P_s+T·R_t —— 那会把水面点的视差也卷进来，box 各面会剪切。
+    vec2 self_uv = gl_FragCoord.xy / uViewport;
+    float f_px = 0.5 * uViewport.y / max(uTanHalfFov, 1.0e-4);
+    float z = max(s.t * dot(s.rd, uCamFwd), uNear);
+    vec2 r_xy = vec2(dot(R_t, uCamRight), dot(R_t, uCamUp));
+    vec2 off_px = r_xy * (f_px * uRefrThicknessM / z);
+    // 掠射/大 T 时偏移会拉得很远：先按最大偏移截断（标准做法，防跨物体采样）。
+    float off_len = length(off_px);
+    if (uRefrMaxOffsetPx > 0.0 && off_len > uRefrMaxOffsetPx) {
+        off_px *= uRefrMaxOffsetPx / off_len;
+    }
+    vec2 uv_hit = self_uv + off_px / uViewport;
+
+    // 屏外：完全退回本像素（不 clamp，不拉边）。
+    if (uv_hit.x < 0.0 || uv_hit.x > 1.0 || uv_hit.y < 0.0 || uv_hit.y > 1.0) {
+        return vec4(self_uv, 0.0, 1.0);
+    }
+    // 近屏边淡出：命中点贴边时把 uv 渐混回本像素 uv。
+    vec2 e = min(uv_hit, vec2(1.0) - uv_hit);
+    float edge_px = min(e.x * uViewport.x, e.y * uViewport.y);
+    float conf = smoothstep(0.0, max(uRefrEdgeFadePx, 1.0e-3), edge_px);
+
+    // 命中点必须在水面之后（水下背景）。若采样到水面之前的不透明几何
+    // （水面上的物体/前景），这不是折射能看到的背景 ⇒ 退回本像素。
+    float hit_ndc = texture(uSceneDepth, uv_hit).r;
+    // 「命中点是否水下实心」不在本趟判：它要用**本趟正在写**的水皮 WBO 深度/覆盖
+    // 才能算（见 water_refraction_warp_mask.h），在 warp 里用同一张 mask 图统一 gate。
+    if (hit_ndc < kBackgroundDepth) {
+        float hit_z = LinearizeDepthNdc(hit_ndc, uNear, uFar);
+        float surf_z = s.t_plane * dot(s.rd, uCamFwd);
+        if (hit_z < surf_z - uDepthBiasM) {
+            return vec4(self_uv, 0.0, 1.0);
+        }
+    }
+
+    // 跨轮廓保护：命中点深度和当前像素背景深度差太多 ⇒ 这次偏移采到了
+    // 另一个表面（box ↔ 海底），屏幕空间没有被遮挡的数据 ⇒ 淡回未折射。
+    if (uRefrSilhouetteRel > 0.0) {
+        float self_ndc = texture(uSceneDepth, self_uv).r;
+        if (self_ndc < kBackgroundDepth && hit_ndc < kBackgroundDepth) {
+            float self_z = LinearizeDepthNdc(self_ndc, uNear, uFar);
+            float hit_z_s = LinearizeDepthNdc(hit_ndc, uNear, uFar);
+            float rel = abs(hit_z_s - self_z) / max(self_z, 1.0);
+            conf *= 1.0 - smoothstep(uRefrSilhouetteRel,
+                                     min(1.0, uRefrSilhouetteRel * 3.0), rel);
+        }
+    }
+    return vec4(mix(self_uv, uv_hit, conf), conf, 1.0);
+}
+
 // ── 采样：Hammersley 低差异序列（**静态**：不闪、确定性、可复现）──
 //
 // radical inverse（base 2）：把 i 的二进制位反过来当小数位。
@@ -406,6 +510,10 @@ inline constexpr const char* kWaterSkinV2WboOutputsGlsl = R"glsl(
 layout(location = 0) out vec4  oAccum;    // (C, α)：C 为预乘色（S 个样本的平均）
 layout(location = 1) out float oReveal;   // α 本身
 layout(location = 3) out float oDepth;    // t · α（**射线距离**，不是视轴深度）
+// 背景折射查找：这一像素透过水面看到背景的哪个 uv；(-1,-1) = 无效。
+layout(location = 4) out vec4  oRefraction;   // rg = 目标 uv, b = conf（贴边淡出）, a = 1
+// b 不再包含「水下实心」资格：那要用本趟自己的 WBO 输出去算，只能在 warp 里叠
+// （见 water_refraction_warp_mask.h）；b 现在是纯几何置信度（post 的平滑权重）。
 
 // WBO 发射（生产程序唯一出口）。att3 必须是**射线距离** t（见 water_skin_shader.h 顶部）。
 // 与输出声明一起放在本片段：query 趟不引用 EmitWBO，也就不需要这些 out 变量。
@@ -413,6 +521,7 @@ void EmitWBO(vec3 C, float alpha, float t) {
     oAccum  = vec4(C, alpha);
     oReveal = alpha;
     oDepth  = t * alpha;
+    oRefraction = vec4(-1.0);   // 默认不折射；水上生产 main 会在之后覆盖
 }
 )glsl";
 
@@ -957,6 +1066,7 @@ inline constexpr const char* kWaterSkinV2DebugGlsl = R"glsl(
 uniform int uWaveDebug;
 
 void EmitDebugV2(WaterSurfaceV2 s, WaterShadeV2 o, int mode) {
+    oRefraction = vec4(-1.0);
     if (mode == 7) {
         // α（S 个样本的平均）：0.02~0.06 = 窗内，1.0 = 环外 TIR。
         oAccum  = vec4(vec3(o.alpha), 1.0);
@@ -1031,6 +1141,7 @@ void main() {
     WaterShadeV2 o;
     ShadeAboveV2(s, o);
     EmitWBO(o.C, o.alpha, s.t);
+    oRefraction = RefractionLookupV2(s);
 }
 )glsl";
 

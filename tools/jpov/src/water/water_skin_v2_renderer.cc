@@ -156,8 +156,9 @@ void WaterSkinV2Renderer::Finalize() {
 
 void WaterSkinV2Renderer::EnsureTarget(int w, int h) {
     // 与 V1 同一份 WBO 契约：1× 层、不含加法集、申请 depth 附件（att3）。
+    // att4 = 背景折射查找（uv；(-1,-1) = 无效）。
     wbo_.Ensure({w, h, /*with_additive=*/false, /*with_depth=*/true,
-                 /*linear_filter=*/false});
+                 /*linear_filter=*/false, /*with_refraction=*/true});
 }
 
 void WaterSkinV2Renderer::Begin(int full_w, int full_h) {
@@ -195,6 +196,18 @@ void WaterSkinV2Renderer::UploadCommonUniforms(unsigned int prog, const Inputs& 
     glUniform1f(shader_mgr_->GetUniform(prog, "uAspect"), aspect);
     glUniform1f(shader_mgr_->GetUniform(prog, "uNear"), cam.near);
     glUniform1f(shader_mgr_->GetUniform(prog, "uFar"), cam.far);
+    glUniform1f(shader_mgr_->GetUniform(prog, "uRefrThicknessM"),
+                in.refraction_thickness_m);
+    glUniform1f(shader_mgr_->GetUniform(prog, "uRefrEdgeFadePx"),
+                in.refraction_edge_fade_px);
+    glUniform1f(shader_mgr_->GetUniform(prog, "uRefrMaxOffsetPx"),
+                in.refraction_max_offset_px);
+    glUniform1f(shader_mgr_->GetUniform(prog, "uRefrSilhouetteRel"),
+                in.refraction_silhouette_rel);
+    glUniform1i(shader_mgr_->GetUniform(prog, "uRefrDebugOffset"),
+                in.refraction_debug_offset ? 1 : 0);
+    glUniform1f(shader_mgr_->GetUniform(prog, "uRefrHighGain"),
+                in.refraction_high_gain);
     glUniform1f(shader_mgr_->GetUniform(prog, "uEnvScale"), in.env_scale);
     glUniform1f(shader_mgr_->GetUniform(prog, "uHorizonClampSin"), water::kHorizonClampSin);
     glUniform1f(shader_mgr_->GetUniform(prog, "uDepthBiasM"), water::kDepthBiasM);
@@ -567,6 +580,10 @@ TransparentLayer WaterSkinV2Renderer::layer() const {
     layer.reveal_tex = wbo_.reveal_tex();
     layer.depth_tex = wbo_.depth_tex();
     return layer;
+}
+
+unsigned int WaterSkinV2Renderer::refraction_tex() const {
+    return has_content_ ? wbo_.refraction_tex() : 0u;
 }
 
 }  // namespace jpov

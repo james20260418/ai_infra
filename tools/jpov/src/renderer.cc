@@ -630,6 +630,10 @@ Renderer::~Renderer() {
     DestroySkyEnvCube();
     fog_renderer_.Finalize();
     fog_composite_.Finalize();
+    water_refraction_warp_.Finalize();
+    water_refraction_post_.Finalize();
+    water_refraction_mask_overlay_.Finalize();
+    water_refraction_warp_mask_.Finalize();
     water_skin_renderer_.Finalize();
     water_skin_v2_renderer_.Finalize();
     water_ssr_chain_.Finalize();
@@ -702,6 +706,10 @@ void Renderer::Destroy3DFBO() {
 }
 
 void Renderer::DestroyHDRFBO() {
+    DestroyRefrWarpMask();
+    DestroyRefrPost();
+    DestroyRefrWarp();
+    DestroyHdrBgCopy();
     if (fbo_hdr_) {
         glDeleteFramebuffers(1, &fbo_hdr_);
         glDeleteTextures(1, &color_tex_hdr_);
@@ -1002,6 +1010,187 @@ void Renderer::EnsureHDRFBO(int width, int height) {
 
     fbo_hdr_w_ = width;
     fbo_hdr_h_ = height;
+}
+
+void Renderer::EnsureHdrBgCopy(int width, int height) {
+    if (fbo_hdr_bgcopy_ != 0 && fbo_hdr_bgcopy_w_ == width && fbo_hdr_bgcopy_h_ == height) {
+        return;
+    }
+    CHECK_GT(width, 0);
+    CHECK_GT(height, 0);
+    DestroyHdrBgCopy();
+
+    glGenTextures(1, &color_tex_hdr_bgcopy_);
+    glBindTexture(GL_TEXTURE_2D, color_tex_hdr_bgcopy_);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, width, height, 0,
+                 GL_RGBA, GL_FLOAT, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glBindTexture(GL_TEXTURE_2D, 0);
+
+    glGenFramebuffers(1, &fbo_hdr_bgcopy_);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo_hdr_bgcopy_);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                           color_tex_hdr_bgcopy_, 0);
+    const GLenum bufs[1] = {GL_COLOR_ATTACHMENT0};
+    glDrawBuffers(1, bufs);
+    CHECK_EQ(glCheckFramebufferStatus(GL_FRAMEBUFFER), GL_FRAMEBUFFER_COMPLETE)
+        << "HDR bgcopy FBO incomplete";
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+
+    fbo_hdr_bgcopy_w_ = width;
+    fbo_hdr_bgcopy_h_ = height;
+}
+
+void Renderer::DestroyHdrBgCopy() {
+    if (fbo_hdr_bgcopy_ != 0) {
+        glDeleteFramebuffers(1, &fbo_hdr_bgcopy_);
+        fbo_hdr_bgcopy_ = 0;
+    }
+    if (color_tex_hdr_bgcopy_ != 0) {
+        glDeleteTextures(1, &color_tex_hdr_bgcopy_);
+        color_tex_hdr_bgcopy_ = 0;
+    }
+    fbo_hdr_bgcopy_w_ = 0;
+    fbo_hdr_bgcopy_h_ = 0;
+}
+
+void Renderer::EnsureRefrWarp(int width, int height) {
+    if (fbo_refr_warp_ != 0 && fbo_refr_warp_w_ == width && fbo_refr_warp_h_ == height) {
+        return;
+    }
+    CHECK_GT(width, 0);
+    CHECK_GT(height, 0);
+    DestroyRefrWarp();
+
+    glGenTextures(1, &refr_depth_tex_);
+    glBindTexture(GL_TEXTURE_2D, refr_depth_tex_);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_R32F, width, height, 0,
+                 GL_RED, GL_FLOAT, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glBindTexture(GL_TEXTURE_2D, 0);
+
+    glGenFramebuffers(1, &fbo_refr_warp_);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo_refr_warp_);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                           color_tex_hdr_, 0);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, GL_TEXTURE_2D,
+                           refr_depth_tex_, 0);
+    const GLenum bufs[2] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1};
+    glDrawBuffers(2, bufs);
+    CHECK_EQ(glCheckFramebufferStatus(GL_FRAMEBUFFER), GL_FRAMEBUFFER_COMPLETE)
+        << "refraction warp FBO incomplete";
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+
+    fbo_refr_warp_w_ = width;
+    fbo_refr_warp_h_ = height;
+}
+
+void Renderer::DestroyRefrWarp() {
+    if (fbo_refr_warp_ != 0) {
+        glDeleteFramebuffers(1, &fbo_refr_warp_);
+        fbo_refr_warp_ = 0;
+    }
+    if (refr_depth_tex_ != 0) {
+        glDeleteTextures(1, &refr_depth_tex_);
+        refr_depth_tex_ = 0;
+    }
+    fbo_refr_warp_w_ = 0;
+    fbo_refr_warp_h_ = 0;
+}
+
+void Renderer::EnsureRefrPost(int width, int height) {
+    if (fbo_refr_post_ != 0 && fbo_refr_post_w_ == width && fbo_refr_post_h_ == height) {
+        return;
+    }
+    CHECK_GT(width, 0);
+    CHECK_GT(height, 0);
+    DestroyRefrPost();
+
+    glGenTextures(1, &refr_post_tex_);
+    glBindTexture(GL_TEXTURE_2D, refr_post_tex_);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, width, height, 0,
+                 GL_RGBA, GL_FLOAT, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glBindTexture(GL_TEXTURE_2D, 0);
+
+    glGenFramebuffers(1, &fbo_refr_post_);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo_refr_post_);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                           refr_post_tex_, 0);
+    const GLenum bufs[1] = {GL_COLOR_ATTACHMENT0};
+    glDrawBuffers(1, bufs);
+    CHECK_EQ(glCheckFramebufferStatus(GL_FRAMEBUFFER), GL_FRAMEBUFFER_COMPLETE)
+        << "refraction post FBO incomplete";
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    fbo_refr_post_w_ = width;
+    fbo_refr_post_h_ = height;
+}
+
+void Renderer::DestroyRefrPost() {
+    if (fbo_refr_post_ != 0) {
+        glDeleteFramebuffers(1, &fbo_refr_post_);
+        fbo_refr_post_ = 0;
+    }
+    if (refr_post_tex_ != 0) {
+        glDeleteTextures(1, &refr_post_tex_);
+        refr_post_tex_ = 0;
+    }
+    fbo_refr_post_w_ = 0;
+    fbo_refr_post_h_ = 0;
+}
+
+void Renderer::EnsureRefrWarpMask(int width, int height) {
+    if (fbo_refr_warp_mask_ != 0 && fbo_refr_warp_mask_w_ == width &&
+        fbo_refr_warp_mask_h_ == height) {
+        return;
+    }
+    CHECK_GT(width, 0);
+    CHECK_GT(height, 0);
+    DestroyRefrWarpMask();
+
+    glGenTextures(1, &refr_warp_mask_tex_);
+    glBindTexture(GL_TEXTURE_2D, refr_warp_mask_tex_);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_R16F, width, height, 0,
+                 GL_RED, GL_FLOAT, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glBindTexture(GL_TEXTURE_2D, 0);
+
+    glGenFramebuffers(1, &fbo_refr_warp_mask_);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo_refr_warp_mask_);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                           refr_warp_mask_tex_, 0);
+    const GLenum bufs[1] = {GL_COLOR_ATTACHMENT0};
+    glDrawBuffers(1, bufs);
+    CHECK_EQ(glCheckFramebufferStatus(GL_FRAMEBUFFER), GL_FRAMEBUFFER_COMPLETE)
+        << "refraction warp mask FBO incomplete";
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    fbo_refr_warp_mask_w_ = width;
+    fbo_refr_warp_mask_h_ = height;
+}
+
+void Renderer::DestroyRefrWarpMask() {
+    if (fbo_refr_warp_mask_ != 0) {
+        glDeleteFramebuffers(1, &fbo_refr_warp_mask_);
+        fbo_refr_warp_mask_ = 0;
+    }
+    if (refr_warp_mask_tex_ != 0) {
+        glDeleteTextures(1, &refr_warp_mask_tex_);
+        refr_warp_mask_tex_ = 0;
+    }
+    fbo_refr_warp_mask_w_ = 0;
+    fbo_refr_warp_mask_h_ = 0;
 }
 
 // ---- Shader program 访问器 ----
@@ -1346,6 +1535,10 @@ void Renderer::Init(
     CompileShaders();
     fog_renderer_.Init(&shader_mgr_);
     fog_composite_.Init(&shader_mgr_, water::kWaterMediumGlsl);
+    water_refraction_warp_.Init(&shader_mgr_);
+    water_refraction_post_.Init(&shader_mgr_);
+    water_refraction_mask_overlay_.Init(&shader_mgr_);
+    water_refraction_warp_mask_.Init(&shader_mgr_);
     water_skin_renderer_.Init(&shader_mgr_);
     water_skin_v2_renderer_.Init(&shader_mgr_);
     particle_renderer_.Init(&shader_mgr_);
@@ -2156,6 +2349,8 @@ void Renderer::Render(const RenderCommandList& cmds,
             // 水皮层在集合里的下标（-1 = 没有）。只有**相机在水上**时才把它标成水体层：
             // 约定「水皮一定包住水体」只在水上成立（水下时水皮在相机头顶，前缀不是空的）。
             int water_layer_index = -1;
+            // 本帧的扭曲 mask 是否已算好（mask 图本身是成员、跨帧复用）。
+            bool refr_mask_ready = false;
             if (water_skin_on) {
                 ScopedPass water_skin_timer(this, PassId::kWaterSkin);
                 CHECK(use_hdr) << "水皮需要 tone_mapping=true（HDR + MRT#1 场景深度）";
@@ -2189,6 +2384,13 @@ void Renderer::Render(const RenderCommandList& cmds,
                                     ? cmds.env_specular->sky_scale : 0.0f;
                 wsi.level_y = cmds.water->level_y;
                 wsi.ior = cmds.water->ior;
+                wsi.refraction_thickness_m = cmds.water->refraction_thickness_m;
+                wsi.refraction_edge_fade_px = cmds.water->refraction_edge_fade_px;
+                wsi.refraction_max_offset_px = cmds.water->refraction_max_offset_px;
+                wsi.refraction_silhouette_rel = cmds.water->refraction_silhouette_rel;
+                wsi.refraction_debug_offset = cmds.water->refraction_debug_offset;
+                wsi.refraction_debug_jitter_px = cmds.water->refraction_debug_jitter_px;
+                wsi.refraction_high_gain = cmds.water->refraction_high_gain;
                 wsi.medium = water_medium_ptr;
                 // 波浪（法线扰动/高度置换）：enabled=false 或 num_waves=0 ⇒ 纯平面（零回归）。
                 wsi.waves = cmds.water->waves.enabled ? &cmds.water->waves : nullptr;
@@ -2332,9 +2534,79 @@ void Renderer::Render(const RenderCommandList& cmds,
                 glViewport(0, 0, fbo_3d_w, fbo_3d_h);
                 const GLenum mrt_w[2] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1};
                 glDrawBuffers(2, mrt_w);
+
+                // ── 扭曲 mask（Danis 2026-12-08 定）───────────────────────────
+                // mask = 水皮覆盖 且 水皮z + 裕度 < 实心背景z（保守）。
+                // **必须在**水皮 pass 之后算（要读它本帧的 WBO 覆盖/代表深度），
+                // 所以它排在合成链路里、warp 之前：
+                //   源像素 mask = 0 ⇒ 不参与扭曲；命中像素 mask = 0 ⇒ 不是水下实心，不可采。
+                if (cmds.water->waves.v2 && !cam_underwater &&
+                    (cmds.water->refraction || cmds.water->refraction_mask_debug)) {
+                    const TransparentLayer water_layer =
+                        water_skin_v2_renderer_.layer();
+                    if (water_layer.valid()) {
+                        EnsureRefrWarpMask(fbo_3d_w, fbo_3d_h);
+                        glBindFramebuffer(GL_FRAMEBUFFER, fbo_refr_warp_mask_);
+                        glViewport(0, 0, fbo_3d_w, fbo_3d_h);
+                        const GLenum mask_buf[1] = {GL_COLOR_ATTACHMENT0};
+                        glDrawBuffers(1, mask_buf);
+                        water_refraction_warp_mask_.Draw(
+                            water_layer.reveal_tex, water_layer.depth_tex,
+                            hdr_scene_depth_tex, cmds.camera, fbo_3d_w, fbo_3d_h);
+                        refr_mask_ready = true;
+                        // mask pass 改了 FBO / viewport / draw buffers ⇒ 再恢复一次。
+                        glBindFramebuffer(GL_FRAMEBUFFER, fbo_hdr_);
+                        glViewport(0, 0, fbo_3d_w, fbo_3d_h);
+                        glDrawBuffers(2, mrt_w);
+                    }
+                }
             }
 
             if (run_medium_composite) {
+                // 折射实验：只替换「背景 HDR 的采样 uv」。拷一份背景 → warp 写回
+                // color0 → 原 V1 合成器照旧就地 over（L + dst·T）。
+                const unsigned int refr_tex = water_skin_v2_renderer_.refraction_tex();
+                const bool water_refraction_on =
+                    cmds.water.has_value() && cmds.water->refraction &&
+                    water_layer_index >= 0 && refr_tex != 0 && refr_mask_ready;
+                const bool refr_post_on =
+                    water_refraction_on &&
+                    (cmds.water.has_value() && cmds.water->refraction_post);
+                const unsigned int refr_warp_tex = [&]() {
+                    if (!refr_post_on) {
+                        return refr_tex;
+                    }
+                    EnsureRefrPost(fbo_3d_w, fbo_3d_h);
+                    glBindFramebuffer(GL_FRAMEBUFFER, fbo_refr_post_);
+                    glViewport(0, 0, fbo_3d_w, fbo_3d_h);
+                    const GLenum post_buf[1] = {GL_COLOR_ATTACHMENT0};
+                    glDrawBuffers(1, post_buf);
+                    water_refraction_post_.Draw(refr_tex, fbo_3d_w, fbo_3d_h);
+                    return refr_post_tex_;
+                }();
+                if (water_refraction_on) {
+                    EnsureHdrBgCopy(fbo_3d_w, fbo_3d_h);
+                    EnsureRefrWarp(fbo_3d_w, fbo_3d_h);
+                    glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo_hdr_);
+                    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fbo_hdr_bgcopy_);
+                    glReadBuffer(GL_COLOR_ATTACHMENT0);
+                    glDrawBuffer(GL_COLOR_ATTACHMENT0);
+                    glBlitFramebuffer(0, 0, fbo_3d_w, fbo_3d_h,
+                                      0, 0, fbo_3d_w, fbo_3d_h,
+                                      GL_COLOR_BUFFER_BIT, GL_NEAREST);
+                    // 颜色和深度一起 warp：合成器的 T/S 闭合积分必须用折射后的深度。
+                    glBindFramebuffer(GL_FRAMEBUFFER, fbo_refr_warp_);
+                    glViewport(0, 0, fbo_3d_w, fbo_3d_h);
+                    const GLenum warp_buf[2] = {GL_COLOR_ATTACHMENT0,
+                                                GL_COLOR_ATTACHMENT1};
+                    glDrawBuffers(2, warp_buf);
+                    const float refr_jitter_px =
+                        cmds.water.has_value() ? cmds.water->refraction_debug_jitter_px : 0.0f;
+                    water_refraction_warp_.Draw(color_tex_hdr_bgcopy_,
+                                                hdr_scene_depth_tex, refr_warp_tex,
+                                                refr_warp_mask_tex_, fbo_3d_w, fbo_3d_h,
+                                                refr_jitter_px);
+                }
                 glBindFramebuffer(GL_FRAMEBUFFER, fbo_hdr_);
                 glViewport(0, 0, fbo_3d_w, fbo_3d_h);
                 // 只写颜色附件0；不碰场景深度附件。
@@ -2347,6 +2619,12 @@ void Renderer::Render(const RenderCommandList& cmds,
                 // 环境光已在上方由 cmds.ambient 统一解析（ambient_color / ambient_intensity），
                 // 与 object3d、水体介质同一份；不从 sky 推导。
                 const FogParams ff_params = cmds.fog.value_or(FogParams{});
+                // 折射开：背景色已经按 refr_uv 采样，深度也必须用同一趟 warp 出来的
+                // refr_depth_tex_；否则 T/S 闭合积分还在用折射前的实心深度。
+                const unsigned int composite_depth_tex =
+                    (water_refraction_on && refr_depth_tex_ != 0)
+                        ? refr_depth_tex_
+                        : hdr_scene_depth_tex;
 
                 // 烘场只在真有雾团时跑（无水体的空白场不能拿来当「空场」用）。
                 FogField fog_field;
@@ -2376,7 +2654,7 @@ void Renderer::Render(const RenderCommandList& cmds,
 
                 {
                     ScopedPass composite_timer(this, PassId::kComposite);
-                    fog_composite_.Draw(fog_field, hdr_scene_depth_tex, cam, mvp_,
+                    fog_composite_.Draw(fog_field, composite_depth_tex, cam, mvp_,
                                         ff_params, layers, water_medium_ptr,
                                         water_layer_index);
                 }
@@ -2385,6 +2663,16 @@ void Renderer::Render(const RenderCommandList& cmds,
                 const GLenum mrt_bufs_ff[2] = {GL_COLOR_ATTACHMENT0,
                                                GL_COLOR_ATTACHMENT1};
                 glDrawBuffers(2, mrt_bufs_ff);
+                if (cmds.water.has_value() && cmds.water->refraction_mask_debug &&
+                    refr_mask_ready) {
+                    // mask 调试：黄色高亮「参与扭曲」的水面像素
+                    // （水皮覆盖 且 水皮在实心之前；天空/水上物体不亮）。
+                    const GLenum one_buf[1] = {GL_COLOR_ATTACHMENT0};
+                    glDrawBuffers(1, one_buf);
+                    water_refraction_mask_overlay_.Draw(refr_warp_mask_tex_,
+                                                         fbo_3d_w, fbo_3d_h);
+                    glDrawBuffers(2, mrt_bufs_ff);
+                }
             }
 
             // ── 高亮 pass —— 3D 内容全部画完后统一叠加。

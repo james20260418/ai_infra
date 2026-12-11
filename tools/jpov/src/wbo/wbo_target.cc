@@ -27,6 +27,8 @@ bool WboTarget::SlotRequested(int slot) const {
             return spec_.with_additive;
         case kWboSlotDepth:
             return spec_.with_depth;
+        case kWboSlotRefraction:
+            return spec_.with_refraction;
         default:
             return false;
     }
@@ -49,6 +51,7 @@ void WboTarget::CreateTexture(int slot, unsigned int internal_format, unsigned i
 void WboTarget::Ensure(const WboTargetSpec& spec) {
     if (fbo_ != 0 && spec_.width == spec.width && spec_.height == spec.height &&
         spec_.with_additive == spec.with_additive && spec_.with_depth == spec.with_depth &&
+        spec_.with_refraction == spec.with_refraction &&
         spec_.linear_filter == spec.linear_filter) {
         return;
     }
@@ -77,6 +80,11 @@ void WboTarget::Ensure(const WboTargetSpec& spec) {
     if (spec.with_depth) {
         // 深度恒 NEAREST（标量代表深度，插值没有物理意义）。
         CreateTexture(kWboSlotDepth, GL_R32F, GL_RED, false);
+    }
+    if (spec.with_refraction) {
+        // 折射查找坐标恒 NEAREST：插值会造出一个不存在的命中点。
+        // RG = 目标 uv；B = mask（debug 黄色高亮 / post 用）；A 保留。
+        CreateTexture(kWboSlotRefraction, GL_RGBA16F, GL_RGBA, false);
     }
 
     glGenFramebuffers(1, &fbo_);
@@ -118,8 +126,10 @@ void WboTarget::Clear() {
     glBindFramebuffer(GL_FRAMEBUFFER, fbo_);
 
     // 恒等值：accum=(0,0,0,0)（Σ 初值）、reveal=(1,0,0,0)（Π(1−α) 初值）、其余 0。
+    // 折射槽例外：无效值必须是合法 uv 之外的 (-1,-1)（0,0 是一个合法像素，不能当哨兵）。
     const GLfloat zero[4] = {0.0f, 0.0f, 0.0f, 0.0f};
     const GLfloat one[4] = {1.0f, 0.0f, 0.0f, 0.0f};
+    const GLfloat no_refr[4] = {-1.0f, -1.0f, 0.0f, 0.0f};
     glClearBufferfv(GL_COLOR, kWboSlotAccum, zero);
     glClearBufferfv(GL_COLOR, kWboSlotReveal, one);
     if (spec_.with_additive) {
@@ -127,6 +137,9 @@ void WboTarget::Clear() {
     }
     if (spec_.with_depth) {
         glClearBufferfv(GL_COLOR, kWboSlotDepth, zero);
+    }
+    if (spec_.with_refraction) {
+        glClearBufferfv(GL_COLOR, kWboSlotRefraction, no_refr);
     }
 
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -150,10 +163,13 @@ void WboTarget::BindForDraw() {
     if (spec_.with_depth) {
         glBlendFunci(kWboSlotDepth, GL_ONE, GL_ONE);                // depth += z·α·w
     }
+    if (spec_.with_refraction) {
+        glBlendFunci(kWboSlotRefraction, GL_ONE, GL_ZERO);          // refract = 覆盖
+    }
 }
 
 void WboTarget::EndDraw() {
-    // 四个槽位都回写默认混合：本 pass 用过的非常规 blend 不能泄漏给后续 pass。
+    // 全部槽位都回写默认混合：本 pass 用过的非常规 blend 不能泄漏给后续 pass。
     for (int slot = 0; slot < kWboSlotCount; ++slot) {
         glBlendFunci(slot, GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     }
