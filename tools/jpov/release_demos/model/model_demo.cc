@@ -943,8 +943,9 @@ int main(int argc, char** argv) {
 
     ModelDemo app(cfg);
     app.Init();
-    // 崩溃日志在哪：stdout 不写进日志文件，终端里一眼能看到；双击启动时看 exe 同级。
-    if (!app.debug_log_path().empty()) {
+    // 崩溃日志在哪：交互启动时打到 stdout（终端里一眼能看到；stdout 不写进日志文件）。
+    // headless 不打印：`--selfcheck` 的 stdout 是给脚本解析的 JSON，不能掺行。
+    if (!headless && !app.debug_log_path().empty()) {
         std::printf("debug log: %s\n", app.debug_log_path().c_str());
         std::fflush(stdout);
     }

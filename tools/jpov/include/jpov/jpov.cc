@@ -361,6 +361,8 @@ std::string OpenDebugLog(const char* requested, size_t max_bytes) {
     std::setvbuf(stderr, nullptr, _IONBF, 0);
     g_log_stream = file;
     g_log_max_bytes = max_bytes;
+    // 日志第一行就写清「我是谁」：报告问题时不用再猜路径/是否发生了 fallback。
+    LOG(INFO) << "debug 日志: " << path;
     LOG(INFO) << "debug log: " << path
               << (max_bytes == 0 ? "（不限制大小）" : "（超限自动截断）");
     return path;
