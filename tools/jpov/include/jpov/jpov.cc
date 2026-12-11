@@ -274,6 +274,27 @@ void RestoreStderrAndClose() {
     g_log_max_bytes = 0;
 }
 
+// 上一次运行的日志先转存成 `.prev`：崩溃后只要没有立刻再跑一次，证据就不会
+// 被下一次 Init 的 O_TRUNC 抹掉。"crash 后找不到 log" 最常见的成因就是
+// 「崩溃 → 又跑了一次/别人跑了一次 → 日志被截断」。
+void RotatePreviousLog(const std::string& path) {
+#if defined(_WIN32)
+    const std::string prev = path + ".prev";
+    ::MoveFileExA(path.c_str(), prev.c_str(), MOVEFILE_REPLACE_EXISTING);
+#else
+    struct stat st;
+    if (lstat(path.c_str(), &st) != 0) {
+        return;
+    }
+    // 只搬普通文件、且没有额外硬链接：避免把攻击者预置的链接搬来搬去。
+    if (!S_ISREG(st.st_mode) || st.st_nlink != 1) {
+        return;
+    }
+    const std::string prev = path + ".prev";
+    (void)rename(path.c_str(), prev.c_str());
+#endif
+}
+
 // 打开日志并接管 stderr。返回实际路径（失败返回空串）。
 std::string OpenDebugLog(const char* requested, size_t max_bytes) {
     // 一个进程只支持一份日志；重复 Init 时先把上一份收掉（避免 fd/偏移错乱）。
@@ -282,14 +303,18 @@ std::string OpenDebugLog(const char* requested, size_t max_bytes) {
     }
     std::string path = (requested != nullptr) ? ResolveLogPath(requested)
                                               : DefaultDebugLogPath();
+    RotatePreviousLog(path);
     FILE* file = OpenSecureLogFile(path);
+    bool fell_back = false;
     if (file == nullptr) {
 #if defined(_WIN32)
         // exe 在 \\wsl$ / 网络盘 / 只读目录时落不了盘 ⇒ 退到 %TEMP%。
         char temp_dir[MAX_PATH] = {0};
         if (GetTempPathA(MAX_PATH, temp_dir) > 0) {
             path = std::string(temp_dir) + "jpov_debug.log";
+            RotatePreviousLog(path);
             file = OpenSecureLogFile(path);
+            fell_back = (file != nullptr);
         }
 #else
         // 不用固定的 /tmp/jpov_debug.log：同名符号链接可被其他用户预先放置。
@@ -297,12 +322,20 @@ std::string OpenDebugLog(const char* requested, size_t max_bytes) {
         path = std::string((tmp != nullptr && tmp[0] != '\0') ? tmp : "/tmp") +
                "/jpov_debug." + std::to_string(static_cast<unsigned>(getuid())) +
                ".log";
+        RotatePreviousLog(path);
         file = OpenSecureLogFile(path);
+        fell_back = (file != nullptr);
 #endif
     }
     if (file == nullptr) {
         LOG(WARNING) << "debug 日志文件打开失败（保持只写 stderr）";
         return std::string();
+    }
+    // 「崩溃了但找不到 log」最常见的原因就是这里悄悄换了路径：exe 所在目录
+    // 不可写（CI 产物解包、只读挂载、网络盘）⇒ 日志落到了临时目录。把实际
+    // 路径打到 stderr 一次，用户报告问题时不用猜。
+    if (fell_back) {
+        LOG(WARNING) << "debug 日志：默认路径不可写，已改用 " << path;
     }
 
     std::setvbuf(file, nullptr, _IONBF, 0);

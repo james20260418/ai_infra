@@ -865,7 +865,9 @@ private:
 
         panel_.Slider(0, 1, "太阳仰角", "Sun elevation", &state_.sun_elev, 2.0f, 80.0f,
                       0, "度", "degrees");
-        panel_.Slider(1, 1, "环境镜面", "Env specular", &state_.env_scale, 0.0f, 2.0f,
+        // [0,1] 是 EnvSpecular 的契约（renderer.cc 里 CHECK_LE(sky_scale, 1)）。
+        // 这里曾经开到 2.0：点滑条中部 ≈1.004 ⇒ CHECK 失败、进程 abort。
+        panel_.Slider(1, 1, "环境镜面", "Env specular", &state_.env_scale, 0.0f, 1.0f,
                       2, "0=关", "0=off");
         panel_.Check(2, 1, "0.5 m 网格", "0.5 m grid", &state_.grid_on);
         panel_.End(cmds);
@@ -941,6 +943,11 @@ int main(int argc, char** argv) {
 
     ModelDemo app(cfg);
     app.Init();
+    // 崩溃日志在哪：stdout 不写进日志文件，终端里一眼能看到；双击启动时看 exe 同级。
+    if (!app.debug_log_path().empty()) {
+        std::printf("debug log: %s\n", app.debug_log_path().c_str());
+        std::fflush(stdout);
+    }
     app.Setup(panel_available, exe_dir);
     app.SetLanguage(cli.lang);
     if (headless && (!cli.ui_capture || cli.panel_off)) {
