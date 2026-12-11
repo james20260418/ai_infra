@@ -463,25 +463,53 @@ const char* kHighlightCompositeVs = kTonemapVs;
 //   边缘环 = 「膨胀覆盖 ∧ 本像素不在掩膜内」→ 输出边框色（alpha=1）；否则 alpha=0。
 //   外层用 GL_SRC_ALPHA/ONE_MINUS_SRC_ALPHA 混合叠到场景底色上（非边缘像素保持底色）。
 //   ⚠️ kMaxR 为编译期上限（GLSL 330 循环边界须常量），与 host 的 kMaxHighlightOutlinePx 同步。
-const char* kHighlightCompositeFs = R"glsl(
+// 高亮描边的**可分离膨胀**（2026-12-10 性能修复）：
+//   方形膨胀 = 先水平 (2r+1) 抽、再垂直 (2r+1) 抽。max 滤波可分离，且掩膜是
+//   二值的 ⇒ 两趟结果与单趟 (2r+1)² 逐像素等价。原单趟 r=7 时每像素最多 225 次
+//   texelFetch，720p 约 2.07 亿次，llvmpipe 上 ~80ms；拆两趟后每趟 15 次（共 30）。
+const char* kHighlightDilateHFs = R"glsl(
 #version 330 core
 out vec4 FragColor;
 uniform sampler2D uMask;     // R8 高亮掩膜（1 = 高亮覆盖）
+uniform int   uOutlinePx;    // 边框像素宽（>=1，<= kMaxR）
+const int kMaxR = 8;
+void main() {
+    ivec2 p = ivec2(gl_FragCoord.xy);
+    float covered = 0.0;
+    for (int dx = -kMaxR; dx <= kMaxR; ++dx) {
+        if (dx < -uOutlinePx || dx > uOutlinePx) continue;
+        if (texelFetch(uMask, p + ivec2(dx, 0), 0).r > 0.5) {
+            covered = 1.0;
+            break;
+        }
+    }
+    FragColor = vec4(covered);
+}
+)glsl";
+
+// 高亮「垂直膨胀 + 合成」：读水平膨胀结果做垂直 (2r+1) 抽（= 完整方形膨胀），
+//   边缘环 = 「膨胀覆盖 ∧ 本像素不在掩膜内」→ 输出边框色（alpha=1）；否则 alpha=0。
+//   外层用 GL_SRC_ALPHA/ONE_MINUS_SRC_ALPHA 混合叠到场景底色上（非边缘像素保持底色）。
+const char* kHighlightCompositeFs = R"glsl(
+#version 330 core
+out vec4 FragColor;
+uniform sampler2D uDilateH;  // 水平膨胀结果（R8）
+uniform sampler2D uMask;     // 原始掩膜（判中心像素是否已被高亮覆盖）
 uniform int   uOutlinePx;    // 边框像素宽（>=1，<= kMaxR）
 uniform vec3  uColor;        // 边框颜色（线性）
 const int kMaxR = 8;
 void main() {
     ivec2 p = ivec2(gl_FragCoord.xy);
     float center = texelFetch(uMask, p, 0).r;
-    bool covered = false;
-    for (int dy = -kMaxR; dy <= kMaxR && !covered; ++dy) {
+    float covered = 0.0;
+    for (int dy = -kMaxR; dy <= kMaxR; ++dy) {
         if (dy < -uOutlinePx || dy > uOutlinePx) continue;
-        for (int dx = -kMaxR; dx <= kMaxR; ++dx) {
-            if (dx < -uOutlinePx || dx > uOutlinePx) continue;
-            if (texelFetch(uMask, p + ivec2(dx, dy), 0).r > 0.5) { covered = true; break; }
+        if (texelFetch(uDilateH, p + ivec2(0, dy), 0).r > 0.5) {
+            covered = 1.0;
+            break;
         }
     }
-    float edge = (covered && center <= 0.5) ? 1.0 : 0.0;
+    float edge = (covered > 0.5 && center <= 0.5) ? 1.0 : 0.0;
     FragColor = vec4(uColor, edge);
 }
 )glsl";
@@ -1254,6 +1282,10 @@ unsigned int Renderer::HighlightSkinnedCutoutProg() {
         {kSkinnedVs, kHighlightFs, {"JPOV_ALPHA_CUTOUT"}});
 }
 // 高亮膨胀+合成 program。
+unsigned int Renderer::HighlightDilateHProg() {
+    return shader_mgr_.GetOrCreate("highlight_dilate_h",
+        {kHighlightCompositeVs, kHighlightDilateHFs});
+}
 unsigned int Renderer::HighlightCompositeProg() {
     return shader_mgr_.GetOrCreate("highlight_composite",
         {kHighlightCompositeVs, kHighlightCompositeFs});
@@ -3370,6 +3402,40 @@ void Renderer::DestroyHighlightMaskFBO() {
         hl_mask_fbo_ = 0; hl_mask_tex_ = 0;
     }
     hl_mask_w_ = 0; hl_mask_h_ = 0;
+    DestroyHighlightDilateFBO();
+}
+
+// 水平膨胀中间结果（R8）。尺寸跟随 mask；单独的 FBO 让两趟之间不产生反馈环。
+void Renderer::DestroyHighlightDilateFBO() {
+    if (hl_dilate_fbo_) {
+        glDeleteFramebuffers(1, &hl_dilate_fbo_);
+        glDeleteTextures(1, &hl_dilate_tex_);
+        hl_dilate_fbo_ = 0; hl_dilate_tex_ = 0;
+    }
+    hl_dilate_w_ = 0; hl_dilate_h_ = 0;
+}
+
+void Renderer::EnsureHighlightDilateFBO(int w, int h) {
+    if (hl_dilate_w_ == w && hl_dilate_h_ == h && hl_dilate_fbo_) return;
+    if (w <= 0 || h <= 0 || w > kMaxFboDim || h > kMaxFboDim) return;
+    DestroyHighlightDilateFBO();
+
+    glGenTextures(1, &hl_dilate_tex_);
+    glBindTexture(GL_TEXTURE_2D, hl_dilate_tex_);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, w, h, 0, GL_RED, GL_UNSIGNED_BYTE, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glBindTexture(GL_TEXTURE_2D, 0);
+
+    glGenFramebuffers(1, &hl_dilate_fbo_);
+    glBindFramebuffer(GL_FRAMEBUFFER, hl_dilate_fbo_);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                           GL_TEXTURE_2D, hl_dilate_tex_, 0);
+    GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+    CHECK_EQ(status, GL_FRAMEBUFFER_COMPLETE)
+        << "highlight dilate FBO failed, status=" << status;
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    hl_dilate_w_ = w; hl_dilate_h_ = h;
 }
 
 void Renderer::EnsureHighlightMaskFBO(int w, int h) {
@@ -3392,6 +3458,9 @@ void Renderer::EnsureHighlightMaskFBO(int w, int h) {
     CHECK_EQ(status, GL_FRAMEBUFFER_COMPLETE) << "highlight mask FBO failed, status=" << status;
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     hl_mask_w_ = w; hl_mask_h_ = h;
+
+    // 同时确保水平膨胀中间 FBO 尺寸匹配（两趟可分离膨胀需要它）。
+    EnsureHighlightDilateFBO(w, h);
 }
 
 // 高亮叠加 FBO：RGBA16F 颜色（color-only，无 depth/stencil）。新链路高亮
@@ -3485,6 +3554,27 @@ unsigned int Renderer::DrawHighlightPass(const RenderCommandList& cmds,
     }
     glActiveTexture(GL_TEXTURE0);
 
+    // 3a) 水平膨胀：mask → hl_dilate_tex_（R8，无混合、最近邻）。
+    //   可分离膨胀的第一趟；第二趟（垂直）在下面的 composite 里做。
+    glBindFramebuffer(GL_FRAMEBUFFER, hl_dilate_fbo_);
+    glViewport(0, 0, fbo_w, fbo_h);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_STENCIL_TEST);
+    glDisable(GL_CULL_FACE);
+    glDisable(GL_BLEND);
+    glDepthMask(GL_FALSE);
+    {
+        const unsigned int dilate_prog = HighlightDilateHProg();
+        glUseProgram(dilate_prog);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, hl_mask_tex_);
+        glUniform1i(glGetUniformLocation(dilate_prog, "uMask"), 0);
+        glUniform1i(glGetUniformLocation(dilate_prog, "uOutlinePx"),
+                    cmds.highlight_style->outline_px);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+    }
+    glBindTexture(GL_TEXTURE_2D, 0);
+
     // 2) 场景 color 从 HDR FBO blit 到 hl FBO（得到含 PBR 本色的底色）。
     glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo_hdr_);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, hl_fbo_);
@@ -3504,9 +3594,15 @@ unsigned int Renderer::DrawHighlightPass(const RenderCommandList& cmds,
 
     const unsigned int prog = HighlightCompositeProg();
     glUseProgram(prog);
+    // uDilateH = 水平膨胀结果（单元 0，最近邻）
     glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, hl_dilate_tex_);
+    glUniform1i(glGetUniformLocation(prog, "uDilateH"), 0);
+    // uMask = 原始掩膜（单元 1，判中心像素）
+    glActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D, hl_mask_tex_);
-    glUniform1i(glGetUniformLocation(prog, "uMask"), 0);
+    glUniform1i(glGetUniformLocation(prog, "uMask"), 1);
+    glActiveTexture(GL_TEXTURE0);
     glUniform1i(glGetUniformLocation(prog, "uOutlinePx"), cmds.highlight_style->outline_px);
     const jpov::Color& c = cmds.highlight_style->color;
     // 高亮色以「sRGB 屏显目标」为语义（设计者在屏幕上看到的金色）。画进 HDR 线性 buffer 前，
@@ -3523,6 +3619,9 @@ unsigned int Renderer::DrawHighlightPass(const RenderCommandList& cmds,
     glDrawArrays(GL_TRIANGLES, 0, 3);   // 全屏三角形（gl_VertexID，无 VAO/VBO）
     glDisable(GL_BLEND);
     glBindTexture(GL_TEXTURE_2D, 0);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glActiveTexture(GL_TEXTURE0);
 
     // 恢复 GL 状态
     glDisable(GL_DEPTH_TEST);

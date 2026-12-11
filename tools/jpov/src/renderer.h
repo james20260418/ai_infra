@@ -259,6 +259,9 @@ private:
     void DestroyHighlightFBO();
     void EnsureHighlightMaskFBO(int w, int h);
     void DestroyHighlightMaskFBO();
+    // 可分离膨胀的水平中间结果（R8，与 mask 同尺寸）；垂直趟在 composite 里完成。
+    void EnsureHighlightDilateFBO(int w, int h);
+    void DestroyHighlightDilateFBO();
 
     // Bloom（辉光）pass：HDR 高亮提取→多级半分辨率降采样模糊→上采样叠加
     // →加回 HDR 原图。确定性后处理，在 tone map **之前**工作。
@@ -304,9 +307,14 @@ private:
     int hl_fbo_w_ = 0, hl_fbo_h_ = 0;
 
     // 高亮剪影 mask：单色（R8）纹理 + 独立 FBO（color-only），存被高亮物体的
-    // 不扩张剪影（白=物体，黑=背景）。CPU 读回它做像素膨胀求恒定像素宽边缘环。
+    // 不扩张剪影（白=物体，黑=背景）。供随后的可分离膨胀 pass 采样。
     unsigned int hl_mask_tex_ = 0, hl_mask_fbo_ = 0;
     int hl_mask_w_ = 0, hl_mask_h_ = 0;
+
+    // 高亮膨胀的水平中间结果（R8）：horizontal dilation 写这里，
+    // composite 趟再做垂直方向并合成边框。两张同尺寸纹理 ≈ 2×W×H 字节。
+    unsigned int hl_dilate_tex_ = 0, hl_dilate_fbo_ = 0;
+    int hl_dilate_w_ = 0, hl_dilate_h_ = 0;
 
     // Bloom（辉光）链：levels 级半分辨率 FBO + 纹理（大小 1/2, 1/4, 1/8, ...）。
     //   bloom_texs_[0] = 半分辨率：prefilter 高亮提取 + 上采样累加终点。
@@ -385,6 +393,7 @@ private:
     unsigned int HighlightSkinnedCutoutProg();
     // 高亮膨胀+合成（全屏三角形）。
     unsigned int HighlightCompositeProg();
+    unsigned int HighlightDilateHProg();
 
     // 独立蒙皮子渲染器：蒙皮主 pass / 蒙皮阴影 pass 均委托给它，
     // 与 Object3DRenderer 在 renderer 层面平级（互不依赖）。
