@@ -977,8 +977,20 @@ private:
     void DrawPanel(const jpov::InputSnapshot& input,
                    const jpov::WindowInfo& winfo,
                    jpov::RenderCommandList* cmds) {
+        // 面板高度随场景变：每个场景只给**它真正消费**的开关（Danis 2026-12-10）。
+        // 三个场景消费的 batch 参数各不相同（见 Emit* 函数）：
+        //   0 三条带 + 玻璃缸：纹理/柔边/平滑/软深度 + 边反/天光/缸；
+        //   1 采样 A/B：只用 柔边 + 平滑（其余开关对画面零影响）；
+        //   2 覆盖集 vs 加法集：帘子参数写死，所有开关都不适用。
+        const Mode mode = static_cast<Mode>(state_.mode);
+        int content_rows = 5;
+        if (mode == Mode::kSampling) {
+            content_rows = 2;
+        } else if (mode == Mode::kBlend) {
+            content_rows = 1;
+        }
         if (!panel_.Begin(input, winfo, "JPOV 半透明条带 Demo",
-                          "JPOV Translucent Strip Demo", /*content_rows=*/5)) {
+                          "JPOV Translucent Strip Demo", content_rows)) {
             panel_.End(cmds);
             return;
         }
@@ -987,16 +999,33 @@ private:
             panel_.Tr("采样 A/B 4/8/16/32", "sampling 4/8/16/32"),
             panel_.Tr("覆盖集 vs 加法集", "coverage vs emissive")};
         panel_.Combo(0, 0, "场景", "Scene", &state_.mode, modes);
-        panel_.Check(1, 0, "使用纹理", "Texture", &state_.use_texture);
-        panel_.Check(2, 0, "柔边剖面", "Soft edges", &state_.soft_edges);
-        panel_.Check(3, 0, "平滑插值", "Smooth", &state_.smooth);
-        panel_.Check(4, 0, "软深度", "Soft depth", &state_.soft_depth);
 
-        panel_.Check(0, 1, "玻璃边反", "Fresnel", &state_.fresnel);
-        panel_.Check(1, 1, "条带吃天光", "Sky light", &state_.sky_light);
-        panel_.Check(2, 1, "玻璃缸", "Glass tank", &state_.tank);
-        panel_.Slider(3, 1, "缸壁 α", "Wall alpha", &state_.tank_opacity,
-                      0.0f, 1.0f, 2, "0=全透", "0 clear");
+        // 注意：Combo 在本帧内可能刚改了 state_.mode；布局高度用的是本帧开头的
+        // 旧值（下一帧就对齐），这里仍按旧 mode 画，避免控件溢出已算好的底板。
+        if (mode == Mode::kRibbons) {
+            panel_.Check(1, 0, "使用纹理", "Texture", &state_.use_texture);
+            panel_.Check(2, 0, "柔边剖面", "Soft edges", &state_.soft_edges);
+            panel_.Check(3, 0, "平滑插值", "Smooth", &state_.smooth);
+            panel_.Check(4, 0, "软深度", "Soft depth", &state_.soft_depth);
+
+            panel_.Check(0, 1, "玻璃边反", "Fresnel", &state_.fresnel);
+            panel_.Check(1, 1, "条带吃天光", "Sky light", &state_.sky_light);
+            panel_.Check(2, 1, "玻璃缸", "Glass tank", &state_.tank);
+            // 缸壁透明度只在玻璃缸打开时才有意义。
+            if (state_.tank) {
+                panel_.Slider(3, 1, "缸壁 α", "Wall alpha", &state_.tank_opacity,
+                              0.0f, 1.0f, 2, "0=全透", "0 clear");
+            }
+        } else if (mode == Mode::kSampling) {
+            // 采样对比**不使用**纹理/软深度/边反/天光/缸：它们在这个场景里
+            // 不起作用，显示了只会让人以为“拖了没反应”。
+            panel_.Check(1, 0, "柔边剖面", "Soft edges", &state_.soft_edges);
+            panel_.Check(2, 0, "平滑插值", "Smooth", &state_.smooth);
+        } else {
+            panel_.Label(panel_.Tr("该场景为固定对照，无可调参数",
+                                   "fixed A/B scene, no controls"),
+                         panel_.ColX(0), panel_.RowY(0), panel_.ColW());
+        }
         panel_.End(cmds);
     }
 

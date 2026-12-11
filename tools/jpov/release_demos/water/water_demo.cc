@@ -636,8 +636,11 @@ public:
 
     void Setup(bool panel_available, const std::string& asset_dir) {
         asset_dir_ = asset_dir;
-        // 海底（浅海 3.5 m）：一块大沙地。水体介质把它按 σ 逐通道压成蓝色。
-        seabed_mesh_ = RegisterMesh(demo_shell::GroundQuad(5000.0f));
+        // 海底（浅海 3.5 m）：一块**有边界**的沙地（120 m × 120 m）。
+        // 曾经用 10 km 见方的巨板：水下机位看到的是"铺满整个屏幕的均匀色块"，
+        // 极容易被误读成水面/水皮渲染 bug。有边界后，水下能看到砂底的范围和
+        // 外围更深的暗水，尺度感立刻明确（Danis 2026-12-10 反馈）。
+        seabed_mesh_ = RegisterMesh(demo_shell::GroundQuad(60.0f));
         seabed_mat_ = jpov::PBRMaterial::SolidColorMR({0.55f, 0.50f, 0.40f, 1.0f}, 0.0f, 0.95f);
         plank_mesh_ = RegisterMesh(jpov::MeshData::MakeBox(0.45f, 0.06f, 1.1f));
         pebble_mesh_ = RegisterMesh(jpov::MeshData::MakeBox(0.35f, 0.22f, 0.30f));

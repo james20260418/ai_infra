@@ -627,8 +627,12 @@ struct FogBody {
     float radius = 0.0f;
     float sigma = 0.10f;
     jpov::Color albedo = {0.85f, 0.88f, 0.95f, 1.0f};
-    jpov::Color emission = {0.0f, 0.0f, 0.0f, 1.0f};
+    jpov::Color emission = {0.0f, 0.0f, 0.0f, 1.0f};  // 基色（HDR）
     jpov::FogAttenuation attenuation = jpov::FogAttenuation::kQuadratic;
+    // 自发光强度 = 基色 × gain。**面板必须缩放整条颜色**，不能只改 R 通道：
+    // 只改 R 时把“亮度调小”会把 (2.2, 0.85, 0.25) 拉成 (0, 0.85, 0.25) —— 雾团变绿，
+    // 而不是变暗（Danis 2026-12-10 反馈）。
+    float emission_gain = 1.0f;
 };
 
 const char* const kAttenuationNames[4] = {"均匀 kUniform", "线性 kLinear",
@@ -726,13 +730,15 @@ public:
         for (const FogBody& body : bodies_) all.push_back(&body);
         for (const FogBody& body : extra_bodies_) all.push_back(&body);
         for (const FogBody* body : all) {
+            const float g = body->emission_gain;
             cmds->point_fogs.push_back(jpov::PointFog{
                 .center = body->center,
                 .size = body->size,
                 .radius = body->radius,
                 .sigma = body->sigma,
                 .albedo = body->albedo,
-                .emission = body->emission,
+                .emission = {body->emission.r * g, body->emission.g * g,
+                             body->emission.b * g, body->emission.a},
                 .attenuation = body->attenuation,
             });
         }
@@ -764,8 +770,17 @@ private:
         FogBody& body = bodies_[static_cast<size_t>(std::clamp(state_.selected, 0, 2))];
         panel_.Slider(1, 0, "消光 σ 1/m", "Extinction", &body.sigma, 0.0f, 0.8f, 3,
                       "越大越厚", "denser");
-        panel_.Slider(2, 0, "自发光", "Emission", &body.emission.r, 0.0f, 5.0f, 2,
-                      "与密度无关", "density-free");
+        // 自发光只对有 emission 基色的雾体有意义（①尽头雾 / ③对照体都是 0）。
+        // 有基色时缩放**整条 RGB**（保持色相，只改亮度）；没有时明确标注，
+        // 不给一个“拖了没反应”的旋钮。
+        const bool has_emission = body.emission.r + body.emission.g + body.emission.b > 0.0f;
+        if (has_emission) {
+            panel_.Slider(2, 0, "自发光", "Emission", &body.emission_gain, 0.0f, 3.0f, 2,
+                          "整色等比缩放", "scales whole color");
+        } else {
+            panel_.Label(panel_.Tr("该雾体无自发光", "no emission"), panel_.ColX(0),
+                         panel_.RowY(2), panel_.ColW());
+        }
         panel_.Slider(3, 0, "圆角半径 m", "Corner radius", &body.radius, 0.0f, 2.5f, 2,
                       "0 = 硬边", "0 = hard");
         std::vector<const char*> att;
@@ -773,7 +788,9 @@ private:
             att.push_back(panel_.Tr(kAttenuationNames[i], kAttenuationNamesEn[i]));
         }
         int attenuation = static_cast<int>(body.attenuation);
-        if (panel_.Combo(4, 0, "衰减剖面", "Attenuation", &attenuation, att)) {
+        // 注意：按 PointFog 契约，衰减剖面只塑形**外侧圆角壳**（厚 = 圆角半径）；
+        // 内盒内部恒为 w=1。所以想看到柔边必须先把圆角半径调大（下一行）。
+        if (panel_.Combo(4, 0, "边缘衰减剖面", "Edge falloff", &attenuation, att)) {
             body.attenuation = static_cast<jpov::FogAttenuation>(attenuation);
         }
 
@@ -810,11 +827,14 @@ private:
     // 三个雾体：位置/尺寸固定，面板只调"选中那个"的密度、自发光、圆角、剖面。
     std::vector<FogBody> bodies_ = {
         // ① 尽头大 box：低密度、大体积，逆光看才有 god ray。
-        {{0.0f, 2.6f, -15.0f}, {11.0f, 5.2f, 9.0f}, 1.6f, 0.055f,
+        // 圆角壳给到 2.2 m（盒半高 2.6 m 以内），边沿才有肉眼可见的过渡；
+        // 1.6 m 的壳在 10 m 机位大约只有 6~8 px，看起来仍然“一刀切”。
+        {{0.0f, 2.6f, -15.0f}, {11.0f, 5.2f, 9.0f}, 2.2f, 0.055f,
          {0.86f, 0.90f, 0.98f, 1.0f}, {0.0f, 0.0f, 0.0f, 1.0f},
          jpov::FogAttenuation::kQuadratic},
-        // ② 火盆：小而亮，emission 让它"自带光"（黑屋里也看得见）。
-        {{-4.6f, 1.1f, -2.6f}, {1.2f, 1.6f, 1.2f}, 0.45f, 0.30f,
+        // ② 火盆：小而亮，emission 让它“自带光”（黑屋里也看得见）。
+        // 壳厚 0.75 m ≈ 半宽 0.6 m，剖面几乎作用到整个体积，柔边才明显。
+        {{-4.6f, 1.1f, -2.6f}, {1.2f, 1.6f, 1.2f}, 0.75f, 0.30f,
          {1.0f, 0.62f, 0.30f, 1.0f}, {2.2f, 0.85f, 0.25f, 1.0f},
          jpov::FogAttenuation::kExponential},
         // ③ 硬边 vs 圆角：**两个盒子**，半径 0 / 0.9，其余完全相同。
