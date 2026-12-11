@@ -21,6 +21,7 @@
 //   att1 reveal   R16F      Π(1−α)
 //   att2 additive RGBA16F   Σ(色·α)     （可选）
 //   att3 depth    R32F      Σ(z·α·w)    （可选）
+//   att4 refract  RGBA16F   (off_x, off_y, 有效, 0)（可选；水皮折射的背景采样像素偏移）
 //
 // 未申请的槽位在 glDrawBuffers 里写 GL_NONE：FS 里对应 location 的写入被丢弃（合法），
 // 所以同一个 FS 可以复用到不同附件组合的目标上（不用的附件写恒等值）。
@@ -38,7 +39,8 @@ inline constexpr int kWboSlotAccum = 0;
 inline constexpr int kWboSlotReveal = 1;
 inline constexpr int kWboSlotAdditive = 2;
 inline constexpr int kWboSlotDepth = 3;
-inline constexpr int kWboSlotCount = 4;
+inline constexpr int kWboSlotRefraction = 4;
+inline constexpr int kWboSlotCount = 5;
 
 struct WboTargetSpec {
     int width = 0;
@@ -56,6 +58,12 @@ struct WboTargetSpec {
     //   1× 层用 NEAREST：省带宽，且避免在 1× 上做无意义的插值。
     // 深度附件恒 NEAREST（它存的是标量代表深度，插值没有物理意义）。
     bool linear_filter = true;
+
+    // 是否申请折射查找附件（att4）。只有水皮（合成器的背景折射）需要。
+    // 内容 = 「这一像素透过水面看到背景的哪个 uv」；无效像素写 (-1,-1)。
+    // 恒 NEAREST：坐标不能插值（插两个命中点会得到一个不存在的点）。
+    // 放在最后：保持既有聚合初始化的字段含义不变。
+    bool with_refraction = false;
 };
 
 class WboTarget {
@@ -97,6 +105,7 @@ public:
     unsigned int reveal_tex() const { return slot_tex_[kWboSlotReveal]; }
     unsigned int additive_tex() const { return slot_tex_[kWboSlotAdditive]; }
     unsigned int depth_tex() const { return slot_tex_[kWboSlotDepth]; }
+    unsigned int refraction_tex() const { return slot_tex_[kWboSlotRefraction]; }
 
 private:
     void CreateTexture(int slot, unsigned int internal_format, unsigned int format,

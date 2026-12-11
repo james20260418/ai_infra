@@ -156,8 +156,10 @@ void WaterSkinV2Renderer::Finalize() {
 
 void WaterSkinV2Renderer::EnsureTarget(int w, int h) {
     // 与 V1 同一份 WBO 契约：1× 层、不含加法集、申请 depth 附件（att3）。
+    // att4 = 背景折射查找（uv + 有效位），见 water_skin_v2_shader.h 的
+    // RefractionOffsetPx()（水面法线扰动的一阶导数模型）。
     wbo_.Ensure({w, h, /*with_additive=*/false, /*with_depth=*/true,
-                 /*linear_filter=*/false});
+                 /*linear_filter=*/false, /*with_refraction=*/true});
 }
 
 void WaterSkinV2Renderer::Begin(int full_w, int full_h) {
@@ -196,6 +198,11 @@ void WaterSkinV2Renderer::UploadCommonUniforms(unsigned int prog, const Inputs& 
     glUniform1f(shader_mgr_->GetUniform(prog, "uNear"), cam.near);
     glUniform1f(shader_mgr_->GetUniform(prog, "uFar"), cam.far);
     glUniform1f(shader_mgr_->GetUniform(prog, "uEnvScale"), in.env_scale);
+    glUniform1f(shader_mgr_->GetUniform(prog, "uRefrScale"), in.refraction_scale);
+    glUniform1f(shader_mgr_->GetUniform(prog, "uRefrMaxPathM"),
+                in.refraction_max_path_m);
+    glUniform1f(shader_mgr_->GetUniform(prog, "uRefrMaxOffsetPx"),
+                in.refraction_max_offset_px);
     glUniform1f(shader_mgr_->GetUniform(prog, "uHorizonClampSin"), water::kHorizonClampSin);
     glUniform1f(shader_mgr_->GetUniform(prog, "uDepthBiasM"), water::kDepthBiasM);
     // V2 唯一的门控量：每像素采样数（GLSL 侧还有 clamp 兜底，这里负责拦住 API 误用）。
@@ -567,6 +574,10 @@ TransparentLayer WaterSkinV2Renderer::layer() const {
     layer.reveal_tex = wbo_.reveal_tex();
     layer.depth_tex = wbo_.depth_tex();
     return layer;
+}
+
+unsigned int WaterSkinV2Renderer::refraction_tex() const {
+    return has_content_ ? wbo_.refraction_tex() : 0u;
 }
 
 }  // namespace jpov

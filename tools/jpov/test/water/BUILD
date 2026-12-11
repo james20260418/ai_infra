@@ -1,5 +1,17 @@
 load("@rules_cc//cc:defs.bzl", "cc_test")
 
+# 水下折射「法线扰动导数」的 GL-free 单测：与暴力折射/求交/投影对拍。
+cc_test(
+    name = "water_refraction_derivative_test",
+    srcs = ["water_refraction_derivative_test.cc"],
+    deps = [
+        "//tools/jpov/src/water:water_refraction_derivative",
+        "@gtest//:gtest_main",
+    ],
+    copts = ["-std=c++20"],
+    linkstatic = 1,
+)
+
 # 水体介质的 CPU 单测（GL-free）：闭式 vs 数值积分、段裁剪、逐通道吸收、折射方向。
 cc_test(
     name = "water_medium_math_test",

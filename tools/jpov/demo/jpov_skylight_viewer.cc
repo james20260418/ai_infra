@@ -2595,6 +2595,392 @@ int RunCaptureUnderwater(const std::string& out_dir) {
     return 0;
 }
 
+// 折射扭曲 mask 的拍摄（场景 3）：同一帧分别「关/开」黄色 mask 叠加，用来核对
+// 「水皮覆盖 ∩ 水皮z < 实心z」到底选中了哪些像素（不跑任何折射偏移）。
+// 用法：jpov_skylight_viewer --capture-refraction-mask <out_dir>
+int RunCaptureRefractionMask(const std::string& out_dir) {
+    JPOV::Config cfg;
+    cfg.title = "JPOV — 折射扭曲 mask（headless）";
+    cfg.width  = jpov_skylight::kViewerWidth;
+    cfg.height = jpov_skylight::kViewerHeight;
+    cfg.headless = true;
+    cfg.fonts = {
+        {"fonts/NotoSansCJK-Regular.ttc", 0, jpov::kFontBuiltinCJK},
+        {"fonts/DejaVuSans.ttf",            0, jpov::kFontBuiltinLatin},
+    };
+
+    jpov_skylight::SkylightApp app(cfg);
+    app.SetShowPanel(false);
+    app.SetWaterScene(true);
+    app.Init();
+    InstallScene(app);
+    InstallModels(app);
+    InstallPerson(app);
+    app.BuildWaterPeople();
+    app.view_ = jpov_viewer::DefaultView();
+    app.view_.phi   = 0.62;
+    app.view_.theta = 0.6;
+    app.view_.R     = 26.0;
+    app.deg_.turbidity       = jpov_skylight::kTurbidityDef;
+    app.deg_.daylight_season = 0.0f;
+    app.deg_.sun_elev_deg    = 45.0f;
+    app.deg_.sun_azim_deg    = 40.0f;
+    app.SetWaterMedium(true);
+    app.SetSlabDepth(5.0f);
+    app.SetWaterWaveTime(6.0f);
+
+    jpov::WindowInfo winfo;
+    winfo.width  = jpov_skylight::kViewerWidth;
+    winfo.height = jpov_skylight::kViewerHeight;
+    jpov::InputSnapshot input{};
+
+    app.SetWaterRefractionMaskDebug(false);
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                (out_dir + "/refr_mask_off.png").c_str());
+    app.SetWaterRefractionMaskDebug(true);
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                (out_dir + "/refr_mask_on.png").c_str());
+    LOG(INFO) << "refraction mask captured to " << out_dir;
+    app.Finalize();
+    return 0;
+}
+
+// 水下背景折射的 A/B（场景 3）：同一时刻、同一机位，只切「折射开/关」与强度。
+// 判据：off 必须与改动前逐字节相同；on 的差异应集中在「水下实心」像素上
+// （池底/水下物体边缘会摆），水面以上/天空不动。
+// 用法：jpov_skylight_viewer --capture-refraction <out_dir>
+int RunCaptureRefraction(const std::string& out_dir) {
+    JPOV::Config cfg;
+    cfg.title = "JPOV — 水下折射（法线扰动导数，headless）";
+    cfg.width  = jpov_skylight::kViewerWidth;
+    cfg.height = jpov_skylight::kViewerHeight;
+    cfg.headless = true;
+    cfg.fonts = {
+        {"fonts/NotoSansCJK-Regular.ttc", 0, jpov::kFontBuiltinCJK},
+        {"fonts/DejaVuSans.ttf",            0, jpov::kFontBuiltinLatin},
+    };
+
+    jpov_skylight::SkylightApp app(cfg);
+    app.SetShowPanel(false);
+    app.SetWaterScene(true);
+    app.Init();
+    InstallScene(app);
+    InstallModels(app);
+    InstallPerson(app);
+    app.BuildWaterPeople();
+    app.deg_.turbidity       = jpov_skylight::kTurbidityDef;
+    app.deg_.daylight_season = 0.0f;
+    app.deg_.sun_elev_deg    = 45.0f;
+    app.deg_.sun_azim_deg    = 40.0f;
+    app.SetWaterMedium(true);
+    app.SetSlabDepth(5.0f);
+    app.SetWaterWaves(true);      // 没有波浪就没有法线扰动 ⇒ 没有折射偏移
+    app.SetWaterWaveTime(6.0f);   // 冻结时刻：差异只来自折射
+
+    jpov::WindowInfo winfo;
+    winfo.width  = jpov_skylight::kViewerWidth;
+    winfo.height = jpov_skylight::kViewerHeight;
+    jpov::InputSnapshot input{};
+
+    const float kPi = 3.14159265358979323846f;
+    struct Shot { const char* name; float phi_deg; float R; float theta_deg; };
+    // 「面向全部视角」矩阵：仰角 8°（贴水掠射）→ 45°（俯视），距离 12→40 m。
+    const Shot shots[8] = {
+        {"p08_r14", 8.0f, 14.0f, 34.0f},   {"p08_r26", 8.0f, 26.0f, 34.0f},
+        {"p18_r16", 18.0f, 16.0f, 34.0f},  {"p18_r40", 18.0f, 40.0f, 34.0f},
+        {"p30_r12", 30.0f, 12.0f, 34.0f},  {"p30_r30", 30.0f, 30.0f, 34.0f},
+        {"p45_r20", 45.0f, 20.0f, 34.0f},  {"p60_r35", 60.0f, 35.0f, 34.0f},
+    };
+    for (const Shot& s : shots) {
+        app.view_ = jpov_viewer::DefaultView();
+        app.view_.phi   = s.phi_deg * kPi / 180.0f;
+        app.view_.theta = s.theta_deg * kPi / 180.0f;
+        app.view_.R     = s.R;
+        app.SetWaterRefraction(false);
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                    (out_dir + "/" + s.name + "_off.png").c_str());
+        app.SetWaterRefraction(true);
+        for (float scale : {1.0f, 2.0f}) {
+            app.SetWaterRefractionScale(scale);
+            const std::string sc = (scale == 1.0f) ? "s1" : "s2";
+            app.SetWaterRefractionSeamFade(true);
+            app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                        (out_dir + "/" + s.name + "_" + sc + "_seam.png").c_str());
+            app.SetWaterRefractionSeamFade(false);
+            app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                        (out_dir + "/" + s.name + "_" + sc + "_noseam.png").c_str());
+            app.SetWaterRefractionSeamFade(true);
+        }
+        // 保连续扫档（1x，seam 关）：无 / 高斯 σ{1,2,4,8} / 硬限幅 {1,2,4}px。
+        app.SetWaterRefractionScale(1.0f);
+        app.SetWaterRefractionSeamFade(false);
+        app.SetWaterRefractionSmoothMode(0);
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                    (out_dir + "/" + s.name + "_sm0.png").c_str());
+        app.SetWaterRefractionSmoothMode(1);
+        for (float sg : {1.0f, 2.0f, 4.0f, 8.0f}) {
+            app.SetWaterRefractionGaussSigma(sg);
+            char buf[64];
+            std::snprintf(buf, sizeof(buf), "_gauss%02d.png", static_cast<int>(sg));
+            app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                        (out_dir + "/" + s.name + buf).c_str());
+        }
+        app.SetWaterRefractionGaussSigma(2.0f);
+        app.SetWaterRefractionSmoothMode(2);
+        for (float gp : {1.0f, 2.0f, 4.0f}) {
+            app.SetWaterRefractionMaxGap(gp);
+            char buf[64];
+            std::snprintf(buf, sizeof(buf), "_gap%02d.png", static_cast<int>(gp));
+            app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                        (out_dir + "/" + s.name + buf).c_str());
+        }
+        app.SetWaterRefractionMaxGap(2.0f);
+        app.SetWaterRefractionSmoothMode(1);
+        // 平坦水面（波幅 0 ⇒ N 恒朝上）：PNO 位移必须恒为 0 ⇒ 开/关逐字节相同。
+        app.SetWaterWaveAmplitudeScale(0.0f);
+        app.SetWaterRefraction(false);
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                    (out_dir + "/" + s.name + "_flat_off.png").c_str());
+        app.SetWaterRefraction(true);
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                    (out_dir + "/" + s.name + "_flat_on.png").c_str());
+        app.SetWaterWaveAmplitudeScale(1.0f);
+        LOG(INFO) << "capture: " << out_dir << "/" << s.name << "_*";
+    }
+    app.SetWaterRefraction(false);
+    app.Finalize();
+    return 0;
+}
+
+// 单机位拍摄（Danis 报障复现用）：机位/波幅/时刻走环境变量，输出折射开关系列。
+//   JPOV_SHOT_PHI / JPOV_SHOT_THETA（度）、JPOV_SHOT_R、JPOV_SHOT_T、JPOV_SHOT_AMP
+// 用法：jpov_skylight_viewer --capture-shot <out_dir>
+int RunCaptureShot(const std::string& out_dir) {
+    auto envf = [](const char* k, float d) {
+        const char* v = std::getenv(k);
+        return v != nullptr ? std::strtof(v, nullptr) : d;
+    };
+    // 窗口尺寸可覆盖（复现用户截图用：3D 视口 = 窗口尺寸，aspect 会跟着变）。
+    const int shot_w = static_cast<int>(
+        envf("JPOV_SHOT_W", static_cast<float>(jpov_skylight::kViewerWidth)));
+    const int shot_h = static_cast<int>(
+        envf("JPOV_SHOT_H", static_cast<float>(jpov_skylight::kViewerHeight)));
+    JPOV::Config cfg;
+    cfg.title = "JPOV — 单机位拍摄（headless）";
+    cfg.width  = shot_w;
+    cfg.height = shot_h;
+    cfg.headless = true;
+    cfg.fonts = {
+        {"fonts/NotoSansCJK-Regular.ttc", 0, jpov::kFontBuiltinCJK},
+        {"fonts/DejaVuSans.ttf",            0, jpov::kFontBuiltinLatin},
+    };
+
+    // 场景选择：默认水凝胶场景（场景 3）；JPOV_SHOT_SCENE=lab 用海面选型场（场景 4）。
+    const char* scene_env = std::getenv("JPOV_SHOT_SCENE");
+    const bool shot_lab = (scene_env != nullptr && std::strcmp(scene_env, "lab") == 0);
+    jpov_skylight::SkylightApp app(cfg);
+    app.SetShowPanel(false);
+    if (shot_lab) {
+        app.SetOceanLab(true);
+    } else {
+        app.SetWaterScene(true);
+    }
+    app.Init();
+    // 折射的两个硬上限（米 / 屏幕像素）：缺省 10 / 32，可用环境变量覆盖做 A/B。
+    if (const char* v = std::getenv("JPOV_REFR_MAX_PATH_M")) {
+        app.SetWaterRefractionMaxPathM(std::strtof(v, nullptr));
+    }
+    if (const char* v = std::getenv("JPOV_REFR_MAX_OFFSET_PX")) {
+        app.SetWaterRefractionMaxOffsetPx(std::strtof(v, nullptr));
+    }
+    InstallScene(app);
+    InstallModels(app);
+    InstallPerson(app);
+    app.BuildWaterPeople();
+    app.SetWaterMedium(true);
+    if (!shot_lab) {
+        app.SetSlabDepth(envf("JPOV_SHOT_SLAB", 1.70f));
+    }
+    app.SetWaterWaves(true);
+    app.SetWaterWaveTime(envf("JPOV_SHOT_T", 5.21f));
+    app.SetWaterWaveAmplitudeScale(envf("JPOV_SHOT_AMP", 1.0f));
+
+    app.SetWaterWaveDisplacement(true);
+
+    const double kPi = 3.14159265358979323846;
+    app.view_ = jpov_viewer::DefaultView();
+    app.view_.phi   = envf("JPOV_SHOT_PHI", 19.0234f) * kPi / 180.0;
+    app.view_.theta = envf("JPOV_SHOT_THETA", 39.7212f) * kPi / 180.0;
+    app.view_.R     = envf("JPOV_SHOT_R", 13.0f);
+
+    jpov::WindowInfo winfo;
+    winfo.width  = static_cast<float>(shot_w);
+    winfo.height = static_cast<float>(shot_h);
+    jpov::InputSnapshot input{};
+    auto shot = [&](const char* name) {
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                    (out_dir + "/" + name + ".png").c_str());
+    };
+
+    app.SetWaterRefraction(false);
+    shot("00_off");
+    app.SetWaterRefraction(true);
+    app.SetWaterRefractionScale(envf("JPOV_SHOT_SCALE", 1.0f));
+    app.SetWaterRefractionSeamFade(false);
+    app.SetWaterRefractionSmoothMode(1);
+    app.SetWaterRefractionGaussSigma(2.0f);
+    shot("01_on_gauss2");
+    app.SetWaterRefractionSmoothMode(0);
+    shot("02_on_nosmooth");
+    app.SetWaterRefractionSmoothMode(2);
+    app.SetWaterRefractionMaxGap(2.0f);
+    shot("03_on_gap2");
+    // 跨轮廓 clamp（uSeamFade）：高斯之后打开，看能不能压掉轮廓处的拉丝
+    app.SetWaterRefractionSmoothMode(1);
+    app.SetWaterRefractionGaussSigma(2.0f);
+    app.SetWaterRefractionSeamFade(true);
+    shot("05_gauss2_seam");
+    app.SetWaterRefractionSmoothMode(0);
+    shot("06_nosmooth_seam");
+    app.SetWaterRefractionSeamFade(false);
+    app.SetWaterRefractionSmoothMode(1);
+    app.SetWaterRefractionMaskDebug(true);
+    shot("04_on_gap2_maskdbg");
+    app.SetWaterRefractionMaskDebug(false);
+    app.SetWaterRefraction(false);
+    app.Finalize();
+    LOG(INFO) << "shot captured to " << out_dir;
+    return 0;
+}
+
+// 背景 / mask 对照拍摄（Danis 2026-12-10）：「按 mask 把水上像素从原始背景里扣掉」，
+// 用来判断异常颜色是背景自己带的有，还是折射采样造成的。
+// 环境变量同 --capture-shot（JPOV_SHOT_PHI/THETA/R/T/AMP/SLAB/SCALE）。
+// 输出三张：bg_in_mask（只留 mask 内）/ bg_knockout_mask（扣掉 mask 内）/ bg_all（全背景）。
+// 用法：jpov_skylight_viewer --capture-bgmask <out_dir>
+int RunCaptureBgMask(const std::string& out_dir) {
+    auto envf = [](const char* k, float d) {
+        const char* v = std::getenv(k);
+        return v != nullptr ? std::strtof(v, nullptr) : d;
+    };
+    auto set_env = [](const char* k, const char* v) {
+#ifdef _WIN32
+        _putenv_s(k, v);
+#else
+        setenv(k, v, 1);
+#endif
+    };
+    JPOV::Config cfg;
+    cfg.title = "JPOV — 背景/mask 对照（headless）";
+    cfg.width  = jpov_skylight::kViewerWidth;
+    cfg.height = jpov_skylight::kViewerHeight;
+    cfg.headless = true;
+    cfg.fonts = {
+        {"fonts/NotoSansCJK-Regular.ttc", 0, jpov::kFontBuiltinCJK},
+        {"fonts/DejaVuSans.ttf",            0, jpov::kFontBuiltinLatin},
+    };
+
+    jpov_skylight::SkylightApp app(cfg);
+    app.SetShowPanel(false);
+    app.SetWaterScene(true);
+    app.Init();
+    InstallScene(app);
+    InstallModels(app);
+    InstallPerson(app);
+    app.BuildWaterPeople();
+    app.SetWaterMedium(true);
+    app.SetSlabDepth(envf("JPOV_SHOT_SLAB", 1.70f));
+    app.SetWaterWaves(true);
+    app.SetWaterWaveTime(envf("JPOV_SHOT_T", 5.21f));
+    app.SetWaterWaveAmplitudeScale(envf("JPOV_SHOT_AMP", 1.0f));
+    app.SetWaterWaveDisplacement(true);
+
+    const double kPi = 3.14159265358979323846;
+    app.view_ = jpov_viewer::DefaultView();
+    app.view_.phi   = envf("JPOV_SHOT_PHI", 19.0234f) * kPi / 180.0;
+    app.view_.theta = envf("JPOV_SHOT_THETA", 39.7212f) * kPi / 180.0;
+    app.view_.R     = envf("JPOV_SHOT_R", 13.0f);
+
+    jpov::WindowInfo winfo;
+    winfo.width  = jpov_skylight::kViewerWidth;
+    winfo.height = jpov_skylight::kViewerHeight;
+    jpov::InputSnapshot input{};
+    auto shot = [&](const char* name) {
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                    (out_dir + "/" + name + ".png").c_str());
+    };
+
+    app.SetWaterRefraction(true);
+    app.SetWaterRefractionScale(envf("JPOV_SHOT_SCALE", 3.0f));
+    app.SetWaterRefractionSeamFade(false);
+    app.SetWaterRefractionSmoothMode(1);
+    app.SetWaterRefractionGaussSigma(2.0f);
+    app.SetWaterRefractionMaskDebug(true);
+
+    set_env("JPOV_DBG_BG_MASK", "1");   // 只留 mask 内（水面下的背景）
+    shot("bg_in_mask");
+    set_env("JPOV_DBG_BG_MASK", "2");   // 扣掉 mask 内（字面意义的「扣掉水上像素」）
+    shot("bg_knockout_mask");
+    set_env("JPOV_DBG_BG_MASK", "3");   // 对照组：整张背景
+    shot("bg_all");
+    set_env("JPOV_DBG_BG_MASK", "4");   // 扭曲之后、合成之前（mask 内）
+    shot("warp_in_mask");
+    set_env("JPOV_DBG_BG_MASK", "5");   // 扭曲之后、合成之前（整帧）
+    shot("warp_all");
+    set_env("JPOV_DBG_BG_MASK", "");
+
+    app.SetWaterRefractionMaskDebug(false);
+    app.SetWaterRefraction(false);
+    app.Finalize();
+    LOG(INFO) << "bg/mask capture to " << out_dir;
+    return 0;
+}
+
+// 面板截图（场景 3）：确认「水下折射 / 保连续」这些控件确实画在面板里、没出屏。
+// 用法：jpov_skylight_viewer --capture-refraction-ui <out_dir>
+int RunCaptureRefractionUI(const std::string& out_dir) {
+    JPOV::Config cfg;
+    cfg.title = "JPOV — 水下折射面板（headless）";
+    cfg.width  = jpov_skylight::kViewerWidth;
+    cfg.height = jpov_skylight::kViewerHeight;
+    cfg.headless = true;
+    cfg.fonts = {
+        {"fonts/NotoSansCJK-Regular.ttc", 0, jpov::kFontBuiltinCJK},
+        {"fonts/DejaVuSans.ttf",            0, jpov::kFontBuiltinLatin},
+    };
+    jpov_skylight::SkylightApp app(cfg);
+    app.SetShowPanel(true);   // 连面板一起拍
+    app.SetWaterScene(true);
+    app.Init();
+    InstallScene(app);
+    InstallModels(app);
+    InstallPerson(app);
+    app.BuildWaterPeople();
+    app.view_ = jpov_viewer::DefaultView();
+    app.view_.phi   = 0.62;
+    app.view_.theta = 0.6;
+    app.view_.R     = 26.0;
+    app.deg_.turbidity       = jpov_skylight::kTurbidityDef;
+    app.deg_.sun_elev_deg    = 45.0f;
+    app.deg_.sun_azim_deg    = 40.0f;
+    app.SetWaterMedium(true);
+    app.SetSlabDepth(5.0f);
+    app.SetWaterWaves(true);
+    app.SetWaterWaveTime(6.0f);
+    app.SetWaterRefraction(true);
+    app.SetWaterRefractionScale(2.0f);
+
+    jpov::WindowInfo winfo;
+    winfo.width  = jpov_skylight::kViewerWidth;
+    winfo.height = jpov_skylight::kViewerHeight;
+    jpov::InputSnapshot input{};
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                (out_dir + "/refr_ui.png").c_str());
+    LOG(INFO) << "refraction UI captured to " << out_dir;
+    app.Finalize();
+    return 0;
+}
+
 // 贴图坏点 A/B 拍摄（场景 6）：把一张真实照片贴在正对相机的 quad 上，注入椒盐坏点，
 // 同一张坏点图分别「关 / 开」LUT ⇒ 能直接看出修掉了什么、以及有没有误杀结构。
 //
@@ -2696,6 +3082,11 @@ int main(int argc, char** argv) {
     std::string camera_cross_out_dir;
     std::string sky_refract_out_dir;
     std::string water_ssr_out_dir;   // --capture-water-ssr：水皮 SSR 的 A/B（场景 4）
+    std::string refraction_mask_out_dir;   // --capture-refraction-mask：mask 黄色叠加（场景 3）
+    std::string capture_shot_out_dir;      // --capture-shot：单机位（env 给机位/波幅/时刻）
+    std::string capture_bgmask_out_dir;    // --capture-bgmask：背景按 mask 保留/扣掉
+    std::string refraction_out_dir;        // --capture-refraction：折射 A/B（场景 3）
+    std::string refraction_ui_out_dir;     // --capture-refraction-ui：面板截图（场景 3）
     std::string ocean_lab_out_dir;
     std::string ocean_lab_ui_out_dir;
     bool start_ocean_lab = false;   // --ocean-lab：直接进海面选型场（交互）
@@ -2785,6 +3176,16 @@ int main(int argc, char** argv) {
             ocean_lab_out_dir = argv[i + 1];
         } else if (std::strcmp(argv[i], "--capture-water-ssr") == 0 && i + 1 < argc) {
             water_ssr_out_dir = argv[i + 1];
+        } else if (std::strcmp(argv[i], "--capture-refraction-mask") == 0 && i + 1 < argc) {
+            refraction_mask_out_dir = argv[i + 1];
+        } else if (std::strcmp(argv[i], "--capture-shot") == 0 && i + 1 < argc) {
+            capture_shot_out_dir = argv[i + 1];
+        } else if (std::strcmp(argv[i], "--capture-bgmask") == 0 && i + 1 < argc) {
+            capture_bgmask_out_dir = argv[i + 1];
+        } else if (std::strcmp(argv[i], "--capture-refraction") == 0 && i + 1 < argc) {
+            refraction_out_dir = argv[i + 1];
+        } else if (std::strcmp(argv[i], "--capture-refraction-ui") == 0 && i + 1 < argc) {
+            refraction_ui_out_dir = argv[i + 1];
         } else if (std::strcmp(argv[i], "--capture-ocean-lab-ui") == 0 && i + 1 < argc) {
             ocean_lab_ui_out_dir = argv[i + 1];
         } else if (std::strcmp(argv[i], "--ocean-config") == 0 && i + 1 < argc) {
@@ -2823,6 +3224,21 @@ int main(int argc, char** argv) {
     }
     if (!env_out_dir.empty()) {
         return RunCaptureEnv(env_out_dir);
+    }
+    if (!refraction_ui_out_dir.empty()) {
+        return RunCaptureRefractionUI(refraction_ui_out_dir);
+    }
+    if (!capture_shot_out_dir.empty()) {
+        return RunCaptureShot(capture_shot_out_dir);
+    }
+    if (!capture_bgmask_out_dir.empty()) {
+        return RunCaptureBgMask(capture_bgmask_out_dir);
+    }
+    if (!refraction_out_dir.empty()) {
+        return RunCaptureRefraction(refraction_out_dir);
+    }
+    if (!refraction_mask_out_dir.empty()) {
+        return RunCaptureRefractionMask(refraction_mask_out_dir);
     }
     if (!water_ssr_out_dir.empty()) {
         WaterSsrCaptureOpts opt;

@@ -1164,6 +1164,35 @@ struct WaterCommand {
     // 用途：把「水皮 / 介质 / 天球」拆开看对齐（地平线归谁、Snell 窗归谁）。
     bool skin = true;
 
+    // 实验：折射「参与扭曲」mask 的黄色调试叠加（合成之后画在半透明层上）。
+    // 只影响画面显示，不改变任何采样与合成结果；默认 false（零回归）。
+    bool refraction_mask_debug = false;
+
+    // 实验：水下背景折射（水面法线扰动的一阶导数模型，Danis 2026-12-08）。
+    // 只用**水皮法线**（背景按水平面，不读背景法线）；只在相机在水上、水皮 V2 时生效。
+    bool refraction = false;
+    // 整体强度倍率（1 = 物理量；0 = 关）。
+    float refraction_scale = 1.0f;
+    // 保连续（位移场空间平滑）：0 = 关；1 = 高斯；2 = 硬限幅（相邻像素差 ≤ max_gap）。
+    int refraction_smooth_mode = 1;   // 默认高斯（Danis 2026-12-09：换掉抗折叠）
+    // 高斯 σ（像素）。越大位移场越平（0.35 起生效）。
+    float refraction_gauss_sigma_px = 2.0f;
+    // 硬限幅：本像素位移与本像素 4 邻均值之差的上限（像素）。
+    float refraction_max_gap_px = 2.0f;
+    // 折射扭曲的两个硬上限（同时生效）：
+    //   ① refraction_max_path_m：水皮交点 → 背景点的那段光程 l_view 的上限（米）。
+    //      far 背景（solid_z≈远平面）按此值计。推荐 10 m（潜水范围足够）。
+    //   ② refraction_max_offset_px：位移向量的像素长度上限（屏幕像素）。兜住 far /
+    //      极端斜率导致的几十像素离群值，同时约束 warp 线搜索（逐纹素 DDA）的步数。
+    //      推荐 32 px（≈1280×720 短边 4.4%）。
+    // 量纲分别是**米 / 像素**；开启 refraction 时两者都必须 > 0（不做隐藏默认，误用 CHECK）。
+    float refraction_max_path_m = 0.0f;
+    float refraction_max_offset_px = 0.0f;
+    // 跨轮廓淡出（1 = 开）：沿位移路径检测到深度断裂（另一张表面）时，把位移
+    // 截断在断裂之前，保证「一个物体最多变形、不会分身」。判据用 1/z_view 的
+    // 离群步长，与视角/距离/场景尺度无关。默认开。
+    bool refraction_seam_fade = false;
+
     // 水的折射率。用于菲涅尔、全内反射临界角、太阳折射方向、界面增益。
     // 物理值：1.333（20°C 纯水）。取值必须 >= 1（1.0 = 无界面/调试值：不折弯、不反射）。
     float ior = 1.333f;
