@@ -383,7 +383,13 @@ void PruneCrashArchives(const std::string& path) {
             name.compare(name.size() - 4, 4, ".log") != 0) {
             continue;
         }
-        archives.emplace_back(fs::last_write_time(it->path(), ec), it->path());
+        // 单条取时间失败不影响其它条（共用 ec 会让整个目录扫描提前中止）。
+        std::error_code time_ec;
+        const auto mtime = fs::last_write_time(it->path(), time_ec);
+        if (time_ec) {
+            continue;
+        }
+        archives.emplace_back(mtime, it->path());
     }
     if (static_cast<int>(archives.size()) <= kMaxCrashArchives) {
         return;
@@ -427,9 +433,13 @@ void ArchivePreviousLogIfCrashed(const std::string& path) {
         dest = path + ".crash." + CrashArchiveTimestamp(when) + "-" + std::to_string(i) + ".log";
     }
     fs::rename(path, dest, ec);
-    if (!ec) {
-        PruneCrashArchives(path);
+    if (ec) {
+        // 改名失败时旧日志会在下一次打开时被截断（现场丢失），至少留个提示。
+        LOG(WARNING) << "崩溃日志归档失败：" << path << " -> " << dest << " (" << ec.message()
+                     << ")";
+        return;
     }
+    PruneCrashArchives(path);
 }
 
 // 打开日志并接管 stderr。返回实际路径（失败返回空串）。
