@@ -198,6 +198,11 @@ void WaterRefractionWarpMask::Draw(unsigned int water_reveal_tex,
     glUniform1f(shader_mgr_->GetUniform(prog_, "uFar"), cam.far);
     glUniform1f(shader_mgr_->GetUniform(prog_, "uTanHalfFov"), tan_half_fov);
     glUniform1f(shader_mgr_->GetUniform(prog_, "uAspect"), aspect);
+    // 这两个以前漏传（默认 0）：y_solid 的「实心点是否在水面以下」判据会用到相机 y 与水位，
+    // 漏传等于把相机当成在水面原点 ⇒ 水线附近的 mask 判反。P8 review 2026-12-11 修。
+    glUniform3f(shader_mgr_->GetUniform(prog_, "uCamPos"),
+                cam.position.x(), cam.position.y(), cam.position.z());
+    glUniform1f(shader_mgr_->GetUniform(prog_, "uLevelY"), level_y);
     glDrawArrays(GL_TRIANGLES, 0, 3);
     glUseProgram(0);
 

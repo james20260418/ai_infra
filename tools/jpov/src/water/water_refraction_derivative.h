@@ -43,14 +43,15 @@
 // 求交 + 投影」的暴力解对拍：tilt ≤ 0.5° 相对误差 < 0.5%，1° < 1.5%（差值 O(ε²)）。
 //
 // ⚠️ 模型假设：① 水面平整是基准；② 水下背景按水平面处理；③ 只保留一阶项。
-// ⚠️ **2026-12-09 起，渲染不再消费本模型**：Danis 拍板先换 PNO（Pixel Normal Offset，
-//    见 water_skin_v2_shader.h 的 RefractionOffsetPx()）——位移 ∝ 水下光程与掠射角，
-//    换视角就涨到几十上百像素，是「不保稳」的根源。本文件保留为物理参考 + 单测，
-//    不是当前 GLSL 的同源实现（两者已经不同）。
+// ⚠️ **2026-12-10 起渲染重新消费本模型**（PNO 版本试了两轮后回退，commit 381f83c6）：
+//    water_skin_v2_shader.h 的 RefractionOffsetPx() 就是这里的 GLSL 版（含 10 m 光程
+//    上限与 32 px 位移上限两个夹断）。**改一处必须改另一处**，并由
+//    test/water:water_refraction_derivative_test 与暴力解对拍兜底。
 
 #ifndef JPOV_SRC_WATER_WATER_REFRACTION_DERIVATIVE_H_
 #define JPOV_SRC_WATER_WATER_REFRACTION_DERIVATIVE_H_
 
+#include <algorithm>
 #include <cmath>
 
 #include "tools/jpov/interface/geom.h"
@@ -69,7 +70,11 @@ struct WaterRefractionDerivInput {
     float water_t = 0.0f;                       // 相机到水面点的射线参数（米）
     float water_z = 0.0f;                       // 水面点的视轴深度（米）
     float solid_z = 0.0f;                       // 该像素水下实心背景的视轴深度（米）
-    bool has_solid = false;                     // false = 背景是天空（无可采样的水下实心）
+    bool has_solid = false;                     // false = 背景是天空（GLSL 侧按 uFar 计）
+    float sky_solid_z = 0.0f;                   // !has_solid 时当作实心的深度（GLSL: uFar；<=0 = 不参与）
+    // 两个夹断，与 GLSL 的 uRefrMaxPathM / uRefrMaxOffsetPx 同义（>0 才生效）。
+    float max_path_m = 0.0f;                    // 光程上限（米）
+    float max_offset_px = 0.0f;                 // 位移像素上限
 };
 
 struct WaterRefractionDerivResult {
@@ -109,11 +114,17 @@ inline WaterRefractionDerivResult ComputeWaterRefractionOffsetPx(
     if (!(fwd_dot > 1.0e-4f)) {
         return out;
     }
-    if (!in.has_solid || !(in.solid_z > in.water_z)) {
-        return out;   // 背景是天空 / 水面在背景之后：没有「透过水看到的水下实心」
+    // 背景是天空（far）时按 sky_solid_z 计（GLSL 侧是 uFar）——与「far 一视同仁」一致。
+    const float solid_z = in.has_solid ? in.solid_z : in.sky_solid_z;
+    if (!(solid_z > in.water_z)) {
+        return out;   // 无实心（sky_solid_z 未给）/ 水面在背景之后
     }
     // ③ 水下折射光程 + 沿水平池底的滑移。
-    const float l_view = (in.solid_z - in.water_z) / fwd_dot;
+    //    光程上限与 GLSL 同义：far 背景不会把位移放大到几十上百像素。
+    float l_view = (solid_z - in.water_z) / fwd_dot;
+    if (in.max_path_m > 0.0f) {
+        l_view = std::min(l_view, in.max_path_m);
+    }
     const float s0 = l_view * (c_i / c_t);
     const Vec3f dq = (dt + t0 * (dt.Dot(up) / c_t)) * s0;
 
@@ -130,6 +141,15 @@ inline WaterRefractionDerivResult ComputeWaterRefractionOffsetPx(
     const float dq_fwd = dq.Dot(in.cam_fwd);
     out.x_px = f_px * (dq.Dot(in.cam_right) - ndc_x * tan_h * in.aspect * dq_fwd) / z_q;
     out.y_px = f_px * (dq.Dot(in.cam_up) - ndc_y * tan_h * dq_fwd) / z_q;
+    // 位移像素上限（方向不变），与 GLSL uRefrMaxOffsetPx 同义。
+    if (in.max_offset_px > 0.0f) {
+        const float m = std::sqrt(out.x_px * out.x_px + out.y_px * out.y_px);
+        if (m > in.max_offset_px) {
+            const float s = in.max_offset_px / m;
+            out.x_px *= s;
+            out.y_px *= s;
+        }
+    }
     out.valid = true;
     return out;
 }

@@ -250,19 +250,32 @@ vec4 SampleMaskedColorDepth(vec2 pos_px, ivec2 fallback_cell) {
     float w[4] = float[4]((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y),
                           (1.0 - f.x) * f.y, f.x * f.y);
     ivec2 o[4] = ivec2[4](ivec2(0, 0), ivec2(1, 0), ivec2(0, 1), ivec2(1, 1));
+    // 先取 4 个 mask tap 判定资格（内点占绝大多数）。
+    ivec2 tap[4];
+    bool ok[4];
+    for (int i = 0; i < 4; ++i) {
+        tap[i] = base + o[i];
+        ok[i] = MaskTexel(tap[i], size);
+    }
+    // 快路径：4 tap 全在 mask 内 ⇒ 颜色用一次双线性（与逐 tap 加权和等价，省 3 次
+    // color fetch）；深度仍逐 tap（深度纹理是 NEAREST，双线性会改变语义）。
+    if (ok[0] && ok[1] && ok[2] && ok[3]) {
+        vec3 rgb = texture(uBgColor, pos_px / vec2(size)).rgb;
+        float z = texelFetch(uBgDepth, tap[0], 0).r * w[0] +
+                  texelFetch(uBgDepth, tap[1], 0).r * w[1] +
+                  texelFetch(uBgDepth, tap[2], 0).r * w[2] +
+                  texelFetch(uBgDepth, tap[3], 0).r * w[3];
+        return vec4(rgb, z);        // 4 个权重之和 = 1
+    }
     vec3 rgb = vec3(0.0);
     float z = 0.0;
     float wsum = 0.0;
     for (int i = 0; i < 4; ++i) {
-        if (w[i] <= 0.0) {
-            continue;
-        }
-        ivec2 c = base + o[i];
-        if (!MaskTexel(c, size)) {
+        if (w[i] <= 0.0 || !ok[i]) {
             continue;               // 非 mask tap：连颜色都不访问
         }
-        rgb += texelFetch(uBgColor, c, 0).rgb * w[i];
-        z += texelFetch(uBgDepth, c, 0).r * w[i];
+        rgb += texelFetch(uBgColor, tap[i], 0).rgb * w[i];
+        z += texelFetch(uBgDepth, tap[i], 0).r * w[i];
         wsum += w[i];
     }
     if (wsum <= 1.0e-5) {
@@ -410,6 +423,15 @@ void WaterRefractionWarp::Draw(unsigned int bg_color_tex, unsigned int bg_depth_
     CHECK_NE(warp_mask_tex, 0u);
     CHECK_GT(w, 0);
     CHECK_GT(h, 0);
+    // 参数契约（P8 review 2026-12-11 补）：smooth_mode 只有 0/1/2；seam fade 的
+    // 判据里有 w0/uFocalPx，focal_px 必须为正；near/far 必须构成有效裁剪范围。
+    CHECK_GE(smooth_mode, 0);
+    CHECK_LE(smooth_mode, 2);
+    CHECK_GE(gauss_sigma_px, 0.0f);
+    CHECK_GE(max_gap_px, 0.0f);
+    CHECK_GT(focal_px, 0.0f) << "focal_px 必须 > 0（= 0.5*h/tan(fov/2)）";
+    CHECK_GT(near_plane, 0.0f);
+    CHECK_GT(far_plane, near_plane);
 
     const GLboolean prev_blend = glIsEnabled(GL_BLEND);
     const GLboolean prev_depth = glIsEnabled(GL_DEPTH_TEST);

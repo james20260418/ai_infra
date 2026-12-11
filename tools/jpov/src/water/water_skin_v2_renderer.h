@@ -117,7 +117,8 @@ public:
     // 未 Begin / 没画过内容时返回的层 invalid()。
     TransparentLayer layer() const;
 
-    // 本帧水皮的背景折射查找附件（RGBA16F：xy = 目标 uv，z = 有效）。
+    // 本帧水皮的背景折射查找附件（RGBA16F：xy = **像素偏移**（warp 趟除以 uViewport
+    // 换成 uv），z = 有效位，w 预留）。
     // 只在相机在水上时由生产趟写入；水下/调试趟保持 clear 的 (-1,-1)。
     unsigned int refraction_tex() const;
 

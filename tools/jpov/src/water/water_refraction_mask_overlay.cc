@@ -88,6 +88,16 @@ void WaterRefractionMaskOverlay::Draw(unsigned int mask_tex, int w, int h) {
     glActiveTexture(GL_TEXTURE0);
     glGetIntegerv(GL_TEXTURE_BINDING_2D, &prev_bind);
 
+    // blend func 也要保存/恢复：后面的 OIT / 合成趟用的是别的方程（ONE/ONE 等），
+    // 只恢复 enable 位不改 func 会污染后续 pass（P8 review 2026-12-11 修）。
+    // ⚠️ 不用 glBlendFuncSeparate / GL_BLEND_SRC_RGB：MinGW 的 gl_loader 没有它们
+    //（仓库既有约定，见 fog_composite_renderer.h）。这里只用 glBlendFunc 的
+    // GL_BLEND_SRC / GL_BLEND_DST（GL 1.0，跨平台）。
+    GLint prev_src = GL_ONE;
+    GLint prev_dst = GL_ZERO;
+    glGetIntegerv(GL_BLEND_SRC, &prev_src);
+    glGetIntegerv(GL_BLEND_DST, &prev_dst);
+
     glViewport(0, 0, w, h);
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -103,6 +113,7 @@ void WaterRefractionMaskOverlay::Draw(unsigned int mask_tex, int w, int h) {
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(prev_bind));
     glActiveTexture(static_cast<GLenum>(prev_active));
+    glBlendFunc(static_cast<GLenum>(prev_src), static_cast<GLenum>(prev_dst));
     if (prev_blend != 0) glEnable(GL_BLEND); else glDisable(GL_BLEND);
     if (prev_depth != 0) glEnable(GL_DEPTH_TEST); else glDisable(GL_DEPTH_TEST);
     if (prev_cull != 0) glEnable(GL_CULL_FACE); else glDisable(GL_CULL_FACE);

@@ -221,6 +221,47 @@ TEST(WaterRefractionDerivativeTest, InvalidWithoutUnderwaterSolid) {
     EXPECT_FALSE(ComputeWaterRefractionOffsetPx(up_ray).valid);
 }
 
+// 两个夹断（与 GLSL uRefrMaxPathM / uRefrMaxOffsetPx 同义）：
+//   ① 光程上限 10 m：背景再深（或 far）位移也不再增长；
+//   ② 位移像素上限：|off| 严格 ≤ 上限。
+TEST(WaterRefractionDerivativeTest, ClampsMatchGlslContract) {
+    Rig rig(Vec3f(0.2f, -0.45f, -0.87f));
+    const Vec3f n = rig.TiltedNormal(1.0f, 30.0f);
+
+    WaterRefractionDerivInput in = rig.MakeInput(n);
+    const WaterRefractionDerivResult base = ComputeWaterRefractionOffsetPx(in);
+    ASSERT_TRUE(base.valid);
+    const float base_len = std::sqrt(base.x_px * base.x_px + base.y_px * base.y_px);
+    ASSERT_GT(base_len, 1.0f);
+
+    // 光程上限：把背景推远 10 倍，不夹时会线性变大；夹到 10 m 后必须基本不变。
+    WaterRefractionDerivInput far_in = in;
+    far_in.solid_z = in.water_z + (in.solid_z - in.water_z) * 10.0f;
+    far_in.max_path_m = 10.0f;
+    const WaterRefractionDerivResult far_off = ComputeWaterRefractionOffsetPx(far_in);
+    ASSERT_TRUE(far_off.valid);
+    EXPECT_NEAR(far_off.x_px, base.x_px, 1.0f);
+    EXPECT_NEAR(far_off.y_px, base.y_px, 1.0f);
+
+    // 像素上限：把上限压到 8 px，长度必须 ≤ 8（含浮点余量）。
+    WaterRefractionDerivInput capped = in;
+    capped.max_offset_px = 8.0f;
+    const WaterRefractionDerivResult c = ComputeWaterRefractionOffsetPx(capped);
+    ASSERT_TRUE(c.valid);
+    EXPECT_LE(std::sqrt(c.x_px * c.x_px + c.y_px * c.y_px), 8.0f + 1.0e-4f);
+}
+
+// far 背景按 sky_solid_z 参与（与 GLSL 的 uFar 一致）。
+TEST(WaterRefractionDerivativeTest, FarBackgroundParticipatesViaSkyDepth) {
+    Rig rig(Vec3f(0.2f, -0.45f, -0.87f));
+    WaterRefractionDerivInput in = rig.MakeInput(Vec3f(0.0f, 1.0f, 0.0f));
+    in.has_solid = false;
+    in.sky_solid_z = 3000.0f;          // uFar
+    in.max_path_m = 10.0f;             // 与渲染默认一致
+    const WaterRefractionDerivResult r = ComputeWaterRefractionOffsetPx(in);
+    EXPECT_TRUE(r.valid);              // 旧行为：false（far 被排除）
+}
+
 }  // namespace
 }  // namespace water
 }  // namespace jpov

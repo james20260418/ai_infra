@@ -2434,6 +2434,13 @@ void Renderer::Render(const RenderCommandList& cmds,
                 // 折射强度（0 = 关）。只被水上支路的 RefractionOffsetPx() 消费。
                 wsi.refraction_scale =
                     cmds.water->refraction ? cmds.water->refraction_scale : 0.0f;
+                if (cmds.water->refraction && !cmds.water->waves.v2) {
+                    // 契约：折射只在 V2 水皮（att4 存在）时生效。V1 下静默无效会让人以为
+                    // 「开了没变化」，这里给一次警告（不 CHECK：V1 是合法的旧路径）。
+                    LOG_FIRST_N(WARNING, 1)
+                        << "WaterCommand::refraction 仅在 V2 水皮（waves.v2=true）下生效；"
+                           "当前 V1，折射已被忽略";
+                }
                 CHECK(!cmds.water->refraction ||
                       (cmds.water->refraction_max_path_m > 0.0f &&
                        cmds.water->refraction_max_offset_px > 0.0f))
