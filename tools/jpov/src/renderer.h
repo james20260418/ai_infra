@@ -197,11 +197,11 @@ private:
     unsigned int scene_depth_tex_hdr_ = 0;   // MRT #1（普通单采样 R32F 纹理）
     int fbo_hdr_w_ = 0, fbo_hdr_h_ = 0;
 
-    // 折射 mask（实验）：水皮 pass 之后、合成之前算；同一帧供调试叠加/warp 消费。
+    // 折射 mask：水皮 pass 之后、合成之前算；同一帧供 warp 做源/命中判定。
     unsigned int fbo_refr_warp_mask_ = 0, refr_warp_mask_tex_ = 0;
     int fbo_refr_warp_mask_w_ = 0, fbo_refr_warp_mask_h_ = 0;
 
-    // 折射 warp（实验）：背景拷贝（输入）+ 输出（color0 = 原 HDR 颜色纹理，
+    // 折射 warp：背景拷贝（输入）+ 输出（color0 = 原 HDR 颜色纹理，
     // color1 = 折射后的场景深度）。尺寸变化才重建。
     unsigned int fbo_hdr_bgcopy_ = 0, color_tex_hdr_bgcopy_ = 0;
     int fbo_hdr_bgcopy_w_ = 0, fbo_hdr_bgcopy_h_ = 0;
@@ -235,10 +235,10 @@ private:
     void EnsureOutputFBO(int w, int h);
     void Ensure3DFBO(int w, int h);
     void EnsureHDRFBO(int w, int h);
-    // 折射 mask（实验）：全分辨率 R16F，水皮覆盖 ∩ 水皮z < 实心z。尺寸变化才重建。
+    // 折射 mask：全分辨率 R16F，水皮覆盖 ∩ 水皮z < 实心z。尺寸变化才重建。
     void EnsureRefrWarpMask(int w, int h);
     void DestroyRefrWarpMask();
-    // 折射 warp（实验）：背景 HDR 拷贝 + 输出目标（color0 就地写回、color1 折射后深度）。
+    // 折射 warp：背景 HDR 拷贝 + 输出目标（color0 就地写回、color1 折射后深度）。
     void EnsureHdrBgCopy(int w, int h);
     void DestroyHdrBgCopy();
     void EnsureRefrWarp(int w, int h);
@@ -430,7 +430,7 @@ private:
     // V1 / V2 是**两份独立的 pass**，由 `WaterWaves::v2` 二选一（docs/jpov_water_skin_v2_design.md）。
     WaterSkinRenderer water_skin_renderer_;
     WaterSkinV2Renderer water_skin_v2_renderer_;
-    // 折射实验的两个全屏 pass（只产/画 mask，不改任何采样）。
+    // 折射的两个全屏 pass（产 mask / 重采样背景）。
     WaterRefractionWarpMask water_refraction_warp_mask_;
     WaterRefractionWarp water_refraction_warp_;
     ParticleRenderer particle_renderer_;

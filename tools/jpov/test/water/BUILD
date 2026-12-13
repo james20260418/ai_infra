@@ -1,6 +1,5 @@
 load("@rules_cc//cc:defs.bzl", "cc_test")
 
-# 水下折射「法线扰动导数」的 GL-free 单测：与暴力折射/求交/投影对拍。
 cc_test(
     name = "water_medium_math_test",
     srcs = ["water_medium_math_test.cc"],

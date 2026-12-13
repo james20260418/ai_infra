@@ -49,7 +49,7 @@ out float oMask;
 
 const float kBackgroundDepth = 0.999999;
 
-// 保守裕度（Danis：贴着阈值的像素不纳入扭曲）：
+// 保守裕度：贴着阈值的像素一律不纳入扭曲。
 //   绝对下限 2 cm，另加 0.1% 的相对量（按水皮深度缩放）。
 const float kMinMarginM = 0.02;
 // 实心点必须**在水面以下**才算水下实心（杜绝"水上 box 的像素被当成折射源"）。
@@ -198,8 +198,8 @@ void WaterRefractionWarpMask::Draw(unsigned int water_reveal_tex,
     glUniform1f(shader_mgr_->GetUniform(prog_, "uFar"), cam.far);
     glUniform1f(shader_mgr_->GetUniform(prog_, "uTanHalfFov"), tan_half_fov);
     glUniform1f(shader_mgr_->GetUniform(prog_, "uAspect"), aspect);
-    // 这两个以前漏传（默认 0）：y_solid 的「实心点是否在水面以下」判据会用到相机 y 与水位，
-    // 漏传等于把相机当成在水面原点 ⇒ 水线附近的 mask 判反。P8 review 2026-12-11 修。
+    // uCamPos / uLevelY：把实心点沿射线还原成世界 y，判断它是否在水面以下
+    //（水上物体的像素不能当折射源）。
     glUniform3f(shader_mgr_->GetUniform(prog_, "uCamPos"),
                 cam.position.x(), cam.position.y(), cam.position.z());
     glUniform1f(shader_mgr_->GetUniform(prog_, "uLevelY"), level_y);

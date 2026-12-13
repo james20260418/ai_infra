@@ -439,16 +439,12 @@ public:
     // 水皮 SSR 的整份配置（**独立**于实心场景的 ssr_；默认开，见 DefaultWaterSsrConfig）。
     jpov::SsrConfig water_ssr_ = jpov::DefaultWaterSsrConfig();
     // 水下背景折射（法线扰动的一阶导数模型）。scale = 1 ⇒ 物理量。
-    // MVP：位移场不做平滑/不做跨轮廓淡出，收边只靠 warp 的 texel DDA。
+    // 采样点的合法性由 warp 的逐纹素 DDA 保证（不会跨出水面）。
     bool water_refraction_on_ = false;
     float water_refraction_scale_ = 1.0f;
     // 两个硬上限（定稿值）：光程 10 m、位移 32 px。单位分别是米 / 屏幕像素。
     float water_refraction_max_path_m_ = 10.0f;
     float water_refraction_max_offset_px_ = 32.0f;
-    void SetWaterRefraction(bool on) { water_refraction_on_ = on; }
-    void SetWaterRefractionScale(float scale) { water_refraction_scale_ = scale; }
-    void SetWaterRefractionMaxPathM(float v) { water_refraction_max_path_m_ = v; }
-    void SetWaterRefractionMaxOffsetPx(float v) { water_refraction_max_offset_px_ = v; }
     // query 法线钳位开关（与 WaterCommand::ssr_clamp_normal_above_horizon 同义）
     bool water_ssr_clamp_normal_ = true;
     // 降采样倍率**只存 N（1..4）**，`resolution_scale = 1/N` 在唯一的消费点算。
@@ -1652,7 +1648,7 @@ private:
                                       std::atan(lab_readout_.rms_slope) * 57.29577951308232));
                     ui_.Text(buf, row(1, 15));
                 }
-                // ── 背景折射扭曲（定稿开关 + 两个硬上限，2026-12-11）──
+                // ── 背景折射扭曲（开关 + 强度 + 两个硬上限）──
                 // 语义见 interface/render_command.h 的 WaterCommand：
                 //   光程上限 10 m（水皮→背景点）；位移像素上限 32 px（兜住 far 离群值）。
                 ui_.Checkbox("水下折射扭曲", &water_refraction_on_, row(0, 17));
@@ -1779,7 +1775,7 @@ private:
                 ui_.Checkbox("波浪 真位移 (关=只改法线)", &water_waves_.displacement,
                              row(0, 13));
                 // 水下背景折射（水面法线扰动的一阶导数模型，只用**水皮法线**，
-                // 背景按水平面）。MVP：无平滑、无跨轮廓淡出。
+                // 背景按水平面）。
                 ui_.Checkbox("水下折射（法线导数）", &water_refraction_on_, row(0, 11));
                 ui_.SliderFloat("折射强度（1=物理量）", &water_refraction_scale_,
                                 row(0, 12), 0.0f, 4.0f, 2);

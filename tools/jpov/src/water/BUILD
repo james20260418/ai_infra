@@ -153,8 +153,7 @@ cc_library(
     linkstatic = 1,
 )
 
-# 折射「法线扰动导数」模型（GL-free）：水下背景采样偏移的一阶物理导数。
-# 与 water_skin_v2_shader.h 的 RefractionOffsetPx() 同源，由单测对拍暴力解。
+# 折射 warp：在原合成器之前把背景 HDR（颜色 + 深度）按水皮 att4 的像素偏移重采样一趟。
 cc_library(
     name = "water_refraction_warp",
     srcs = ["water_refraction_warp.cc"],
@@ -173,7 +172,7 @@ cc_library(
     }),
 )
 
-# 折射「参与扭曲」mask（实验）：水皮 WBO 覆盖/代表深度 × 实心场景深度 → 全分辨率 R16F。
+# 折射「参与扭曲」mask：水皮 WBO 覆盖/代表深度 × 实心场景深度 → 全分辨率 R16F。
 # 定义见头注释；只在**水皮 pass 之后、合成之前**跑（要读本帧水皮 WBO 输出）。
 cc_library(
     name = "water_refraction_warp_mask",
@@ -194,7 +193,7 @@ cc_library(
     }),
 )
 
-# 折射 mask 的调试叠加：把 mask>0 的水面像素涂成半透明黄色（HDR 目标，合成之后）。
+# 水下照明衰减（照明侧）：三个 PBR 主 pass + 条带天光共用的 GLSL 片段 + uniform 上传。
 cc_library(
     name = "water_underwater_shading",
     srcs = ["water_underwater_shading.cc"],

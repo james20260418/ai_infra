@@ -1164,17 +1164,17 @@ struct WaterCommand {
     // 用途：把「水皮 / 介质 / 天球」拆开看对齐（地平线归谁、Snell 窗归谁）。
     bool skin = true;
 
-    // 水下背景折射（水面法线扰动的一阶导数模型，Danis 2026-12-08）。
-    // 只用**水皮法线**（背景按水平面，不读背景法线）；只在相机在水上、水皮 V2 时生效。
-    // MVP 边界：位移场**不做空间平滑、不做跨轮廓淡出**，只靠 warp 趟的严格 texel DDA
-    // 把采样点限制在「参与扭曲」的 mask 内（见 src/water/water_refraction_warp.h）。
+    // 水下背景折射：按水面法线扰动的一阶导数，偏移「透过水面看到的背景」的采样点。
+    // 只用**水皮法线**（背景按水平面处理）；只在相机在水上、水皮 V2 时生效。
+    // 采样点始终限制在「参与扭曲」的 mask 内（warp 趟的逐纹素 DDA），
+    // 见 src/water/water_refraction_warp.h。
     bool refraction = false;
     // 整体强度倍率（1 = 物理量；0 = 关）。
     float refraction_scale = 1.0f;
     // 折射扭曲的两个硬上限（同时生效）：
     //   ① refraction_max_path_m：水皮交点 → 背景点的那段光程 l_view 的上限（米）。
-    //      far 背景（solid_z≈远平面）按此值计。推荐 10 m（潜水范围足够）。
-    //   ② refraction_max_offset_px：位移向量的像素长度上限（屏幕像素）。兜住 far /
+    //      远平面背景（天空）也按此值计。推荐 10 m（潜水范围足够）。
+    //   ② refraction_max_offset_px：位移向量的像素长度上限（屏幕像素）。兜住远平面 /
     //      极端斜率导致的几十像素离群值，同时约束 warp 线搜索（逐纹素 DDA）的步数。
     //      推荐 32 px（≈1280×720 短边 4.4%）。
     // 量纲分别是**米 / 像素**；0 = 不限制；开启 refraction 时两者都必须 > 0（误用 CHECK）。

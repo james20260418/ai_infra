@@ -38,7 +38,7 @@ public:
         float env_scale = 1.0f;             // 天光反射消费量（= EnvSpecular::sky_scale）
         float level_y = 0.0f;               // 水面世界高度（米）
         float ior = water::kWaterIorDefault;  // 水的折射率（> 0）
-        // ── 背景折射（**只有 V2 水上支路消费**；V1 的着色 program 不读这三个字段）──
+        // ── 背景折射（只有 V2 水上支路消费）──
         // 整体强度倍率（1 = 物理量；0 = 关）。
         float refraction_scale = 0.0f;
         // 两个夹断（0 = 不限制）：光程上限（米）/ 位移像素上限（屏幕像素）。

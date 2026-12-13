@@ -1058,10 +1058,10 @@ void Renderer::EnsureRefrWarpMask(int width, int height) {
     glBindTexture(GL_TEXTURE_2D, refr_warp_mask_tex_);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_R16F, width, height, 0,
                  GL_RED, GL_FLOAT, nullptr);
-    // LINEAR（不是 NEAREST）：mask 是 0/1 的资格图，但在 warp 里当门用 —— 边界上
-    // 线性插值把「扭 / 不扭」变成连续的过渡带，否则一条像素宽的硬边会把物体劈成两半。
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    // NEAREST：mask 是 0/1 的资格图，warp 趟用 texelFetch 逐纹素读（滤波参数不参与）；
+    // 资格必须按纹素判定，插值出「半个资格」没有意义。
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     glBindTexture(GL_TEXTURE_2D, 0);
@@ -2548,11 +2548,10 @@ void Renderer::Render(const RenderCommandList& cmds,
                 const GLenum mrt_w[2] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1};
                 glDrawBuffers(2, mrt_w);
 
-                // ── 折射扭曲 mask（2026-12-08 定义）────────────────────
+                // ── 折射扭曲 mask ──────────────────────────────────────
                 // mask = 水皮覆盖 ∩ 水皮z + 裕度 < 实心背景z（保守）。
                 // **必须**在本次水皮 pass 之后算（要读它本帧的 WBO 覆盖/代表深度），
-                // 所以它排在合成链路里、warp 之前。消费者：warp 的两道门
-                //（源像素 / 命中像素）。
+                // 所以它排在合成链路里、warp 之前；供 warp 做源像素/命中像素两道判定。
                 if (cmds.water->waves.v2 && !cam_underwater &&
                     cmds.water->refraction && cmds.water->refraction_scale != 0.0f) {
                     const TransparentLayer water_layer =
@@ -2591,7 +2590,7 @@ void Renderer::Render(const RenderCommandList& cmds,
                 // 与 object3d、水体介质同一份；不从 sky 推导。
                 const FogParams ff_params = cmds.fog.value_or(FogParams{});
 
-                // ── 背景折射 warp（实验）──────────────────────────────────────
+                // ── 背景折射 warp ─────────────────────────────────────────────
                 // 把背景 HDR（颜色 + 深度）按水皮 att4 的像素偏移重采样一趟，再交给原合成器。
                 // 差异只来自「背景采样位置」；mask 当源/命中的两道门。
                 const unsigned int refr_tex = water_skin_v2_renderer_.refraction_tex();
