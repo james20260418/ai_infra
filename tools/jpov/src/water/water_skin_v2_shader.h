@@ -441,7 +441,7 @@ uniform samplerCube uEnvCube;  // 天光探针（大气色，不含日月盘）
 // uRefrScale：整体强度旋钮（1 = 物理量，0 = 关）。
 // 返回：(offset_px.xy, valid)。valid = 0 ⇒ 本像素不偏移（天空 / 无水下实心 / 掠射）。
 uniform float uRefrScale;
-// 折射光程上限（米，>0）：水皮交点 → 背景点的距离 clamp 到此值。
+// 折射光程上限（米）：水皮交点 → 背景点的距离 clamp 到此值；**0 = 不限制**（与 CPU 参考同义）。
 // 用光程而不是像素：像素上限与相机距离耦合（拉远时世界尺度扭曲巨大），
 // 光程是场景尺度量。推荐 10 m（潜水范围足够）；far 背景也按此值计。
 uniform float uRefrMaxPathM;
@@ -485,7 +485,13 @@ vec3 RefractionOffsetPx(WaterSurfaceV2 s) {
     }
     // 光程上限：背景点到水皮的距离（沿视线）。far 背景（z=uFar）也走这里 ⇒
     // 远背景按「最多 10 m 的水下路径」处理，位移不会随相机拉远而变大。
-    float l_view = min((solid_z - water_z) / fwd_dot, uRefrMaxPathM);
+    // ⚠️ 必须写成「> 0 才夹」：这跟 CPU 参考（water_refraction_derivative.h）以及
+    //    uniform 注释里「0 = 不限制」是同一个契约。直接 min() 的话 0 会把光程夹成 0
+    //    ⇒ 位移恒 0，两份实现同输入不同输出。
+    float l_view = (solid_z - water_z) / fwd_dot;
+    if (uRefrMaxPathM > 0.0) {
+        l_view = min(l_view, uRefrMaxPathM);
+    }
 
     // 背景按**水平面**处理（Danis 2026-12-08：深度重建法向那一版实测更脏，已撤回）。
     // 记一笔量化结论：背景面真是 30° 斜壁 / 竖壁时，用水平法向的位移误差 18% / 38%

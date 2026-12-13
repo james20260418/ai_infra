@@ -1417,7 +1417,7 @@ private:
         // 水面/水位那两格直接画到屏幕外）。面板底对齐 ⇒ 行数必须 =「该面板最大行号 + 1」，
         // 多给的行变成顶部一片空白。
         // ⚠️ 改某个面板的 row 索引时，只需改对应的那个常量。
-        constexpr int kOceanLabPanelRows = 23;   // 场景4：row(0,0..21) + row(1,0..21)（22/23 行给折射参数）
+        constexpr int kOceanLabPanelRows = 23;   // 场景4：两列各 0..22（最底两行是折射参数）
         constexpr int kWaterPanelRows    = 17;   // 场景3：两列各 0..16（row(0,16) 短波风速）
         constexpr int kUnderwaterRows    = 10;   // 场景5：row(0,0..9)
         // 场景0/1/2/6：row(0,0..19) + row(1,0..15)；row(1,15) 是场景6 专用的坏点密度档

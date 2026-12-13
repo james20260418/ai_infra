@@ -43,10 +43,11 @@
 // 求交 + 投影」的暴力解对拍：tilt ≤ 0.5° 相对误差 < 0.5%，1° < 1.5%（差值 O(ε²)）。
 //
 // ⚠️ 模型假设：① 水面平整是基准；② 水下背景按水平面处理；③ 只保留一阶项。
-// ⚠️ **2026-12-10 起渲染重新消费本模型**（PNO 版本试了两轮后回退，commit 381f83c6）：
+// ⚠️ **2026-12-10 起渲染重新消费本模型**（之前两周试过「拿法线直接做视差偏移」的
+//    替代实现，实测更脏，已回退）：
 //    water_skin_v2_shader.h 的 RefractionOffsetPx() 就是这里的 GLSL 版（含 10 m 光程
-//    上限与 32 px 位移上限两个夹断）。**改一处必须改另一处**，并由
-//    test/water:water_refraction_derivative_test 与暴力解对拍兜底。
+//    上限与 32 px 位移上限两个夹断，两个夹断都是 **0 = 不限制**）。
+//    **改一处必须改另一处**，并由 test/water:water_refraction_derivative_test 与暴力解对拍兜底。
 
 #ifndef JPOV_SRC_WATER_WATER_REFRACTION_DERIVATIVE_H_
 #define JPOV_SRC_WATER_WATER_REFRACTION_DERIVATIVE_H_

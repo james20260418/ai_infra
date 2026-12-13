@@ -2736,7 +2736,7 @@ int RunCaptureRefraction(const std::string& out_dir) {
         }
         app.SetWaterRefractionMaxGap(2.0f);
         app.SetWaterRefractionSmoothMode(1);
-        // 平坦水面（波幅 0 ⇒ N 恒朝上）：PNO 位移必须恒为 0 ⇒ 开/关逐字节相同。
+        // 平坦水面（波幅 0 ⇒ N 恒朝上）：折射位移必须恒为 0 ⇒ 开/关逐字节相同。
         app.SetWaterWaveAmplitudeScale(0.0f);
         app.SetWaterRefraction(false);
         app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,

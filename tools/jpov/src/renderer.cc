@@ -745,6 +745,7 @@ void Renderer::DestroyHDRFBO() {
     DestroyRefrWarpMask();
     DestroyRefrWarp();
     DestroyHdrBgCopy();
+    DestroyHdrWarpCopy();   // 调试快照也挂在 fbo_hdr_ 的颜色纹理上，必须一起回收
     if (fbo_hdr_) {
         glDeleteFramebuffers(1, &fbo_hdr_);
         glDeleteTextures(1, &color_tex_hdr_);
@@ -2503,7 +2504,9 @@ void Renderer::Render(const RenderCommandList& cmds,
                     }
                     const WaterCsmShadow* water_csm_ptr =
                         water_csm.IsValid() ? &water_csm : nullptr;
-                    water_skin_v2_renderer_.Begin(fbo_3d_w, fbo_3d_h);
+                    water_skin_v2_renderer_.Begin(fbo_3d_w, fbo_3d_h,
+                                                  /*with_refraction=*/cmds.water->refraction &&
+                                                      !cam_underwater);
 
                     // ── 水皮 SSR（2026-11-27）──
                     // 三步固定顺序（少一步都会静默退化成纯探针）：
@@ -2602,7 +2605,8 @@ void Renderer::Render(const RenderCommandList& cmds,
                 // 所以它排在合成链路里、warp 之前。两个消费者：① 黄色调试叠加；
                 // ② 折射 warp 的两道门（源像素 / 命中像素）。
                 if (cmds.water->waves.v2 && !cam_underwater &&
-                    (cmds.water->refraction || cmds.water->refraction_mask_debug)) {
+                    (cmds.water->refraction_mask_debug ||
+                     (cmds.water->refraction && cmds.water->refraction_scale != 0.0f))) {
                     const TransparentLayer water_layer =
                         water_skin_v2_renderer_.layer();
                     if (water_layer.valid()) {
@@ -2645,6 +2649,7 @@ void Renderer::Render(const RenderCommandList& cmds,
                 const unsigned int refr_tex = water_skin_v2_renderer_.refraction_tex();
                 const bool water_refraction_on =
                     cmds.water.has_value() && cmds.water->refraction &&
+                    cmds.water->refraction_scale != 0.0f &&   // 强度 0 = 关（省掉整趟 warp）
                     water_layer_index >= 0 && refr_tex != 0u && refr_mask_ready;
                 if (water_refraction_on) {
                     EnsureHdrBgCopy(fbo_3d_w, fbo_3d_h);

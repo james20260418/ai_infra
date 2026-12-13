@@ -329,6 +329,12 @@ vec2 SmoothOffset(vec2 uv, vec2 off0) {
     if (n < 1.0) {
         return off0;   // 邻域没有有效位移 ⇒ 不限制（免得把边界凭空拉向 0）
     }
+    // 4 邻的 [nb−gap, nb+gap] 可能没有交集（位移场在这里本来就断开了，这正是这根
+    // 旋钮要处理的场合）。GLSL 的 clamp(x, lo, hi) 在 lo > hi 时结果未定义
+    //（Mesa 上会退化成 hi）⇒ 这种情况直接不限制，交给后面的 DDA 截断。
+    if (lo.x > hi.x || lo.y > hi.y) {
+        return off0;
+    }
     return clamp(off0, lo, hi);
 }
 

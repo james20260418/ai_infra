@@ -234,14 +234,35 @@ TEST(WaterRefractionDerivativeTest, ClampsMatchGlslContract) {
     const float base_len = std::sqrt(base.x_px * base.x_px + base.y_px * base.y_px);
     ASSERT_GT(base_len, 1.0f);
 
-    // 光程上限：把背景推远 10 倍，不夹时会线性变大；夹到 10 m 后必须基本不变。
+    // 光程上限：把背景推远 10 倍，不夹时会线性变大；夹到 10 m 后必须**等于**
+    // 「背景正好放在 10 m 光程处」的结果（下面用参考解卡，不是「接近 base」——
+    // base 本身已经是 11.1 m，拿它当基准只能在 1 px 内猜对，测不出 clamp 到底夹没夹）。
     WaterRefractionDerivInput far_in = in;
     far_in.solid_z = in.water_z + (in.solid_z - in.water_z) * 10.0f;
     far_in.max_path_m = 10.0f;
     const WaterRefractionDerivResult far_off = ComputeWaterRefractionOffsetPx(far_in);
     ASSERT_TRUE(far_off.valid);
-    EXPECT_NEAR(far_off.x_px, base.x_px, 1.0f);
-    EXPECT_NEAR(far_off.y_px, base.y_px, 1.0f);
+
+    WaterRefractionDerivInput ref = in;   // 参考：光程恰好 10 m，不夹也一样
+    ref.solid_z = in.water_z + 10.0f * in.ray.Dot(rig.fwd);
+    const WaterRefractionDerivResult ref_off = ComputeWaterRefractionOffsetPx(ref);
+    ASSERT_TRUE(ref_off.valid);
+    EXPECT_NEAR(far_off.x_px, ref_off.x_px, 1.0e-3f);
+    EXPECT_NEAR(far_off.y_px, ref_off.y_px, 1.0e-3f);
+
+    // 反向：不夹时它确实比夹住的大（证明上面那两条不是恒真）。
+    // 只卡 1.5 倍：像素偏移对光程本就**亚线性**（透视缩短，见
+    // PixelOffsetIsSublinearInPathLength），光程 11 倍只换来 ~2 倍像素偏移。
+    WaterRefractionDerivInput no_cap = far_in;
+    no_cap.max_path_m = 0.0f;
+    const WaterRefractionDerivResult no_cap_off = ComputeWaterRefractionOffsetPx(no_cap);
+    ASSERT_TRUE(no_cap_off.valid);
+    const float far_len = std::sqrt(far_off.x_px * far_off.x_px +
+                                    far_off.y_px * far_off.y_px);
+    const float no_cap_len = std::sqrt(no_cap_off.x_px * no_cap_off.x_px +
+                                       no_cap_off.y_px * no_cap_off.y_px);
+    EXPECT_GT(no_cap_len, 1.5f * far_len)
+        << "no_cap=" << no_cap_len << " capped=" << far_len;
 
     // 像素上限：把上限压到 8 px，长度必须 ≤ 8（含浮点余量）。
     WaterRefractionDerivInput capped = in;
@@ -249,6 +270,29 @@ TEST(WaterRefractionDerivativeTest, ClampsMatchGlslContract) {
     const WaterRefractionDerivResult c = ComputeWaterRefractionOffsetPx(capped);
     ASSERT_TRUE(c.valid);
     EXPECT_LE(std::sqrt(c.x_px * c.x_px + c.y_px * c.y_px), 8.0f + 1.0e-4f);
+}
+
+// 两个夹断的「0 = 不限制」语义（GLSL 侧已改成 `if (uRefrMaxPathM > 0.0)`，与这里同义）：
+// 0 绝不能把光程夹成 0（那会让位移恒 0），也不能清零像素上限。
+TEST(WaterRefractionDerivativeTest, ZeroClampMeansNoLimit) {
+    Rig rig(Vec3f(0.2f, -0.45f, -0.87f));
+    const Vec3f n = rig.TiltedNormal(1.0f, 30.0f);
+    WaterRefractionDerivInput in = rig.MakeInput(n);
+    // 深水：光程 11.1 m * 10 = 111 m，两个旋钮都开过才有意义。
+    in.solid_z = in.water_z + (in.solid_z - in.water_z) * 10.0f;
+    in.max_path_m = 0.0f;
+    in.max_offset_px = 0.0f;
+    const WaterRefractionDerivResult r = ComputeWaterRefractionOffsetPx(in);
+    ASSERT_TRUE(r.valid);
+    const float len = std::sqrt(r.x_px * r.x_px + r.y_px * r.y_px);
+    ASSERT_GT(len, 1.0f) << "0 被当成了「夹成 0」⇒ 位移没了";
+    // 与「明确给一个很宽松的上限」逐位一致（宽松到不触发 clamp）。
+    WaterRefractionDerivInput wide = in;
+    wide.max_path_m = 1.0e4f;
+    wide.max_offset_px = 1.0e4f;
+    const WaterRefractionDerivResult w = ComputeWaterRefractionOffsetPx(wide);
+    EXPECT_FLOAT_EQ(r.x_px, w.x_px);
+    EXPECT_FLOAT_EQ(r.y_px, w.y_px);
 }
 
 // far 背景按 sky_solid_z 参与（与 GLSL 的 uFar 一致）。

@@ -2,8 +2,9 @@
 //
 // 定位（Danis 2026-12-08 实验）：不新设合成器，也不改原合成器的 L/T/介质/层；
 // 在原合成器之前插一趟全屏 warp：
-//   · 水皮 pass 的 att4 给出「这一像素透过水面看到背景的哪个 uv」（-1 = 无效）；
-//     这个 uv 由 water_skin_v2_shader.h 的 RefractionOffsetPx() 按**法线扰动导数**
+//   · 水皮 pass 的 att4 给出「这一像素的背景采样要偏移多少**屏幕像素**」
+//     （xy = 偏移、z = 有效位；全 0 = 不偏移）；
+//   · 这个偏移由 water_skin_v2_shader.h 的 RefractionOffsetPx() 按**法线扰动导数**
 //     算出来（物理推导见 water_refraction_derivative.h）；
 //   · mask（water_refraction_warp_mask.h）给出「哪些像素有资格扭曲」：
 //     水皮覆盖 且 水皮z < 实心背景z（保守）；命中像素同样必须满足（否则采到的

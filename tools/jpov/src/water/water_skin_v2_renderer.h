@@ -94,8 +94,12 @@ public:
     void Finalize();
 
     // 建/清本帧的 WBO 目标（尺寸变化会重建）。不画东西。
+    // with_refraction：本帧要不要申请 att4（背景折射的像素偏移 + 有效位）。
+    //   默认 false —— 它会多分配一张全分辨率 RGBA16F，并让着色遍每像素写它
+    //   （+8 B/px 带宽）；折射没开时这份开销一分不省，所以必须**按需**申请。
+    //   false 时 refraction_tex() 返回 0，调用方的 warp 自动跳过。
     // Pre-condition: 已 Init；full_w/full_h > 0。
-    void Begin(int full_w, int full_h);
+    void Begin(int full_w, int full_h, bool with_refraction = false);
 
     // 画水面到 WBO 目标（只写层，不碰 HDR 颜色）。
     // Pre-condition: Begin 已调用；inputs.scene_depth_tex 非 0；
@@ -119,11 +123,12 @@ public:
 
     // 本帧水皮的背景折射查找附件（RGBA16F：xy = **像素偏移**（warp 趟除以 uViewport
     // 换成 uv），z = 有效位，w 预留）。
-    // 只在相机在水上时由生产趟写入；水下/调试趟保持 clear 的 (-1,-1)。
+    // 只有 Begin(with_refraction=true) 才有这张纹理；否则返回 0。
+    // 相机在水上时由生产趟写入；水下/调试趟写全 0（= 无效），clear 值也是全 0。
     unsigned int refraction_tex() const;
 
 private:
-    void EnsureTarget(int w, int h);
+    void EnsureTarget(int w, int h, bool with_refraction);
     // query 趟的三附件目标（R32F 深度 / RGBA16F 法线 / RGBA16F rough）。懒创建。
     void EnsureQueryTarget(int w, int h);
     void DestroyQueryTarget();

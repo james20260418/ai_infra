@@ -154,19 +154,19 @@ void WaterSkinV2Renderer::Finalize() {
     initialized_ = false;
 }
 
-void WaterSkinV2Renderer::EnsureTarget(int w, int h) {
+void WaterSkinV2Renderer::EnsureTarget(int w, int h, bool with_refraction) {
     // 与 V1 同一份 WBO 契约：1× 层、不含加法集、申请 depth 附件（att3）。
-    // att4 = 背景折射查找（uv + 有效位），见 water_skin_v2_shader.h 的
-    // RefractionOffsetPx()（水面法线扰动的一阶导数模型）。
+    // att4 = 背景折射查找（像素偏移 + 有效位），见 water_skin_v2_shader.h 的
+    // RefractionOffsetPx()。**只在本帧真要折射时才申请**（默认关闭 ⇒ 不付带宽）。
     wbo_.Ensure({w, h, /*with_additive=*/false, /*with_depth=*/true,
-                 /*linear_filter=*/false, /*with_refraction=*/true});
+                 /*linear_filter=*/false, /*with_refraction=*/with_refraction});
 }
 
-void WaterSkinV2Renderer::Begin(int full_w, int full_h) {
+void WaterSkinV2Renderer::Begin(int full_w, int full_h, bool with_refraction) {
     CHECK(initialized_) << "WaterSkinV2Renderer::Begin: 未 Init";
     CHECK_GT(full_w, 0) << "WaterSkinV2Renderer::Begin: full_w 必须 > 0";
     CHECK_GT(full_h, 0) << "WaterSkinV2Renderer::Begin: full_h 必须 > 0";
-    EnsureTarget(full_w, full_h);
+    EnsureTarget(full_w, full_h, with_refraction);
     wbo_.Clear();
     has_content_ = false;
 }
