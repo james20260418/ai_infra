@@ -28,6 +28,21 @@ namespace jpov {
 
 class WaterRefractionWarp {
 public:
+    // 位移场的三个「保观感」开关：都不影响采样正确性，只影响重影/撕裂。
+    // 三项可以单独开，用来定位是哪一种成因在起作用。
+    struct WarpOptions {
+        // 位移场高斯平滑 σ（像素）。0 = 关。相邻像素的偏移差过大时采样点会折叠。
+        float gauss_sigma_px = 0.0f;
+        // 相邻像素位移差的上限（像素）。0 = 关。单趟局部 Lipschitz 限制。
+        float max_gap_px = 0.0f;
+        // 跨轮廓淡出：位移遇到深度断裂（另一张表面）时截断在断裂之前。false = 关。
+        bool seam_fade = false;
+        // seam_fade 用的深度映射。focal_px = 0.5·视口高 / tan(fovY/2)。
+        float near_plane = 0.0f;
+        float far_plane = 0.0f;
+        float focal_px = 0.0f;
+    };
+
     WaterRefractionWarp() = default;
     ~WaterRefractionWarp();
     WaterRefractionWarp(const WaterRefractionWarp&) = delete;
@@ -41,9 +56,11 @@ public:
     // warp_mask_tex 是「参与扭曲」的 mask（R16F，与视口同尺寸；shader 用
     // texelFetch 读，纹理滤波参数对它无效）：源像素在 mask 外 ⇒ 不扭曲；
     // 命中点沿射线第一次越出 mask ⇒ 截断到该边界前的最大长度。
-    // Pre-condition: Init 已调用；四个纹理非 0；w/h 与目标视口一致。
+    // Pre-condition: Init 已调用；四个纹理非 0；w/h 与目标视口一致；
+    //               opt.seam_fade 时 near/far/focal_px 必须是有效值。
     void Draw(unsigned int bg_color_tex, unsigned int bg_depth_tex,
-              unsigned int refr_tex, unsigned int warp_mask_tex, int w, int h);
+              unsigned int refr_tex, unsigned int warp_mask_tex, int w, int h,
+              const WarpOptions& opt);
 
 private:
     ShaderManager* shader_mgr_ = nullptr;

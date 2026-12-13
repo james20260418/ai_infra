@@ -1171,6 +1171,13 @@ struct WaterCommand {
     bool refraction = false;
     // 整体强度倍率（1 = 物理量；0 = 关）。
     float refraction_scale = 1.0f;
+    // 位移场的三个「保观感」开关（都不影响正确性，只影响重影/撕裂；可单独开）：
+    //   ① 高斯平滑 σ（像素；0 = 关）：压平偏移场的梯度。
+    //   ② 相邻像素位移差上限（像素；0 = 关）：单趟局部 Lipschitz 限制。
+    //   ③ 跨轮廓淡出：位移遇到深度断裂（另一张表面）时截断在断裂之前。
+    float refraction_gauss_sigma_px = 2.0f;
+    float refraction_max_gap_px = 0.0f;
+    bool refraction_seam_fade = false;
     // 折射扭曲的两个硬上限（同时生效）：
     //   ① refraction_max_path_m：水皮交点 → 背景点的那段光程 l_view 的上限（米）。
     //      远平面背景（天空）也按此值计。推荐 10 m（潜水范围足够）。
