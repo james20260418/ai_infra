@@ -441,9 +441,10 @@ uniform samplerCube uEnvCube;  // 天光探针（大气色，不含日月盘）
 uniform float uRefrScale;
 // 折射光程上限（米）：水皮交点 → 背景点的距离 clamp 到此值；**0 = 不限制**。
 // 用光程而不是像素：像素上限与相机距离耦合（拉远时世界尺度扭曲巨大），
-// 光程是场景尺度量。推荐 10 m（潜水范围足够）；far 背景也按此值计。
+// 光程是场景尺度量。推荐 10 m（潜水范围足够）；远平面背景也按此值计。
 uniform float uRefrMaxPathM;
-// 位移像素上限（>0）：兜住 far / 极端斜率导致的几十像素离群值。推荐 32 px。
+// 位移像素上限（像素；0 = 不限制）：兜住远平面 / 极端斜率导致的几十像素离群值。
+// 推荐 32 px。
 uniform float uRefrMaxOffsetPx;
 
 vec3 RefractionOffsetPx(WaterSurfaceV2 s) {
