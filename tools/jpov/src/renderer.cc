@@ -9,7 +9,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
-#include <cstdlib>
 #include <cstring>
 #include <tuple>
 #include <unordered_map>
@@ -668,7 +667,6 @@ Renderer::~Renderer() {
     fog_renderer_.Finalize();
     fog_composite_.Finalize();
     water_refraction_warp_mask_.Finalize();
-    water_refraction_mask_overlay_.Finalize();
     water_refraction_warp_.Finalize();
     water_skin_renderer_.Finalize();
     water_skin_v2_renderer_.Finalize();
@@ -745,7 +743,6 @@ void Renderer::DestroyHDRFBO() {
     DestroyRefrWarpMask();
     DestroyRefrWarp();
     DestroyHdrBgCopy();
-    DestroyHdrWarpCopy();   // 调试快照也挂在 fbo_hdr_ 的颜色纹理上，必须一起回收
     if (fbo_hdr_) {
         glDeleteFramebuffers(1, &fbo_hdr_);
         glDeleteTextures(1, &color_tex_hdr_);
@@ -1140,53 +1137,6 @@ void Renderer::DestroyHdrBgCopy() {
     }
     fbo_hdr_bgcopy_w_ = 0;
     fbo_hdr_bgcopy_h_ = 0;
-}
-
-// 与 EnsureHdrBgCopy 同构：只多一张 RGBA16F 快照，在 warp 之后、合成之前 blit。
-void Renderer::EnsureHdrWarpCopy(int width, int height) {
-    if (fbo_hdr_warpcopy_ != 0 && fbo_hdr_warpcopy_w_ == width &&
-        fbo_hdr_warpcopy_h_ == height) {
-        return;
-    }
-    CHECK_GT(width, 0);
-    CHECK_GT(height, 0);
-    DestroyHdrWarpCopy();
-
-    glGenTextures(1, &color_tex_hdr_warpcopy_);
-    glBindTexture(GL_TEXTURE_2D, color_tex_hdr_warpcopy_);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, width, height, 0,
-                 GL_RGBA, GL_FLOAT, nullptr);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glBindTexture(GL_TEXTURE_2D, 0);
-
-    glGenFramebuffers(1, &fbo_hdr_warpcopy_);
-    glBindFramebuffer(GL_FRAMEBUFFER, fbo_hdr_warpcopy_);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
-                           color_tex_hdr_warpcopy_, 0);
-    const GLenum bufs[1] = {GL_COLOR_ATTACHMENT0};
-    glDrawBuffers(1, bufs);
-    CHECK_EQ(glCheckFramebufferStatus(GL_FRAMEBUFFER), GL_FRAMEBUFFER_COMPLETE)
-        << "HDR warpcopy FBO incomplete";
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-
-    fbo_hdr_warpcopy_w_ = width;
-    fbo_hdr_warpcopy_h_ = height;
-}
-
-void Renderer::DestroyHdrWarpCopy() {
-    if (fbo_hdr_warpcopy_ != 0) {
-        glDeleteFramebuffers(1, &fbo_hdr_warpcopy_);
-        fbo_hdr_warpcopy_ = 0;
-    }
-    if (color_tex_hdr_warpcopy_ != 0) {
-        glDeleteTextures(1, &color_tex_hdr_warpcopy_);
-        color_tex_hdr_warpcopy_ = 0;
-    }
-    fbo_hdr_warpcopy_w_ = 0;
-    fbo_hdr_warpcopy_h_ = 0;
 }
 
 void Renderer::EnsureRefrWarp(int width, int height) {
@@ -1585,7 +1535,6 @@ void Renderer::Init(
     fog_renderer_.Init(&shader_mgr_);
     fog_composite_.Init(&shader_mgr_, water::kWaterMediumGlsl);
     water_refraction_warp_mask_.Init(&shader_mgr_);
-    water_refraction_mask_overlay_.Init(&shader_mgr_);
     water_refraction_warp_.Init(&shader_mgr_);
     water_skin_renderer_.Init(&shader_mgr_);
     water_skin_v2_renderer_.Init(&shader_mgr_);
@@ -2599,14 +2548,13 @@ void Renderer::Render(const RenderCommandList& cmds,
                 const GLenum mrt_w[2] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1};
                 glDrawBuffers(2, mrt_w);
 
-                // ── 折射扭曲 mask（实验，2026-12-08 定义）────────────────────
+                // ── 折射扭曲 mask（2026-12-08 定义）────────────────────
                 // mask = 水皮覆盖 ∩ 水皮z + 裕度 < 实心背景z（保守）。
                 // **必须**在本次水皮 pass 之后算（要读它本帧的 WBO 覆盖/代表深度），
-                // 所以它排在合成链路里、warp 之前。两个消费者：① 黄色调试叠加；
-                // ② 折射 warp 的两道门（源像素 / 命中像素）。
+                // 所以它排在合成链路里、warp 之前。消费者：warp 的两道门
+                //（源像素 / 命中像素）。
                 if (cmds.water->waves.v2 && !cam_underwater &&
-                    (cmds.water->refraction_mask_debug ||
-                     (cmds.water->refraction && cmds.water->refraction_scale != 0.0f))) {
+                    cmds.water->refraction && cmds.water->refraction_scale != 0.0f) {
                     const TransparentLayer water_layer =
                         water_skin_v2_renderer_.layer();
                     if (water_layer.valid()) {
@@ -2668,126 +2616,7 @@ void Renderer::Render(const RenderCommandList& cmds,
                     glDrawBuffers(2, warp_buf);
                     water_refraction_warp_.Draw(
                         color_tex_hdr_bgcopy_, hdr_scene_depth_tex, refr_tex,
-                        refr_warp_mask_tex_, fbo_3d_w, fbo_3d_h,
-                        cmds.water->refraction_smooth_mode,
-                        cmds.water->refraction_gauss_sigma_px,
-                        cmds.water->refraction_max_gap_px,
-                        cmds.water->refraction_seam_fade ? 1 : 0,
-                        cmds.camera.near, cmds.camera.far,
-                        0.5f * static_cast<float>(fbo_3d_h) /
-                            std::tan(0.5f * cmds.camera.fov * 3.14159265358979323846f /
-                                     180.0f));
-                    // 临时（2026-12-10）：JPOV_DBG_OFFSET 时读回中心像素的位移场与
-                    // 「源/采样点」的背景 HDR 值。值非空时还把整帧位移场 + 背景
-                    // 以 float32 RGBA 原样写到 <dir>/{offset,bgcopy}.f32（GL 行序，从下到上）。
-                    if (const char* dbg_dir = std::getenv("JPOV_DBG_OFFSET")) {
-                        const int cx = fbo_3d_w / 2;
-                        const int cy = fbo_3d_h / 2;
-                        float warp_px[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-                        glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo_refr_warp_);
-                        glReadBuffer(GL_COLOR_ATTACHMENT0);
-                        glReadPixels(cx, cy, 1, 1, GL_RGBA, GL_FLOAT, warp_px);
-                        const float off_pre_x = warp_px[0];
-                        const float off_pre_y = warp_px[1];
-                        const float t_ratio = warp_px[2];
-                        const float valid = warp_px[3];
-                        const float off_x = off_pre_x * t_ratio;
-                        const float off_y = off_pre_y * t_ratio;
-                        const int sx = cx + static_cast<int>(std::lround(off_x));
-                        const int sy = cy + static_cast<int>(std::lround(off_y));
-                        float src_px[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-                        float smp_px[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-                        glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo_hdr_bgcopy_);
-                        glReadBuffer(GL_COLOR_ATTACHMENT0);
-                        glReadPixels(cx, cy, 1, 1, GL_RGBA, GL_FLOAT, src_px);
-                        if (sx >= 0 && sx < fbo_3d_w && sy >= 0 && sy < fbo_3d_h) {
-                            glReadPixels(sx, sy, 1, 1, GL_RGBA, GL_FLOAT, smp_px);
-                        }
-                        LOG(INFO) << "[offsets] gl_px=(" << cx << "," << cy << ")"
-                                  << " valid=" << valid
-                                  << " off_pre=(" << off_pre_x << "," << off_pre_y << ")"
-                                  << " t=" << t_ratio
-                                  << " off=(" << off_x << "," << off_y << ")"
-                                  << " sample_gl=(" << sx << "," << sy << ")"
-                                  << " bg_src=(" << src_px[0] << "," << src_px[1]
-                                  << "," << src_px[2] << ")"
-                                  << " bg_smp=(" << smp_px[0] << "," << smp_px[1]
-                                  << "," << smp_px[2] << ")";
-                        glBindFramebuffer(GL_FRAMEBUFFER, fbo_hdr_);
-                        if (dbg_dir[0] != '\0') {
-                            const size_t n = static_cast<size_t>(fbo_3d_w) *
-                                             static_cast<size_t>(fbo_3d_h);
-                            std::vector<float> buf(n * 4);
-                            glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo_refr_warp_);
-                            glReadBuffer(GL_COLOR_ATTACHMENT0);
-                            glReadPixels(0, 0, fbo_3d_w, fbo_3d_h, GL_RGBA, GL_FLOAT,
-                                         buf.data());
-                            const std::string off_path =
-                                std::string(dbg_dir) + "/offset.f32";
-                            if (FILE* f = std::fopen(off_path.c_str(), "wb")) {
-                                std::fwrite(buf.data(), sizeof(float), buf.size(), f);
-                                std::fclose(f);
-                            }
-                            glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo_hdr_bgcopy_);
-                            glReadBuffer(GL_COLOR_ATTACHMENT0);
-                            glReadPixels(0, 0, fbo_3d_w, fbo_3d_h, GL_RGBA, GL_FLOAT,
-                                         buf.data());
-                            const std::string bg_path =
-                                std::string(dbg_dir) + "/bgcopy.f32";
-                            if (FILE* f = std::fopen(bg_path.c_str(), "wb")) {
-                                std::fwrite(buf.data(), sizeof(float), buf.size(), f);
-                                std::fclose(f);
-                            }
-                            // 临时（2026-12-11）：mask 也 dump 一份，供 CPU 侧独立核对
-                            // 「采样点必须落在 mask 纹素内」（严格 DDA 的验收）。
-                            std::vector<float> mask_buf(n);
-                            glBindTexture(GL_TEXTURE_2D, refr_warp_mask_tex_);
-                            glGetTexImage(GL_TEXTURE_2D, 0, GL_RED, GL_FLOAT,
-                                          mask_buf.data());
-                            glBindTexture(GL_TEXTURE_2D, 0);
-                            const std::string mask_path =
-                                std::string(dbg_dir) + "/mask.f32";
-                            if (FILE* f = std::fopen(mask_path.c_str(), "wb")) {
-                                std::fwrite(mask_buf.data(), sizeof(float),
-                                            mask_buf.size(), f);
-                                std::fclose(f);
-                            }
-                            // 背景深度（far = 1.0）：核对「被采样的 texel 是不是 far」。
-                            std::vector<float> depth_buf(n);
-                            glBindTexture(GL_TEXTURE_2D, hdr_scene_depth_tex);
-                            glGetTexImage(GL_TEXTURE_2D, 0, GL_RED, GL_FLOAT,
-                                          depth_buf.data());
-                            glBindTexture(GL_TEXTURE_2D, 0);
-                            const std::string depth_path =
-                                std::string(dbg_dir) + "/bgdepth.f32";
-                            if (FILE* f = std::fopen(depth_path.c_str(), "wb")) {
-                                std::fwrite(depth_buf.data(), sizeof(float),
-                                            depth_buf.size(), f);
-                                std::fclose(f);
-                            }
-                            LOG(INFO) << "[offsets] dumped " << off_path << " / "
-                                      << bg_path << " / " << mask_path << " / "
-                                      << depth_path;
-                        }
-                    }
-                    // 临时（2026-12-10）：JPOV_DBG_BG_MASK=4/5 时，在**合成之前**把 warp
-                    // 输出（即扭曲后的背景）拍一张快照；合成后由 overlay 直接展示，
-                    // 避开体积雾/水体积分的干扰。正常路径不做这个 blit（零开销）。
-                    {
-                        const char* dbg_bg_env = std::getenv("JPOV_DBG_BG_MASK");
-                        const int dbg_mode =
-                            (dbg_bg_env != nullptr) ? std::atoi(dbg_bg_env) : 0;
-                        if (dbg_mode >= 4) {
-                            EnsureHdrWarpCopy(fbo_3d_w, fbo_3d_h);
-                            glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo_refr_warp_);
-                            glReadBuffer(GL_COLOR_ATTACHMENT0);
-                            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fbo_hdr_warpcopy_);
-                            glDrawBuffer(GL_COLOR_ATTACHMENT0);
-                            glBlitFramebuffer(0, 0, fbo_3d_w, fbo_3d_h,
-                                              0, 0, fbo_3d_w, fbo_3d_h,
-                                              GL_COLOR_BUFFER_BIT, GL_NEAREST);
-                        }
-                    }
+                        refr_warp_mask_tex_, fbo_3d_w, fbo_3d_h);
                     // warp 改了 FBO / viewport / draw buffers ⇒ 恢复合成器要求的现场。
                     glBindFramebuffer(GL_FRAMEBUFFER, fbo_hdr_);
                     glViewport(0, 0, fbo_3d_w, fbo_3d_h);
@@ -2839,33 +2668,6 @@ void Renderer::Render(const RenderCommandList& cmds,
                 const GLenum mrt_bufs_ff[2] = {GL_COLOR_ATTACHMENT0,
                                                GL_COLOR_ATTACHMENT1};
                 glDrawBuffers(2, mrt_bufs_ff);
-                // mask 调试叠加（两种）：
-                //   ① 黄色高亮「参与扭曲」的水面像素（refraction_mask_debug）；
-                //   ② JPOV_DBG_BG_MASK=1/2/3：用 warp 前的原始背景整帧替换，按 mask
-                //      保留/扣掉水面像素（Danis 2026-12-10，排查背景自身有无异常颜色）。
-                // 只写颜色附件 0，不碰场景深度（T/S 闭合积分已经跑完）。
-                const char* dbg_bg = std::getenv("JPOV_DBG_BG_MASK");
-                const int dbg_bg_mode = (dbg_bg != nullptr) ? std::atoi(dbg_bg) : 0;
-                if (cmds.water.has_value() && refr_mask_ready &&
-                    (cmds.water->refraction_mask_debug || dbg_bg_mode > 0)) {
-                    const GLenum one_buf[1] = {GL_COLOR_ATTACHMENT0};
-                    glDrawBuffers(1, one_buf);
-                    if (dbg_bg_mode > 0 && color_tex_hdr_bgcopy_ != 0u) {
-                        // 4/5 = warp 之后、合成之前快照（看扭曲本身，不含水体积分）。
-                        const bool use_warp = dbg_bg_mode >= 4;
-                        const unsigned int bg_tex =
-                            use_warp ? color_tex_hdr_warpcopy_ : color_tex_hdr_bgcopy_;
-                        const int shader_mode =
-                            use_warp ? (dbg_bg_mode == 4 ? 1 : 3) : dbg_bg_mode;
-                        water_refraction_mask_overlay_.DrawBgMask(
-                            bg_tex, refr_warp_mask_tex_, fbo_3d_w, fbo_3d_h,
-                            shader_mode);
-                    } else {
-                        water_refraction_mask_overlay_.Draw(refr_warp_mask_tex_,
-                                                            fbo_3d_w, fbo_3d_h);
-                    }
-                    glDrawBuffers(2, mrt_bufs_ff);
-                }
             }
 
             // ── 高亮 pass —— 3D 内容全部画完后统一叠加。

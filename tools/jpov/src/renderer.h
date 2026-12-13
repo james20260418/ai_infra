@@ -21,7 +21,6 @@
 #include "tools/jpov/src/fog/fog_renderer.h"
 #include "tools/jpov/src/water/water_skin_renderer.h"
 #include "tools/jpov/src/water/water_skin_v2_renderer.h"
-#include "tools/jpov/src/water/water_refraction_mask_overlay.h"
 #include "tools/jpov/src/water/water_refraction_warp.h"
 #include "tools/jpov/src/water/water_refraction_warp_mask.h"
 #include "tools/jpov/src/particles/particle_renderer.h"
@@ -206,9 +205,6 @@ private:
     // color1 = 折射后的场景深度）。尺寸变化才重建。
     unsigned int fbo_hdr_bgcopy_ = 0, color_tex_hdr_bgcopy_ = 0;
     int fbo_hdr_bgcopy_w_ = 0, fbo_hdr_bgcopy_h_ = 0;
-    // warp 之后的背景快照（合成之前）：供调试看「扭曲本身」，不带水体积分。
-    unsigned int fbo_hdr_warpcopy_ = 0, color_tex_hdr_warpcopy_ = 0;
-    int fbo_hdr_warpcopy_w_ = 0, fbo_hdr_warpcopy_h_ = 0;
     unsigned int fbo_refr_warp_ = 0, refr_depth_tex_ = 0;
     int fbo_refr_warp_w_ = 0, fbo_refr_warp_h_ = 0;
 
@@ -245,8 +241,6 @@ private:
     // 折射 warp（实验）：背景 HDR 拷贝 + 输出目标（color0 就地写回、color1 折射后深度）。
     void EnsureHdrBgCopy(int w, int h);
     void DestroyHdrBgCopy();
-    void EnsureHdrWarpCopy(int w, int h);
-    void DestroyHdrWarpCopy();
     void EnsureRefrWarp(int w, int h);
     void DestroyRefrWarp();
     // SSR 属性 pass 的目标（全分辨率 + 复用 HDR 的深度附件）。尺寸/深度句柄变化时重建。
@@ -438,7 +432,6 @@ private:
     WaterSkinV2Renderer water_skin_v2_renderer_;
     // 折射实验的两个全屏 pass（只产/画 mask，不改任何采样）。
     WaterRefractionWarpMask water_refraction_warp_mask_;
-    WaterRefractionMaskOverlay water_refraction_mask_overlay_;
     WaterRefractionWarp water_refraction_warp_;
     ParticleRenderer particle_renderer_;
     // 半透明条带（effect pass，与粒子平级）。

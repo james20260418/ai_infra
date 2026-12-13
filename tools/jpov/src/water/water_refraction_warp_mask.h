@@ -14,12 +14,12 @@
 // 宁可少扭曲一处，也不拿「水皮几乎贴着实心」的像素去采背景。
 //
 // 两个消费者（同一张 mask，两种采样位置）：
-//   ① 源像素：mask = 0 ⇒ 这一像素不参与扭曲（warp 原样使用本像素 uv）；
+//   ① 源像素：mask = 0 ⇒ 这一像素不参与扭曲（warp 不做偏移，原样采样）；
 //   ② 命中像素：mask = 0 ⇒ 采到的背景不是「水下实心」（天空 / 水上物体 / 水面之后），不可采。
 //
 // ⚠️ 必须在**水皮 pass 之后**算（要读它这一帧的 WBO 输出），所以调用点在合成链路里、
 //    warp 之前。水皮着色趟自己拿不到它 —— 这也是「命中点 mask 判定」从着色趟搬到
-//    warp 的原因（见 water_skin_v2_shader.h 的 RefractionLookupV2）。
+//    warp 的原因（命中点判定在 water_refraction_warp.cc 的 SampleMaskedColorDepth）。
 //
 // 调用方绑定目标 FBO（R16F，color0）；本类保存/恢复 blend/depth/cull 与 0..3 号纹理单元。
 
