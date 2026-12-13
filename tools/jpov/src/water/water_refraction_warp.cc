@@ -55,7 +55,7 @@ bool MaskTexel(ivec2 c, ivec2 size) {
 // 从 uv 沿 off_px（屏幕像素）走到「第一次 touch 非 mask 纹素」为止。
 // 返回 [0, |off|]：不越界的最大像素长度。last_cell 输出最后停留的 mask 纹素。
 // Pre-condition: mask 纹理与视口同尺寸（warp 的 mask FBO 按视口建）。
-float MaxSafeTwistPx(vec2 uv, vec2 off_px, out ivec2 last_cell) {
+float MaxSafeOffsetPx(vec2 uv, vec2 off_px, out ivec2 last_cell) {
     ivec2 size = textureSize(uWarpMask, 0);
     float len = length(off_px);
     vec2 p0 = uv * vec2(size);        // 纹素坐标：纹素 (i,j) 覆盖 [i,i+1)
@@ -160,7 +160,7 @@ void main() {
     if (refr.z > 0.5 && dot(off, off) > 0.0) {
         ivec2 last_cell;
         float len = length(off);
-        float t_limit = MaxSafeTwistPx(uv, off, last_cell);
+        float t_limit = MaxSafeOffsetPx(uv, off, last_cell);
         // 采样点再回退 kBoundaryEpsPx：最大长度可能正好落在纹素边界上，floor
         // 会落到越界侧的纹素（双线性 tap 判定也会变）。回退量远小于 1 px。
         float t_sample = max(0.0, t_limit - kBoundaryEpsPx);
