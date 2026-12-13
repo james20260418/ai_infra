@@ -442,9 +442,7 @@ public:
     // 采样点的合法性由 warp 的逐纹素 DDA 保证（不会跨出水面）。
     bool water_refraction_on_ = false;
     float water_refraction_scale_ = 1.0f;
-    float water_refraction_gauss_sigma_px_ = 2.0f;   // ① 位移场平滑 σ（像素，0 = 关）
-    float water_refraction_max_gap_px_ = 0.0f;       // ② 相邻位移差上限（像素，0 = 关）
-    bool water_refraction_seam_fade_ = false;        // ③ 跨轮廓淡出
+    float water_refraction_gauss_sigma_px_ = 2.0f;   // 位移场平滑 σ（像素，0 = 关）
     // 两个硬上限（定稿值）：光程 10 m、位移 32 px。单位分别是米 / 屏幕像素。
     float water_refraction_max_path_m_ = 10.0f;
     float water_refraction_max_offset_px_ = 32.0f;
@@ -1239,8 +1237,6 @@ public:
             w.refraction = water_refraction_on_;
             w.refraction_scale = water_refraction_scale_;
             w.refraction_gauss_sigma_px = water_refraction_gauss_sigma_px_;
-            w.refraction_max_gap_px = water_refraction_max_gap_px_;
-            w.refraction_seam_fade = water_refraction_seam_fade_;
             // 两个硬上限（定稿）：光程 10 m + 位移 32 px，同时生效。
             // 面板/调用方可调；单位分别是米 / 屏幕像素。
             w.refraction_max_path_m = water_refraction_max_path_m_;
@@ -1787,9 +1783,6 @@ private:
                                 row(0, 12), 0.0f, 4.0f, 2);
                 ui_.SliderFloat("折射 σ px（0=不平滑）",
                                 &water_refraction_gauss_sigma_px_, row(1, 8), 0.0f, 6.0f, 2);
-                ui_.SliderFloat("折射 相邻差上限 px（0=关）",
-                                &water_refraction_max_gap_px_, row(1, 9), 0.0f, 8.0f, 2);
-                ui_.Checkbox("折射 跨轮廓淡出", &water_refraction_seam_fade_, row(1, 10));
                 // 两个硬上限（同时生效）：光程（米）/ 位移（屏幕像素）。
                 ui_.SliderFloat("折射 光程上限 m（推荐 10）", &water_refraction_max_path_m_,
                                 row(1, 6), 2.0f, 40.0f, 1);

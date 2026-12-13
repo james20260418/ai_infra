@@ -30,19 +30,11 @@ uniform sampler2D uBgDepth;  // 背景场景深度（R32F，1.0 = 背景/远平�
 uniform sampler2D uRefr;     // 水皮 att4（RGBA16F）：xy = **像素偏移**；z = 有效（1/0）
 uniform sampler2D uWarpMask; // 参与扭曲的 mask（R16F）：1 = 有资格
 uniform vec2 uViewport;      // 3D FBO 尺寸（像素偏移 → uv）
-// ── 位移场的三个「保观感」开关（都不影响正确性，只影响重影/撕裂）──
+// 位移场的高斯平滑 σ（像素）。0 = 不平滑。
 // 偏移由逐像素法线算出，相邻像素的偏移在波峰/物体轮廓附近会突然差很多，采样点
-// 就会「折叠」：同一个背景点被两个相邻像素各采一次 ⇒ 画面出现重影/撕裂。
-// 下面三个各管一种成因，可单独开，评估谁在起作用：
-//   ① 高斯平滑：把偏移场的梯度压平（σ 越大越平）。
-//   ② 硬限幅：把本像素位移夹进「每个有效 4 邻的 [nb−uMaxGapPx, nb+uMaxGapPx]」。
-//   ③ 跨轮廓淡出：沿位移方向检测深度断裂（另一张表面），把位移截断在断裂之前。
-uniform float uGaussSigmaPx;   // ① 高斯平滑 σ（像素）；0 = 关
-uniform float uMaxGapPx;       // ② 相邻像素位移差上限（像素）；0 = 关
-uniform int   uSeamFade;       // ③ 跨轮廓淡出；0 = 关
-uniform float uNear;           // ③ 用的深度映射参数
-uniform float uFar;
-uniform float uFocalPx;        // = 0.5·视口高 / tan(fovY/2)
+// 就会「折叠」——同一个背景点被两个相邻像素各采一次，画面出现重影。对偏移场做
+// 小半径高斯平均把这根梯度压平，采样点重新变成单调映射。
+uniform float uGaussSigmaPx;
 layout(location = 0) out vec4 oColor;
 layout(location = 1) out float oDepth;
 
@@ -145,126 +137,6 @@ vec2 SmoothOffset(vec2 uv, vec2 off0) {
     return acc / max(wsum, 1.0e-4);
 }
 
-// ── 硬限幅 ────────────────────────────────────────────────────────────────
-// 把本像素位移夹进「每个有效 4 邻的 [nb − gap, nb + gap]」的交集里：单趟局部的
-// Lipschitz 限制，保证相邻像素的采样点不会一步跳开。交集为空（位移场在这里本来
-// 就断开）时不限制，交给后面的 DDA 截断 —— GLSL 的 clamp 在 lo > hi 时未定义。
-vec2 ClampOffset(vec2 uv, vec2 off0) {
-    vec2 d = 1.0 / uViewport;
-    vec2 lo = vec2(-1.0e9);
-    vec2 hi = vec2(1.0e9);
-    float n = 0.0;
-    for (int i = 0; i < 4; ++i) {
-        vec2 dir = (i == 0) ? vec2(1.0, 0.0)
-                 : (i == 1) ? vec2(-1.0, 0.0)
-                 : (i == 2) ? vec2(0.0, 1.0) : vec2(0.0, -1.0);
-        float v;
-        vec2 o = OffsetAt(uv + dir * d, v);
-        if (v > 0.5) {
-            lo = max(lo, o - uMaxGapPx);
-            hi = min(hi, o + uMaxGapPx);
-            n += 1.0;
-        }
-    }
-    if (n < 1.0 || lo.x > hi.x || lo.y > hi.y) {
-        return off0;   // 邻域没有有效位移 / 交集为空 ⇒ 不限制
-    }
-    return clamp(off0, lo, hi);
-}
-
-// ── 跨轮廓淡出 ────────────────────────────────────────────────────────────
-// 「重影」= 一个背景点被多个像素引用。要求采样点必须是源像素所在的那张表面，
-// 所以位移不能跨过另一张表面：判据是同一段位移上 1/z_view 的斜率 ——
-// 1/z 对平面在屏幕空间是仿射的（每像素变化量是常数，与视角/距离/场景尺度无关），
-// 跨过轮廓时某一步的斜率会成为离群值，第一次离群就是边界位置。
-// 找到边界后按像素距离线性衰减：s = clamp((d_edge−1)/|off|, 0, 1)，off *= s。
-// （斜率为 1 ≤ 1 px/px，位移场不会被这个衰减自己搞出新的折叠。）
-const int kSeamTaps = 12;
-const int kSeamBisect = 3;
-const float kJumpRatio = 4.0;
-// 采样距离（像素）：近处 1 px 一档（边界位置要连续），远处几何式放宽（省采样）。
-const float kSeamTapPx[12] = float[12](1.0, 2.0, 3.0, 4.0, 6.0, 8.0,
-                                       11.0, 14.0, 18.0, 24.0, 32.0, 44.0);
-
-// 1/z_view 在窗口深度 z∈[0,1] 上是仿射的：w = (b+a) − 2a·z。
-float InvViewDepth(float window_z) {
-    float a = (uFar - uNear) / (2.0 * uFar * uNear);
-    float b = (uFar + uNear) / (2.0 * uFar * uNear);
-    return (b + a) - 2.0 * a * window_z;
-}
-
-// 沿 off_px 找「第一处跨轮廓」的像素距离；找不到返回 |off|。
-float SeamEdgeDistancePx(vec2 uv, vec2 off_px, float w0) {
-    float len = length(off_px);
-    if (len < 1.5) {
-        return len;   // 位移不到两个像素：没有可跨的轮廓
-    }
-    vec2 dir = off_px / len;
-    float slope[kSeamTaps];
-    float dist[kSeamTaps];
-    float w_prev = w0;
-    float d_prev = 0.0;
-    int n = 0;
-    for (int i = 0; i < kSeamTaps; ++i) {
-        float d = min(kSeamTapPx[i], len);
-        if (d <= d_prev + 1.0e-3) {
-            break;
-        }
-        float wi = InvViewDepth(texture(uBgDepth, uv + dir * (d / uViewport)).r);
-        slope[n] = abs(wi - w_prev) / (d - d_prev);
-        dist[n] = d;
-        ++n;
-        w_prev = wi;
-        d_prev = d;
-        if (d >= len) {
-            break;
-        }
-    }
-    if (n == 0) {
-        return len;
-    }
-    // 典型斜率 = 中位数（离群的那一步不会把它抬起来）。
-    float sorted[kSeamTaps];
-    for (int i = 0; i < n; ++i) {
-        sorted[i] = slope[i];
-    }
-    for (int i = 1; i < n; ++i) {
-        float v = sorted[i];
-        int j = i - 1;
-        while (j >= 0 && sorted[j] > v) {
-            sorted[j + 1] = sorted[j];
-            --j;
-        }
-        sorted[j + 1] = v;
-    }
-    float med = sorted[n / 2];
-    float thr = kJumpRatio * max(med, w0 / uFocalPx);
-    float edge = len;
-    for (int i = 0; i < n; ++i) {
-        if (slope[i] <= thr) {
-            continue;
-        }
-        // 第一个离群步落在 [dist[i−1], dist[i]]：二分到亚像素。
-        float lo = (i > 0) ? dist[i - 1] : 0.0;
-        float hi = dist[i];
-        float w_lo = (i > 0) ? InvViewDepth(texture(uBgDepth, uv + dir * (lo / uViewport)).r)
-                             : w0;
-        for (int k = 0; k < kSeamBisect; ++k) {
-            float mid = 0.5 * (lo + hi);
-            float w_mid = InvViewDepth(texture(uBgDepth, uv + dir * (mid / uViewport)).r);
-            if (abs(w_mid - w_lo) / max(mid - lo, 1.0e-3) > thr) {
-                hi = mid;
-            } else {
-                lo = mid;
-                w_lo = w_mid;
-            }
-        }
-        edge = lo;
-        break;
-    }
-    return clamp(edge, 0.0, len);
-}
-
 // 只从 mask 纹素取颜色/深度：双线性的 4 个 tap 里，非 mask 的 tap **不取色**，
 // 权重丢弃并重新归一化（等价于把该 tap 的贡献从插值里剔除）。
 // fallback_cell：4 个 tap 全部无效时（采样点贴在越界侧）退回的最后一个 mask 纹素。
@@ -316,19 +188,8 @@ void main() {
     vec2 uv = vTexCoord;
     vec4 refr = texture(uRefr, uv);
     vec2 off = (refr.z > 0.5) ? refr.xy : vec2(0.0);
-    if (refr.z > 0.5) {
-        if (uGaussSigmaPx > 0.0) {
-            off = SmoothOffset(uv, off);
-        }
-        if (uMaxGapPx > 0.0) {
-            off = ClampOffset(uv, off);
-        }
-        if (uSeamFade != 0 && dot(off, off) > 0.0) {
-            float len = length(off);
-            float d_edge = SeamEdgeDistancePx(uv, off,
-                                              InvViewDepth(texture(uBgDepth, uv).r));
-            off *= clamp((d_edge - 1.0) / len, 0.0, 1.0);   // 留 1 px 给轮廓混色
-        }
+    if (uGaussSigmaPx > 0.0 && refr.z > 0.5) {
+        off = SmoothOffset(uv, off);
     }
 
     // 默认：本像素原样（不扭曲）。
@@ -373,7 +234,7 @@ void WaterRefractionWarp::Finalize() {
 
 void WaterRefractionWarp::Draw(unsigned int bg_color_tex, unsigned int bg_depth_tex,
                                unsigned int refr_tex, unsigned int warp_mask_tex, int w,
-                               int h, const WarpOptions& opt) {
+                               int h, float gauss_sigma_px) {
     CHECK(shader_mgr_ != nullptr) << "WaterRefractionWarp::Init 未调用";
     CHECK_NE(bg_color_tex, 0u);
     CHECK_NE(bg_depth_tex, 0u);
@@ -381,14 +242,7 @@ void WaterRefractionWarp::Draw(unsigned int bg_color_tex, unsigned int bg_depth_
     CHECK_NE(warp_mask_tex, 0u);
     CHECK_GT(w, 0);
     CHECK_GT(h, 0);
-    CHECK_GE(opt.gauss_sigma_px, 0.0f);
-    CHECK_GE(opt.max_gap_px, 0.0f);
-    if (opt.seam_fade) {
-        // 跨轮廓淡出的判据要用深度映射（1/z 的斜率与焦距归一化）。
-        CHECK_GT(opt.focal_px, 0.0f) << "seam_fade 需要 focal_px > 0";
-        CHECK_GT(opt.near_plane, 0.0f);
-        CHECK_GT(opt.far_plane, opt.near_plane);
-    }
+    CHECK_GE(gauss_sigma_px, 0.0f);
 
     const GLboolean prev_blend = glIsEnabled(GL_BLEND);
     const GLboolean prev_depth = glIsEnabled(GL_DEPTH_TEST);
@@ -428,12 +282,7 @@ void WaterRefractionWarp::Draw(unsigned int bg_color_tex, unsigned int bg_depth_
     glUniform1i(shader_mgr_->GetUniform(prog_, "uWarpMask"), 3);
     glUniform2f(shader_mgr_->GetUniform(prog_, "uViewport"),
                 static_cast<float>(w), static_cast<float>(h));
-    glUniform1f(shader_mgr_->GetUniform(prog_, "uGaussSigmaPx"), opt.gauss_sigma_px);
-    glUniform1f(shader_mgr_->GetUniform(prog_, "uMaxGapPx"), opt.max_gap_px);
-    glUniform1i(shader_mgr_->GetUniform(prog_, "uSeamFade"), opt.seam_fade ? 1 : 0);
-    glUniform1f(shader_mgr_->GetUniform(prog_, "uNear"), opt.near_plane);
-    glUniform1f(shader_mgr_->GetUniform(prog_, "uFar"), opt.far_plane);
-    glUniform1f(shader_mgr_->GetUniform(prog_, "uFocalPx"), opt.focal_px);
+    glUniform1f(shader_mgr_->GetUniform(prog_, "uGaussSigmaPx"), gauss_sigma_px);
     glDrawArrays(GL_TRIANGLES, 0, 3);
     glUseProgram(0);
 

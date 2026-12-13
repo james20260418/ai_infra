@@ -2613,18 +2613,10 @@ void Renderer::Render(const RenderCommandList& cmds,
                     const GLenum warp_buf[2] = {GL_COLOR_ATTACHMENT0,
                                                 GL_COLOR_ATTACHMENT1};
                     glDrawBuffers(2, warp_buf);
-                    WaterRefractionWarp::WarpOptions warp_opt;
-                    warp_opt.gauss_sigma_px = cmds.water->refraction_gauss_sigma_px;
-                    warp_opt.max_gap_px = cmds.water->refraction_max_gap_px;
-                    warp_opt.seam_fade = cmds.water->refraction_seam_fade;
-                    warp_opt.near_plane = cmds.camera.near;
-                    warp_opt.far_plane = cmds.camera.far;
-                    warp_opt.focal_px =
-                        0.5f * static_cast<float>(fbo_3d_h) /
-                        std::tan(0.5f * cmds.camera.fov * 3.14159265358979323846f / 180.0f);
                     water_refraction_warp_.Draw(
                         color_tex_hdr_bgcopy_, hdr_scene_depth_tex, refr_tex,
-                        refr_warp_mask_tex_, fbo_3d_w, fbo_3d_h, warp_opt);
+                        refr_warp_mask_tex_, fbo_3d_w, fbo_3d_h,
+                        cmds.water->refraction_gauss_sigma_px);
                     // warp 改了 FBO / viewport / draw buffers ⇒ 恢复合成器要求的现场。
                     glBindFramebuffer(GL_FRAMEBUFFER, fbo_hdr_);
                     glViewport(0, 0, fbo_3d_w, fbo_3d_h);
