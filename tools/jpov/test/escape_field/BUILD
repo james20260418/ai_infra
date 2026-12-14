@@ -71,6 +71,21 @@ cc_test(
     target_compatible_with = ["@platforms//os:linux", "@platforms//cpu:x86_64"],
 )
 
+# 720p 单帧耗时基线（只打印，不断言阈值）：100 帧、每帧前后 glFinish。
+# llvmpipe 的绝对毫秒随宿主 CPU 变化，任何阈值都会变成 CI 噪音，所以这里只记录。
+cc_test(
+    name = "mask_escape_field_l1_gpu_bench",
+    srcs = ["mask_escape_field_l1_gpu_bench.cc"],
+    deps = [
+        ":gpu_test_harness",
+        ":test_masks",
+        "@gtest//:gtest_main",
+    ],
+    copts = ["-std=c++20"],
+    linkstatic = 1,
+    target_compatible_with = ["@platforms//os:linux", "@platforms//cpu:x86_64"],
+)
+
 # 消费侧换算（escape_field_glsl.h）的性质测试：把**真正的 GLSL 片段**拼进探针 FS，
 # 由 GPU 算 s_safe，与 CPU 射线出口距离逐组比较（0 次越界），并打印基线分布。
 # 跑法与其它 GPU target 相同（xvfb + standalone）。
