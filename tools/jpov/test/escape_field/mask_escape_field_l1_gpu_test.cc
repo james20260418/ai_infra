@@ -257,4 +257,71 @@ TEST(MaskEscapeFieldL1GpuTest, SingleHoleIsZeroAndScreenEdgeIsOne) {
     EXPECT_EQ(values[static_cast<size_t>(h - 1) * w + w - 1], 1.0f);
 }
 
+// 尺寸变化会删掉旧的 ping-pong / 场纹理。调用方（例如接了线的 warp）上一帧可能正把场纹理
+// 绑在某个单元上采样；Draw 恢复绑定的时候**不能把已经删掉的名字绑回去** —— GL 会用一个
+// 已释放的名字复活一张空纹理，别处采样悄悄变黑，帧间不报错。
+TEST(MaskEscapeFieldL1GpuTest, SizeChangeDoesNotResurrectCallerBoundOldFieldTexture) {
+    Fixture f;
+    f.Setup();
+    const int small_w = 9;
+    const int small_h = 7;
+    const unsigned int small_mask =
+        f.TrackMask(std::vector<unsigned char>(small_w * small_h, 1), small_w, small_h);
+    f.field.Draw(small_mask, small_w, small_h, /*cap=*/63);
+    const unsigned int old_field = f.field.field_tex();
+    ASSERT_NE(old_field, 0u);
+
+    // 模拟上一帧的消费方：场纹理绑在单元 2 上没解绑。
+    glActiveTexture(GL_TEXTURE2);
+    glBindTexture(GL_TEXTURE_2D, old_field);
+    glActiveTexture(GL_TEXTURE0);
+
+    const int w = 17;
+    const int h = 13;
+    const unsigned int mask = f.TrackMask(std::vector<unsigned char>(w * h, 1), w, h);
+    f.field.Draw(mask, w, h, /*cap=*/63);   // 尺寸变化 ⇒ 旧纹理在 Ensure 里被删掉
+
+    GLint bound = -1;
+    glActiveTexture(GL_TEXTURE2);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &bound);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glActiveTexture(GL_TEXTURE0);
+
+    // 契约：旧名字已经不存在了，恢复成 0 —— 不能把上一帧的场纹理名字绑回调用方的单元。
+    // （名字本身不能当信号：删掉的名字常被随后新建的纹理合法复用，所以这里只看绑定。）
+    EXPECT_EQ(bound, 0) << "已删除的旧场纹理被绑回了单元 2";
+}
+
+// 生命周期契约：Draw 之前没有场纹理；Finalize 真释放（名字不再是纹理）；可重复调用；
+// 同一个对象重新 Init 后还能算出同一张场。否则接线方会在 context 重建 / 切分辨率时漏资源。
+TEST(MaskEscapeFieldL1GpuTest, FinalizeReleasesResourcesAndReinitReproducesField) {
+    Fixture f;
+    f.Setup();
+    const int w = 17;
+    const int h = 13;
+    const int hole_x = 8;
+    const int hole_y = 6;
+    std::vector<unsigned char> mask(static_cast<size_t>(w) * h, 1);
+    mask[static_cast<size_t>(hole_y) * w + hole_x] = 0;
+    const unsigned int mask_tex = f.TrackMask(mask, w, h);
+
+    EXPECT_EQ(f.field.field_tex(), 0u) << "Draw 之前不该有场纹理";
+
+    f.field.Draw(mask_tex, w, h, /*cap=*/63);
+    const unsigned int field = f.field.field_tex();
+    ASSERT_NE(field, 0u);
+    EXPECT_EQ(glIsTexture(field), GL_TRUE);
+
+    f.field.Finalize();
+    EXPECT_EQ(glIsTexture(field), GL_FALSE) << "Finalize 没有释放场纹理";
+    f.field.Finalize();   // 契约：可重复调用
+
+    f.field.Init(&f.shader_mgr);
+    f.field.Draw(mask_tex, w, h, /*cap=*/63);
+    const std::vector<float> values = f.ReadField(w, h);
+    EXPECT_EQ(values[static_cast<size_t>(hole_y) * w + hole_x], 0.0f);
+    EXPECT_EQ(values[static_cast<size_t>(hole_y - 1) * w + hole_x], 1.0f);
+    EXPECT_EQ(values[0], 1.0f);
+}
+
 }  // namespace
