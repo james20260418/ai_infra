@@ -193,9 +193,9 @@ void MaskEscapeFieldL1::CreateTarget(unsigned int* fbo, unsigned int tex) {
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 
-void MaskEscapeFieldL1::Ensure(int w, int h) {
+bool MaskEscapeFieldL1::Ensure(int w, int h) {
     if (fbo_[0] != 0 && w_ == w && h_ == h) {
-        return;
+        return false;
     }
     CHECK_GT(w, 0) << "MaskEscapeFieldL1::Ensure: width 必须 > 0";
     CHECK_GT(h, 0) << "MaskEscapeFieldL1::Ensure: height 必须 > 0";
@@ -226,6 +226,7 @@ void MaskEscapeFieldL1::Ensure(int w, int h) {
     // 输出：只要标量（出口坐标明确不做 —— 路径长度 ≠ 直线距离，反算会变成上界）。
     CreateTexture(&tex_out_, GL_R16F, GL_RED, w, h);
     CreateTarget(&fbo_out_, tex_out_);
+    return true;
 }
 
 void MaskEscapeFieldL1::Destroy() {
@@ -307,10 +308,8 @@ void MaskEscapeFieldL1::Draw(unsigned int mask_tex, int w, int h, int cap) {
     // Ensure 可能删掉旧纹理重新建（尺寸变化）：旧名字要单独记下来 ——
     // 既用于拒绝「拿自己的纹理当输入」，也用于恢复绑定时跳过刚被删掉的名字。
     const unsigned int prev_own_tex[3] = {tex_out_, tex_[0], tex_[1]};
-    const bool rebuilds =
-        (fbo_[0] == 0 || w_ != w || h_ != h);   // Ensure 是否真的会删旧建新
 
-    Ensure(w, h);
+    const bool rebuilds = Ensure(w, h);
     // 同一趟读写同一张纹理是 UB：拒绝把本类的纹理当输入（包括上一帧的输出）。
     CHECK(mask_tex != tex_out_ && mask_tex != tex_[0] && mask_tex != tex_[1] &&
           mask_tex != prev_own_tex[0] && mask_tex != prev_own_tex[1] &&
