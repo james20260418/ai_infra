@@ -438,6 +438,14 @@ public:
     // 默认都开（旧行为逐字节不变）。
     // 水皮 SSR 的整份配置（**独立**于实心场景的 ssr_；默认开，见 DefaultWaterSsrConfig）。
     jpov::SsrConfig water_ssr_ = jpov::DefaultWaterSsrConfig();
+    // 水下背景折射（法线扰动的一阶导数模型）。scale = 1 ⇒ 物理量。
+    // 采样点的合法性由 warp 的逐纹素 DDA 保证（不会跨出水面）。
+    bool water_refraction_on_ = false;
+    float water_refraction_scale_ = 1.0f;
+    float water_refraction_gauss_sigma_px_ = 2.0f;   // 位移场平滑 σ（像素，0 = 关）
+    // 两个硬上限（定稿值）：光程 10 m、位移 32 px。单位分别是米 / 屏幕像素。
+    float water_refraction_max_path_m_ = 10.0f;
+    float water_refraction_max_offset_px_ = 32.0f;
     // query 法线钳位开关（与 WaterCommand::ssr_clamp_normal_above_horizon 同义）
     bool water_ssr_clamp_normal_ = true;
     // 降采样倍率**只存 N（1..4）**，`resolution_scale = 1/N` 在唯一的消费点算。
@@ -1226,6 +1234,13 @@ public:
             w.depth_m = lab_water ? water_cfg_.depth_m : jpov::water::kOceanDeepDepthM;
             w.ior = lab_water ? water_cfg_.ior : water_ior_;
             w.skin = water_skin_on_;
+            w.refraction = water_refraction_on_;
+            w.refraction_scale = water_refraction_scale_;
+            w.refraction_gauss_sigma_px = water_refraction_gauss_sigma_px_;
+            // 两个硬上限（定稿）：光程 10 m + 位移 32 px，同时生效。
+            // 面板/调用方可调；单位分别是米 / 屏幕像素。
+            w.refraction_max_path_m = water_refraction_max_path_m_;
+            w.refraction_max_offset_px = water_refraction_max_offset_px_;
             // 面板允许把 σ 全拖到 0；那等价于「没有介质」，不能让它撞 renderer 的 CHECK
             //（CHECK 是给 API 误用准备的，UI 不该能触发）。全 0 ⇒ 按关闭处理。
             const jpov::Vec3f sa = lab_water ? water_cfg_.sigma_a
@@ -1384,8 +1399,8 @@ private:
         // 水面/水位那两格直接画到屏幕外）。面板底对齐 ⇒ 行数必须 =「该面板最大行号 + 1」，
         // 多给的行变成顶部一片空白。
         // ⚠️ 改某个面板的 row 索引时，只需改对应的那个常量。
-        constexpr int kOceanLabPanelRows = 22;   // 场景4：row(0,0..13,14..21) + row(1,0..20)
-        constexpr int kWaterPanelRows    = 16;   // 场景3：row(0,0..13) + row(1,0..15)
+        constexpr int kOceanLabPanelRows = 23;   // 场景4：两列各 0..22（最底两行是折射参数）
+        constexpr int kWaterPanelRows    = 17;   // 场景3：两列各 0..16（row(0,16) 短波风速）
         constexpr int kUnderwaterRows    = 10;   // 场景5：row(0,0..9)
         // 场景0/1/2/6：row(0,0..19) + row(1,0..15)；row(1,15) 是场景6 专用的坏点密度档
         constexpr int kDefaultPanelRows  = 20;
@@ -1635,6 +1650,16 @@ private:
                                       std::atan(lab_readout_.rms_slope) * 57.29577951308232));
                     ui_.Text(buf, row(1, 15));
                 }
+                // ── 背景折射扭曲（开关 + 强度 + 两个硬上限）──
+                // 语义见 interface/render_command.h 的 WaterCommand：
+                //   光程上限 10 m（水皮→背景点）；位移像素上限 32 px（兜住 far 离群值）。
+                ui_.Checkbox("水下折射扭曲", &water_refraction_on_, row(0, 17));
+                ui_.SliderFloat("折射强度（1=物理量）", &water_refraction_scale_,
+                                row(1, 21), 0.0f, 4.0f, 2);
+                ui_.SliderFloat("折射 光程上限 m（推荐 10）", &water_refraction_max_path_m_,
+                                row(0, 22), 2.0f, 40.0f, 1);
+                ui_.SliderFloat("折射 位移上限 px（推荐 32）",
+                                &water_refraction_max_offset_px_, row(1, 22), 4.0f, 128.0f, 0);
                 // 场景 4 的面板到这里就结束：**必须早退**，否则会继续画下面那套
                 // 「SSR / 天光自由度」通用面板，它们用的也是 row(0,1..15) / row(1,0..)，
                 // 两套控件叠在同一批行上 ⇒ 文字互相重叠、完全不可读
@@ -1751,6 +1776,18 @@ private:
                                 row(0, 10), 0.0f, 3.0f, 2);
                 ui_.Checkbox("波浪 真位移 (关=只改法线)", &water_waves_.displacement,
                              row(0, 13));
+                // 水下背景折射（水面法线扰动的一阶导数模型，只用**水皮法线**，
+                // 背景按水平面）。
+                ui_.Checkbox("水下折射（法线导数）", &water_refraction_on_, row(0, 11));
+                ui_.SliderFloat("折射强度（1=物理量）", &water_refraction_scale_,
+                                row(0, 12), 0.0f, 4.0f, 2);
+                ui_.SliderFloat("折射 σ px（0=不平滑）",
+                                &water_refraction_gauss_sigma_px_, row(1, 8), 0.0f, 6.0f, 2);
+                // 两个硬上限（同时生效）：光程（米）/ 位移（屏幕像素）。
+                ui_.SliderFloat("折射 光程上限 m（推荐 10）", &water_refraction_max_path_m_,
+                                row(1, 6), 2.0f, 40.0f, 1);
+                ui_.SliderFloat("折射 位移上限 px（推荐 32）",
+                                &water_refraction_max_offset_px_, row(1, 7), 4.0f, 128.0f, 0);
                 // 左列最后一格：水皮开关（与 row(0,1) 的「水体介质」正交）。
                 //   水皮 = 界面层 WBO（反射 / 透射 / 水面高光 / Snell 窗）；
                 //   介质 = 水下体积（吸收 + 单次散射注入）。

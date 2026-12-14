@@ -153,9 +153,47 @@ cc_library(
     linkstatic = 1,
 )
 
+# 折射 warp：在原合成器之前把背景 HDR（颜色 + 深度）按水皮 att4 的像素偏移重采样一趟。
+cc_library(
+    name = "water_refraction_warp",
+    srcs = ["water_refraction_warp.cc"],
+    hdrs = ["water_refraction_warp.h"],
+    copts = ["-std=c++20"],
+    visibility = ["//tools/jpov:__subpackages__"],
+    deps = [
+        "//tools/jpov/src:shader_manager",
+        "//tools/jpov/src/fog:fog_shader",
+        "@glog_static//:glog",
+    ] + select({
+        "@platforms//os:windows": [
+            "//third_party/gl_loader-mingw:gl_loader",
+        ],
+        "//conditions:default": [],
+    }),
+)
+
+# 折射「参与扭曲」mask：水皮 WBO 覆盖/代表深度 × 实心场景深度 → 全分辨率 R16F。
+# 定义见头注释；只在**水皮 pass 之后、合成之前**跑（要读本帧水皮 WBO 输出）。
+cc_library(
+    name = "water_refraction_warp_mask",
+    srcs = ["water_refraction_warp_mask.cc"],
+    hdrs = ["water_refraction_warp_mask.h"],
+    copts = ["-std=c++20"],
+    visibility = ["//tools/jpov:__subpackages__"],
+    deps = [
+        "//tools/jpov/interface:camera",
+        "//tools/jpov/src:shader_manager",
+        "//tools/jpov/src/fog:fog_shader",
+        "@glog_static//:glog",
+    ] + select({
+        "@platforms//os:windows": [
+            "//third_party/gl_loader-mingw:gl_loader",
+        ],
+        "//conditions:default": [],
+    }),
+)
+
 # 水下照明衰减（照明侧）：三个 PBR 主 pass + 条带天光共用的 GLSL 片段 + uniform 上传。
-# 只做「能量基本盘」—— 逐片元按深度衰减 ambient / 平行光，不改方向、不采 CSM、不做波面聚焦。
-# 关闭时（WaterCommand 两个开关都为 false）shader 第一行 return ⇒ 逐字节零回归。
 cc_library(
     name = "water_underwater_shading",
     srcs = ["water_underwater_shading.cc"],
