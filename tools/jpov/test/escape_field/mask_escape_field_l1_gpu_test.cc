@@ -22,108 +22,11 @@
 #include <glog/logging.h>
 #include <gtest/gtest.h>
 
-#include "tools/jpov/include/jpov/jpov.h"
-#include "tools/jpov/src/escape_field/mask_escape_field_l1.h"
-#include "tools/jpov/src/shader_manager.h"
+#include "tools/jpov/test/escape_field/mask_escape_field_l1_gpu_harness.h"
 
 namespace {
 
-// ───────────────────────── GL context（headless）─────────────────────────
-
-class NullApp : public JPOV {
-public:
-    using JPOV::JPOV;
-    void OneIteration(int64_t, const jpov::InputSnapshot&, const jpov::WindowInfo&,
-                      jpov::RenderCommandList*) override {}
-};
-
-struct GlEnv {
-    std::unique_ptr<NullApp> app;
-
-    static GlEnv& Get() {
-        static GlEnv env;
-        return env;
-    }
-
-    void Ensure() {
-        if (app) {
-            return;
-        }
-        JPOV::Config cfg;
-        cfg.title = "Escape Field GPU Test";
-        cfg.headless = true;
-        app = std::make_unique<NullApp>(cfg);
-        app->Init();
-    }
-};
-
-// ───────────────────────── 纹理构造 / 读回 ─────────────────────────
-
-// mask：R16F 二值（与 WaterRefractionWarpMask 的产出同格式），行序自下向上。
-unsigned int UploadMask(const std::vector<unsigned char>& mask, int w, int h) {
-    CHECK_EQ(mask.size(), static_cast<size_t>(w) * h);
-    std::vector<float> data(mask.size());
-    for (size_t i = 0; i < mask.size(); ++i) {
-        data[i] = (mask[i] != 0) ? 1.0f : 0.0f;
-    }
-    unsigned int tex = 0;
-    glGenTextures(1, &tex);
-    glBindTexture(GL_TEXTURE_2D, tex);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_R16F, w, h, 0, GL_RED, GL_FLOAT, data.data());
-    glBindTexture(GL_TEXTURE_2D, 0);
-    return tex;
-}
-
-// 把纹理挂到临时 FBO 上读回单通道（R16F / R32F 都走 GL_FLOAT）。
-std::vector<float> ReadTexFloat(unsigned int tex, int w, int h) {
-    unsigned int fbo = 0;
-    glGenFramebuffers(1, &fbo);
-    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
-    const GLenum buf = GL_COLOR_ATTACHMENT0;
-    glDrawBuffers(1, &buf);
-    CHECK_EQ(glCheckFramebufferStatus(GL_FRAMEBUFFER), GL_FRAMEBUFFER_COMPLETE);
-    std::vector<float> out(static_cast<size_t>(w) * h, 0.0f);
-    glReadBuffer(GL_COLOR_ATTACHMENT0);
-    glReadPixels(0, 0, w, h, GL_RED, GL_FLOAT, out.data());
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    glDeleteFramebuffers(1, &fbo);
-    return out;
-}
-
-// ───────────────────────── Fixture ─────────────────────────
-
-struct Fixture {
-    jpov::ShaderManager shader_mgr;
-    jpov::MaskEscapeFieldL1 field;
-    std::vector<unsigned int> owned_textures;
-
-    void Setup() {
-        GlEnv::Get().Ensure();
-        field.Init(&shader_mgr);
-    }
-
-    ~Fixture() {
-        field.Finalize();
-        for (unsigned int tex : owned_textures) {
-            glDeleteTextures(1, &tex);
-        }
-    }
-
-    unsigned int TrackMask(const std::vector<unsigned char>& mask, int w, int h) {
-        const unsigned int tex = UploadMask(mask, w, h);
-        owned_textures.push_back(tex);
-        return tex;
-    }
-
-    std::vector<float> ReadField(int w, int h) {
-        return ReadTexFloat(field.field_tex(), w, h);
-    }
-};
+using jpov::escape_field_test::Fixture;
 
 // ───────────────────────── 用例 ─────────────────────────
 
