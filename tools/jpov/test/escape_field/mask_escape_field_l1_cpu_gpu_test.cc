@@ -259,6 +259,39 @@ TEST_F(CpuGpuNumericTest, AlternatingSizesReuseField) {
     }
 }
 
+// 倍增链的覆盖边界：6 趟的覆盖是 0..63。clamp 会掩盖「覆盖不够」——少一趟就只剩 0..31，
+// 而 d > 31 的像素会被 clamp 成 cap 而看不出差；只有「真距离 < cap」的像素才分得出真假。
+// 这里在一张全 mask 的大图里开一个单洞，把 d = 31/32/33/40 与覆盖上限 63、64 一次钉住。
+TEST_F(CpuGpuNumericTest, DoublingCoverageBoundaryIsExact) {
+    const int w = 301;
+    const int h = 301;
+    const int hole_x = 150;
+    const int hole_y = 150;
+    std::vector<uint8_t> mask(static_cast<size_t>(w) * h, 1);
+    mask[static_cast<size_t>(hole_y) * w + hole_x] = 0;
+    const MaskCase c{"single_hole_boundary", mask};
+
+    // 整张图与 CPU 参考逐格相等（CPU 侧同样跑 6 趟倍增）。
+    ExpectMatch(c, w, h, /*cap=*/63);
+
+    const unsigned int mask_tex = UploadMask(mask, w, h);
+    fixture_.field.Draw(mask_tex, w, h, 63);
+    const std::vector<float> field = fixture_.ReadField(w, h);
+    glDeleteTextures(1, &mask_tex);
+
+    // 解析值：单洞周围 d = 到洞的曼哈顿距离，直到碰到 clamp。
+    // 31/32/33 骑在「跳距 16 → 32」的分界上，40 需要跳距 32 才走得通（少一趟立刻变 cap）。
+    for (int d : {1, 2, 3, 15, 16, 17, 31, 32, 33, 40, 62, 63}) {
+        EXPECT_EQ(field[static_cast<size_t>(hole_y) * w + hole_x + d], static_cast<float>(d))
+            << "水平 " << d << " px";
+        EXPECT_EQ(field[static_cast<size_t>(hole_y + d) * w + hole_x], static_cast<float>(d))
+            << "竖直 " << d << " px";
+    }
+    // 64 > cap：场里存的是低估值 cap（不是真距离）。
+    EXPECT_EQ(field[static_cast<size_t>(hole_y) * w + hole_x + 64], 63.0f);
+    EXPECT_EQ(field[static_cast<size_t>(hole_y + 64) * w + hole_x], 63.0f);
+}
+
 // 比较器自身的负向对照：把期望值改坏一格，必须正好报 1 处并给出该坐标。
 // 否则「全部 0 差」可能只是比较器没在比。
 TEST_F(CpuGpuNumericTest, ComparatorDetectsSinglePixelDrift) {
