@@ -841,6 +841,60 @@ vec3 SkinV2SunSpecular(vec3 N, vec3 rd, vec3 H, float F, float a2, float sparkle
     return spec * sparkle;
 }
 
+// ── 泡沫外观（step 2：A 多尺度程序化纹理 + B 厚度→不透明度/颜色）──────────────
+// 便宜的 2D 值噪声（hash + 双线性 smoothstep）。世界 xz 锢定，不采样纹理。
+float FoamHash12(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+}
+float FoamValueNoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = FoamHash12(i);
+    float b = FoamHash12(i + vec2(1.0, 0.0));
+    float c = FoamHash12(i + vec2(0.0, 1.0));
+    float d = FoamHash12(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+// 把密度场变成“有厚薄/孔洞/丝缕”的泡沫层，输出混合用的不透明度 + 泡沫辐射度。
+// 每像素调一次（S 个样本在亚像素内，共用一份纹理，省 S−1 倍噪声成本）。
+// Pre-condition: uFoamOn != 0（调用方保证）；density<=0 时直接返回 alpha=0。
+void FoamAppearanceV2(vec2 pos_xz, vec3 N, float footprint, float sun_shadow,
+                      vec3 foam_sky, out float foam_alpha, out vec3 foam_lit) {
+    foam_alpha = 0.0;
+    foam_lit = vec3(0.0);
+    float density = FoamDensityV2(SkinV2SlopeFromNormal(N), footprint);
+    if (!(density > 0.0)) {
+        return;
+    }
+    // 纹理锢在世界 xz（随波面一起动）；加一点沿风向随时间的漂移，避免“刻死在波上”。
+    vec2 drift = uShortWaveDir * (uWaveTime * 0.08);
+    vec2 p = pos_xz + drift;
+    // 按像素足迹做 LOD：细小尺度一旦亚像素就淡出，否则远处会变成“盐粒噪点”（静止像高光、动起来闪）。
+    // 团块 ~1.25 m、细泡 ~0.15 m 分别自己的 Nyquist 门槛；淡出时混到 0.5（中性）不丢覆盖。
+    float patch_fade  = 1.0 - smoothstep(0.30, 0.90, footprint);
+    float bubble_fade = 1.0 - smoothstep(0.03, 0.09, footprint);
+    float n_patch  = mix(0.5, FoamValueNoise(p * 0.8), patch_fade);
+    float n_bubble = mix(0.5, FoamValueNoise(p * 6.5 + vec2(11.7, 4.3)), bubble_fade);
+    // A：纹理低于阈值的区域直接掉成 0（真孔洞/丝缕），高处铺满。
+    // B：再阈值化成“厚度”（团内浓→淡渐变，不再是团与团的二值差异）。
+    float tex = mix(n_patch, n_bubble, 0.45);
+    float cov = density * smoothstep(0.25, 0.75, tex);
+    float thick = smoothstep(0.10, 0.85, cov);
+    // B：厚度 = 不透明度（薄 ⇒ 半透明，透出下面的水色/倒影；厚 ⇒ 实心白）。
+    foam_alpha = thick;
+    // 自身明暗：用细泡噪声去相关地压出“凹缝变暗”（不和覆盖同相，避免糊成一片）。
+    float cavity = mix(0.45, 1.0, smoothstep(0.15, 0.85, n_bubble));
+    // 光照：太阳漫反射（wrap diffuse，背光也不黑，× CSM 阴影）+ 天穹环境，与物体 PBR 同口径。
+    float ndl = max(dot(N, uSunToward), 0.0);
+    float wrap = clamp(ndl * 0.6 + 0.4, 0.0, 1.0);
+    foam_lit = vec3(0.75) * cavity *
+               (uSunIrradiance * wrap * sun_shadow * 0.31830988618 + foam_sky * 0.8);
+}
+
 void ShadeAboveV2(WaterSurfaceV2 s, out WaterShadeV2 o) {
     // 一次张量，两个消费者（与 V1 的分工逐条对齐）：
     //   sigma2（各向同性迹/2）→ F_eff（⇒ α / 透射率）
@@ -906,10 +960,15 @@ void ShadeAboveV2(WaterSurfaceV2 s, out WaterShadeV2 o) {
     }
     // 泡沫外观的天空环境色（每像素一次，高度模糊 = 整个天穹的平均辐射）：白浪是强散射漫射体，
     // 即使背光/阴影里也应是亮白（否则会变成"脏蓝黑洞"）。只在开泡沫时采；关中零开销。
-    vec3 foam_albedo = vec3(0.75);
     vec3 foam_sky = vec3(0.0);
     if (uFoamOn != 0) {
         foam_sky = textureLod(uEnvCube, vec3(0.0, 1.0, 0.0), 5.0).rgb * uEnvScale;
+    }
+    // 泡沫外观（A+B）逐像素算一次（与样本无关；亚像素样本共用一份纹理）。
+    float foam_alpha = 0.0;
+    vec3 foam_lit = vec3(0.0);
+    if (uFoamOn != 0) {
+        FoamAppearanceV2(s.pos_xz, s.N, s.footprint, sun_shadow, foam_sky, foam_alpha, foam_lit);
     }
     int S = SkinV2SampleCount();
     vec3 sum_c = vec3(0.0);
@@ -947,20 +1006,10 @@ void ShadeAboveV2(WaterSurfaceV2 s, out WaterShadeV2 o) {
         vec3 water_layer = F * refl * ms_gain +
                            sun_shadow * SkinV2SunSpecular(g.N, g.rd, H, F, lobe_a2, sparkle);
         float water_alpha = 1.0 - (1.0 - F) / (uWaterIor * uWaterIor);
-        // ── 泡沫外观（step 2）：白浪是不透明的白色漫射，占据水面、替掉镜面反射。──
-        // 光照 = 太阳漫反射（Lambert，× 基础 CSM 阴影）+ 天空环境色；与物体 PBR 的 diffuse
-        // 同口径（albedo/π · irradiance · NdotL），所以白浪亮度能和场景里的白色物体对上。
-        if (uFoamOn != 0) {
-            float foam = FoamDensityV2(SkinV2SlopeFromNormal(g.N), g.footprint);
-            if (foam > 0.0) {
-                // 泡沫是强多次散射的泡沫层：用 wrap diffuse（背光也不黑）+ 较强天穹环境。
-                float ndl = max(dot(g.N, uSunToward), 0.0);
-                float wrap = clamp(ndl * 0.6 + 0.4, 0.0, 1.0);
-                vec3 foam_irr = uSunIrradiance * wrap * sun_shadow;
-                vec3 foam_lit = foam_albedo * (foam_irr * 0.31830988618 + foam_sky * 0.8);
-                water_layer = mix(water_layer, foam_lit, foam);
-                water_alpha = mix(water_alpha, 1.0, foam);   // 白浪不透明
-            }
+        // ── 泡沫外观（step 2）：用逐像素算好的 (alpha, lit) 混合；白浪不透明处替掉镜面。──
+        if (foam_alpha > 0.0) {
+            water_layer = mix(water_layer, foam_lit, foam_alpha);
+            water_alpha = mix(water_alpha, 1.0, foam_alpha);
         }
         sum_c += water_layer;
         sum_a += water_alpha;
