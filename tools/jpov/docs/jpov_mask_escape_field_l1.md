@@ -4,7 +4,7 @@
 > 「mask 外」最近像素的 L1 距离，再用内接菱形把它严格换算成「沿任意方向 u 可安全走多远」的下界。
 
 - 代码：`tools/jpov/src/escape_field/`（`MaskEscapeFieldL1` + CPU 参考 + 消费侧 GLSL 片段）
-- 测试：`tools/jpov/test/escape_field/`（5 个 target，30 个用例）
+- 测试：`tools/jpov/test/escape_field/`（5 个 target，32 个用例）
 - 当前状态：类与单测独立存在，**尚未接入渲染链路**（不改 draw 顺序、不改 warp、不碰 dist 公共头）
 
 ---
@@ -162,14 +162,16 @@ v = min( left(p), right(p), y + 1, h − y )      // 水平出口 + 竖直出屏
 **核心不等式**：`d_L1 ≥ d_L2`（L1 是**高估**，对角线方向最多 +41.4%）
 ⇒ 直接把场值当步长用会越界。统一除以 √2 安全但白扔 29%。
 
-正确做法是**内接菱形**：若 `d = d_L1(p)`，则 `{|dx| + |dy| ≤ d}` 整个落在 mask 内
-（否则 d 会更小）。沿单位方向 u 射到菱形边界的长度：
+正确做法是**内接菱形**：若 `d = d_L1(p)`，则**严格开**菱形 `{|dx| + |dy| < d}` 整个落在 mask 内
+（否则 d 会更小）；恰好等于 `d` 的壳上可以有最近的非 mask 像素，所以不能按闭集口径说。
+沿单位方向 u 射到开菱形边界的长度：
 
 ```
 s_safe(u) = max(0, min(d, cap) / (|u.x| + |u.y|) − margin_px)
 ```
 
-- 这是**严格下界**：任何 `|off| ≤ s_safe(u)` 的采样点必在 mask 内。
+- 这是**严格下界**：任何 `|off| ≤ s_safe(u)` 的采样点必在 mask 内。`margin_px ≥ 1`
+  同时覆盖两层误差：0.5 px 的中心/边界口径差，以及「恰好等于 d 的壳可能落在非 mask 像素上」。
 - u 沿轴 ⇒ 退回 `d`（最紧）；u 对角 ⇒ `d/√2`（最松）。
 - 场值是「中心到中心」，DDA 是「中心到纹素边界」，相邻非 mask 差 0.5 px
   ⇒ `margin_px ≥ 1` 与既有边界余量同口径。
@@ -272,8 +274,8 @@ CPU 测试的真值有三层互不依赖的来源：暴力 O(N²)、4 邻域多�
 | target | 覆盖 |
 |---|---|
 | `mask_escape_field_l1_cpu_test` | 15 例：全 mask（四边 = 1、内部 = cap）、单洞、全宽条带、出屏、1x1、单行/单列、1 px 细条、孤立 0、棋盘、5 档随机密度 × 尺寸 × 种子、cap 1/2/7/63、17x13 / 256x256 / 1280x720、非法参数必崩 |
-| `mask_escape_field_l1_gpu_test` | 5 例：产出非空 R16F 且无 GL 错误、纹理契约与尺寸跟踪、`GL_PRIMITIVES_GENERATED == 12`、Draw 前后 GL 状态逐项原样、单洞/洞上方/四边语义 |
-| `mask_escape_field_l1_cpu_gpu_test` | 5 例：尺寸 1x1 / 17x13 / 256x256 / 1280x720 × 图案矩阵；随机密度 0.2/0.4/0.6/0.8/0.95（固定种子）；cap 1/2/7/32/63；同一实例尺寸来回切换；比较器负向对照。失败打印前 10 个不一致坐标 |
+| `mask_escape_field_l1_gpu_test` | 6 例：产出非空 R16F 且无 GL 错误、纹理契约与尺寸跟踪、`GL_PRIMITIVES_GENERATED == 12`、Draw 前后 GL 状态逐项原样（含调用方 active 单元在 4 以上时的绑定）、单洞/洞上方/四边语义 |
+| `mask_escape_field_l1_cpu_gpu_test` | 6 例：尺寸 1x1 / 17x13 / 256x256 / 1280x720 × 图案矩阵；随机密度 0.2/0.4/0.6/0.8/0.95（固定种子）；cap 1/2/7/32/63；倍增覆盖边界 d = 1…64 的解析值；同一实例尺寸来回切换；比较器负向对照。失败打印前 10 个不一致坐标 |
 | `escape_field_glsl_test` | 4 例：2000 组 `s_safe ≤ 射线出口` 性质（0 越界）、出屏/退化方向、cap 二次压制、场纹理必须 NEAREST |
 | `mask_escape_field_l1_gpu_bench` | 720p × 100 帧耗时（只记录，不断言阈值） |
 
