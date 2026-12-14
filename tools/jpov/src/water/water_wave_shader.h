@@ -60,6 +60,9 @@ uniform vec2  uWaveDetailDir[64];
 // 法线场过滤（远处亚像素波 → 粗糙度）
 uniform vec2  uShortWaveDir;         // 短波风向（xz，单位；0,0 = 各向同性）
 uniform float uShortWaveMss;         // 短波总斜率方差（σ²）
+// 10 m 高处风速（m/s）。水皮泡沫（白冠）用它查经验覆盖率；与 uShortWaveMss 分开是因为
+// 后者是 Cox–Munk 拟合出的方差（含 +0.003 常数项），反解风速会在低风处失真。
+uniform float uWindSpeedMs;
 
 const int kWaveBisectIters = 12;
 // 抗锯齿：一个波长占的像素数 ≤ kMin 就消失、≥ kMax 就全幅（当前 3 / 8）。

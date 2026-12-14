@@ -392,6 +392,50 @@ SkinV2SampleGeom SkinV2SampleAt(WaterSurfaceV2 s, int i, int sample_count) {
     return g;
 }
 
+// ── 泡沫密度（白冠）—— **预实验 step 1**：只回答「哪里、多浓」，还没上外观 ──
+//
+// 物理口径（见 PR 讨论）：泡沫 = 破浪 = 波的陡度超过阈值。
+//   · 位置：当地**总坡度**（主波 + 细节 chop，来自法线）。为什么不用分波段：
+//     主波坡度太缓和且波长太长（λ 几十~百米），阈值化后得到的是**百米级大团/条带**，
+//     不像泡沫；总坡度里细节 chop 是米级、有足够高频结构，看起来才像浪花。
+//   · 量：风速经 Monahan(1971) 经验式给白冠覆盖率 W = 1.7e-6·U^3.75（U 为 10 m 风速）。
+//   · 远场：白浪条带是 ~2.5 m 的特征尺度，亚像素即消失（尽情谱截断，比波本身更早没）。
+//
+// ⚠️ 本谱（BuildWater）是**自相似**的：幅值归一到 Hs、而 λp ∝ U²，于是陡度与风速/风区
+//   **无关**（实测主波 RMS 坡度恒 ≈0.062、细节 64 条恒 0.40）。所以「风越大越破」只能靠
+//   `wind_norm` 压低阈值 + 抬强度来模拟 —— 这是 step 1 的取舍，不是物理严格解。
+//
+// slope = |∇h|（无量纲，0=平静）。返回 0..1（0 = 无泡沫）。
+float SkinV2SlopeFromNormal(vec3 N) {
+    // 坡度 = 法线反解：N = normalize(−gx, 1, −gz) ⇒ |∇h| = sqrt(1/N.y² − 1)。
+    // 零额外采样成本（法线本来就算好了）。N.y ≤ 0（理论不会）⇒ 返回 0。
+    float ny = max(N.y, 1.0e-4);
+    return sqrt(max(1.0 / (ny * ny) - 1.0, 0.0));
+}
+
+float FoamDensityV2(float slope, float footprint) {
+    if (uWaveCount <= 0) {
+        return 0.0;
+    }
+    float wind = max(uWindSpeedMs, 0.0);
+    float wind_norm = smoothstep(4.0, 15.0, wind);   // 风速强度 0..1（<4 m/s 基本无白浪）
+
+    // 破浪带：风越大阈值越低（更多波峰够陡）。阈值按总坡度 RMS（≈0.40）标定。
+    float eps_lo = mix(0.80, 0.55, wind_norm);
+    float eps_hi = mix(1.10, 0.85, wind_norm);
+    float crest = smoothstep(eps_lo, eps_hi, slope);
+
+    // 远场截断：白浪条带特征 ~2.5 m；亚像素即消失（比波本身更早截断 ⇒ 远海无泡沫）。
+    const float kFoamFeatureM = 2.5;
+    float far = smoothstep(0.5, 2.0, kFoamFeatureM / max(footprint, 1.0e-6));
+
+    // 量：白冠覆盖率做强度（U≈12 m/s 时 W≈2% 封顶；step 1 不追求精确面积）。
+    float coverage = 1.7e-6 * pow(wind, 3.75);
+    float amount = clamp(coverage / 0.02, 0.0, 1.0);
+
+    return crest * far * mix(0.25, 1.0, wind_norm) * amount;
+}
+
 )glsl";
 
 // ───────────── WBO 输出声明（只给水上/水下着色趟用）─────────────
@@ -1052,6 +1096,16 @@ inline constexpr const char* kWaterSkinV2DebugGlsl = R"glsl(
 uniform int uWaveDebug;
 
 void EmitDebugV2(WaterSurfaceV2 s, WaterShadeV2 o, int mode) {
+    if (mode == 30) {
+        // 泡沫密度（预实验 step 1）：红色叠加，**透明度 = 泡沫浓度**。
+        // 预乘红（rgb = 红·density）+ alpha = density ⇒ 合成后 = 场景·(1−density) + 红·density。
+        // 0 = 完全透明（无泡沫），1 = 实心红（泡沫最浓）。只回答「哪里、多浓」。
+        float foam = FoamDensityV2(SkinV2SlopeFromNormal(s.N), s.footprint);
+        oAccum  = vec4(vec3(1.0, 0.0, 0.0) * foam, foam);
+        oReveal = foam;
+        oDepth  = 1.0;
+        return;
+    }
     if (mode == 7) {
         // α（S 个样本的平均）：0.02~0.06 = 窗内，1.0 = 环外 TIR。
         oAccum  = vec4(vec3(o.alpha), 1.0);

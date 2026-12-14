@@ -182,6 +182,8 @@ void UploadWaterWaveUniforms(ShaderManager& shader_mgr, unsigned int prog,
     const float swwind = on ? w->short_wave.wind_speed_ms : 0.0f;
     glUniform2f(shader_mgr.GetUniform(prog, "uShortWaveDir"), swx, swz);
     glUniform1f(shader_mgr.GetUniform(prog, "uShortWaveMss"), CoxMunkMeanSquareSlope(swwind));
+    // 泡沫（白冠）要的是**原始风速**（查经验覆盖率），不是上面那个含常数的 MSS 方差。
+    glUniform1f(shader_mgr.GetUniform(prog, "uWindSpeedMs"), swwind);
 }
 
 }  // namespace water

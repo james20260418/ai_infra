@@ -564,6 +564,8 @@ public:
     void SetWaterWaveDebug(int mode) { water_wave_debug_ = mode; }
     // 面板：法线可视化开关 + 波数（SliderFloat 只能用 float）。
     bool water_wave_normal_view_ = false;
+    // 面板：泡沫 debug（预实验 step 1）——红=浓度。true → debug 档 30（覆盖水皮外观）。
+    bool water_foam_debug_ = false;
     float water_wave_count_f_ = 4.0f;
     float water_sigma_a_r_ = 0.35f;
     float water_sigma_a_g_ = 0.054f;
@@ -1272,7 +1274,8 @@ public:
                 }
                 wv.debug = (water_wave_debug_ != 0)
                                ? water_wave_debug_
-                               : (water_wave_normal_view_ ? 1 : 0);
+                               : (water_foam_debug_ ? 30
+                                                    : (water_wave_normal_view_ ? 1 : 0));
                 w.waves = wv;
             } else if (water_waves_on_) {
                 jpov::WaterWaves wv = water_waves_;
@@ -1295,7 +1298,8 @@ public:
                 }
                 wv.debug = (water_wave_debug_ != 0)
                                ? water_wave_debug_
-                               : (water_wave_normal_view_ ? 1 : 0);
+                               : (water_foam_debug_ ? 30
+                                                    : (water_wave_normal_view_ ? 1 : 0));
                 // 短波：方向 = 4 波方向的矢量和（波谱主方向），斜率 RMS 由滑条给。
                 float sx = 0.0f;
                 float sz = 0.0f;
@@ -1582,6 +1586,9 @@ private:
                 //（它们是正确性的一部分，不是调参手感；关掉只会看到假象）。
                 // 代码里仍可经 WaterWaves::v2_env_lod / v2_m1 / v2_m2 关掉（A/B 用 CLI 场景）。
                 ui_.Checkbox("V2 M3 glints (各向异性+颗粒)", &water_v2_m3_, row(1, 19));
+                // 泡沫预实验 step 1：红=泡沫浓度（透明度随浓度变）。
+                // 打开时 debug 档 30 接管水皮输出（临时遮住真实外观），关掉恢复。
+                ui_.Checkbox("泡沫 debug（红=浓度）", &water_foam_debug_, row(1, 18));
                 ui_.Checkbox("SMAA 抗锯齿", &smaa_on_, row(1, 20));
                 // 遮丑三件套里的小波（à-trous）：补洞/离群默认开，这一根留成开关。
                 ui_.Checkbox("水皮 SSR 小波遮丑 (à-trous)", &water_ssr_.filter_atrous,

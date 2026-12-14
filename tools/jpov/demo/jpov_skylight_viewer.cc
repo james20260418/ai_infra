@@ -1448,6 +1448,85 @@ int RunCaptureOceanLab(const std::string& out_dir, bool show_ui, float wave_time
     return 0;
 }
 
+// 用法：jpov_skylight_viewer --capture-foam <out_dir>
+//
+// 泡沫**预实验 step 1**：在不同海况下拍「泡沫密度」红色 debug 图（透明度 = 浓度）。
+// 目的不是观感，而是先搞对「什么地方有多浓的泡沫」这件事情，并为 step 2（换成真泡沫外观）立基线。
+//
+// 出图（同一机位/同一冻结时刻，只改风速/涌）：
+//   foam_wind06/08/12/16/20.png  风速递增 → 泡沫面积与浓度递增
+//   foam_swell_only.png           低风 + 大涌 → 涌不该出泡沫（主波才是破浪源头）
+//   foam_normal_wind16.png        关 debug 的正常外观参考（本 PR 未改外观，应与旧版一致）
+int RunCaptureFoam(const std::string& out_dir, float wave_time_s) {
+    const float kPi = 3.14159265358979323846f;
+    JPOV::Config cfg;
+    cfg.title = "JPOV — 泡沫密度 debug（step 1，headless）";
+    cfg.width  = jpov_skylight::kViewerWidth;
+    cfg.height = jpov_skylight::kViewerHeight;
+    cfg.headless = true;
+    cfg.fonts = {
+        {"fonts/NotoSansCJK-Regular.ttc", 0, jpov::kFontBuiltinCJK},
+        {"fonts/DejaVuSans.ttf",            0, jpov::kFontBuiltinLatin},
+    };
+
+    jpov_skylight::SkylightApp app(cfg);
+    app.SetShowPanel(false);
+    app.SetShowScene(true);
+    app.Init();
+    InstallScene(app);
+    app.InstallShip();   // 场景 4 的反射源（保持与选型场一致的场景）
+    app.InstallTextMeasure();
+    app.SetOceanLab(true);
+    app.SetWaterWaveTime(wave_time_s);   // 冻结时刻：差异只来自海况
+    app.SetWaterWaveDebug(30);            // 30 = 泡沫密度 debug
+
+    jpov::WindowInfo winfo;
+    winfo.width  = jpov_skylight::kViewerWidth;
+    winfo.height = jpov_skylight::kViewerHeight;
+    jpov::InputSnapshot input{};
+
+    // 机位：45° 俯角、相机高 12 m，朝向太阳那侧（能看清波峰上的泡沫带）。
+    app.view_ = jpov_viewer::DefaultView();
+    app.view_.phi = 45.0f * kPi / 180.0f;
+    app.view_.theta = (app.deg_.sun_azim_deg - 180.0f) * kPi / 180.0f;
+    app.view_.R = 12.0f / std::sin(45.0f * kPi / 180.0f);
+
+    struct Case {
+        const char* name;
+        float wind_ms;
+        float swell_hs;
+    };
+    const Case kCases[6] = {
+        {"wind06", 6.0f, 0.0f},
+        {"wind08", 8.0f, 0.0f},
+        {"wind12", 12.0f, 0.0f},
+        {"wind16", 16.0f, 0.0f},
+        {"wind20", 20.0f, 0.0f},
+        {"swell_only", 6.0f, 2.0f},   // 低风 + 大涌：涌不该出泡沫
+    };
+    for (const Case& c : kCases) {
+        app.water_cfg_.SetWind(c.wind_ms, 34.0f * kPi / 180.0f);
+        app.water_cfg_.fetch_km = 250.0f;
+        app.water_cfg_.SetSwell(c.swell_hs, 11.0f, 104.0f * kPi / 180.0f);
+        app.InvalidateLabWater();
+        const std::string path = out_dir + "/foam_" + c.name + ".png";
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, path.c_str());
+        LOG(INFO) << "foam capture: " << path;
+    }
+
+    // 参考：关 debug，正常外观（U=16）。本 PR 不碰外观 ⇒ 应与改动前逐像素一致。
+    app.SetWaterWaveDebug(0);
+    app.water_cfg_.SetWind(16.0f, 34.0f * kPi / 180.0f);
+    app.water_cfg_.SetSwell(0.0f, 11.0f, 0.0f);
+    app.InvalidateLabWater();
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                (out_dir + "/foam_normal_wind16.png").c_str());
+
+    LOG(INFO) << "foam captures written to " << out_dir;
+    app.Finalize();
+    return 0;
+}
+
 // 用法：jpov_skylight_viewer --capture-water-ssr <out_dir>
 //
 // 水皮 SSR 的 A/B 验收（2026-11-27）。同一机位、同一时刻，**只切** `water.ssr.enabled`：
@@ -2707,6 +2786,7 @@ int main(int argc, char** argv) {
     float ship_distance_m = -1.0f;         // --ship-distance：帆船离场景原点的距离（<0 = 默认）
     float water_ssr_downscale_n = -1.0f;   // --water-ssr-downscale：N（会被 snap 到 1..4 的整数）
     std::string ocean_report_out_dir;
+    std::string foam_out_dir;     // --capture-foam：泡沫密度 debug（step 1）
     std::string ocean_config_path;
     float ocean_time_s = 7.0f;   // 海面选型场拍摄用哪个时刻（秒；冻结）
     int water_debug = 0;         // 水皮 debug 档（1=法线 2=法线方差 11=探针 LOD）
@@ -2779,6 +2859,8 @@ int main(int argc, char** argv) {
             sky_refract_out_dir = argv[i + 1];
         } else if (std::strcmp(argv[i], "--capture-ocean-report") == 0 && i + 1 < argc) {
             ocean_report_out_dir = argv[i + 1];
+        } else if (std::strcmp(argv[i], "--capture-foam") == 0 && i + 1 < argc) {
+            foam_out_dir = argv[i + 1];
         } else if (std::strcmp(argv[i], "--ocean-lab") == 0) {
             start_ocean_lab = true;
         } else if (std::strcmp(argv[i], "--capture-ocean-lab") == 0 && i + 1 < argc) {
@@ -2846,6 +2928,9 @@ int main(int argc, char** argv) {
     }
     if (!ocean_report_out_dir.empty()) {
         return RunCaptureOceanReport(ocean_report_out_dir, ocean_config_path);
+    }
+    if (!foam_out_dir.empty()) {
+        return RunCaptureFoam(foam_out_dir, ocean_time_s);
     }
     if (!box_cut_out_dir.empty()) {
         return RunCaptureBoxCut(box_cut_out_dir);
