@@ -466,6 +466,8 @@ void EmitWBO(vec3 C, float alpha, float t) {
 inline constexpr const char* kWaterSkinV2AboveGlsl = R"glsl(
 uniform float uEnvScale;       // 天光反射消费量 [0,1]（= EnvSpecular::sky_scale）
 uniform samplerCube uEnvCube;  // 天光探针（大气色，不含日月盘）
+// 泡沫外观开关（WaterWaves::foam）：1 = 在水上着色趟里把白色白冠叠加（白冠密度见 FoamDensityV2）。
+uniform int uFoamOn;
 
 // ── 背景折射：水面法线扰动的一阶导数 ─────────────────────────────────────
 //
@@ -902,6 +904,13 @@ void ShadeAboveV2(WaterSurfaceV2 s, out WaterShadeV2 o) {
     if (uSsrOn != 0 && !streak_on) {
         ssr_fixed = SsrSampleWeighted(gl_FragCoord.xy);
     }
+    // 泡沫外观的天空环境色（每像素一次，高度模糊 = 整个天穹的平均辐射）：白浪是强散射漫射体，
+    // 即使背光/阴影里也应是亮白（否则会变成"脏蓝黑洞"）。只在开泡沫时采；关中零开销。
+    vec3 foam_albedo = vec3(0.75);
+    vec3 foam_sky = vec3(0.0);
+    if (uFoamOn != 0) {
+        foam_sky = textureLod(uEnvCube, vec3(0.0, 1.0, 0.0), 5.0).rgb * uEnvScale;
+    }
     int S = SkinV2SampleCount();
     vec3 sum_c = vec3(0.0);
     float sum_a = 0.0;
@@ -935,9 +944,26 @@ void ShadeAboveV2(WaterSurfaceV2 s, out WaterShadeV2 o) {
         // 否则两块 specular 的能量口径不一致（2026-11-26 补的漏项）。
         float ms_gain = SkinV2MultiScatterGain(cos_i, lobe_a2, F);
         // 预乘后累加：mean(F_i·E_i) ≠ mean(E_i)·mean(F_i)。
-        sum_c += F * refl * ms_gain +
-                 sun_shadow * SkinV2SunSpecular(g.N, g.rd, H, F, lobe_a2, sparkle);
-        sum_a += 1.0 - (1.0 - F) / (uWaterIor * uWaterIor);
+        vec3 water_layer = F * refl * ms_gain +
+                           sun_shadow * SkinV2SunSpecular(g.N, g.rd, H, F, lobe_a2, sparkle);
+        float water_alpha = 1.0 - (1.0 - F) / (uWaterIor * uWaterIor);
+        // ── 泡沫外观（step 2）：白浪是不透明的白色漫射，占据水面、替掉镜面反射。──
+        // 光照 = 太阳漫反射（Lambert，× 基础 CSM 阴影）+ 天空环境色；与物体 PBR 的 diffuse
+        // 同口径（albedo/π · irradiance · NdotL），所以白浪亮度能和场景里的白色物体对上。
+        if (uFoamOn != 0) {
+            float foam = FoamDensityV2(SkinV2SlopeFromNormal(g.N), g.footprint);
+            if (foam > 0.0) {
+                // 泡沫是强多次散射的泡沫层：用 wrap diffuse（背光也不黑）+ 较强天穹环境。
+                float ndl = max(dot(g.N, uSunToward), 0.0);
+                float wrap = clamp(ndl * 0.6 + 0.4, 0.0, 1.0);
+                vec3 foam_irr = uSunIrradiance * wrap * sun_shadow;
+                vec3 foam_lit = foam_albedo * (foam_irr * 0.31830988618 + foam_sky * 0.8);
+                water_layer = mix(water_layer, foam_lit, foam);
+                water_alpha = mix(water_alpha, 1.0, foam);   // 白浪不透明
+            }
+        }
+        sum_c += water_layer;
+        sum_a += water_alpha;
         if (i == 0) {
             o.fresnel_debug = F;
             o.refl_debug = refl;

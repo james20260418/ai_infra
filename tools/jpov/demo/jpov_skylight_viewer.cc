@@ -1514,7 +1514,23 @@ int RunCaptureFoam(const std::string& out_dir, float wave_time_s) {
         LOG(INFO) << "foam capture: " << path;
     }
 
-    // 参考：关 debug，正常外观（U=16）。本 PR 不碰外观 ⇒ 应与改动前逐像素一致。
+    // step 2（外观）：关 debug、开泡沫外观（白色白浪），看浅风→强风下白浪长得对不对。
+    app.SetWaterWaveDebug(0);
+    app.water_foam_render_ = true;
+    const float kAppWind[4] = {8.0f, 12.0f, 16.0f, 20.0f};
+    const char* kAppName[4] = {"wind08", "wind12", "wind16", "wind20"};
+    for (int k = 0; k < 4; ++k) {
+        app.water_cfg_.SetWind(kAppWind[k], 34.0f * kPi / 180.0f);
+        app.water_cfg_.fetch_km = 250.0f;
+        app.water_cfg_.SetSwell(0.0f, 11.0f, 0.0f);
+        app.InvalidateLabWater();
+        const std::string path = out_dir + "/foam_app_" + kAppName[k] + ".png";
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, path.c_str());
+        LOG(INFO) << "foam appearance capture: " << path;
+    }
+    app.water_foam_render_ = false;
+
+    // 参考：关 debug、关泡沫，正常外观（U=16）。本 PR 默认不碰外观 ⇒ 应与改动前逐像素一致。
     app.SetWaterWaveDebug(0);
     app.water_cfg_.SetWind(16.0f, 34.0f * kPi / 180.0f);
     app.water_cfg_.SetSwell(0.0f, 11.0f, 0.0f);

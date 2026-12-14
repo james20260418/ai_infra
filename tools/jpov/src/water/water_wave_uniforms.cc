@@ -184,6 +184,9 @@ void UploadWaterWaveUniforms(ShaderManager& shader_mgr, unsigned int prog,
     glUniform1f(shader_mgr.GetUniform(prog, "uShortWaveMss"), CoxMunkMeanSquareSlope(swwind));
     // 泡沫（白冠）要的是**原始风速**（查经验覆盖率），不是上面那个含常数的 MSS 方差。
     glUniform1f(shader_mgr.GetUniform(prog, "uWindSpeedMs"), swwind);
+    // 泡沫外观开关（WaterWaves::foam）：水上着色趟用它决定要不要把白冠当漫射叠加。
+    // 其它 program（水下/query/天球）没有 uFoamOn ⇒ GetUniform 返 -1，glUniform1i 是 no-op。
+    glUniform1i(shader_mgr.GetUniform(prog, "uFoamOn"), (on && w->foam) ? 1 : 0);
 }
 
 }  // namespace water

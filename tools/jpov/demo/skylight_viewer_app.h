@@ -566,6 +566,8 @@ public:
     bool water_wave_normal_view_ = false;
     // 面板：泡沫 debug（预实验 step 1）——红=浓度。true → debug 档 30（覆盖水皮外观）。
     bool water_foam_debug_ = false;
+    // 面板：泡沫外观（预实验 step 2）——白色白浪漫射叠加。true → WaterWaves::foam。
+    bool water_foam_render_ = false;
     float water_wave_count_f_ = 4.0f;
     float water_sigma_a_r_ = 0.35f;
     float water_sigma_a_g_ = 0.054f;
@@ -1324,6 +1326,7 @@ public:
             w.waves.v2_m1 = water_v2_m1_;
             w.waves.v2_m2 = water_v2_m2_;
             w.waves.v2_m3 = water_v2_m3_;
+            w.waves.foam = water_foam_render_;   // 泡沫外观开关（预实验 step 2，默认关）
             // 水皮自己的 SSR 配置（默认开；与 cmds.ssr 是两个独立实例）。
             w.ssr = water_ssr_;
             w.ssr.resolution_scale = 1.0f / static_cast<float>(water_ssr_downscale_n_);
@@ -1403,7 +1406,7 @@ private:
         // 水面/水位那两格直接画到屏幕外）。面板底对齐 ⇒ 行数必须 =「该面板最大行号 + 1」，
         // 多给的行变成顶部一片空白。
         // ⚠️ 改某个面板的 row 索引时，只需改对应的那个常量。
-        constexpr int kOceanLabPanelRows = 23;   // 场景4：两列各 0..22（最底两行是折射参数）
+        constexpr int kOceanLabPanelRows = 24;   // 场景4：两列各 0..23（最底两行是折射参数 + 泡沫外观）
         constexpr int kWaterPanelRows    = 17;   // 场景3：两列各 0..16（row(0,16) 短波风速）
         constexpr int kUnderwaterRows    = 10;   // 场景5：row(0,0..9)
         // 场景0/1/2/6：row(0,0..19) + row(1,0..15)；row(1,15) 是场景6 专用的坏点密度档
@@ -1586,9 +1589,9 @@ private:
                 //（它们是正确性的一部分，不是调参手感；关掉只会看到假象）。
                 // 代码里仍可经 WaterWaves::v2_env_lod / v2_m1 / v2_m2 关掉（A/B 用 CLI 场景）。
                 ui_.Checkbox("V2 M3 glints (各向异性+颗粒)", &water_v2_m3_, row(1, 19));
-                // 泡沫预实验 step 1：红=泡沫浓度（透明度随浓度变）。
-                // 打开时 debug 档 30 接管水皮输出（临时遮住真实外观），关掉恢复。
+                // 泡沫预实验：step 1 看密度（红=浓度）；step 2 看外观（白色白浪，太阳漫反射 + CSM 阴影）。
                 ui_.Checkbox("泡沫 debug（红=浓度）", &water_foam_debug_, row(1, 18));
+                ui_.Checkbox("泡沫外观（白浪）", &water_foam_render_, row(1, 23));
                 ui_.Checkbox("SMAA 抗锯齿", &smaa_on_, row(1, 20));
                 // 遮丑三件套里的小波（à-trous）：补洞/离群默认开，这一根留成开关。
                 ui_.Checkbox("水皮 SSR 小波遮丑 (à-trous)", &water_ssr_.filter_atrous,

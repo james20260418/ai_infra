@@ -1138,6 +1138,13 @@ struct WaterWaves {
     bool v2_m1 = true;
     bool v2_m2 = true;
     bool v2_m3 = false;
+
+    // ── 泡沫外观（白浪，2026-12-14 预实验 step 2）──
+    // true = 水皮在水上着色趟里把白色泡沫（白冠）当漫射叠加（太阳漫反射 + 基础 CSM 阴影 + 天空环境色）。
+    // false（默认）= 逐字节旧行为（不开就不改任何像素）。
+    // 泡沫**密度**由谱 + 风速派生（water_skin_v2_shader.h::FoamDensityV2），不需要额外参数；
+    // 这里只是“要不要把这份密度画成白色泡沫”。debug 档 30 仍可单独看密度（红=浓度）。
+    bool foam = false;
 };
 
 // 水体命令：介质（体积）+ 界面层（水皮）共用这一份配置。
