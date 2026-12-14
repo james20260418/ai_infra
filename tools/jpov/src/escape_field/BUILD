@@ -13,3 +13,34 @@ cc_library(
     copts = ["-std=c++20"],
     linkstatic = 1,
 )
+
+# 消费侧换算（GLSL 片段，header-only）：场值（曼哈顿距离）→ 沿方向 u 的安全步长。
+# 单独成 target：接了线之后会有多个 FS 拼它，但都不该链接整份 GPU 实现。
+cc_library(
+    name = "escape_field_glsl",
+    hdrs = ["escape_field_glsl.h"],
+    visibility = ["//tools/jpov:__subpackages__"],
+    copts = ["-std=c++20"],
+    linkstatic = 1,
+)
+
+# 逃逸场的 GPU 实现（12 趟全屏，纹理进纹理出）。本 PR 内只有单测引用，渲染链路尚未接线。
+cc_library(
+    name = "mask_escape_field_l1",
+    srcs = ["mask_escape_field_l1.cc"],
+    hdrs = ["mask_escape_field_l1.h"],
+    visibility = ["//tools/jpov:__subpackages__"],
+    deps = [
+        ":escape_field_glsl",
+        "//tools/jpov/src:shader_manager",
+        "//tools/jpov/src/fog:fog_shader",
+        "@glog_static//:glog",
+    ] + select({
+        "@platforms//os:windows": [
+            "//third_party/gl_loader-mingw:gl_loader",
+        ],
+        "//conditions:default": [],
+    }),
+    copts = ["-std=c++20"],
+    linkstatic = 1,
+)
