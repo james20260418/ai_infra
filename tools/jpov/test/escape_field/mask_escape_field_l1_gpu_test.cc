@@ -198,6 +198,39 @@ TEST(MaskEscapeFieldL1GpuTest, DrawRestoresCallerGlState) {
     glDeleteTextures(1, &user_color);
 }
 
+// 状态恢复的另一面：Draw 保存/恢复的是纹理单元 0..3，但它建资源时绑的是**当前 active 单元**。
+// 调用方的 active 单元在 4 以上时，那个单元原来的绑定会被偷偷清成 0 —— 帧间不报错，
+// 只表现为别处采样变黑，所以必须钉住。
+TEST(MaskEscapeFieldL1GpuTest, DrawRestoresBindingOnActiveUnitBeyondFour) {
+    Fixture f;
+    f.Setup();
+    const int w = 9;
+    const int h = 7;
+    const unsigned int mask = f.TrackMask(std::vector<unsigned char>(w * h, 1), w, h);
+
+    unsigned int user_tex = 0;
+    glGenTextures(1, &user_tex);
+    glBindTexture(GL_TEXTURE_2D, user_tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 2, 2, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glBindTexture(GL_TEXTURE_2D, 0);
+
+    glActiveTexture(GL_TEXTURE5);
+    glBindTexture(GL_TEXTURE_2D, user_tex);
+
+    f.field.Draw(mask, w, h, /*cap=*/63);
+
+    GLint active = 0;
+    GLint bound = 0;
+    glGetIntegerv(GL_ACTIVE_TEXTURE, &active);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &bound);
+    EXPECT_EQ(active, static_cast<GLint>(GL_TEXTURE5));
+    EXPECT_EQ(bound, static_cast<GLint>(user_tex)) << "unit 5 的绑定被 Draw 清掉了";
+
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glActiveTexture(GL_TEXTURE0);
+    glDeleteTextures(1, &user_tex);
+}
+
 // 读回通路 + 两条边界语义：单洞（唯一的非 mask 像素）= 0；画面四边 = 1（出屏算非 mask）。
 // 完整数值矩阵与 CPU 参考逐格对拍在另一个 target。
 TEST(MaskEscapeFieldL1GpuTest, SingleHoleIsZeroAndScreenEdgeIsOne) {

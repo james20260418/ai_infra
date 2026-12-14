@@ -164,6 +164,9 @@ void MaskEscapeFieldL1::Finalize() {
 
 void MaskEscapeFieldL1::CreateTexture(unsigned int* tex, unsigned int internal_format,
                                       unsigned int format, int w, int h) {
+    // 只在单元 0 上建：Draw 只存档/恢复纹理单元 0..3（趟数固定，不需要更多），
+    // 若在这里沿用调用方的 active 单元，active 在 4 以上时那个单元的绑定会被清成 0。
+    glActiveTexture(GL_TEXTURE0);
     glGenTextures(1, tex);
     glBindTexture(GL_TEXTURE_2D, *tex);
     glTexImage2D(GL_TEXTURE_2D, 0, static_cast<GLint>(internal_format), w, h, 0, format,
