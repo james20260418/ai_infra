@@ -11,7 +11,7 @@
 //   ③ 竖向 min-plus 倍增松弛（只取 min，不 early-out）⇒ 恰好等于 L1 距离。
 // 竖向单通道就够：最近出口可以按「先竖直走到目标行、再用该行的 lr」分解。
 //
-// 12 趟怎么来的（规格的名义结构是 Pass0 + 6 + Pass0' + 6 + 收尾 = 15 趟全屏）：
+// 12 趟怎么来的（朴素结构是 Pass0 + 6 + Pass0' + 6 + 收尾 = 15 趟全屏）：
 //   · 播种折进水平第 1 趟（首趟直接从 mask 读，等价于「播种 + 跳距 1 的松弛」）；
 //   · lr 合并折进竖扫第 1 趟（首趟从水平场读 r/g 现算 min）；
 //   · 收尾 min(v, cap) 写在竖扫最后一趟。
@@ -31,7 +31,7 @@
 // 反复绑附件）。`Init` ↔ `Finalize` 成对；尺寸变化在 Draw 内幂等重建。
 // `Finalize` 必须在 GL context 存活时调用。
 //
-// 本文件不进 dist、不暴露给应用层：本 PR 里只有单测引用它，渲染链路尚未接线。
+// 本文件不进 dist、不暴露给应用层：目前只有单测引用它，渲染链路尚未接线。
 
 #ifndef JPOV_SRC_ESCAPE_FIELD_MASK_ESCAPE_FIELD_L1_H_
 #define JPOV_SRC_ESCAPE_FIELD_MASK_ESCAPE_FIELD_L1_H_
@@ -88,7 +88,8 @@ private:
     };
 
     Program BuildProgram(const char* name, const char* fragment_glsl);
-    void Ensure(int w, int h);
+    // 按 w × h 备好内部资源；返回是否真的删旧建新（调用方据此决定要不要跳过刚失效的纹理名）。
+    bool Ensure(int w, int h);
     void Destroy();
     static void CreateTexture(unsigned int* tex, unsigned int internal_format,
                               unsigned int format, int w, int h);

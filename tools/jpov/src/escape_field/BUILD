@@ -24,7 +24,7 @@ cc_library(
     linkstatic = 1,
 )
 
-# 逃逸场的 GPU 实现（12 趟全屏，纹理进纹理出）。本 PR 内只有单测引用，渲染链路尚未接线。
+# 逃逸场的 GPU 实现（12 趟全屏，纹理进纹理出）。目前只有单测引用，渲染链路尚未接线。
 cc_library(
     name = "mask_escape_field_l1",
     srcs = ["mask_escape_field_l1.cc"],

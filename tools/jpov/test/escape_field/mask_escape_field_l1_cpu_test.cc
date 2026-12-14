@@ -43,7 +43,8 @@ using jpov::escape_field_test::MakeStructuredMask;
 // 生产口径的封顶：6 趟水平 + 6 趟竖向刚好覆盖 1..63。
 constexpr int kCap63 = 63;
 
-// 规格 §5.6 的纹素口径余量：DP 是「中心到中心」，DDA 是「中心到边界」，相邻非 mask 差 0.5 px。
+// 消费侧的 1 px 余量（设计文档 §4）：场是「中心到中心」，DDA 是「中心到边界」，
+// 相邻非 mask 差 0.5 px，再加一层兜住「恰好等于 d 的壳可能落在非 mask 像素上」。
 constexpr float kMarginPx = 1.0f;
 
 constexpr float kPi = 3.14159265358979323846f;
@@ -160,7 +161,7 @@ void ExpectMatchesBfs(const std::vector<uint8_t>& mask, int w, int h, int cap, c
     EXPECT_EQ(CountMismatches(actual, ClampToCap(exact, cap), w, label), 0) << label;
 }
 
-// 随机 mask：`open_ratio` = **非 mask** 像素占比（与规格脚本里的「密度」同义）。
+// 随机 mask：`open_ratio` = **非 mask** 像素占比（设计文档 §7.2 表格里的「密度」）。
 std::vector<uint8_t> RandomMask(int w, int h, float open_ratio, uint32_t seed) {
     std::mt19937 rng(seed);
     std::uniform_real_distribution<float> uniform(0.0f, 1.0f);
@@ -175,10 +176,9 @@ std::vector<uint8_t> RandomMask(int w, int h, float open_ratio, uint32_t seed) {
 
 // ─────────────────────────── 边界用例 ───────────────────────────
 
-// 规格 §5 内部有一处互斥：测试 1「全 mask（无出口）⇒ 全 = cap」与测试 4「贴边 mask 像素 = 1」。
-// 在「屏外 = 非 mask」（§5.3：否则画面边缘的水会以为离边界很远）下两者不可能同时成立 ——
-// 全 mask 画面的贴边像素距离就是 1。这里按 §5.3 / 测试 4 判，并对「离屏边 > cap 的内部像素
-// = cap」单独断言：那才是测试 1 想守的东西（无出口 ⇒ 封顶）。
+// 「屏外 = 非 mask」（设计文档 §1）意味着全 mask 画面四周还有一圈边界：贴边像素的距离是 1，
+// 而不是 cap。所以这个用例断言的是「场 = min(到屏外环的 L1 距离, cap)」，并对离屏边 > cap
+// 的内部像素单独断言 = cap —— 无出口的区域一律封顶。
 TEST(EscapeFieldL1Cpu, FullMaskIsClampedDistanceToScreenRing) {
     const int w = 256;
     const int h = 256;

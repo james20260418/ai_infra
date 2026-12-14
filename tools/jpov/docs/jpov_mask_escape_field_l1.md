@@ -276,12 +276,12 @@ CPU 测试的真值有三层互不依赖的来源：暴力 O(N²)、4 邻域多�
 | target | 覆盖 |
 |---|---|
 | `mask_escape_field_l1_cpu_test` | 15 例：全 mask（四边 = 1、内部 = cap）、单洞、全宽条带、出屏、1x1、单行/单列、1 px 细条、孤立 0、棋盘、5 档随机密度 × 尺寸 × 种子、cap 1/2/7/63、17x13 / 256x256 / 1280x720、非法参数必崩 |
-| `mask_escape_field_l1_gpu_test` | 6 例：产出非空 R16F 且无 GL 错误、纹理契约与尺寸跟踪、`GL_PRIMITIVES_GENERATED == 12`、Draw 前后 GL 状态逐项原样（含调用方 active 单元在 4 以上时的绑定）、单洞/洞上方/四边语义 |
+| `mask_escape_field_l1_gpu_test` | 8 例：产出非空 R16F 且无 GL 错误、纹理契约与尺寸跟踪、`GL_PRIMITIVES_GENERATED == 12`、Draw 前后 GL 状态逐项原样（含调用方 active 单元在 4 以上时的绑定）、尺寸重建不复活调用方绑定的旧场纹理、`Finalize` 后重新 `Init` 复现同一张场、单洞/洞上方/四边语义 |
 | `mask_escape_field_l1_cpu_gpu_test` | 6 例：尺寸 1x1 / 17x13 / 256x256 / 1280x720 × 图案矩阵；随机密度 0.2/0.4/0.6/0.8/0.95（固定种子）；cap 1/2/7/32/63；倍增覆盖边界 d = 1…64 的解析值；同一实例尺寸来回切换；比较器负向对照。失败打印前 10 个不一致坐标 |
 | `escape_field_glsl_test` | 4 例：2000 组 `s_safe ≤ 射线出口` 性质（0 越界）、出屏/退化方向、cap 二次压制、场纹理必须 NEAREST |
 | `mask_escape_field_l1_gpu_bench` | 720p × 100 帧耗时（只记录，不断言阈值） |
 
-全部固定种子，不用 `time` / `random_device`。
+全部固定种子，不用 `time` / `random_device`；5 个 target 合计 34 例。
 
 ### 7.3 结果
 
@@ -291,7 +291,7 @@ CPU 测试的真值有三层互不依赖的来源：暴力 O(N²)、4 邻域多�
 - **菱形界性质**：2000 组 0 次越界（容差 1e-3 px）；基线 `ratio` 中位数 0.439、p05 0.195，
   CPU 与 GPU 换算侧逐位相同。反向对照 `margin = 0` ⇒ 195 次越界，证明比较器不是恒通过。
 - **状态恢复**：预置非默认 FBO / viewport / program / 纹理单元 / 开关，Draw 后逐项原样。
-- **耗时（llvmpipe 1280×720）**：100 帧 mean 14.76 ms / median 14.69 / p95 16.78
+- **耗时（llvmpipe 1280×720）**：100 帧 mean 14.7 ms / median 14.6 / p95 16.5
   （12 趟 ≈ 1.2 ms/趟）。只作基线，不设阈值。
 - **零回读**：生产文件 grep `glReadPixels|glGetTexImage|glTexSubImage|glMapBuffer|
   glFinish|glClientWaitSync` 0 命中；回读只出现在 `test/` 的夹具里。

@@ -80,7 +80,7 @@ TEST(MaskEscapeFieldL1GpuTest, FieldTextureIsR16fAndTracksDrawSize) {
     }
 }
 
-// 12 趟全屏是规格硬要求：多一趟是白花 GPU 时间，少一趟是算法不完整。
+// 12 趟全屏是算法的趟数预算：多一趟是白花 GPU 时间，少一趟是算法不完整。
 TEST(MaskEscapeFieldL1GpuTest, DrawEmitsExactlyTwelveFullscreenPasses) {
     Fixture f;
     f.Setup();
