@@ -30,12 +30,15 @@
 #include <gtest/gtest.h>
 
 #include "tools/jpov/src/escape_field/mask_escape_field_l1_cpu.h"
+#include "tools/jpov/test/escape_field/escape_field_test_masks.h"
 
 namespace {
 
 using jpov::ComputeEscapeFieldL1Cpu;
 using jpov::EscapeFieldL1Params;
 using jpov::RayExitDistancePx;
+using jpov::escape_field_test::FullMask;
+using jpov::escape_field_test::MakeStructuredMask;
 
 // 生产口径的封顶：6 趟水平 + 6 趟竖向刚好覆盖 1..63。
 constexpr int kCap63 = 63;
@@ -47,10 +50,6 @@ constexpr float kPi = 3.14159265358979323846f;
 constexpr float kTwoPi = 2.0f * kPi;
 
 // ─────────────────────────── 掩码与场的构造 ───────────────────────────
-
-std::vector<uint8_t> FullMask(int w, int h) {
-    return std::vector<uint8_t>(static_cast<std::size_t>(w) * h, 1);
-}
 
 std::vector<uint16_t> RunField(const std::vector<uint8_t>& mask, int w, int h, int cap) {
     return ComputeEscapeFieldL1Cpu(mask.data(), EscapeFieldL1Params{
@@ -536,44 +535,7 @@ TEST(EscapeFieldL1Cpu, OraclesAgreeAndComparatorRejectsCorruption) {
 
 // 性质：s_safe(u) ≤ 沿 u 的真实射线出口，处处成立，0 次越界。
 //
-// 结构化 mask 是故意的：纯随机噪声里 d 普遍只有 1~2，减掉 1 px 余量后 s_safe 恒为 0，
-// 比值分布没有信息量，「0 越界」也就成了空转。
-std::vector<uint8_t> MakeDiamondMask(int w, int h, int variant, std::mt19937* rng) {
-    std::vector<uint8_t> mask = FullMask(w, h);
-    // 上方开放带（水面上方的天空/岸线），高度随 variant 变。
-    const int open_rows = h / 4 + (variant % 5) * 2;
-    for (int y = 0; y < open_rows; ++y) {
-        for (int x = 0; x < w; ++x) {
-            mask[static_cast<std::size_t>(y) * w + x] = 0;
-        }
-    }
-    // 2 px 竖缝：位置随 variant 移动。
-    const int gap_x = 8 + 5 * (variant % 7);
-    for (int y = open_rows; y < h; ++y) {
-        for (int k = 0; k < 2; ++k) {
-            if (gap_x + k < w) {
-                mask[static_cast<std::size_t>(y) * w + gap_x + k] = 0;
-            }
-        }
-    }
-    // 矩形缺口。
-    const int notch_x = w / 2 + (variant % 3) * 3;
-    const int notch_y = h / 2 + variant % 4;
-    for (int y = notch_y; y < std::min(notch_y + 6, h); ++y) {
-        for (int x = notch_x; x < std::min(notch_x + 10, w); ++x) {
-            mask[static_cast<std::size_t>(y) * w + x] = 0;
-        }
-    }
-    // 少量孤立 0（0.5%）。
-    std::uniform_real_distribution<float> uniform(0.0f, 1.0f);
-    for (std::size_t i = 0; i < mask.size(); ++i) {
-        if (uniform(*rng) < 0.005f) {
-            mask[i] = 0;
-        }
-    }
-    return mask;
-}
-
+// 掩码来自 test/escape_field/escape_field_test_masks.h（与 GPU 换算测试共用同一份）。
 TEST(EscapeFieldL1Cpu, DiamondBoundNeverExitsMask) {
     const int w = 64;
     const int h = 48;
@@ -589,7 +551,7 @@ TEST(EscapeFieldL1Cpu, DiamondBoundNeverExitsMask) {
     ratios.reserve(static_cast<std::size_t>(kRounds) * kSamplesPerRound);
 
     for (int round = 0; round < kRounds; ++round) {
-        const std::vector<uint8_t> mask = MakeDiamondMask(w, h, round, &rng);
+        const std::vector<uint8_t> mask = MakeStructuredMask(w, h, round, &rng);
         const std::vector<uint16_t> field = RunField(mask, w, h, kCap63);
         std::vector<int> candidates;
         // 只抽离边界 ≥ 8 px 的内部像素：d ≤ 2 的边界带像素 s_safe 必然接近 0（本来就该走 DDA
