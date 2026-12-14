@@ -61,9 +61,12 @@ struct WaterSsrQueryTuning {
     // 这里的 0 是"不覆盖"的中性默认；产品默认由 WaterCommand 给（主波 0 / 细节波 1）。
     float normal_truncate_main_px = 0.0f;
     float normal_truncate_detail_px = 0.0f;
-    // 1 = 把 query 法线魔改到"反射方向 ≥ sin1°"（与着色趟 env 的钳位同口径）。
-    // 关掉 = 逐字用中心法线（A/B 用；关掉时会有 10%~20% 的射线指到水面以下）。
+    // 1 = 把 query 法线魔改到"反射方向不越过地平线"（水上：R.y ≥ sin1°，与着色趟 env
+    // 同口径；水下：R.y ≤ −sin1°，镜像方向——见 ClampNormalBelowSurface）。
+    // 关掉 = 逐字用中心法线（A/B 用）。
     bool clamp_normal_above_horizon = true;
+    // 1 = 相机在水下（query 采用镜像钳位方向）。
+    bool underwater = false;
 
 };
 

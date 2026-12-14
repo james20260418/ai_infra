@@ -384,6 +384,18 @@ public:
         water_cfg_.level_y = 3.0f;
         water_cfg_.depth_m = 3.5f;   // 海底 y = −0.5
         SetUnderwaterView();
+        SetUnderwaterLamp(true);
+    }
+
+    // 水下 SSR 验收视角：相机贴近海底、抬头看水面（R=0.8、phi=−30°、theta=40°）。
+    // 视线越过场景中心指向 -x-z；正前方 10 m 处是 SSR 靶标（(-6.0, bed+0.8, -7.1)）。
+    // 水面占上半屏，靶标的反射落在画面中部（仰角 ~27°，TIR 环内 F=1）。
+    void SetUnderwaterViewLookUp() {
+        constexpr double kDegToRad = 3.14159265358979323846 / 180.0;
+        view_ = jpov_viewer::DefaultView();
+        view_.phi = -30.0 * kDegToRad;
+        view_.theta = 40.0 * kDegToRad;
+        view_.R = 0.8;
     }
 
     void SetUnderwaterView() {
@@ -784,6 +796,26 @@ public:
     std::optional<jpov::PointLight> point_lamp_;
     void ClearPointLamp() { point_lamp_.reset(); }
 
+    // 场景 5 的验收点光源（2026-12-14，水下 SSR）：照亮 SSR 靶标方块（(-6, bed+0.8, -7.1)），
+    // 让水皮反射里有一个高对比、可读的目标（否则水下只有被衰减过的太阳光，反射几乎不可见）。
+    // 位置固定在世界坐标；它不进水下照明衰减（点光源不衰减是既有口径）。
+    std::optional<jpov::PointLight> underwater_lamp_;
+    void SetUnderwaterLamp(bool on) {
+        if (!on) {
+            underwater_lamp_.reset();
+            return;
+        }
+        jpov::PointLight lamp;
+        // 放在 SSR 验收靶标（(-6.0, bed+0.8, -7.1) 的方块）的相机一侧：照亮朝向相机的
+        // 面，让它成为水面反射里的高对比目标（仰角 ~27° ⇒ 落在 TIR 环内，F=1）。
+        lamp.position = {-4.9f, 0.9f, -5.9f};
+        lamp.color = {1.0f, 0.72f, 0.40f, 1.0f};
+        lamp.linear_radius = 20.0f;
+        lamp.physical_radius = 0.08f;
+        lamp.intensity = 12.0f;
+        underwater_lamp_ = lamp;
+    }
+
     // 镜面地板这一场景里随机摆放的方块（固定种子，装配一次；不逐帧随机）。
     struct Clutter {
         jpov::Vec3f center;
@@ -928,6 +960,9 @@ public:
         if (point_lamp_.has_value()) {
             cmds->point_lights.push_back(*point_lamp_);
         }
+        if (underwater && underwater_lamp_.has_value()) {
+            cmds->point_lights.push_back(*underwater_lamp_);
+        }
         cmds->tone_mapping = true;
         // 曝光（EV=0 基准）。海面报告用它把「物理锚点」下的亮度对齐到照片观感；
         // 默认 1.0 ⇒ 旧行为逐字节不变。
@@ -1019,6 +1054,30 @@ public:
             cmds->DrawObject3D(box_mesh_, mat_high_, {1.9f, bed_y + 0.7f, 1.0f},
                                /*up*/ {0.0f, 1.0f, 0.0f}, /*front*/ {0.0f, 0.0f, 1.0f},
                                /*scale*/ 1.4f);
+            // SSR 验收靶标：画面底部远处的一个浅灰方块（点光源照亮）。它对应的水面
+            // 反射落在抬头视角的中部（仰角 ~27°，TIR 环内），开/关 SSR 的差异最直观。
+            {
+                const jpov::PBRMaterial target_mat = jpov::PBRMaterial::SolidColorMR(
+                    /*color*/ {0.96f, 0.94f, 0.90f, 1.0f},
+                    /*metallic*/ 0.0f,
+                    /*roughness*/ 0.45f);
+                cmds->DrawObject3D(box_mesh_, target_mat,
+                                   /*center*/ {-6.0f, bed_y + 0.8f, -7.1f},
+                                   /*up*/ {0.0f, 1.0f, 0.0f},
+                                   /*front*/ {0.0f, 0.0f, 1.0f},
+                                   /*scale*/ 1.6f);
+            }
+            // 点光源的可见工件（小发光方块，直径 = 2×physical_radius）：灯本身不是几何，
+            // 但有它才看得出「亮的是哪盏灯」，也让它自己成为反射里的高对比目标。
+            if (underwater_lamp_.has_value() && underwater_lamp_->physical_radius > 0.0f) {
+                jpov::PBRMaterial lamp_mat;
+                lamp_mat.base_color = {0.0f, 0.0f, 0.0f, 1.0f};
+                lamp_mat.emissive = underwater_lamp_->color;
+                cmds->DrawObject3D(box_mesh_, lamp_mat, underwater_lamp_->position,
+                                   /*up*/ {0.0f, 1.0f, 0.0f},
+                                   /*front*/ {0.0f, 0.0f, 1.0f},
+                                   /*scale*/ 2.0f * underwater_lamp_->physical_radius);
+            }
             // 实心 pass ②：instanced（同一棵橡树 ×3 === 一次 instanced draw）。
             // 目标高 2.6 m：海底只有 3.5 m 深，6 m 的树会穿出水面。
             if (oak_mesh_ != 0) {
@@ -1714,6 +1773,14 @@ private:
                 }
                 ui_.SliderFloat("水 散射 1/m (浑浊)", &water_cfg_.sigma_s, row(1, 6),
                                 0.0f, 0.5f, 3);
+                // 水下 SSR 的开关与验收机位（2026-12-14）：水皮的「反射项」现在从
+                // 深海积分换成 A·SSR + (1−A)·S_P(∞)；关掉 = 逐字节回到旧的深海积分。
+                ui_.Checkbox("水皮 SSR 倒影（水下）", &water_ssr_.enabled, row(1, 7));
+                if (ui_.Button("SSR 抬头视角", row(1, 8))) {
+                    SetUnderwaterViewLookUp();
+                }
+                // 振幅 0 = 平面水面：反射不再是碎斑，可以直接看清 SSR 反射的靶标。
+                ui_.SliderFloat("波浪振幅", &water_wave_amp_scale_, row(1, 9), 0.0f, 2.0f, 2);
                 // 只读：海底深度处的两个逐通道增益（让「开关改了什么」可核对，
                 // 观感上的差异大部分被水体的注入色吃掉了，数字不会骗人）。
                 {

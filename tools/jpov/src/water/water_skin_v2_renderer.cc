@@ -86,6 +86,7 @@ void WaterSkinV2Renderer::Init(ShaderManager* shader_mgr) {
     above_fs += kCsmSingleTapGlsl;
     above_fs += water::kWaterSkinV2CommonGlsl;
     above_fs += water::kWaterSkinV2WboOutputsGlsl;
+    above_fs += water::kWaterSkinV2SsrGlsl;
     above_fs += water::kWaterSkinV2AboveGlsl;
 
     std::string below_fs = "#version 330 core\n";
@@ -95,6 +96,7 @@ void WaterSkinV2Renderer::Init(ShaderManager* shader_mgr) {
     below_fs += water::kWaterWaveGlsl;
     below_fs += water::kWaterSkinV2CommonGlsl;
     below_fs += water::kWaterSkinV2WboOutputsGlsl;
+    below_fs += water::kWaterSkinV2SsrGlsl;
     below_fs += water::kWaterSkinV2BelowGlsl;
 
     prog_above_ = shader_mgr_->GetOrCreate(
@@ -112,7 +114,8 @@ void WaterSkinV2Renderer::Init(ShaderManager* shader_mgr) {
     prog_below_debug_ = shader_mgr_->GetOrCreate(
         "water_skin_v2_below_debug",
         {water::kWaterSkinVs,
-         (below_fs + water::kWaterSkinV2DebugGlsl + water::kWaterSkinV2BelowDebugMainGlsl)
+         (below_fs + water::kWaterSkinV2DebugGlsl + water::kWaterSkinV2SsrDebugGlsl +
+          water::kWaterSkinV2BelowDebugMainGlsl)
              .c_str()});
     // SSR 的 query 趟（2026-11-27）：只拼接求交/法线所需的片段（无 GGX / 无探针 / 无介质），
     // 所以它与水上/水下的着色 program 是**两份互不影响的编译单元**。
@@ -449,6 +452,8 @@ void WaterSkinV2Renderer::DrawQuery(const Inputs& in, const WaterSsrQueryTuning&
                          tuning.normal_truncate_detail_px);
     glUniform1i(shader_mgr_->GetUniform(prog_query_, "uSsrClampNormal"),
                 tuning.clamp_normal_above_horizon ? 1 : 0);
+    glUniform1i(shader_mgr_->GetUniform(prog_query_, "uSsrUnderwater"),
+                tuning.underwater ? 1 : 0);
 
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, in.scene_depth_tex);
@@ -530,7 +535,8 @@ void WaterSkinV2Renderer::Draw(const Inputs& in, int sample_count,
     glBindTexture(GL_TEXTURE_2D, in.wave_flow_tex);
     glUniform1i(shader_mgr_->GetUniform(prog, "uWaveFlowMap"), 2);
     // SSR 反射图（可选）：纹理单元 3。0 = 关（uSsrOn=0 ⇒ 着色器不采样、逐字节等于旧行为）。
-    // 只有水上 program 声明这两个 uniform；水下/调试 program 上 glUniform(-1) 是 no-op。
+    // 水上与水下 program 都声明这两个 uniform（kWaterSkinV2SsrGlsl）；调试 program 上
+    // glUniform(-1) 是 no-op。
     const bool ssr_on = (in.ssr_reflection_tex != 0u);
     glUniform1i(shader_mgr_->GetUniform(prog, "uSsrOn"), ssr_on ? 1 : 0);
     glActiveTexture(GL_TEXTURE3);

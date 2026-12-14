@@ -1,6 +1,7 @@
 # 水皮 SSR（水面倒影）设计 — 2026-11-27
 
-> 范围：**水皮 V2 + 相机在水上**。V1 与水下支路不动（它们没有"镜面项 = 天光探针"这个前提）。
+> 范围：**水皮 V2**。V1 不动。最初只覆盖**相机在水上**（§1~§8）；2026-12-14 起
+> 相机在水下的支路也接同一台装置（§9：`refl = mix(S_P(∞), L, A)`）。
 > 装置：`src/ssr/ssr_chain.h`（PR #279 的产物，**本 PR 一行没改**）。
 
 ## 1. 它解决什么
@@ -276,7 +277,7 @@ d_i     = f_px·(R_i − R_trunc)·û / (R_trunc·F̂)         // 全分辨率�
 3. 反射方向用**中心法线**（S 个样本只作用于太阳的像）。像素级高频波浪会让倒影"跳"；
    水皮 query rough 恒 0（材质 rough），不再用 rough→mip 吸收。S 取 4 已经超出 SSR
    能表达的分辨率（Danis 2026-11-27 判断）。
-4. 水下支路（TIR + 深海积分）与 V1 完全没动。
+4. 水下支路 2026-12-14 已接 SSR（见 §9）；V1 完全没动。
 5. 链路成本按**全屏面积**算，不是只算水面像素。
 6. 源法线来自属性 pass：覆盖**所有 object3d + 蒙皮反射体**；`instanced_object` 不进属性 pass
    （既有边界，实心 SSR 同理）。场景 4 的遮挡物（海底/立柱/帆船）都是 object3d，不受影响。
@@ -295,3 +296,39 @@ d_i     = f_px·(R_i − R_trunc)·û / (R_trunc·F̂)         // 全分辨率�
   面板滑条：SSR 开关 / 降采样 1/N / 截断 T 主波+细节波 / 法线钳位 / 帆船距离 / 射线预算。
 - 场景 4 新增远景荷兰帆船（Tripo 生成，20k 三角，`models/dutch_ship.glb`）：水面倒影的可读靶子，
   吃水 1.6 m、桅顶 24 m、摆在默认机位视线的 77 m 处。
+
+## 9. 水下支路接线（2026-12-14）
+
+**公式**：水下 `refl_i = mix(S_P(∞), L, A)`（逐样本 `F` 不变，层色 `C = F·L_refl`、`α = F`）。
+与水上同一条替换语义、同一条 `A = 0 ⇒ 逐字节退回兜底` 防线；不同之处：
+
+| 项 | 水上 | 水下 |
+|---|---|---|
+| 兜底 | 天光探针 `env` | 深海积分 `S_P(∞)` |
+| query 法线钳位 | `R.y ≥ +sin1°`（抬到地平线以上） | **镜像**：`R.y ≤ −sin1°`（压到水面以下，`ClampNormalBelowSurface`） |
+| 横向拉丝 | 有（per-S，依据主波残差） | **无**（没有探针 / 主波补偿链，着色趟只取像素中心） |
+| 命中面朝向法线 | 属性 pass（object3d + 蒙皮反射体） | 同一份源（instanced 不进属性 pass 的既有边界不变） |
+
+**实现落点**：
+- `water_skin_v2_shader.h`：`kWaterSkinV2SsrGlsl`（两条支路共用 `uSsrReflection`/`uSsrOn` +
+  覆盖率加权双线性）；`ClampReflectionBelowSurface` / `ClampNormalBelowSurface`；
+  query 趟的 `uSsrUnderwater`；`ShadeBelowV2` 里的 mix（每像素只取一次 SSR）。
+- `water_skin_v2_renderer.{h,cc}`：`WaterSsrQueryTuning::underwater` → `uSsrUnderwater`；
+  below/below_debug program 拼 `kWaterSkinV2SsrGlsl`（debug 20/21 在水下也可用）。
+- `renderer.cc`：`cmds.water->ssr.enabled` 不再排除 `cam_underwater`；debug 的 streak 纹理
+  仍只在水上挂。
+
+**已知缺口（不是 bug）**：
+1. **反射路径没有介质衰减**：SSR 取的是不透明 pass 的辐亮度，且装置不输出命中距离，
+   无法施加 `exp(−σt·t_hit)`。目标越远，倒影相对物理值越亮。
+2. **无子像素射线**：S 个样本共用中心法线的那一条 SSR（没有横向拉丝补偿）。
+3. **只有屏幕内的东西**：水下浅景深场景里，物体反射要求足够大的仰角；抬头视角 +
+   远处靶标最直观（场景 5 新增了“点光源 + 浅灰靶标方块”和 `SSR 抬头视角` 按钮）。
+4. 水下 `medium 关闭` 的调试组合仍按旧逻辑：TIR 环 `α=0` 露出场景（SSR 不改变该组合）。
+
+**验收**：`--capture-underwater-ssr <dir>` 输出
+`default/lookup × ssr_on/ssr_off` + `lookup_flat_ssr_on/off`（波浪振幅 0，平面水面）+
+`lookup_ssr_coverage.png`（A）/`lookup_ssr_L.png`（L）。`--underwater` 交互：面板有
+「水皮 SSR 倒影（水下）」开关、「SSR 抬头视角」按钮、「波浪振幅」滑条。
+测试：`water_ssr_gpu_test` 新增 ⑧（水下 query 法线钳位方向）⑨（水下 SSR 只换 C 不换 α、
+A=0 逐字节退回深海积分）。
