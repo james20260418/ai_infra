@@ -296,10 +296,15 @@ void MaskEscapeFieldL1::Draw(unsigned int mask_tex, int w, int h, int cap) {
     const GLboolean prev_depth = glIsEnabled(GL_DEPTH_TEST);
     const GLboolean prev_cull = glIsEnabled(GL_CULL_FACE);
     const GLboolean prev_scissor = glIsEnabled(GL_SCISSOR_TEST);
+    // Ensure 可能删掉旧纹理重新建（尺寸变化）：被拒的「自己的纹理」旧名字也要记下来。
+    const unsigned int prev_field_tex = tex_out_;
+    const unsigned int prev_tex_0 = tex_[0];
+    const unsigned int prev_tex_1 = tex_[1];
 
     Ensure(w, h);
     // 同一趟读写同一张纹理是 UB：拒绝把本类的纹理当输入（包括上一帧的输出）。
-    CHECK(mask_tex != tex_out_ && mask_tex != tex_[0] && mask_tex != tex_[1])
+    CHECK(mask_tex != tex_out_ && mask_tex != tex_[0] && mask_tex != tex_[1] &&
+          mask_tex != prev_field_tex && mask_tex != prev_tex_0 && mask_tex != prev_tex_1)
         << "MaskEscapeFieldL1::Draw: mask 不能是本类自己的场纹理";
 
     // ── 全屏趟的前置状态：无混合、不测深度、不剔除、不裁剪 ──
