@@ -199,10 +199,13 @@ void MaskEscapeFieldL1::Ensure(int w, int h) {
     }
     CHECK_GT(w, 0) << "MaskEscapeFieldL1::Ensure: width 必须 > 0";
     CHECK_GT(h, 0) << "MaskEscapeFieldL1::Ensure: height 必须 > 0";
-    // 哨兵 kInf 必须远大于任何可能的有限距离（≤ w + h），否则「没找到出口」会被
-    // 当成有限值传播出去。GL_MAX_TEXTURE_SIZE 的上限远低于 1e4，这条只是防呆。
-    CHECK_LT(static_cast<long long>(w) + h, static_cast<long long>(kInf))
-        << "MaskEscapeFieldL1::Ensure: 尺寸超出哨兵可分辨范围";
+    // 哨兵 kInf 必须大于任何可能的有限值，否则「没找到出口」会被当成有限值传播。
+    // 有限值的上界：到最近非 mask 的 L1 距离 ≤ ⌈w/2⌉ + ⌈h/2⌉（最坏在画面正中、四周都是
+    // mask），松弛时最多再加一个跳距（≤ kCapMax）；fp16 在 2048 以上只是不再逐格精确，
+    // 而那一档的值一律会被 clamp 到 cap（≤ 63，fp16 精确），不参与最终结果。
+    const long long max_finite = (w + 1) / 2 + (h + 1) / 2 + kCapMax;
+    CHECK_LT(max_finite, static_cast<long long>(kInf))
+        << "MaskEscapeFieldL1::Ensure: 尺寸超出哨兵可分辨范围（有限值上界 " << max_finite << "）";
     {
         GLint max_tex = 0;
         glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_tex);
@@ -250,6 +253,11 @@ void MaskEscapeFieldL1::Destroy() {
 
 void MaskEscapeFieldL1::RunPass(const Program& prog, unsigned int src_tex, unsigned int dst_fbo,
                                 int jump, bool first_pass, bool final_pass, int cap) {
+    // 双缓冲是本类唯一「错一次就悄悄错」的地方：同一趟读写同一张纹理是 UB。
+    CHECK(!(dst_fbo == fbo_[0] && src_tex == tex_[0]) &&
+          !(dst_fbo == fbo_[1] && src_tex == tex_[1]) &&
+          !(dst_fbo == fbo_out_ && src_tex == tex_out_))
+        << "MaskEscapeFieldL1::RunPass: 同一趟读写了同一张纹理";
     glBindFramebuffer(GL_FRAMEBUFFER, dst_fbo);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, src_tex);
@@ -296,16 +304,31 @@ void MaskEscapeFieldL1::Draw(unsigned int mask_tex, int w, int h, int cap) {
     const GLboolean prev_depth = glIsEnabled(GL_DEPTH_TEST);
     const GLboolean prev_cull = glIsEnabled(GL_CULL_FACE);
     const GLboolean prev_scissor = glIsEnabled(GL_SCISSOR_TEST);
-    // Ensure 可能删掉旧纹理重新建（尺寸变化）：被拒的「自己的纹理」旧名字也要记下来。
-    const unsigned int prev_field_tex = tex_out_;
-    const unsigned int prev_tex_0 = tex_[0];
-    const unsigned int prev_tex_1 = tex_[1];
+    // Ensure 可能删掉旧纹理重新建（尺寸变化）：旧名字要单独记下来 ——
+    // 既用于拒绝「拿自己的纹理当输入」，也用于恢复绑定时跳过刚被删掉的名字。
+    const unsigned int prev_own_tex[3] = {tex_out_, tex_[0], tex_[1]};
+    const bool rebuilds =
+        (fbo_[0] == 0 || w_ != w || h_ != h);   // Ensure 是否真的会删旧建新
 
     Ensure(w, h);
     // 同一趟读写同一张纹理是 UB：拒绝把本类的纹理当输入（包括上一帧的输出）。
     CHECK(mask_tex != tex_out_ && mask_tex != tex_[0] && mask_tex != tex_[1] &&
-          mask_tex != prev_field_tex && mask_tex != prev_tex_0 && mask_tex != prev_tex_1)
+          mask_tex != prev_own_tex[0] && mask_tex != prev_own_tex[1] &&
+          mask_tex != prev_own_tex[2])
         << "MaskEscapeFieldL1::Draw: mask 不能是本类自己的场纹理";
+
+    // 契约：mask 必须与 w × h 同尺寸。尺寸不符时 texelFetch 越界读成 0（= 非 mask），
+    // 整幅场静默塌成 0，所以在这里当场拦下。
+    {
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, mask_tex);
+        GLint mask_w = 0;
+        GLint mask_h = 0;
+        glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &mask_w);
+        glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT, &mask_h);
+        CHECK_EQ(mask_w, w) << "MaskEscapeFieldL1::Draw: mask 宽度与 w 不一致";
+        CHECK_EQ(mask_h, h) << "MaskEscapeFieldL1::Draw: mask 高度与 h 不一致";
+    }
 
     // ── 全屏趟的前置状态：无混合、不测深度、不剔除、不裁剪 ──
     glViewport(0, 0, w, h);
@@ -315,23 +338,31 @@ void MaskEscapeFieldL1::Draw(unsigned int mask_tex, int w, int h, int cap) {
     glDisable(GL_SCISSOR_TEST);
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
 
-    // ── 水平 6 趟：mask → tex_[0] → tex_[1] → …；偶数趟后停在 tex_[?] ──
-    // 用变量跟踪当前源，不靠推奇偶（趟数改了也不会静默错）。
+    // 每趟的目标取「当前源之外」的那一张，不按趟数奇偶推目标：改了趟数（尤其水平阶段
+    // 的奇偶）也不会变成同一趟读写同一张纹理。RunPass 里有断言兜底。
+    auto other_fbo = [this](unsigned int src_tex) {
+        return (src_tex == tex_[0]) ? fbo_[1] : fbo_[0];
+    };
+    auto other_tex = [this](unsigned int dst_fbo) {
+        return (dst_fbo == fbo_[0]) ? tex_[0] : tex_[1];
+    };
+
+    // ── 水平 6 趟：mask → 双缓冲交替 ──
     unsigned int src = mask_tex;
     for (int pass = 0; pass < kHorizontalPasses; ++pass) {
-        const int dst = pass % 2;
-        RunPass(horizontal_, src, fbo_[dst], 1 << pass, /*first_pass=*/pass == 0,
+        const unsigned int dst_fbo = other_fbo(src);
+        RunPass(horizontal_, src, dst_fbo, 1 << pass, /*first_pass=*/pass == 0,
                 /*final_pass=*/false, cap);
-        src = tex_[dst];
+        src = other_tex(dst_fbo);
     }
 
     // ── 竖扫 6 趟：首趟读水平场（全量 lr 播种），末趟写输出并 clamp ──
     for (int pass = 0; pass < kVerticalPasses; ++pass) {
         const bool last = (pass == kVerticalPasses - 1);
-        const unsigned int dst_fbo = last ? fbo_out_ : fbo_[pass % 2];
+        const unsigned int dst_fbo = last ? fbo_out_ : other_fbo(src);
         RunPass(vertical_, src, dst_fbo, 1 << pass, /*first_pass=*/pass == 0,
                 /*final_pass=*/last, cap);
-        src = last ? tex_out_ : tex_[pass % 2];
+        src = last ? tex_out_ : other_tex(dst_fbo);
     }
 
     // ── 状态还原 ──
@@ -341,8 +372,15 @@ void MaskEscapeFieldL1::Draw(unsigned int mask_tex, int w, int h, int cap) {
     glUseProgram(static_cast<GLuint>(prev_program));
     glColorMask(prev_color_mask[0], prev_color_mask[1], prev_color_mask[2], prev_color_mask[3]);
     for (int i = 0; i < 4; ++i) {
+        GLuint restored = static_cast<GLuint>(prev_tex[i]);
+        if (rebuilds && (restored == prev_own_tex[0] || restored == prev_own_tex[1] ||
+                         restored == prev_own_tex[2])) {
+            // 这个名字刚在 Ensure 里被删掉：绑回去等于让 GL 用已释放的名字复活一张
+            // 空纹理，调用方随后采样它会静默变黑。
+            restored = 0;
+        }
         glActiveTexture(GL_TEXTURE0 + i);
-        glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(prev_tex[i]));
+        glBindTexture(GL_TEXTURE_2D, restored);
     }
     glActiveTexture(static_cast<GLenum>(prev_active));
     if (prev_blend != 0) {

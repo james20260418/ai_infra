@@ -19,7 +19,8 @@
 //     每个阶段只有一份 FS 源码。
 //
 // 工程约束（错一条都是「画面悄悄错、测试未必红」）：
-//   · **双缓冲**：同一趟绝不读写同一张纹理（UB）；
+//   · **双缓冲**：同一趟绝不读写同一张纹理（UB）；目标取「不是当前源的那张」，
+//     不按趟数奇偶推（RunPass 里有断言兜底）；
 //   · **出屏 = 非 mask**：texelFetch 前显式判界，不依赖 wrap 模式；
 //   · **有限值 early-out 安全**（left/right）：每条被赋的值都是一条真实路径 ⇒ 精确；
 //   · **竖扫只 relax 不 early-out**：经上方/下方中继绕行可能更短；
@@ -63,7 +64,8 @@ public:
     // mask（R16F 二值，NEAREST）→ 场（R16F，NEAREST）。每帧都要重算（mask 每帧变）。
     // cap ∈ [1, kCapMax]；只影响 uniform，不触发资源重建。
     // 尺寸变化 ⇒ 内部资源按新尺寸重建。
-    // Pre-condition: `mask_tex != 0`；`w,h > 0`；GL context 已激活；
+    // Pre-condition: `mask_tex` 是 w × h 的 R16F 二值纹理（尺寸不符会被 CHECK 拦下，
+    //                否则 texelFetch 越界会整幅读成非 mask）；GL context 已激活；
     //                mask_tex 不能是本类自己的纹理（同一趟读写同一张纹理是 UB）。
     void Draw(unsigned int mask_tex, int w, int h, int cap);
 
