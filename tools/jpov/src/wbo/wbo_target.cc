@@ -27,6 +27,8 @@ bool WboTarget::SlotRequested(int slot) const {
             return spec_.with_additive;
         case kWboSlotDepth:
             return spec_.with_depth;
+        case kWboSlotRefraction:
+            return spec_.with_refraction;
         default:
             return false;
     }
@@ -49,6 +51,7 @@ void WboTarget::CreateTexture(int slot, unsigned int internal_format, unsigned i
 void WboTarget::Ensure(const WboTargetSpec& spec) {
     if (fbo_ != 0 && spec_.width == spec.width && spec_.height == spec.height &&
         spec_.with_additive == spec.with_additive && spec_.with_depth == spec.with_depth &&
+        spec_.with_refraction == spec.with_refraction &&
         spec_.linear_filter == spec.linear_filter) {
         return;
     }
@@ -78,11 +81,17 @@ void WboTarget::Ensure(const WboTargetSpec& spec) {
         // 深度恒 NEAREST（标量代表深度，插值没有物理意义）。
         CreateTexture(kWboSlotDepth, GL_R32F, GL_RED, false);
     }
+    if (spec.with_refraction) {
+        // LINEAR：位移场是平滑的量，插值只会在资格边界上给出「半个偏移」——
+        // 那正是我们要的过渡（NEAREST 会让边界变成一条硬边，画面被劈开）。
+        // RGBA16F：xy = 像素偏移；z = 有效（0/1）；w 预留。
+        CreateTexture(kWboSlotRefraction, GL_RGBA16F, GL_RGBA, true);
+    }
 
     glGenFramebuffers(1, &fbo_);
     glBindFramebuffer(GL_FRAMEBUFFER, fbo_);
 
-    GLenum bufs[kWboSlotCount] = {GL_NONE, GL_NONE, GL_NONE, GL_NONE};
+    GLenum bufs[kWboSlotCount] = {GL_NONE, GL_NONE, GL_NONE, GL_NONE, GL_NONE};
     for (int slot = 0; slot < kWboSlotCount; ++slot) {
         if (!SlotRequested(slot)) {
             continue;
@@ -128,6 +137,10 @@ void WboTarget::Clear() {
     if (spec_.with_depth) {
         glClearBufferfv(GL_COLOR, kWboSlotDepth, zero);
     }
+    if (spec_.with_refraction) {
+        // 无效 = 全 0（xy 偏移 0、z 有效位 0）⇒ 「不偏移」正是默认行为，无需哨兵。
+        glClearBufferfv(GL_COLOR, kWboSlotRefraction, zero);
+    }
 
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
@@ -150,10 +163,13 @@ void WboTarget::BindForDraw() {
     if (spec_.with_depth) {
         glBlendFunci(kWboSlotDepth, GL_ONE, GL_ONE);                // depth += z·α·w
     }
+    if (spec_.with_refraction) {
+        glBlendFunci(kWboSlotRefraction, GL_ONE, GL_ZERO);          // refract = 覆盖
+    }
 }
 
 void WboTarget::EndDraw() {
-    // 四个槽位都回写默认混合：本 pass 用过的非常规 blend 不能泄漏给后续 pass。
+    // 全部槽位都回写默认混合：本 pass 用过的非常规 blend 不能泄漏给后续 pass。
     for (int slot = 0; slot < kWboSlotCount; ++slot) {
         glBlendFunci(slot, GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     }

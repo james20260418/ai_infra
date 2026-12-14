@@ -406,6 +406,7 @@ inline constexpr const char* kWaterSkinV2WboOutputsGlsl = R"glsl(
 layout(location = 0) out vec4  oAccum;    // (C, α)：C 为预乘色（S 个样本的平均）
 layout(location = 1) out float oReveal;   // α 本身
 layout(location = 3) out float oDepth;    // t · α（**射线距离**，不是视轴深度）
+layout(location = 4) out vec4  oRefraction;  // xy = 背景采样像素偏移，z = 有效（0/1）
 
 // WBO 发射（生产程序唯一出口）。att3 必须是**射线距离** t（见 water_skin_shader.h 顶部）。
 // 与输出声明一起放在本片段：query 趟不引用 EmitWBO，也就不需要这些 out 变量。
@@ -421,6 +422,100 @@ void EmitWBO(vec3 C, float alpha, float t) {
 inline constexpr const char* kWaterSkinV2AboveGlsl = R"glsl(
 uniform float uEnvScale;       // 天光反射消费量 [0,1]（= EnvSpecular::sky_scale）
 uniform samplerCube uEnvCube;  // 天光探针（大气色，不含日月盘）
+
+// ── 背景折射：水面法线扰动的一阶导数 ─────────────────────────────────────
+//
+// 基准：水面平整（N = +Y）⇒ 不做采样偏移；N 有扰动 ε = N − (0,1,0) 时，
+// 背景采样 uv 偏移 = (∂uv/∂N)·ε。导数展开成闭式，推导见下面 ①~④。
+//
+// ① a = c_i/n − c_t，T0 = rd/n + a·N0（平整水面的折射方向）
+// ② dT = a·[ ε + (ε·rd)/(n·c_t)·N0 ]
+// ③ s0 = 水下折射光程 = L_view·(c_i/c_t)，L_view = 视轴水下段长
+//    dQ = s0·[ dT + (dT·N0)/c_t·T0 ]      ← 第二项是沿水平池底的滑移（不是小量）
+//    ⚠️ 这是「背景按水平面」的固有限制：背景面是斜壁/竖壁时偏差约 18%/38%。
+// ④ 雅可比取在背景点 B（不是当前像素！透视缩短项与 B 偏离画面中心成正比）
+//    Δpx = f_px·[ dQ·axis − ndc_B·(tan_h·[aspect,1])·(dQ·fwd) ] / z_q
+//
+// uRefrScale：整体强度旋钮（1 = 物理量，0 = 关）。
+// 返回：(offset_px.xy, valid)。valid = 0 ⇒ 本像素不偏移（天空 / 无水下实心 / 掠射）。
+uniform float uRefrScale;
+// 折射光程上限（米）：水皮交点 → 背景点的距离 clamp 到此值；**0 = 不限制**。
+// 用光程而不是像素：像素上限与相机距离耦合（拉远时世界尺度扭曲巨大），
+// 光程是场景尺度量。推荐 10 m（潜水范围足够）；远平面背景也按此值计。
+uniform float uRefrMaxPathM;
+// 位移像素上限（像素；0 = 不限制）：兜住远平面 / 极端斜率导致的几十像素离群值。
+// 推荐 32 px。
+uniform float uRefrMaxOffsetPx;
+
+vec3 RefractionOffsetPx(WaterSurfaceV2 s) {
+    if (!(uRefrScale != 0.0) || !(uWaterIor > 1.0)) {
+        return vec3(0.0);
+    }
+    vec3 up = vec3(0.0, 1.0, 0.0);
+    float c_i = -dot(s.rd, up);
+    if (!(c_i > 1.0e-4)) {
+        return vec3(0.0);
+    }
+    float n2 = uWaterIor * uWaterIor;
+    float k = 1.0 - (1.0 - c_i * c_i) / n2;
+    if (!(k > 1.0e-6)) {
+        return vec3(0.0);
+    }
+    float c_t = sqrt(k);
+    float a = c_i / uWaterIor - c_t;
+    vec3 T0 = s.rd / uWaterIor + up * a;
+    vec3 eps = s.N - up;   // 一阶切向扰动（N 已归一化）
+    vec3 dT = a * (eps + up * (dot(eps, s.rd) / (uWaterIor * c_t)));
+
+    float fwd_dot = dot(s.rd, uCamFwd);
+    if (!(fwd_dot > 1.0e-4)) {
+        return vec3(0.0);
+    }
+    // 背景深度：far（天空/远平面）也参与折射，按 uFar 代入。深水像素的位移
+    // 因此不会恒为 0；位移由 uRefrMaxOffsetPx 夹住，不会真的跨到几十像素外。
+    float scene_ndc = texture(uSceneDepth, gl_FragCoord.xy / uViewport).r;
+    float solid_z = (scene_ndc >= kBackgroundDepth)
+                        ? uFar
+                        : LinearizeDepthNdc(scene_ndc, uNear, uFar);
+    float water_z = s.t * fwd_dot;
+    if (!(solid_z > water_z)) {
+        return vec3(0.0);
+    }
+    // 光程上限：背景点到水皮的距离（沿视线）。far 背景（z=uFar）也走这里 ⇒
+    // 远背景按「最多 10 m 的水下路径」处理，位移不会随相机拉远而变大。
+    // uRefrMaxPathM 的契约是「0 = 不限制」，所以必须先判 > 0 再夹。
+    float l_view = (solid_z - water_z) / fwd_dot;
+    if (uRefrMaxPathM > 0.0) {
+        l_view = min(l_view, uRefrMaxPathM);
+    }
+
+    // 背景按**水平面**处理。背景面是 30° 斜壁 / 竖壁时位移误差约 18% / 38%，
+    // 这是本模型的固有限制（屏幕空间的法线在物体轮廓上不可信，换不来净收益）。
+    float s0 = l_view * (c_i / c_t);
+    vec3 dQ = (dT + T0 * (dot(dT, up) / c_t)) * s0;
+
+    // 雅可比在背景点 B 处（X_B = 相机 → B）。
+    vec3 Xb = s.rd * s.t + T0 * s0;
+    float z_q = dot(Xb, uCamFwd);
+    if (!(z_q > 1.0e-3)) {
+        return vec3(0.0);
+    }
+    float tan_h = uTanHalfFov;
+    float ndc_x = dot(Xb, uCamRight) / (z_q * tan_h * uAspect);
+    float ndc_y = dot(Xb, uCamUp) / (z_q * tan_h);
+    float f_px = 0.5 * uViewport.y / max(tan_h, 1.0e-4);
+    float dQf = dot(dQ, uCamFwd);
+    vec2 off = vec2(
+        f_px * (dot(dQ, uCamRight) - ndc_x * tan_h * uAspect * dQf) / z_q,
+        f_px * (dot(dQ, uCamUp) - ndc_y * tan_h * dQf) / z_q);
+    off *= uRefrScale;
+    // 像素上限：长度 clamp、方向不变（0/负值 = 不限制）。
+    float m = length(off);
+    if (uRefrMaxOffsetPx > 0.0 && m > uRefrMaxOffsetPx) {
+        off *= uRefrMaxOffsetPx / m;
+    }
+    return vec3(off, 1.0);
+}
 
 // ── SSR（水皮镜面项的"替换估计器"，2026-11-27）──
 // 全分辨率 RGBA32F：rgb = 命中辐亮度 L（纯辐亮度，未乘 F/未加雾），a = 覆盖率 A。
@@ -1031,6 +1126,12 @@ void main() {
     WaterShadeV2 o;
     ShadeAboveV2(s, o);
     EmitWBO(o.C, o.alpha, s.t);
+    // 背景折射：把**像素偏移**写进 att4（warp 趟消费）。
+    // ⚠️ 存偏移而不是绝对 uv：att4 是 RGBA16F，绝对 uv≈0.5 处的 ulp ≈ 0.3 px
+    //    —— 低于我们关心的 1~20 px 扰动，会把整个效果量化掉。
+    //    偏移以像素为单位时 ulp 是 1e-4~1e-2 px，完全够用。
+    vec3 refr = RefractionOffsetPx(s);
+    oRefraction = (refr.z > 0.0) ? vec4(refr.xy, 1.0, 0.0) : vec4(0.0);
 }
 )glsl";
 
@@ -1042,6 +1143,7 @@ void main() {
     WaterShadeV2 o;
     ShadeBelowV2(s, o);
     EmitWBO(o.C, o.alpha, s.t);
+    oRefraction = vec4(0.0);   // 水下机位不写折射查找（窗内是 Snell 折射天球，不是背景 HDR）
 }
 )glsl";
 
@@ -1083,6 +1185,7 @@ void main() {
     if (!EmitSsrDebugV2(s, uWaveDebug)) {
         EmitDebugV2(s, o, uWaveDebug);
     }
+    oRefraction = vec4(0.0);   // 调试档不写折射查找
 }
 )glsl";
 
@@ -1094,6 +1197,7 @@ void main() {
     WaterShadeV2 o;
     ShadeBelowV2(s, o);
     EmitDebugV2(s, o, uWaveDebug);
+    oRefraction = vec4(0.0);
 }
 )glsl";
 

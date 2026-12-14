@@ -38,6 +38,13 @@ public:
         float env_scale = 1.0f;             // 天光反射消费量（= EnvSpecular::sky_scale）
         float level_y = 0.0f;               // 水面世界高度（米）
         float ior = water::kWaterIorDefault;  // 水的折射率（> 0）
+        // ── 背景折射（只有 V2 水上支路消费）──
+        // 整体强度倍率（1 = 物理量；0 = 关）。
+        float refraction_scale = 0.0f;
+        // 两个夹断（0 = 不限制）：光程上限（米）/ 位移像素上限（屏幕像素）。
+        // 生产契约：Renderer 开启折射时 CHECK 两者都 > 0（推荐 10 m / 32 px）。
+        float refraction_max_path_m = 0.0f;      // 光程上限（米）
+        float refraction_max_offset_px = 0.0f;   // 位移像素上限（屏幕像素）
         // 水体介质（水下支路的「深海积分反射」要用它；nullptr = 无介质 ⇒ S_P(∞) = 0）。
         const water::WaterMediumSample* medium = nullptr;
 

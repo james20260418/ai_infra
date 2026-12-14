@@ -1,6 +1,5 @@
 load("@rules_cc//cc:defs.bzl", "cc_test")
 
-# 水体介质的 CPU 单测（GL-free）：闭式 vs 数值积分、段裁剪、逐通道吸收、折射方向。
 cc_test(
     name = "water_medium_math_test",
     srcs = ["water_medium_math_test.cc"],
