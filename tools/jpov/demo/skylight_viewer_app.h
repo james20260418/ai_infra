@@ -566,6 +566,8 @@ public:
     // 默认开（这一轮就是来感它的手感的）；关 = 逐字节退回「只截断、不补偿」。
     // 细节波不参与（实测定案：细节波残差在像素间不相关 ⇒ 只会把倒影撕成麻点）。
     bool water_ssr_streak_ = true;
+    // 2026-12-15 临时 toggle：水下 SSR 反射按 PQ 做介质衰减（默认开；A/B 可关）。
+    bool water_ssr_underwater_attenuation_ = true;
     bool water_skin_on_ = true;
     bool water_medium_on_ = true;
     // 短波（毛细波/短重力波）：只进 MSS（不改 displacement / 法线 / 求交）。
@@ -1463,6 +1465,7 @@ public:
             w.ssr_normal_truncate_detail_px = water_ssr_truncate_detail_px_;
             w.ssr_clamp_normal_above_horizon = water_ssr_clamp_normal_;
             w.ssr_streak = water_ssr_streak_;
+            w.ssr_underwater_attenuation = water_ssr_underwater_attenuation_;
             cmds->water = w;
         }
 
@@ -1877,6 +1880,9 @@ private:
                 }
                 // 振幅 0 = 平面水面：反射不再是碎斑，可以直接看清 SSR 反射的靶标。
                 ui_.SliderFloat("波浪振幅", &water_wave_amp_scale_, row(1, 9), 0.0f, 2.0f, 2);
+                // 临时 toggle：水下 SSR 反射按 P→Q 距离做介质衰减（exp(-σt·|PQ|)）。
+                ui_.Checkbox("水皮 SSR 水下衰减 (PQ)", &water_ssr_underwater_attenuation_,
+                             row(1, 10));
                 // 只读：海底深度处的两个逐通道增益（让「开关改了什么」可核对，
                 // 观感上的差异大部分被水体的注入色吃掉了，数字不会骗人）。
                 {

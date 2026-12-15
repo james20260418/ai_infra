@@ -1,9 +1,10 @@
 // JPOV SSR — 升采样（SSR 分辨率的 A 预乘结果 → 全分辨率）
 //
 // 输入是 SsrFilter 的**覆盖率预乘 mip 链**（rgb = 覆盖率加权平均辐亮度，a = 该级覆盖率）
-// 加上**查询像素自己的**全分辨率几何（深度/法线/roughness），输出全分辨率的两张图：
+// 加上**查询像素自己的**全分辨率几何（深度/法线/roughness），输出全分辨率：
 //   reflection_tex —— RGBA32F：rgb = 平均辐亮度（未乘 Fresnel/AO），a = 覆盖率 A
 //   backface_tex   —— R8UI：bit0 = 该像素采用的是**背面命中**（见 ssr_shader.h 的编码）
+//   hit_dist_tex   —— R32F：命中点 Q → P 的世界距离（米；0=无覆盖；仅给水下水皮肤色用）
 //
 // 为什么需要它（不在低分辨率直接合成）：
 //   ① 反射体边界要抗锯齿。A 是"这一格有多少像素真的是命中"，覆盖率随 mip 一起下降 ⇒
@@ -32,7 +33,8 @@ class ShaderManager;
 
 class SsrUpsample {
 public:
-    // 一趟的全部输入（只读）。全部必填：0 = 未设置 ⇒ FATAL。
+    // 一趟的全部输入（只读）。除 hit_dist_tex（可选，0 = 不输出距离）外，
+    // 0 = 未设置 ⇒ FATAL。
     struct Inputs {
         unsigned int mip_tex = 0;           // RGBA16F，带 mip 链（SsrFilter::mip_tex()）
         int mip_levels = 0;                 // ≥ 1（LOD 上限 = 级数 − 1）
@@ -42,6 +44,7 @@ public:
         unsigned int query_normal_tex = 0;  // RGBA16F，全分辨率视空间法线
         unsigned int query_rough_tex = 0;   // RGBA16F，全分辨率，**只读 .a** = roughness
         unsigned int backface_tex = 0;      // R8UI，SSR 分辨率 bit0 = 背面命中
+        unsigned int hit_dist_tex = 0;      // R32F，SSR 分辨率 P→Q 世界距离（米；可选，0=不出距离）
         int full_w = 0;                     // > 0
         int full_h = 0;                     // > 0
         int ssr_w = 0;                      // > 0
@@ -87,6 +90,7 @@ public:
     struct Outputs {
         unsigned int reflection_tex = 0;  // RGBA32F：rgb = 辐亮度，a = 覆盖率
         unsigned int backface_tex = 0;    // R8UI：bit0
+        unsigned int hit_dist_tex = 0;    // R32F：全分辨率 P→Q 世界距离（米；0=无覆盖）
         // 抽样叠加图（RGBA8，全分辨率）：a = 0 表示这里没有叠加。
         // **只有** hint_debug == 5 时非 0；其余档位恒 0（消费端据此决定是否混合）。
         unsigned int debug_overlay_tex = 0;

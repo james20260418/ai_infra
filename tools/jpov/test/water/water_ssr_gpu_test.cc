@@ -1,4 +1,4 @@
-// JPOV 水皮 SSR 的 GPU 测试 —— 锁十件事
+// JPOV 水皮 SSR 的 GPU 测试 —— 锁十一件事
 //
 // ① **query 趟的 depth 口径**（`QueryDepthMatchesAnalyticPlane`）：
 //    平水面 + 已知机位 ⇒ 窗口深度必须等于解析射线∩平面再投影的值。
@@ -26,6 +26,9 @@
 // ⑩ **水下 query 与水上同配方（主波 + 细节波）**（`UnderwaterQueryIncludesDetailWaves`）：
 //    MVP 先按水上 SSR 配方走（去掉横向拉丝），谱截断 T = 1/1；
 //    必须保留细节波对 query 法线的影响，并与水上口径逐像素一致。
+// ⑪ **水下 SSR 按 PQ 距离衰减**（`UnderwaterSsrAttenuatesByHitDistance`）：
+//    打开 attenuation toggle 后，SSR 反射项乘 exp(-(sigma_a+sigma_s)·|PQ|)；
+//    关掉时逐字节回到未衰减结果。
 //
 // 负向验证（提交前实测过）：
 //   · 把 query 的 depth 写成"欧氏 t 原样"⇒ ① 红；
@@ -155,6 +158,22 @@ unsigned int MakeConstantRgba(const float rgba[4]) {
         data[i + 3] = rgba[3];
     }
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, kWidth, kHeight, 0, GL_RGBA, GL_FLOAT,
+                 data.data());
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    return tex;
+}
+
+// 一整张恒值 R32F（SSR 距离图）。
+unsigned int MakeConstantR32(float value) {
+    unsigned int tex = 0;
+    glGenTextures(1, &tex);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    std::vector<float> data(static_cast<size_t>(kWidth) * kHeight, value);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_R32F, kWidth, kHeight, 0, GL_RED, GL_FLOAT,
                  data.data());
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
@@ -1043,6 +1062,57 @@ TEST(WaterSsrGpu, UnderwaterSsrReplacesDeepSeaAndZeroCoverageIsIdentity) {
 
     glDeleteTextures(1, &zero_tex);
     glDeleteTextures(1, &mag_tex);
+    f.TearDown();
+}
+
+// ⑪ 水下 SSR 按 P→Q 距离做介质衰减：toggle on ⇒ 反射项乘 exp(-(σa+σs)·|PQ|)；
+//    toggle off / 无距离纹理 ⇒ 逐字节保持未衰减（A=1 品红替换的旧行为）。
+TEST(WaterSsrGpu, UnderwaterSsrAttenuatesByHitDistance) {
+    Fixture f;
+    f.SetUp();
+    WaterSkinV2Renderer::Inputs in = f.BaseInputs();
+    in.camera.position = Vec3f{0.0f, -2.0f, 0.0f};
+    in.camera.target = Vec3f{0.0f, 0.6f, -5.0f};
+    jpov::water::WaterMediumSample medium;
+    medium.level_y = in.level_y;
+    medium.ior = in.ior;
+    medium.sigma_a = {0.35f, 0.054f, 0.014f};
+    medium.sigma_s = {0.05f, 0.05f, 0.05f};
+    medium.phase_g = 0.35f;
+    medium.ambient = {0.45f, 0.55f, 0.70f};
+    medium.sun_color = {2.0f, 1.9f, 1.7f};
+    medium.sun_toward = {0.5f, 0.7071f, 0.5f};
+    medium.has_sun = true;
+    in.medium = &medium;
+
+    const float magenta[4] = {4.0f, 0.0f, 4.0f, 1.0f};
+    const unsigned int mag_tex = MakeConstantRgba(magenta);
+    const float kDistM = 2.0f;
+    const unsigned int dist_tex = MakeConstantR32(kDistM);
+    const auto draw_sum_r = [&](bool atten_on) {
+        WaterSkinV2Renderer::Inputs cur = in;
+        cur.ssr_reflection_tex = mag_tex;
+        cur.ssr_hit_dist_tex = dist_tex;
+        cur.ssr_underwater_attenuation = atten_on;
+        f.v2.Begin(kWidth, kHeight);
+        f.v2.Draw(cur, /*sample_count=*/4);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        const std::vector<float> got = ReadRgba(f.v2.layer().accum_tex);
+        double sum_r = 0.0;
+        for (size_t i = 0; i < got.size(); i += 4) {
+            sum_r += got[i + 0];
+        }
+        return sum_r;
+    };
+    const double sum_r_off = draw_sum_r(/*atten_on=*/false);
+    const double sum_r_on = draw_sum_r(/*atten_on=*/true);
+    const double expect_ratio = std::exp(-(0.35 + 0.05) * kDistM);   // 红通道 σt·PQ = 0.8
+    ASSERT_GT(sum_r_off, 100.0);
+    EXPECT_NEAR(sum_r_on, sum_r_off * expect_ratio, 1.0e-3 * sum_r_off)
+        << "衰减比应等于 exp(-(σa+σs)·PQ)（期望 " << expect_ratio << "）";
+
+    glDeleteTextures(1, &mag_tex);
+    glDeleteTextures(1, &dist_tex);
     f.TearDown();
 }
 

@@ -1295,6 +1295,10 @@ struct WaterCommand {
     //
     // false（默认）= 不位移 ⇒ 逐字节等于「只截断、不补偿」的旧行为（gold 零回归）。
     bool ssr_streak = false;
+
+    // 水下 SSR 反射按 P→Q 介质路径衰减：exp(-(σa+σs)·|PQ|)。临时 toggle（A/B 用）。
+    // SSR 输出 PQ 距离总是提供（SsrChainResult::hit_dist_tex）；这个开关只决定水皮是否消费。
+    bool ssr_underwater_attenuation = true;
 };
 
 // 色彩分级（ASC-CDL 风格，per-channel）。作用于 tone map **之前**的 HDR 值。

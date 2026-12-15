@@ -55,7 +55,8 @@ constexpr int kTexUnitSlabBack = 11;
 // 借用会把它们覆盖掉（2026-12-03 的 bug：借用 11 号把 uSlabBack 打成 0，抽样 VS 的
 // 命中判据与 FS 不一致 ⇒ 画出来的射线没有命中点）。
 constexpr int kTexUnitDebugState = 12;
-constexpr int kTexUnitCount = 13;
+constexpr int kTexUnitHitDist = 13;
+constexpr int kTexUnitCount = 14;
 
 // 抽样叠加：每帧最多画多少个对象（颜色只有 5 种，循环使用；上限 = 着色器数组长度）。
 constexpr int kDebugMaxObjects = kSsrHintDebugMaxObjects;
@@ -174,9 +175,12 @@ layout(location = 1) out uint FragBackface;    // bit0 = 背面命中
 // 橙色像素上"的射线。
 // 不是调试档时写 0（一次 R8 写入，成本可忽略）。
 layout(location = 2) out uint FragDebugState;
+layout(location = 3) out float FragHitDist;    // P→Q 世界距离（米；0=无覆盖）
 )glsl";
 
 constexpr const char* kSsrUpsampleFsMain = R"glsl(
+uniform sampler2D uHitDist;   // SSR 分辨率 R32F：P→Q 世界距离（米）
+uniform int uHitDistOn;       // 0 = 不输出距离（保持独立测试/旧调用零改动）
 void main() {
     ivec2 ip = ivec2(gl_FragCoord.xy);
     vec4 attr = texelFetch(uQueryNormal, ip, 0);
@@ -205,6 +209,7 @@ void main() {
     vec2 gw = WScreenGrad(ip, w_hi);
 
     vec3 num = vec3(0.0);
+    float num_d = 0.0;   // A 加权距离和（与 L 同一个 tap 权重；与 mip 无关，当前只服务水皮）
     float den = 0.0;
     float wsum = 0.0;
     // 背面 flag 的判定：取**实际贡献颜色最多**的那个 tap（w × a_lo 最大）的硬 flag。
@@ -258,6 +263,9 @@ void main() {
             float a_lo = s.a;
             num += w * a_lo * s.rgb;
             den += w * a_lo;
+            if (uHitDistOn != 0) {
+                num_d += w * a_lo * texelFetch(uHitDist, q, 0).r;
+            }
             wsum += w;
             float w_color = w * a_lo;
             if (w_color > wbest_bf) {
@@ -268,6 +276,7 @@ void main() {
     }
     float A = (wsum > 0.0) ? (den / wsum) : 0.0;
     vec3 ssr_L = (den > 1.0e-6) ? (num / den) : vec3(0.0);
+    float hit_dist = (uHitDistOn != 0 && den > 1.0e-6) ? (num_d / den) : 0.0;
 
     // ── hint 细化（"喷雾"）：只覆盖 L；A 与 backface 保持 base 的值 ──
     // `A == 0` 直接跳过：喷雾不增加覆盖（A 为 0 的像素它天然看不见）。
@@ -302,6 +311,7 @@ void main() {
 
     FragReflection = vec4(ssr_L, A);
     FragBackface = is_backface ? 1u : 0u;
+    FragHitDist = hit_dist;
     // 抽样叠加用：状态（bit0-3）+ 背面（bit4）+ 真反射体（bit5）。
     // 反射体判据与 SsrComposite::MaskFromAttr 逐字一致（attr.a > 0.75）。
     FragDebugState = uint(gHintState) | (is_backface ? 16u : 0u) |
@@ -348,6 +358,10 @@ void SsrUpsample::DestroyTargets() {
     if (outputs_.backface_tex != 0) {
         glDeleteTextures(1, &outputs_.backface_tex);
         outputs_.backface_tex = 0;
+    }
+    if (outputs_.hit_dist_tex != 0) {
+        glDeleteTextures(1, &outputs_.hit_dist_tex);
+        outputs_.hit_dist_tex = 0;
     }
     if (debug_state_tex_ != 0) {
         glDeleteTextures(1, &debug_state_tex_);
@@ -401,6 +415,15 @@ void SsrUpsample::EnsureTargets(int w, int h) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     glBindTexture(GL_TEXTURE_2D, 0);
 
+    glGenTextures(1, &outputs_.hit_dist_tex);
+    glBindTexture(GL_TEXTURE_2D, outputs_.hit_dist_tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_R32F, w, h, 0, GL_RED, GL_FLOAT, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glBindTexture(GL_TEXTURE_2D, 0);
+
     // 抽样叠加的状态图：R8UI，bit0-3 状态 / bit4 背面。只给调试档 5 读回用。
     glGenTextures(1, &debug_state_tex_);
     glBindTexture(GL_TEXTURE_2D, debug_state_tex_);
@@ -419,8 +442,11 @@ void SsrUpsample::EnsureTargets(int w, int h) {
                            outputs_.backface_tex, 0);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT2, GL_TEXTURE_2D,
                            debug_state_tex_, 0);
-    const GLenum bufs[3] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1, GL_COLOR_ATTACHMENT2};
-    glDrawBuffers(3, bufs);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT3, GL_TEXTURE_2D,
+                           outputs_.hit_dist_tex, 0);
+    const GLenum bufs[4] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1, GL_COLOR_ATTACHMENT2,
+                            GL_COLOR_ATTACHMENT3};
+    glDrawBuffers(4, bufs);
     CHECK_EQ(glCheckFramebufferStatus(GL_FRAMEBUFFER), static_cast<GLenum>(GL_FRAMEBUFFER_COMPLETE))
         << "SSR 升采样 FBO 不完整（" << w << "×" << h << "）";
     glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(prev_fbo));
@@ -755,6 +781,8 @@ const SsrUpsample::Outputs& SsrUpsample::Run(const Inputs& in) {
     glBindTexture(GL_TEXTURE_2D, in.query_rough_tex);
     glActiveTexture(GL_TEXTURE0 + kTexUnitBackface);
     glBindTexture(GL_TEXTURE_2D, in.backface_tex);
+    glActiveTexture(GL_TEXTURE0 + kTexUnitHitDist);
+    glBindTexture(GL_TEXTURE_2D, in.hit_dist_tex);
     // hint 关闭时这几张可以是 0：绑 0 = 解绑，而着色器里那一整块被 uniform 分支跳过。
     glActiveTexture(GL_TEXTURE0 + kTexUnitHintUv);
     glBindTexture(GL_TEXTURE_2D, in.hit_uv_tex);
@@ -778,6 +806,9 @@ const SsrUpsample::Outputs& SsrUpsample::Run(const Inputs& in) {
     glUniform1i(shader_mgr_->GetUniform(prog_, "uQueryNormal"), kTexUnitQueryNormal);
     glUniform1i(shader_mgr_->GetUniform(prog_, "uQueryRough"), kTexUnitQueryRough);
     glUniform1i(shader_mgr_->GetUniform(prog_, "uBackface"), kTexUnitBackface);
+    glUniform1i(shader_mgr_->GetUniform(prog_, "uHitDist"), kTexUnitHitDist);
+    glUniform1i(shader_mgr_->GetUniform(prog_, "uHitDistOn"),
+                in.hit_dist_tex != 0u ? 1 : 0);
     glUniform2i(shader_mgr_->GetUniform(prog_, "uFullRes"), in.full_w, in.full_h);
     glUniform2f(shader_mgr_->GetUniform(prog_, "uSsrRes"), static_cast<float>(in.ssr_w),
                 static_cast<float>(in.ssr_h));

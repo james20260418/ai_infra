@@ -466,6 +466,8 @@ inline constexpr const char* kWaterSkinV2SsrGlsl = R"glsl(
 //    乘 0 会把 env 一起污染成 NaN。
 uniform sampler2D uSsrReflection;
 uniform int uSsrOn;
+uniform sampler2D uSsrHitDist;   // 全分辨率 R32F：SSR 命中点 Q → P 的距离（米）
+uniform int uSsrAttenOn;         // 1 = 水下 SSR 按 exp(-σt·|PQ|) 衰减
 
 // 覆盖率加权双线性（预乘 lerp）。L 是**未预乘**的辐亮度、A 是覆盖率：
 // 直接 lerp L 会把"未覆盖 texel 的 L = 0"混进来 ⇒ 覆盖率边界一圈发黑
@@ -511,6 +513,35 @@ vec4 SsrSampleWeighted(vec2 px) {
         l += s11.rgb * a11;
     }
     return vec4(l / a, a);
+}
+
+// 与 SsrSampleWeighted **同一套 A 加权双线性权重**，取 P→Q 世界距离。
+// 距离不是覆盖率量：没有覆盖的 tap 不贡献（与 L/A 同口径，避免边界把距离往 0 拉）。
+float SsrSampleHitDistWeighted(vec2 px) {
+    vec2 p = px - 0.5;
+    vec2 base = floor(p);
+    vec2 f = p - base;
+    vec2 hi = uViewport - 1.0;
+    ivec2 i0 = ivec2(clamp(base, vec2(0.0), hi));
+    ivec2 i1 = ivec2(clamp(base + 1.0, vec2(0.0), hi));
+    float w00 = (1.0 - f.x) * (1.0 - f.y);
+    float w10 = f.x * (1.0 - f.y);
+    float w01 = (1.0 - f.x) * f.y;
+    float w11 = f.x * f.y;
+    float a00 = texelFetch(uSsrReflection, i0, 0).a * w00;
+    float a10 = texelFetch(uSsrReflection, ivec2(i1.x, i0.y), 0).a * w10;
+    float a01 = texelFetch(uSsrReflection, ivec2(i0.x, i1.y), 0).a * w01;
+    float a11 = texelFetch(uSsrReflection, i1, 0).a * w11;
+    float a = a00 + a10 + a01 + a11;
+    if (!(a > 1.0e-6)) {
+        return 0.0;
+    }
+    float d = 0.0;
+    if (a00 > 0.0) d += texelFetch(uSsrHitDist, i0, 0).r * a00;
+    if (a10 > 0.0) d += texelFetch(uSsrHitDist, ivec2(i1.x, i0.y), 0).r * a10;
+    if (a01 > 0.0) d += texelFetch(uSsrHitDist, ivec2(i0.x, i1.y), 0).r * a01;
+    if (a11 > 0.0) d += texelFetch(uSsrHitDist, i1, 0).r * a11;
+    return d / a;
 }
 
 )glsl";
@@ -1040,8 +1071,17 @@ void ShadeBelowV2(WaterSurfaceV2 s, out WaterShadeV2 o) {
     // 覆盖率加权双线性（预乘 lerp）—— 装置是在半分辨率上 march 再升采样的，
     // texelFetch 最近邻会把升采样后的 1px 结构重新硬采样出来。
     vec4 ssr = vec4(0.0);
+    vec3 ssr_refl = vec3(0.0);
     if (uSsrOn != 0) {
         ssr = SsrSampleWeighted(gl_FragCoord.xy);
+        if (ssr.a > 0.0) {
+            ssr_refl = ssr.rgb;
+            if (uSsrAttenOn != 0) {
+                float pq_m = SsrSampleHitDistWeighted(gl_FragCoord.xy);
+                vec3 sigma_t = uWaterSigmaA + uWaterSigmaS;
+                ssr_refl *= exp(-sigma_t * max(pq_m, 0.0));
+            }
+        }
     }
     for (int i = 0; i < kMaxSkinSamples; ++i) {
         if (i >= S) {
@@ -1074,7 +1114,7 @@ void ShadeBelowV2(WaterSurfaceV2 s, out WaterShadeV2 o) {
         // 混合前必须判 A > 0（A = 0 处 rgb 可能是 NaN/Inf，乘 0 会污染 S_deep）。
         vec3 refl_i = S_deep;
         if (ssr.a > 0.0) {
-            refl_i = mix(S_deep, ssr.rgb, clamp(ssr.a, 0.0, 1.0));
+            refl_i = mix(S_deep, ssr_refl, clamp(ssr.a, 0.0, 1.0));
         }
         // 调试组合：相机在水下但 **medium 关闭** ⇒ 没有深海环境可反射（S_deep ≡ 0）。
         // 环外（F == 1 的精确 TIR 分支）如果仍按 α=1 覆盖会把画面盖成黑环 ⇒

@@ -87,6 +87,10 @@ public:
         // V1 永远不消费（它的反射项走自己的口径，保持零回归）。
         // 所有权：调用方（Renderer/SsrChain）所有，本类只借不改。
         unsigned int ssr_reflection_tex = 0;
+        // 全分辨率 R32F：SSR 命中点 Q → 反射点 P 的世界距离（米；0 = 无覆盖）。
+        // 水下支路在 ssr_underwater_attenuation 打开时用它算 exp(-σt·|PQ|)。
+        unsigned int ssr_hit_dist_tex = 0;
+        bool ssr_underwater_attenuation = false;
 
         // ── 横向拉丝修补的依据（2026-11-30；**只有 V2 水上支路**消费）──
         // 水下支路不做横向拉丝（它没有 env / 主波截断补偿链），着色趟不读这个纹理。
