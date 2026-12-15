@@ -1537,7 +1537,7 @@ private:
         // ⚠️ 改某个面板的 row 索引时，只需改对应的那个常量。
         constexpr int kOceanLabPanelRows = 23;   // 场景4：两列各 0..22（最底两行是折射参数）
         constexpr int kWaterPanelRows    = 17;   // 场景3：两列各 0..16（row(0,16) 短波风速）
-        constexpr int kUnderwaterRows    = 10;   // 场景5：row(0,0..9)
+        constexpr int kUnderwaterRows    = 11;   // 场景5：row(0,0..10)
         // 场景0/1/2/6：row(0,0..19) + row(1,0..15)；row(1,15) 是场景6 专用的坏点密度档
         constexpr int kDefaultPanelRows  = 20;
         const int kRows = IsOceanLab()   ? kOceanLabPanelRows
@@ -1828,6 +1828,14 @@ private:
                 ui_.SliderFloat("时间速度 (0=冻结)", &ocean_time_speed_, row(0, 7), 0.0f, 3.0f, 2);
                 ui_.SliderFloat("时间 s（冻结时）", &water_wave_time_s_, row(0, 8), 0.0f, 120.0f,
                                 2);
+                {
+                    // SSR 降采样倍率 N（1..4）：与场景 4 同一入口，小数在 Snap 里收敛。
+                    float ssr_n = static_cast<float>(water_ssr_downscale_n_);
+                    if (ui_.SliderFloat("水皮 SSR 降采样 1/N", &ssr_n, row(0, 10), 1.0f, 4.0f,
+                                        0)) {
+                        SetWaterSsrDownscaleN(ssr_n);
+                    }
+                }
                 // ── 右列：条带透明度 + 水体参数（2026-11-27 Danis 要"看更多场景"）──
                 //   两条带各自一个 α：它是**素材**参数（逐点颜色里的 alpha），
                 //   合成趟只保证「α 是多少就按多少衰减背景、且各吃自己的介质前缀」。
