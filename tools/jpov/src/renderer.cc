@@ -675,6 +675,7 @@ Renderer::~Renderer() {
     strip_renderer_.Finalize();
     smaa_renderer_.Finalize();
     outlier_lut_renderer_.Finalize();
+    ao_renderer_.Finalize();
     debug_overlay_renderer_.Finalize();
     // per-pass 耗时统计的 GPU query 池
     for (GpuTimerPool& pool : gpu_timer_) {
@@ -1542,6 +1543,7 @@ void Renderer::Init(
     strip_renderer_.Init(&shader_mgr_);
     smaa_renderer_.Init(&shader_mgr_);
     outlier_lut_renderer_.Init(&shader_mgr_);
+    ao_renderer_.Init(&shader_mgr_);
     ssr_opaque_reflection_.Init(&shader_mgr_);
     water_ssr_chain_.Init(&shader_mgr_);
     CreateStreamVBO();
@@ -2243,6 +2245,40 @@ void Renderer::Render(const RenderCommandList& cmds,
                 const GLenum mrt[2] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1};
                 glDrawBuffers(2, mrt);
             }
+        }
+
+        // ---- AO（GTAO 高精度 + 同面降噪 + 可选半分辨率）：不透明 3D + SSR 之后、透明层/雾之前 ----
+        // 从 MRT#1 场景深度算 AO，再把 HDR 颜色副本 × AO 写回颜色纹理（颜色纹理
+        // 同时被读会形成反馈环 ⇒ 先 blit 到 bgcopy，与 SSR 合成同一套做法）。
+        if (cmds.ao.has_value() && cmds.ao->enabled) {
+            ScopedPass ao_timer(this, PassId::kAo);
+            CHECK(use_hdr) << "ao 需要 tone_mapping=true（HDR + MRT#1 场景深度）";
+            EnsureHdrBgCopy(fbo_3d_w, fbo_3d_h);
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo_hdr_);
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fbo_hdr_bgcopy_);
+            glReadBuffer(GL_COLOR_ATTACHMENT0);
+            glDrawBuffer(GL_COLOR_ATTACHMENT0);
+            glBlitFramebuffer(0, 0, fbo_3d_w, fbo_3d_h, 0, 0, fbo_3d_w, fbo_3d_h,
+                              GL_COLOR_BUFFER_BIT, GL_NEAREST);
+
+            AoPassInputs ai;
+            ai.depth_tex = scene_depth_tex_hdr_;
+            ai.color_copy_tex = color_tex_hdr_bgcopy_;
+            ai.width = fbo_3d_w;
+            ai.height = fbo_3d_h;
+            ai.near_plane = cmds.camera.near;
+            ai.far_plane = cmds.camera.far;
+            ai.tan_half_fov_y =
+                std::tan(0.5f * cmds.camera.fov * 3.14159265358979323846f / 180.0f);
+            ai.aspect = static_cast<float>(fbo_3d_w) / static_cast<float>(fbo_3d_h);
+            ai.cfg = *cmds.ao;
+            ao_renderer_.Render(ai, fbo_hdr_);
+            // Render 里的合成只写了 COLOR_ATTACHMENT0；主 pass 后续假设“3D FBO 已绑
+            // + MRT 两附件”，这里重新绑定恢复。
+            glBindFramebuffer(GL_FRAMEBUFFER, fbo_hdr_);
+            glViewport(0, 0, fbo_3d_w, fbo_3d_h);
+            const GLenum mrt_ao[2] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1};
+            glDrawBuffers(2, mrt_ao);
         }
 
         // ---- 第二步：选后处理输入 + 按 flag 决定 tone map 或直接 blit 到主 FBO ----
