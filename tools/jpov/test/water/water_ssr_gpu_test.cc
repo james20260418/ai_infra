@@ -23,8 +23,9 @@
 //    水上 R.y ≥ +sin1°，水下沉到 R.y ≤ −sin1°（镜像）。
 // ⑨ **水下 SSR 只替换 C、不碰 α；A=0 逐字节等于深海积分**
 //    （`UnderwaterSsrReplacesDeepSeaAndZeroCoverageIsIdentity`）。
-// ⑩ **水下 query 法线排除细节波**（`UnderwaterQueryExcludesDetailWaves`）：
-//    细节波（等陡度 0.07）只会把单条 SSR 射线掰散 ⇒ 逐帧抖动；水下必须只留主波。
+// ⑩ **水下 query 与水上同配方（主波 + 细节波）**（`UnderwaterQueryIncludesDetailWaves`）：
+//    MVP 先按水上 SSR 配方走（去掉横向拉丝），谱截断 T = 1/1；
+//    必须保留细节波对 query 法线的影响，并与水上口径逐像素一致。
 //
 // 负向验证（提交前实测过）：
 //   · 把 query 的 depth 写成"欧氏 t 原样"⇒ ① 红；
@@ -1045,13 +1046,11 @@ TEST(WaterSsrGpu, UnderwaterSsrReplacesDeepSeaAndZeroCoverageIsIdentity) {
     f.TearDown();
 }
 
-// ⑩ 水下 query 法线必须去掉细节波（2026-12-15 修「水下 SSR 倒影剧烈抖动」）：
-//    细节波 λ∈[0.3,8] m、等陡度 kA=0.07（总 RMS 坡度 ~0.40），水下近垂直看水面时
-//    表面像素足迹很小（~0.02 m）⇒ 按表面足迹的 T 截断截不到它们；单条 SSR 射线被
-//    每个细节波掰开 2·kA·f_px ≈ 87 px ⇒ 倒影逐帧抖动。判据：同一组「弱主波 + 强细节波」
-//    下，underwater=true 的 query 法线偏离平面法线 < 1e-3；underwater=false 时必须明显
-//    偏离（否则本测试测不出东西）。
-TEST(WaterSsrGpu, UnderwaterQueryExcludesDetailWaves) {
+// ⑩ 水下 query 与水上同配方：主波 + 细节波都参与，谱截断 1/1（2026-12-15 MVP）：
+//    同一组「弱主波 + 强细节波」下，underwater=true 的 query 法线必须明显偏离平面法线
+//    （证明细节波仍参与），且与 underwater=false 的口径逐像素一致（同一份配方，
+//    只有法线钳位方向不同；本测试关掉钳位以隔离这一差异）。
+TEST(WaterSsrGpu, UnderwaterQueryIncludesDetailWaves) {
     Fixture f;
     f.SetUp();
     WaterSkinV2Renderer::Inputs in = f.BaseInputs();
@@ -1111,9 +1110,10 @@ TEST(WaterSsrGpu, UnderwaterQueryExcludesDetailWaves) {
     EXPECT_GT(off.first, 0.02)
         << "underwater=false 时细节波必须让 query 法线明显偏离平面（否则测不出东西）";
     const std::pair<double, int> on = mean_dev(/*underwater=*/true);
-    EXPECT_LT(on.first, 1.0e-3)
-        << "underwater=true 时 query 法线应只剩主波（细节波被排除），实际平均偏离 "
-        << on.first;
+    EXPECT_GT(on.first, 0.02)
+        << "underwater=true 时细节波也必须参与 query 法线（与水上同配方）";
+    EXPECT_NEAR(on.first, off.first, 1.0e-6)
+        << "水下与水上 query 法线口径应一致（同一份谱截断配方，仅钳位方向不同）";
     f.TearDown();
 }
 

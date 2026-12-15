@@ -192,6 +192,8 @@ public:
 
     // ── 视角：沿用 ViewConfig（y-up 球面角 + 右键拖拽/滚轮缩放）──
     jpov_viewer::ViewConfig view_;
+    // 镜像对称场景的环绕中心 y（默认 0；场景 7 抬到水面以上镜像点）。
+    float view_target_y_ = 0.0f;
 
     // ── 天光自由度（跨帧持有；天光与光照全由它们推导）──
     // 滑条值 → SkyCommand 字段的编码见 skylight_scene.h 的 SkyDegrees。
@@ -306,6 +308,12 @@ public:
     static constexpr int kSceneUnderwater = 5;
     bool IsUnderwater() const { return scene_index_ == kSceneUnderwater; }
 
+    // ── 场景 7：水下场景镜像到水上（2026-12-15 临时对拍装置）──
+    // 把场景 5 的全部几何/光源/相机关于水面 y = level_y 做镜像（几何上下翻转），
+    // 用「水上 SSR 同款配方、去掉横向拉丝」看倒影噪声，与水下 MVP 对拍。
+    static constexpr int kSceneUnderwaterMirror = 7;
+    bool IsUnderwaterMirror() const { return scene_index_ == kSceneUnderwaterMirror; }
+
     // ── 场景 6：贴图坏点（离群点 LUT 的验收样板）──
     // 为什么需要它：JPOV 本身很干净，没有现成的坏点可以喂给 LUT；所以这里把一张
     // **真实照片**贴在正对相机的 quad 上，再按密度注入椒盐坏点 ⇒ 有 ground truth
@@ -375,9 +383,11 @@ public:
     void SetUnderwaterScene(bool on) {
         if (!on) {
             scene_index_ = 0;
+            view_target_y_ = 0.0f;
             return;
         }
         scene_index_ = kSceneUnderwater;
+        view_target_y_ = 0.0f;
         ApplyOceanLabWaterDefaults();
         // 水位 3 m：海底在 −0.5 m（target 原点附近），相机在水面下 ~1.5 m 平视 ——
         // 物体落在画面中部，而不是缩在底部；同时相机离波面足够远（波幅 ~0.5 m）。
@@ -406,15 +416,44 @@ public:
         view_.R = 5.0;
     }
 
+    // 场景 7：把场景 5 的静态场景（几何 + 灯 + 相机 + 环绕中心）关于水面镜像到水上。
+    // 相机姿态 = 场景 5 抬头视角的镜像（phi 反号、环绕中心 y = 2·level_y）。
+    void SetUnderwaterMirrorView() {
+        constexpr double kDegToRad = 3.14159265358979323846 / 180.0;
+        view_ = jpov_viewer::DefaultView();
+        view_.phi = 30.0 * kDegToRad;
+        view_.theta = 40.0 * kDegToRad;
+        view_.R = 0.8;
+        view_target_y_ = 2.0f * water_cfg_.level_y;
+    }
+
+    void SetUnderwaterMirrorScene(bool on) {
+        if (!on) {
+            scene_index_ = 0;
+            view_target_y_ = 0.0f;
+            return;
+        }
+        scene_index_ = kSceneUnderwaterMirror;
+        ApplyOceanLabWaterDefaults();
+        water_cfg_.level_y = 3.0f;
+        water_cfg_.depth_m = 3.5f;
+        SetUnderwaterMirrorView();
+        // 对拍配方 = 水下 MVP：水上 SSR 同款但去掉横向拉丝。
+        water_ssr_streak_ = false;
+        SetUnderwaterLamp(true);
+    }
+
     // 水皮 SSR 总闸（面板/A-B 拍摄用；参数整份独立于实心场景的 ssr_）。
     void SetWaterSsr(bool on) { water_ssr_.enabled = on; }
 
     void SetOceanLab(bool on) {
         if (!on) {
             scene_index_ = 0;
+            view_target_y_ = 0.0f;
             return;
         }
         scene_index_ = kSceneOceanLab;
+        view_target_y_ = 0.0f;
         ApplyOceanLabWaterDefaults();
         water_cfg_.level_y = 0.0f;
         SetOceanLabView();
@@ -643,7 +682,8 @@ public:
     // 为什么竖直：相机在水下平视，水平条带几乎侧看（看不见）；竖直片正好面向相机。
     // 两条带各自一个批（两个 type 的 program 不同）；点色近黑，颜色几乎全部来自天光注入。
     void EmitUnderwaterStrips(jpov::RenderCommandList* cmds, float bed_y,
-                              const SkyLighting& lighting) const {
+                              const SkyLighting& lighting,
+                              float mirror_sum = -1.0f) const {
         jpov::StripSkyLight sl;
         sl.tricolor = lighting.sky.AmbientTricolor();
         sl.ambient_scale = lighting.ambient.intensity;
@@ -678,8 +718,9 @@ public:
                     x = x0 + 1.25f * std::sin(th);
                     y = bed_y + 0.15f + 1.25f * std::cos(th);
                 }
-                out->left[i] = {x, y, z0 + half_w};
-                out->right[i] = {x, y, z0 - half_w};
+                const float y_out = (mirror_sum >= 0.0f) ? mirror_sum - y : y;
+                out->left[i] = {x, y_out, z0 + half_w};
+                out->right[i] = {x, y_out, z0 - half_w};
             }
         };
 
@@ -705,7 +746,10 @@ public:
     void SetWaterMedium(bool on) { water_medium_on_ = on; }
     void SetWaterSkin(bool on) { water_skin_on_ = on; }
     void SetSlabDepth(float m) { slab_top_depth_m_ = m; }
-    void SetWaterScene(bool on) { scene_index_ = on ? kSceneWater : 0; }
+    void SetWaterScene(bool on) {
+        scene_index_ = on ? kSceneWater : 0;
+        view_target_y_ = 0.0f;
+    }
 
     // ── 镜面高光带宽（光源角半径 θ）验收：场景与机位 ─────────────────────
     //
@@ -924,8 +968,11 @@ public:
         }
 
         // 相机由 view_ 推导（同 model viewer；target=原点）。
-        cmds->camera.position = view_.Position();
-        cmds->camera.target   = jpov_viewer::ViewConfig::Target();
+        {
+            const jpov::Vec3f rel = view_.Position();
+            cmds->camera.position = {rel.x(), rel.y() + view_target_y_, rel.z()};
+            cmds->camera.target   = {0.0f, view_target_y_, 0.0f};
+        }
         cmds->camera.up       = {0.0f, 1.0f, 0.0f};
         cmds->camera.fov      = 60.0f;
         cmds->camera.near     = 0.05f;
@@ -938,6 +985,7 @@ public:
         const bool water_scene = IsWaterScene();
         const bool ocean_lab = IsOceanLab();
         const bool underwater = IsUnderwater();
+        const bool underwater_mirror = IsUnderwaterMirror();
         const bool photo_test = IsPhotoTest();
         jpov::SkyCommand sky = nl.sky;
         // 地平线以下的填充色与探针下半球**不在这里配**：Renderer 在有水面时统一按
@@ -960,8 +1008,17 @@ public:
         if (point_lamp_.has_value()) {
             cmds->point_lights.push_back(*point_lamp_);
         }
-        if (underwater && underwater_lamp_.has_value()) {
-            cmds->point_lights.push_back(*underwater_lamp_);
+        if ((underwater || underwater_mirror) && underwater_lamp_.has_value()) {
+            jpov::PointLight lamp = *underwater_lamp_;
+            if (underwater_mirror) {
+                lamp.position = {lamp.position.x(),
+                                 2.0f * water_cfg_.level_y - lamp.position.y(),
+                                 lamp.position.z()};
+                // 水上反射的 Fresnel（air→water ~6%）远小于水下 TIR（F=1）；
+                // 把灯提亮以补偿反射信号量级，方便肉眼对拍倒影噪声（几何仍对称）。
+                lamp.intensity *= 8.0f;
+            }
+            cmds->point_lights.push_back(lamp);
         }
         cmds->tone_mapping = true;
         // 曝光（EV=0 基准）。海面报告用它把「物理锚点」下的亮度对齐到照片观感；
@@ -980,9 +1037,9 @@ public:
         //    「有水面却没 env_specular / sky_scale=0 / 探针没建」直接 CHECK（宁可崩也不静默
         //    退化成黑水面）。所以这里在水场景强制打开并把消费量抬到 (0,1]，避免用户在面板上
         //    一勾就把进程打挂。
-        if (env_specular_active || water_scene || ocean_lab || underwater) {
+        if (env_specular_active || water_scene || ocean_lab || underwater || underwater_mirror) {
             jpov::EnvSpecular es;
-            es.sky_scale = (water_scene || ocean_lab || underwater)
+            es.sky_scale = (water_scene || ocean_lab || underwater || underwater_mirror)
                                ? std::max(env_specular_scale_, 0.05f)
                                : env_specular_scale_;
             cmds->env_specular = es;
@@ -1035,24 +1092,41 @@ public:
                 cmds->DrawGltfObject(ship_.obj, ship_.center, ship_.up, ship_.front,
                                      ship_.scale);
             }
-        } else if (draw_scene && underwater) {
+        } else if (draw_scene && (underwater || underwater_mirror)) {
             const float bed_y = water_cfg_.level_y - water_cfg_.depth_m;   // −0.5 m
+            // 场景 7：关于水面镜像（y' = 2·level − y，几何上下翻转 180°，保持右手系）。
+            const float mirror_sum = underwater_mirror ? 2.0f * water_cfg_.level_y : -1.0f;
+            const auto y_m = [mirror_sum](float y) {
+                return mirror_sum >= 0.0f ? mirror_sum - y : y;
+            };
+            const auto p_m = [&](jpov::Vec3f p) {
+                return jpov::Vec3f{p.x(), y_m(p.y()), p.z()};
+            };
+            const jpov::Vec3f up_m =
+                underwater_mirror ? jpov::Vec3f{0.0f, -1.0f, 0.0f}
+                                  : jpov::Vec3f{0.0f, 1.0f, 0.0f};
+            const jpov::Vec3f front_m =
+                underwater_mirror ? jpov::Vec3f{0.0f, 0.0f, -1.0f}
+                                  : jpov::Vec3f{0.0f, 0.0f, 1.0f};
             // 海底（object3d）：40×40 m 中性沙色。颜色的任何变化只能来自光/水。
             cmds->DrawObject3D(ground_mesh_, jpov_skylight::SeabedMaterial(1.0f),
-                               /*center*/ {0.0f, bed_y, 0.0f},
-                               /*up*/     {0.0f, 1.0f, 0.0f},
-                               /*front*/  {0.0f, 0.0f, 1.0f},
+                               /*center*/ {0.0f, y_m(bed_y), 0.0f},
+                               /*up*/     up_m,
+                               /*front*/  front_m,
                                /*scale*/  1.0f);
             // 实心 pass ①：object3d。三件同规格方块 —— 低反 / **镜面金属** / 高光。
             // 镜面材质是必件的验收工件：水下它仍会反射**未折射**的天光探针（本轮已知缺口）。
-            cmds->DrawObject3D(box_mesh_, mat_low_, {-1.9f, bed_y + 0.7f, 1.0f},
-                               /*up*/ {0.0f, 1.0f, 0.0f}, /*front*/ {0.0f, 0.0f, 1.0f},
+            cmds->DrawObject3D(box_mesh_, mat_low_,
+                               {-1.9f, y_m(bed_y + 0.7f), 1.0f},
+                               /*up*/ up_m, /*front*/ front_m,
                                /*scale*/ 1.4f);
-            cmds->DrawObject3D(box_mesh_, mat_metal_, {0.0f, bed_y + 0.7f, 1.4f},
-                               /*up*/ {0.0f, 1.0f, 0.0f}, /*front*/ {0.0f, 0.0f, 1.0f},
+            cmds->DrawObject3D(box_mesh_, mat_metal_,
+                               {0.0f, y_m(bed_y + 0.7f), 1.4f},
+                               /*up*/ up_m, /*front*/ front_m,
                                /*scale*/ 1.4f);
-            cmds->DrawObject3D(box_mesh_, mat_high_, {1.9f, bed_y + 0.7f, 1.0f},
-                               /*up*/ {0.0f, 1.0f, 0.0f}, /*front*/ {0.0f, 0.0f, 1.0f},
+            cmds->DrawObject3D(box_mesh_, mat_high_,
+                               {1.9f, y_m(bed_y + 0.7f), 1.0f},
+                               /*up*/ up_m, /*front*/ front_m,
                                /*scale*/ 1.4f);
             // SSR 验收靶标：画面底部远处的一个浅灰方块（点光源照亮）。它对应的水面
             // 反射落在抬头视角的中部（仰角 ~27°，TIR 环内），开/关 SSR 的差异最直观。
@@ -1062,9 +1136,9 @@ public:
                     /*metallic*/ 0.0f,
                     /*roughness*/ 0.45f);
                 cmds->DrawObject3D(box_mesh_, target_mat,
-                                   /*center*/ {-6.0f, bed_y + 0.8f, -7.1f},
-                                   /*up*/ {0.0f, 1.0f, 0.0f},
-                                   /*front*/ {0.0f, 0.0f, 1.0f},
+                                   /*center*/ {-6.0f, y_m(bed_y + 0.8f), -7.1f},
+                                   /*up*/ up_m,
+                                   /*front*/ front_m,
                                    /*scale*/ 1.6f);
             }
             // 点光源的可见工件（小发光方块，直径 = 2×physical_radius）：灯本身不是几何，
@@ -1073,9 +1147,10 @@ public:
                 jpov::PBRMaterial lamp_mat;
                 lamp_mat.base_color = {0.0f, 0.0f, 0.0f, 1.0f};
                 lamp_mat.emissive = underwater_lamp_->color;
-                cmds->DrawObject3D(box_mesh_, lamp_mat, underwater_lamp_->position,
-                                   /*up*/ {0.0f, 1.0f, 0.0f},
-                                   /*front*/ {0.0f, 0.0f, 1.0f},
+                cmds->DrawObject3D(box_mesh_, lamp_mat,
+                                   p_m(underwater_lamp_->position),
+                                   /*up*/ up_m,
+                                   /*front*/ front_m,
                                    /*scale*/ 2.0f * underwater_lamp_->physical_radius);
             }
             // 实心 pass ②：instanced（同一棵橡树 ×3 === 一次 instanced draw）。
@@ -1088,9 +1163,9 @@ public:
                 trees.reserve(3);
                 for (int i = 0; i < 3; ++i) {
                     jpov::InstanceState inst;
-                    inst.transform.center = {tx[i], bed_y, tz[i]};
-                    inst.transform.up = {0.0f, 1.0f, 0.0f};
-                    inst.transform.front = {0.0f, 0.0f, 1.0f};
+                    inst.transform.center = {tx[i], y_m(bed_y), tz[i]};
+                    inst.transform.up = up_m;
+                    inst.transform.front = front_m;
                     inst.transform.scale = tree_scale;
                     trees.push_back(inst);
                 }
@@ -1104,14 +1179,16 @@ public:
                 for (size_t i = 0; i < people.size(); ++i) {
                     const size_t k = i % 3;
                     people[i].transform.center = {px[k],
-                                                  bed_y - person_scale_ * person_min_y_,
+                                                  y_m(bed_y - person_scale_ * person_min_y_),
                                                   pz[k]};
+                    people[i].transform.up = up_m;
+                    people[i].transform.front = front_m;
                 }
                 cmds->DrawMeshWithSkeleton(person_mesh_, person_skeleton_id_,
                                            person_material_, people);
             }
             // 条带：折线 / 平滑各一条（两个 type 都开天光 ⇒ 都会被水下衰减）。
-            EmitUnderwaterStrips(cmds, bed_y, nl);
+            EmitUnderwaterStrips(cmds, bed_y, nl, mirror_sum);
         } else if (draw_scene && water_scene) {
             // 水下岩板（30×30 m）：顶面在「水位 − 深度」，随两条滑条升降。
             // 材质中性（无彩灰）⇒ 颜色的任何变化都只能来自水体。
@@ -1270,9 +1347,9 @@ public:
         //   · **界面层**（水皮）只要在水场景就有（它是世界的一部分）；
         //   · **介质**才受 `水体介质` 开关控制。
         // 两者分开 ⇒ A/B 的语义是「界面不变、只切介质」，不会把界面一起关掉。
-        if (water_scene || ocean_lab || underwater) {
-            // 场景 5 与选型场共用同一份 WaterConfig（默认海面）；只有场景 3 用手配滑条。
-            const bool lab_water = ocean_lab || underwater;
+        if (water_scene || ocean_lab || underwater || underwater_mirror) {
+            // 场景 5/7 与选型场共用同一份 WaterConfig（默认海面）；只有场景 3 用手配滑条。
+            const bool lab_water = ocean_lab || underwater || underwater_mirror;
             jpov::WaterCommand w;
             w.level_y = lab_water ? water_cfg_.level_y : water_level_y_;
             // 水面时钟：**唯一出处**（WaterWaves 里已经没有 time_s）。
@@ -1464,7 +1541,7 @@ private:
         // 场景0/1/2/6：row(0,0..19) + row(1,0..15)；row(1,15) 是场景6 专用的坏点密度档
         constexpr int kDefaultPanelRows  = 20;
         const int kRows = IsOceanLab()   ? kOceanLabPanelRows
-                        : IsUnderwater() ? kUnderwaterRows
+                        : (IsUnderwater() || IsUnderwaterMirror()) ? kUnderwaterRows
                         : IsWaterScene() ? kWaterPanelRows
                                          : kDefaultPanelRows;
         const float top      = h - kBottom
@@ -1487,10 +1564,14 @@ private:
                                                      "场景3 水凝胶（水体介质）",
                                                      "场景4 海面选型（WaterConfig）",
                                                      "场景5 水下照明（衰减 A/B）",
-                                                     "场景6 贴图坏点（LUT 验收）"};
+                                                     "场景6 贴图坏点（LUT 验收）",
+                                                     "场景7 水下镜像到水上（SSR 对拍）"};
             int sel = scene_index_;
             if (ui_.Combo("场景", &sel, scenes, row(0, 0))) {
                 scene_index_ = sel;
+                if (sel != kSceneUnderwaterMirror) {
+                    view_target_y_ = 0.0f;
+                }
                 if (sel == 1) {
                     // 切到镜面场景给一台低角度相机：掠射最能暴露自交/厚度问题。
                     view_.phi = 0.21;   // ≈12° 仰角
@@ -1503,6 +1584,9 @@ private:
                     // 水下：同一份默认海面 + 抬水位 + 水下机位（见 SetUnderwaterScene）。
                     // BuildWaterPeople：交互切场景时 blue-man 的站位也要补（否则 skinned pass 是空的）。
                     SetUnderwaterScene(true);
+                    BuildWaterPeople();
+                } else if (sel == kSceneUnderwaterMirror) {
+                    SetUnderwaterMirrorScene(true);
                     BuildWaterPeople();
                 } else if (sel == kSceneWater) {
                     // 水场景：俯视看岩板（深度 × 颜色的梯度最好看），太阳偏侧。
@@ -1726,7 +1810,7 @@ private:
                 return;
             }
 
-            if (IsUnderwater()) {
+            if (IsUnderwater() || IsUnderwaterMirror()) {
                 // 水下场景的面板只留：天体光照 + 两个衰减开关 + 介质/水皮 + 时间。
                 // 海面参数直接用场景 4 的默认值（Danis：这样海水相关滑条都省了）。
                 ui_.SliderFloat("天体仰角 ° (负=月光/正=日光)", &deg_.sun_elev_deg,
@@ -1777,7 +1861,11 @@ private:
                 // 深海积分换成 A·SSR + (1−A)·S_P(∞)；关掉 = 逐字节回到旧的深海积分。
                 ui_.Checkbox("水皮 SSR 倒影（水下）", &water_ssr_.enabled, row(1, 7));
                 if (ui_.Button("SSR 抬头视角", row(1, 8))) {
-                    SetUnderwaterViewLookUp();
+                    if (IsUnderwaterMirror()) {
+                        SetUnderwaterMirrorView();
+                    } else {
+                        SetUnderwaterViewLookUp();
+                    }
                 }
                 // 振幅 0 = 平面水面：反射不再是碎斑，可以直接看清 SSR 反射的靶标。
                 ui_.SliderFloat("波浪振幅", &water_wave_amp_scale_, row(1, 9), 0.0f, 2.0f, 2);
