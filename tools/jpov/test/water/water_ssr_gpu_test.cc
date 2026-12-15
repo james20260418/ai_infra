@@ -27,8 +27,8 @@
 //    MVP 先按水上 SSR 配方走（去掉横向拉丝），谱截断 T = 1/1；
 //    必须保留细节波对 query 法线的影响，并与水上口径逐像素一致。
 // ⑪ **水下 SSR 按 PQ 距离衰减**（`UnderwaterSsrAttenuatesByHitDistance`）：
-//    打开 attenuation toggle 后，SSR 反射项乘 exp(-(sigma_a+sigma_s)·|PQ|)；
-//    关掉时逐字节回到未衰减结果。
+//    打开 attenuation toggle 后，反射项 = L·T + S_deep·(1−T)，T=exp(-(σa+σs)·|PQ|)；
+//    PQ→∞ 时必须落回深海积分 S_deep（不能变黑），toggle off 回到未衰减结果。
 //
 // 负向验证（提交前实测过）：
 //   · 把 query 的 depth 写成"欧氏 t 原样"⇒ ① 红；
@@ -1065,8 +1065,9 @@ TEST(WaterSsrGpu, UnderwaterSsrReplacesDeepSeaAndZeroCoverageIsIdentity) {
     f.TearDown();
 }
 
-// ⑪ 水下 SSR 按 P→Q 距离做介质衰减：toggle on ⇒ 反射项乘 exp(-(σa+σs)·|PQ|)；
-//    toggle off / 无距离纹理 ⇒ 逐字节保持未衰减（A=1 品红替换的旧行为）。
+// ⑪ 水下 SSR 按 P→Q 距离做介质衰减：反射项 = L·T + S_deep·(1−T)，
+//    T = exp(-(σa+σs)·|PQ|)。PQ 足够大时 T→0，应落回深海积分（不能黑）；
+//    toggle off 时保持未衰减的旧行为。
 TEST(WaterSsrGpu, UnderwaterSsrAttenuatesByHitDistance) {
     Fixture f;
     f.SetUp();
@@ -1087,12 +1088,14 @@ TEST(WaterSsrGpu, UnderwaterSsrAttenuatesByHitDistance) {
 
     const float magenta[4] = {4.0f, 0.0f, 4.0f, 1.0f};
     const unsigned int mag_tex = MakeConstantRgba(magenta);
-    const float kDistM = 2.0f;
-    const unsigned int dist_tex = MakeConstantR32(kDistM);
-    const auto draw_sum_r = [&](bool atten_on) {
+    const unsigned int dist_near = MakeConstantR32(2.0f);
+    const unsigned int dist_far = MakeConstantR32(1.0e4f);
+    const auto draw_sum_r = [&](bool ssr_on, bool atten_on, unsigned int dist) {
         WaterSkinV2Renderer::Inputs cur = in;
-        cur.ssr_reflection_tex = mag_tex;
-        cur.ssr_hit_dist_tex = dist_tex;
+        if (ssr_on) {
+            cur.ssr_reflection_tex = mag_tex;
+        }
+        cur.ssr_hit_dist_tex = dist;
         cur.ssr_underwater_attenuation = atten_on;
         f.v2.Begin(kWidth, kHeight);
         f.v2.Draw(cur, /*sample_count=*/4);
@@ -1104,15 +1107,23 @@ TEST(WaterSsrGpu, UnderwaterSsrAttenuatesByHitDistance) {
         }
         return sum_r;
     };
-    const double sum_r_off = draw_sum_r(/*atten_on=*/false);
-    const double sum_r_on = draw_sum_r(/*atten_on=*/true);
-    const double expect_ratio = std::exp(-(0.35 + 0.05) * kDistM);   // 红通道 σt·PQ = 0.8
-    ASSERT_GT(sum_r_off, 100.0);
-    EXPECT_NEAR(sum_r_on, sum_r_off * expect_ratio, 1.0e-3 * sum_r_off)
-        << "衰减比应等于 exp(-(σa+σs)·PQ)（期望 " << expect_ratio << "）";
+    const double sum_r_deep = draw_sum_r(/*ssr_on=*/false, false, 0);
+    const double sum_r_off = draw_sum_r(/*ssr_on=*/true, false, dist_near);
+    const double sum_r_near = draw_sum_r(/*ssr_on=*/true, true, dist_near);
+    const double sum_r_far = draw_sum_r(/*ssr_on=*/true, true, dist_far);
+
+    ASSERT_GT(sum_r_deep, 0.0);
+    ASSERT_GT(sum_r_off, sum_r_deep + 100.0);
+    EXPECT_GT(sum_r_near, sum_r_deep + 1.0)
+        << "近距衰减后应仍高于纯深海积分";
+    EXPECT_LT(sum_r_near, sum_r_off - 1.0)
+        << "开启衰减后应比未衰减更暗";
+    EXPECT_NEAR(sum_r_far, sum_r_deep, 1.0e-3 * sum_r_deep)
+        << "PQ 极大时 T→0，必须落回 S_deep（不能衰减成黑色）";
 
     glDeleteTextures(1, &mag_tex);
-    glDeleteTextures(1, &dist_tex);
+    glDeleteTextures(1, &dist_near);
+    glDeleteTextures(1, &dist_far);
     f.TearDown();
 }
 
