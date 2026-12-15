@@ -88,6 +88,8 @@ public:
         jpov::AoConfig c;
         c.enabled = true;
         c.algorithm = jpov::AoAlgorithm::kGtao;
+        // 当前对比阶段：先看原始算法（不要后处理模糊）。
+        c.blur = false;
         return c;
     }();
 

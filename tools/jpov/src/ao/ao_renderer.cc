@@ -173,6 +173,13 @@ void AoRenderer::Render(const AoPassInputs& in, unsigned int dst_fbo) {
     glUniform1f(shader_mgr_->GetUniform(prog, "uTanHalf"), in.tan_half_fov_y);
     glUniform1f(shader_mgr_->GetUniform(prog, "uAspect"), in.aspect);
     glUniform1f(shader_mgr_->GetUniform(prog, "uRadius"), in.cfg.radius_m);
+    if (in.cfg.algorithm == AoAlgorithm::kGtao) {
+        glUniform1i(shader_mgr_->GetUniform(prog, "uSlices"), in.cfg.gtao_slices);
+        glUniform1i(shader_mgr_->GetUniform(prog, "uSteps"), in.cfg.gtao_steps);
+    } else if (in.cfg.algorithm == AoAlgorithm::kHbao) {
+        glUniform1i(shader_mgr_->GetUniform(prog, "uDirs"), in.cfg.hbao_directions);
+        glUniform1i(shader_mgr_->GetUniform(prog, "uSteps"), in.cfg.hbao_steps);
+    }
     glActiveTexture(GL_TEXTURE0 + kTexUnitAoInput0);
     glBindTexture(GL_TEXTURE_2D, in.depth_tex);
     glDrawArrays(GL_TRIANGLES, 0, 3);

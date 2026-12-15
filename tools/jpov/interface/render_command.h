@@ -992,6 +992,14 @@ struct AoConfig {
     bool blur = true;
     // 调试视图：0 = 正常（乘到颜色上）；1 = 只显示 AO 系数灰度图。
     int debug_view = 0;
+
+    // ── 采样精度旋钮（对比用；各算法自己的「精度」维度）──
+    // GTAO：切片数 × 每侧步数（默认 4 × 6；XeGTAO 默认 3 × 6、Filament 4 × 3）。
+    int gtao_slices = 4;
+    int gtao_steps = 6;
+    // HBAO：方向数 × 每方向步数（默认 8 × 6）。
+    int hbao_directions = 8;
+    int hbao_steps = 6;
 };
 
 // ==================== 水体（Water）====================

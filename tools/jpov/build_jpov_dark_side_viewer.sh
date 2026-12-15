@@ -14,10 +14,11 @@
 #   output/jpov_dark_side_viewer/jpov_dark_side_viewer
 # Windows（真卡）：把整个 output/jpov_dark_side_viewer/ 目录拷过去，双击 exe。
 #
-# headless 拍摄（AO 对比）：
+# headless 拍摄（AO 对比，关闭后处理模糊）：
 #   output/jpov_dark_side_viewer/jpov_dark_side_viewer --capture-ao <out_dir>
-#   → ao_off.png / ao_ssao.png / ao_hbao.png / ao_gtao.png
-#     ao_ssao_map.png / ao_hbao_map.png / ao_gtao_map.png
+#   → ao_off.png
+#     ao_gtao_raw.png / ao_gtao_high.png + *_map
+#     ao_hbao_raw.png / ao_hbao_high.png + *_map
 # =============================================================================
 
 set -euo pipefail

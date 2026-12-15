@@ -2256,6 +2256,14 @@ void Renderer::Render(const RenderCommandList& cmds,
             CHECK_GT(cmds.ao->radius_m, 0.0f) << "AoConfig::radius_m 必须 > 0";
             CHECK_GE(cmds.ao->strength, 0.0f) << "AoConfig::strength 必须在 [0,1]";
             CHECK_LE(cmds.ao->strength, 1.0f) << "AoConfig::strength 必须在 [0,1]";
+            CHECK_GE(cmds.ao->gtao_slices, 1) << "AoConfig::gtao_slices 必须 >= 1";
+            CHECK_LE(cmds.ao->gtao_slices, 16) << "AoConfig::gtao_slices 必须 <= 16";
+            CHECK_GE(cmds.ao->gtao_steps, 1) << "AoConfig::gtao_steps 必须 >= 1";
+            CHECK_LE(cmds.ao->gtao_steps, 24) << "AoConfig::gtao_steps 必须 <= 24";
+            CHECK_GE(cmds.ao->hbao_directions, 1) << "AoConfig::hbao_directions 必须 >= 1";
+            CHECK_LE(cmds.ao->hbao_directions, 32) << "AoConfig::hbao_directions 必须 <= 32";
+            CHECK_GE(cmds.ao->hbao_steps, 1) << "AoConfig::hbao_steps 必须 >= 1";
+            CHECK_LE(cmds.ao->hbao_steps, 24) << "AoConfig::hbao_steps 必须 <= 24";
             EnsureHdrBgCopy(fbo_3d_w, fbo_3d_h);
             glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo_hdr_);
             glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fbo_hdr_bgcopy_);

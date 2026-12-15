@@ -187,6 +187,8 @@ uniform float uFar;
 uniform float uTanHalf;
 uniform float uAspect;
 uniform float uRadius;
+uniform int   uDirs;        // 方向数（8 默认；16/32 更高精度）
+uniform int   uSteps;       // 每方向步数（6 默认）
 out vec4 FragColor;
 
 float LinearDepth(float d) {
@@ -241,9 +243,6 @@ float Ign(vec2 p) {
 }
 const float kPi = 3.14159265358979323846;
 
-const int kDirs = 8;
-const int kSteps = 6;
-
 void main() {
     ivec2 ip = ivec2(gl_FragCoord.xy);
     float d = texelFetch(uDepth, ip, 0).r;
@@ -262,12 +261,12 @@ void main() {
         FragColor = vec4(1.0, 0.0, 0.0, 1.0);
         return;
     }
-    float stepPx = radiusPx / float(kSteps + 1);
+    float stepPx = radiusPx / float(uSteps + 1);
     float noise = Ign(vec2(ip));
 
     float occ = 0.0;
-    for (int k = 0; k < kDirs; ++k) {
-        float theta = (2.0 * kPi * (float(k) + noise)) / float(kDirs);
+    for (int k = 0; k < uDirs; ++k) {
+        float theta = (2.0 * kPi * (float(k) + noise)) / float(uDirs);
         vec2 dir = vec2(cos(theta), sin(theta));
         vec3 c3 = vec3(dir.x, dir.y, 0.0);
         vec3 c = normalize(c3 - V * dot(c3, V));
@@ -280,7 +279,7 @@ void main() {
         float sinH = sinT;
         ivec2 ts = textureSize(uDepth, 0);
 
-        for (int s = 1; s <= kSteps; ++s) {
+        for (int s = 1; s <= uSteps; ++s) {
             vec2 spf = vec2(ip) + 0.5 + dir * (float(s) * stepPx);
             ivec2 sp = ivec2(floor(spf));
             if (sp.x < 0 || sp.y < 0 || sp.x >= ts.x || sp.y >= ts.y) {
@@ -305,7 +304,7 @@ void main() {
             }
         }
     }
-    float ao = clamp(1.0 - occ / float(kDirs), 0.0, 1.0);
+    float ao = clamp(1.0 - occ / float(uDirs), 0.0, 1.0);
     FragColor = vec4(ao, 0.0, 0.0, 1.0);
 }
 )glsl";
@@ -321,6 +320,8 @@ uniform float uFar;
 uniform float uTanHalf;
 uniform float uAspect;
 uniform float uRadius;
+uniform int   uSlices;      // 切片数（4 默认；8/16 更高精度）
+uniform int   uSteps;       // 每侧步数（6 默认）
 out vec4 FragColor;
 
 float LinearDepth(float d) {
@@ -381,9 +382,6 @@ float Hash12(vec2 p) {
 }
 const float kPi = 3.14159265358979323846;
 
-const int kSlices = 4;
-const int kSteps = 6;
-
 void main() {
     ivec2 ip = ivec2(gl_FragCoord.xy);
     float d = texelFetch(uDepth, ip, 0).r;
@@ -401,7 +399,7 @@ void main() {
         FragColor = vec4(1.0, 0.0, 0.0, 1.0);
         return;
     }
-    float stepPx = radiusPx / float(kSteps + 1);
+    float stepPx = radiusPx / float(uSteps + 1);
     float noise = Hash12(vec2(ip));
     // 逐像素步进抖动：打破离散采样格点与像素网格对齐产生的周期性条纹。
     // 逐像素步进抖动：打破离散采样格点与像素网格对齐产生的周期性条纹。
@@ -409,9 +407,9 @@ void main() {
     ivec2 ts = textureSize(uDepth, 0);
 
     float visibility = 0.0;
-    for (int k = 0; k < kSlices; ++k) {
+    for (int k = 0; k < uSlices; ++k) {
         // 切片方向 φ ∈ [0, π)；每切片同时向 +c / −c 两侧找地平线。
-        float phi = (kPi * (float(k) + noise)) / float(kSlices);
+        float phi = (kPi * (float(k) + noise)) / float(uSlices);
         vec2 dir = vec2(cos(phi), sin(phi));
         vec3 c3 = vec3(dir.x, dir.y, 0.0);
         vec3 c = normalize(c3 - V * dot(c3, V));
@@ -425,7 +423,7 @@ void main() {
         float cosH1 = cos(gamma - 0.5 * kPi);        // −c 侧
         float cosH2 = cos(gamma + 0.5 * kPi);        // +c 侧
 
-        for (int s = 1; s <= kSteps; ++s) {
+        for (int s = 1; s <= uSteps; ++s) {
             vec2 off = dir * ((float(s) + stepJitter) * stepPx);
 
             ivec2 sp2 = ivec2(floor(vec2(ip) + 0.5 + off));
@@ -464,7 +462,7 @@ void main() {
                           + 2.0 * h2 * sin(gamma));
         visibility += np * a;
     }
-    float ao = clamp(visibility / float(kSlices), 0.0, 1.0);
+    float ao = clamp(visibility / float(uSlices), 0.0, 1.0);
     FragColor = vec4(ao, 0.0, 0.0, 1.0);
 }
 )glsl";
