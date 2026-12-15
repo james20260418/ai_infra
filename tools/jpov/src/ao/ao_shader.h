@@ -17,8 +17,11 @@
 //   GTAO : 「Practical Real-Time Strategies for Accurate Indirect Occlusion」
 //          （Jimenez et al. 2016）的余弦加权切片闭式积分（每切片两个地平线 h1/h2）。
 //
-// 噪声：每像素用 interleaved gradient noise 做旋转/切片相位抖动；由后续 5×5
-// 深度感知双边模糊压噪（AoRenderer 的 blur 趟）。
+// 噪声：每像素白噪声（Hash12）做旋转/切片相位抖动 + 步进抖动（GTAO）；由后续
+// 4 遍 5×5 深度感知双边模糊（平面预测残差深度权）压噪（AoRenderer 的 blur 趟）。
+// 为什么不只 1 遍 5×5：GTAO 在陡 AO 梯度处（剪影/接触线）有 1px 残留噪声，
+// 1 遍压不干净，视觉上成横/竖条纹；且深度权重不能拿 |zq−zC| 直接比（斜视平面
+// 每像素深度差本身就可能超过 2% → 邻居被误拒 → 只剩沿等深线的一维模糊 → 条纹）。
 //
 // ⚠️ ShaderManager 不支持 chunk 拼装（见 shader_manager.h），所以三种算法的 FS
 //    各自是完整源码；公共段（LinearDepth / ViewPosFromDepth / FetchViewPos /
@@ -369,6 +372,12 @@ vec3 ReconstructNormal(ivec2 ip) {
 float Ign(vec2 p) {
     return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
 }
+// 逐像素白噪声（比 IGN 无周期性；切片相位抖动/步进抖动用）。
+float Hash12(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+}
 const float kPi = 3.14159265358979323846;
 
 const int kSlices = 4;
@@ -392,7 +401,9 @@ void main() {
         return;
     }
     float stepPx = radiusPx / float(kSteps + 1);
-    float noise = Ign(vec2(ip));
+    float noise = Hash12(vec2(ip));
+    // 逐像素步进抖动：打破离散采样格点与像素网格对齐产生的周期性条纹。
+    float stepJitter = Hash12(vec2(ip) + vec2(17.0, 31.0));
     ivec2 ts = textureSize(uDepth, 0);
 
     float visibility = 0.0;
@@ -413,7 +424,7 @@ void main() {
         float cosH2 = cos(gamma + 0.5 * kPi);        // +c 侧
 
         for (int s = 1; s <= kSteps; ++s) {
-            vec2 off = dir * (float(s) * stepPx);
+            vec2 off = dir * ((float(s) + stepJitter) * stepPx);
 
             ivec2 sp2 = ivec2(floor(vec2(ip) + 0.5 + off));
             if (sp2.x >= 0 && sp2.y >= 0 && sp2.x < ts.x && sp2.y < ts.y) {
@@ -480,6 +491,13 @@ void main() {
     ivec2 ts = textureSize(uAo, 0);
     float aoC = texelFetch(uAo, ip, 0).r;
     float zC = LinearDepth(texelFetch(uDepth, ip, 0).r);
+    // 中心像素的局部分数深度梯度（用于平面预测残差）。
+    float zL = LinearDepth(texelFetch(uDepth, clamp(ip - ivec2(1, 0), ivec2(0), ts - ivec2(1)), 0).r);
+    float zR = LinearDepth(texelFetch(uDepth, clamp(ip + ivec2(1, 0), ivec2(0), ts - ivec2(1)), 0).r);
+    float zD = LinearDepth(texelFetch(uDepth, clamp(ip - ivec2(0, 1), ivec2(0), ts - ivec2(1)), 0).r);
+    float zU = LinearDepth(texelFetch(uDepth, clamp(ip + ivec2(0, 1), ivec2(0), ts - ivec2(1)), 0).r);
+    float gx = 0.5 * (zR - zL);
+    float gy = 0.5 * (zU - zD);
     float sum = aoC;
     float wsum = 1.0;
     for (int dy = -2; dy <= 2; ++dy) {
@@ -492,9 +510,12 @@ void main() {
                 continue;
             }
             float zq = LinearDepth(texelFetch(uDepth, q, 0).r);
+            // 平面预测残差：按中心像素的深度梯度外推邻居深度再比残差。
+            // 不能直接比 |zq - zC|：斜视平面上每像素深度差本身就可能 >2%，
+            // 会把同表面的邻居当跨物体拒掉（→ 只剩沿等深线的一维模糊 → 条纹）。
+            float zPred = zC + gx * float(dx) + gy * float(dy);
+            float rel = abs(zq - zPred) / max(zC, 1.0e-3);
             float w = exp(-float(dx * dx + dy * dy) / 4.0);
-            // 深度权重：相对深度差 > ~2% 视为跨物体（不跨边糊）。
-            float rel = abs(zq - zC) / max(zC, 1.0e-3);
             w *= exp(-rel / 0.02);
             sum += texelFetch(uAo, q, 0).r * w;
             wsum += w;

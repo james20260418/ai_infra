@@ -6,6 +6,7 @@
 // 输入：全分辨率场景深度（MRT#1 R32F）+ 全分辨率 HDR 颜色副本（bgcopy）；
 // 输出：dst_fbo 的 COLOR_ATTACHMENT0（颜色 = 副本 × AO，或调试视图的 AO 灰度）。
 //
+// 模糊：kAoBlurFs 跑 4 遍 5×5（ao/blur ping-pong）；深度权用平面预测残差。
 // 为什么需要 bgcopy：合成要读「颜色」又写回同一张颜色纹理会形成反馈环，
 // 所以调用方先把颜色 blit 到 bgcopy，再让本类读 bgcopy + AO 写回目标颜色。
 //

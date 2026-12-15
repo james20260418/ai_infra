@@ -985,7 +985,7 @@ struct AoConfig {
     float radius_m = 1.0f;
     // 强度 [0,1]：0 = 不压暗，1 = 原样相乘（混合 mix(1, ao, strength)）。
     float strength = 1.0f;
-    // 深度感知降噪（5×5 双边，深度权重）。
+    // 深度感知降噪（5×5 双边 × 4 遍，深度权重用「平面预测残差」）。
     // SSAO 半球采样的随机旋转、GTAO 少切片时的方向抖动都需要它；
     // HBAO 方向数少时同理。默认开。
     bool blur = true;
