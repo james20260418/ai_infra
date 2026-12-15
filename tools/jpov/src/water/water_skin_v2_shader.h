@@ -467,7 +467,6 @@ inline constexpr const char* kWaterSkinV2SsrGlsl = R"glsl(
 uniform sampler2D uSsrReflection;
 uniform int uSsrOn;
 uniform sampler2D uSsrHitDist;   // 全分辨率 R32F：SSR 命中点 Q → P 的距离（米）
-uniform int uSsrAttenOn;         // 1 = 水下 SSR 按 exp(-σt·|PQ|) 衰减
 
 // 覆盖率加权双线性（预乘 lerp）。L 是**未预乘**的辐亮度、A 是覆盖率：
 // 直接 lerp L 会把"未覆盖 texel 的 L = 0"混进来 ⇒ 覆盖率边界一圈发黑
@@ -1077,11 +1076,9 @@ void ShadeBelowV2(WaterSurfaceV2 s, out WaterShadeV2 o) {
         ssr = SsrSampleWeighted(gl_FragCoord.xy);
         if (ssr.a > 0.0) {
             ssr_refl = ssr.rgb;
-            if (uSsrAttenOn != 0) {
-                float pq_m = SsrSampleHitDistWeighted(gl_FragCoord.xy);
-                vec3 sigma_t = uWaterSigmaA + uWaterSigmaS;
-                ssr_trans = exp(-sigma_t * max(pq_m, 0.0));
-            }
+            float pq_m = SsrSampleHitDistWeighted(gl_FragCoord.xy);
+            vec3 sigma_t = uWaterSigmaA + uWaterSigmaS;
+            ssr_trans = exp(-sigma_t * max(pq_m, 0.0));
         }
     }
     for (int i = 0; i < kMaxSkinSamples; ++i) {
@@ -1117,9 +1114,7 @@ void ShadeBelowV2(WaterSurfaceV2 s, out WaterShadeV2 o) {
         if (ssr.a > 0.0) {
             // 衰减的是反射目标到水面的那一段；T→0 时应落回深海色 S_deep，而不是黑。
             // 物理上 = L_hit·T + S_deep·(1−T)（S_deep 近似被目标挡住的那段介质积分）。
-            vec3 ssr_lit = (uSsrAttenOn != 0)
-                               ? (ssr_refl * ssr_trans + S_deep * (vec3(1.0) - ssr_trans))
-                               : ssr_refl;
+            vec3 ssr_lit = ssr_refl * ssr_trans + S_deep * (vec3(1.0) - ssr_trans);
             refl_i = mix(S_deep, ssr_lit, clamp(ssr.a, 0.0, 1.0));
         }
         // 调试组合：相机在水下但 **medium 关闭** ⇒ 没有深海环境可反射（S_deep ≡ 0）。

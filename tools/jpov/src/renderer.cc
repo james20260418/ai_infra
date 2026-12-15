@@ -2511,8 +2511,6 @@ void Renderer::Render(const RenderCommandList& cmds,
                                 wsrc, wqry, BuildSsrParams(cmds.water->ssr, ssr_cam));
                             wsi.ssr_reflection_tex = ref.reflection_tex;
                             wsi.ssr_hit_dist_tex = ref.hit_dist_tex;
-                            wsi.ssr_underwater_attenuation =
-                                cmds.water->ssr_underwater_attenuation && cam_underwater;
                             // 横向拉丝的依据 = query 的**法线**纹理（着色趟按样本算残差）。
                             // 只在开关打开时挂：关 = 着色趟不采样它 ⇒ 逐字节等于旧行为。
                             // 水下支路没有探针 env、也不做横向拉丝（它的着色趟不采样该纹理）。

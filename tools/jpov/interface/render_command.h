@@ -1230,7 +1230,8 @@ struct WaterCommand {
     // **与 `cmds.ssr` 完全独立**（两个实例，各自一套滑条），默认**开**（DefaultWaterSsrConfig）。
     // 语义：水面镜面项的**加权混合**（不是相加）——
     //   · 相机在水上：refl = A·SSR 辐亮度 + (1−A)·天光探针；
-    //   · 相机在水下：refl = A·SSR 辐亮度 + (1−A)·深海积分 S_P(∞)（2026-12-14 接通）。
+    //   · 相机在水下：refl = A·SSR 辐亮度 + (1−A)·深海积分 S_P(∞)；
+    //     SSR 辐亮度按 P→Q 距离做介质衰减 L·T + S_P(∞)·(1−T)，T=exp(-σt·|PQ|)（2026-12-15）。
     // A 是装置的覆盖率（命中覆盖率 + 掠射/预算/贴边淡出 + 升采样软权）⇒ 兜底逐像素连续、无接缝。
     //   · 只在 `waves.v2 == true` 时生效（V1 走旧口径，零回归）；
     //   · enabled = false ⇒ 水皮 query pass 与整条链路一次都不跑（零开销、逐字节等于旧行为）；
@@ -1295,10 +1296,6 @@ struct WaterCommand {
     //
     // false（默认）= 不位移 ⇒ 逐字节等于「只截断、不补偿」的旧行为（gold 零回归）。
     bool ssr_streak = false;
-
-    // 水下 SSR 反射按 P→Q 介质路径衰减：exp(-(σa+σs)·|PQ|)。临时 toggle（A/B 用）。
-    // SSR 输出 PQ 距离总是提供（SsrChainResult::hit_dist_tex）；这个开关只决定水皮是否消费。
-    bool ssr_underwater_attenuation = true;
 };
 
 // 色彩分级（ASC-CDL 风格，per-channel）。作用于 tone map **之前**的 HDR 值。

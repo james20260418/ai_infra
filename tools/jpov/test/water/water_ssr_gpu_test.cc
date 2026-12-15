@@ -432,8 +432,10 @@ TEST(WaterSsrGpu, ZeroCoverageEqualsEnvOnly) {
     const float kNaN = std::numeric_limits<float>::quiet_NaN();
     const float zero_a[4] = {kNaN, kNaN, kNaN, 0.0f};
     const unsigned int zero_tex = MakeConstantRgba(zero_a);
+    const unsigned int dist_zero_tex = MakeConstantR32(0.0f);
     WaterSkinV2Renderer::Inputs in_zero = in;
     in_zero.ssr_reflection_tex = zero_tex;
+    in_zero.ssr_hit_dist_tex = dist_zero_tex;
     f.v2.Begin(kWidth, kHeight);
     f.v2.Draw(in_zero, /*sample_count=*/4);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -1014,8 +1016,10 @@ TEST(WaterSsrGpu, UnderwaterSsrReplacesDeepSeaAndZeroCoverageIsIdentity) {
     const float kNaN = std::numeric_limits<float>::quiet_NaN();
     const float zero_a[4] = {kNaN, kNaN, kNaN, 0.0f};
     const unsigned int zero_tex = MakeConstantRgba(zero_a);
+    const unsigned int dist_zero_tex = MakeConstantR32(0.0f);
     WaterSkinV2Renderer::Inputs in_zero = in;
     in_zero.ssr_reflection_tex = zero_tex;
+    in_zero.ssr_hit_dist_tex = dist_zero_tex;
     f.v2.Begin(kWidth, kHeight);
     f.v2.Draw(in_zero, /*sample_count=*/4);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -1034,6 +1038,7 @@ TEST(WaterSsrGpu, UnderwaterSsrReplacesDeepSeaAndZeroCoverageIsIdentity) {
     const unsigned int mag_tex = MakeConstantRgba(magenta);
     WaterSkinV2Renderer::Inputs in_full = in;
     in_full.ssr_reflection_tex = mag_tex;
+    in_full.ssr_hit_dist_tex = dist_zero_tex;
     f.v2.Begin(kWidth, kHeight);
     f.v2.Draw(in_full, /*sample_count=*/4);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -1062,12 +1067,12 @@ TEST(WaterSsrGpu, UnderwaterSsrReplacesDeepSeaAndZeroCoverageIsIdentity) {
 
     glDeleteTextures(1, &zero_tex);
     glDeleteTextures(1, &mag_tex);
+    glDeleteTextures(1, &dist_zero_tex);
     f.TearDown();
 }
 
 // ⑪ 水下 SSR 按 P→Q 距离做介质衰减：反射项 = L·T + S_deep·(1−T)，
-//    T = exp(-(σa+σs)·|PQ|)。PQ 足够大时 T→0，应落回深海积分（不能黑）；
-//    toggle off 时保持未衰减的旧行为。
+//    T = exp(-(σa+σs)·|PQ|)。PQ=0 ⇒ 未衰减；PQ 足够大 ⇒ 落回 S_deep（不能黑）。
 TEST(WaterSsrGpu, UnderwaterSsrAttenuatesByHitDistance) {
     Fixture f;
     f.SetUp();
@@ -1088,15 +1093,15 @@ TEST(WaterSsrGpu, UnderwaterSsrAttenuatesByHitDistance) {
 
     const float magenta[4] = {4.0f, 0.0f, 4.0f, 1.0f};
     const unsigned int mag_tex = MakeConstantRgba(magenta);
+    const unsigned int dist_zero = MakeConstantR32(0.0f);
     const unsigned int dist_near = MakeConstantR32(2.0f);
     const unsigned int dist_far = MakeConstantR32(1.0e4f);
-    const auto draw_sum_r = [&](bool ssr_on, bool atten_on, unsigned int dist) {
+    const auto draw_sum_r = [&](bool ssr_on, unsigned int dist) {
         WaterSkinV2Renderer::Inputs cur = in;
         if (ssr_on) {
             cur.ssr_reflection_tex = mag_tex;
+            cur.ssr_hit_dist_tex = dist;
         }
-        cur.ssr_hit_dist_tex = dist;
-        cur.ssr_underwater_attenuation = atten_on;
         f.v2.Begin(kWidth, kHeight);
         f.v2.Draw(cur, /*sample_count=*/4);
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -1107,21 +1112,20 @@ TEST(WaterSsrGpu, UnderwaterSsrAttenuatesByHitDistance) {
         }
         return sum_r;
     };
-    const double sum_r_deep = draw_sum_r(/*ssr_on=*/false, false, 0);
-    const double sum_r_off = draw_sum_r(/*ssr_on=*/true, false, dist_near);
-    const double sum_r_near = draw_sum_r(/*ssr_on=*/true, true, dist_near);
-    const double sum_r_far = draw_sum_r(/*ssr_on=*/true, true, dist_far);
+    const double sum_r_deep = draw_sum_r(/*ssr_on=*/false, 0);
+    const double sum_r_zero = draw_sum_r(/*ssr_on=*/true, dist_zero);
+    const double sum_r_near = draw_sum_r(/*ssr_on=*/true, dist_near);
+    const double sum_r_far = draw_sum_r(/*ssr_on=*/true, dist_far);
 
     ASSERT_GT(sum_r_deep, 0.0);
-    ASSERT_GT(sum_r_off, sum_r_deep + 100.0);
-    EXPECT_GT(sum_r_near, sum_r_deep + 1.0)
-        << "近距衰减后应仍高于纯深海积分";
-    EXPECT_LT(sum_r_near, sum_r_off - 1.0)
-        << "开启衰减后应比未衰减更暗";
+    ASSERT_GT(sum_r_zero, sum_r_deep + 100.0);
+    EXPECT_LT(sum_r_near, sum_r_zero - 1.0) << "PQ>0 应衰减（比未衰减更暗）";
+    EXPECT_GT(sum_r_near, sum_r_deep + 1.0) << "近距衰减后应仍高于纯深海积分";
     EXPECT_NEAR(sum_r_far, sum_r_deep, 1.0e-3 * sum_r_deep)
         << "PQ 极大时 T→0，必须落回 S_deep（不能衰减成黑色）";
 
     glDeleteTextures(1, &mag_tex);
+    glDeleteTextures(1, &dist_zero);
     glDeleteTextures(1, &dist_near);
     glDeleteTextures(1, &dist_far);
     f.TearDown();

@@ -541,11 +541,10 @@ void WaterSkinV2Renderer::Draw(const Inputs& in, int sample_count,
     glActiveTexture(GL_TEXTURE3);
     glBindTexture(GL_TEXTURE_2D, in.ssr_reflection_tex);
     glUniform1i(shader_mgr_->GetUniform(prog, "uSsrReflection"), 3);
-    // SSR 命中距离（可选）：纹理单元 5。只在 uSsrAttenOn=1（且 uSsrOn=1）时采样。
-    CHECK(!ssr_on || !in.ssr_underwater_attenuation || in.ssr_hit_dist_tex != 0u)
-        << "WaterSkinV2Renderer::Draw: ssr_underwater_attenuation 打开但 ssr_hit_dist_tex 未绑定";
-    glUniform1i(shader_mgr_->GetUniform(prog, "uSsrAttenOn"),
-                (in.ssr_underwater_attenuation && ssr_on) ? 1 : 0);
+    // SSR 命中距离：纹理单元 5。水下支路消费它做介质衰减；水上不着色不采样。
+    const bool underwater_view = in.camera.position.y() < in.level_y;
+    CHECK(!ssr_on || !underwater_view || in.ssr_hit_dist_tex != 0u)
+        << "WaterSkinV2Renderer::Draw: 水下 SSR 需要 ssr_hit_dist_tex（P→Q 距离）";
     glActiveTexture(GL_TEXTURE5);
     glBindTexture(GL_TEXTURE_2D, in.ssr_hit_dist_tex);
     glUniform1i(shader_mgr_->GetUniform(prog, "uSsrHitDist"), 5);
