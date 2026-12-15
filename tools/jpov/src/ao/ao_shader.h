@@ -467,7 +467,22 @@ void main() {
 }
 )glsl";
 
-// ── 5×5 深度感知双边模糊（压 AO 噪声，保留深度边缘）──
+// ── 同面双边模糊（可分离 5-tap，H/V 各一遍）──
+//
+// 同面判定与 SSR 升采样同源（ssr_upsample.cc / ssr_shader.h）：
+//   ① 深度软权：w = 1/z 在**任何世界平面**上对屏幕坐标是仿射的 ⇒ 用中心像素的
+//      w 屏幕梯度预测邻居 wPred = wC + gx·dx + gy·dy，比残差 rel = |wq−wPred|/|wPred|。
+//      rel≈0 = 同平面；rel 大 = 跨深度壁垒。软权 1/(rel+tol)（SSR SsrRangeWeight）。
+//   ② 法线软权：clamp(dot(nC, nq), 0, 1)（SSR SsrNormalWeight），压制折角跨面。
+//   ③ 硬拒：rel > hardCut 的邻居完全不参与（防串到别的物体表皮）。
+//
+// 与 SSR 升采样的分辨率差别：SSR 是低分辨率格子→全分辨率，预测里要代入「本像素到
+// 低分 texel 中心的偏移」与格子半宽（低分存格内最近深度 = max w）的补偿；这里
+// blur 源/目标都在同一全分辨率，tap 偏移就是整数像素 (dx,dy)，直接代入即可，
+// 无半格项。
+//
+// 归一化：中心 + 所有通过同面判定的邻居，权重全部累进 wsum，输出 Σ(w·ao)/Σw
+// （参与采样的点越多，分母同步变大 —— 加权平均守恒，不因邻数变化改变亮度）。
 static const char* kAoBlurFs = R"glsl(
 #version 330 core
 in vec2 vUV;
@@ -475,6 +490,9 @@ uniform sampler2D uAo;
 uniform sampler2D uDepth;
 uniform float uNear;
 uniform float uFar;
+uniform float uTanHalf;   // tan(fovY/2)（法线重建用）
+uniform float uAspect;    // width/height
+uniform vec2  uDir;       // (1,0) 水平遍 / (0,1) 垂直遍
 out vec4 FragColor;
 
 float LinearDepth(float d) {
@@ -486,20 +504,53 @@ float LinearDepth(float d) {
     return (2.0 * uNear * uFar) / denom;
 }
 
-// 视距 z → w = 1/z（透视下 w 对屏幕坐标是仿射的：平面预测残差恒 ≈ 0）。
-// 背景（深度 1.0）无有效 w，valid=false。
-float WAt(ivec2 p, ivec2 ts, out bool valid) {
-    p = clamp(p, ivec2(0), ts - ivec2(1));
-    float d = texelFetch(uDepth, p, 0).r;
-    valid = d < 0.99999;
-    return valid ? 1.0 / max(LinearDepth(d), 1.0e-4) : 0.0;
+vec3 ViewPosAt(ivec2 p, ivec2 ts, out bool ok) {
+    ivec2 c = clamp(p, ivec2(0), ts - ivec2(1));
+    ok = (texelFetch(uDepth, c, 0).r < 0.99999);
+    float dist = LinearDepth(texelFetch(uDepth, c, 0).r);
+    vec2 ndc = (vec2(c) + 0.5) / vec2(ts) * 2.0 - 1.0;
+    return vec3(ndc.x * uAspect * uTanHalf * dist,
+                ndc.y * uTanHalf * dist,
+                -dist);
 }
 
-// 同面判定阈值（与 SSR 升采样同源思路，只是硬阈收紧）：
-//   rel = |w_q − w_pred| / |w_pred|
-// 同平面（含掠射）的 w 仿射 ⇒ rel ~ 1e-4；跨深度壁垒（另一个 box / 剪影）≫ 1%。
-const float kDepthSoftLo = 0.002;
-const float kDepthHardHi = 0.010;
+// 视空间法线：邻域取深度差更小的那一侧（同面差分）+ 叉乘；退化（屏幕边界）回退朝相机向量。
+vec3 NormalAt(ivec2 p, ivec2 ts) {
+    bool okc;
+    vec3 P = ViewPosAt(p, ts, okc);
+    if (!okc) {
+        return vec3(0.0, 0.0, 1.0);
+    }
+    bool okl, okr, oku, okd;
+    vec3 Pl = ViewPosAt(p - ivec2(1, 0), ts, okl);
+    vec3 Pr = ViewPosAt(p + ivec2(1, 0), ts, okr);
+    vec3 Pu = ViewPosAt(p + ivec2(0, 1), ts, oku);
+    vec3 Pd = ViewPosAt(p - ivec2(0, 1), ts, okd);
+    vec3 dx = (okr && (!okl || length(Pr - P) < length(Pl - P))) ? (Pr - P) : (P - Pl);
+    vec3 dy = (oku && (!okd || length(Pu - P) < length(Pd - P))) ? (Pu - P) : (P - Pd);
+    vec3 n = cross(dx, dy);
+    float len = length(n);
+    vec3 V = normalize(-P);
+    if (len < 1.0e-12) {
+        return V;
+    }
+    n /= len;
+    if (dot(n, V) < 0.0) {
+        n = -n;
+    }
+    return n;
+}
+
+// w = 1/z；背景/越界返回 ok=false。
+float WAt(ivec2 p, ivec2 ts, out bool ok) {
+    ivec2 c = clamp(p, ivec2(0), ts - ivec2(1));
+    float d = texelFetch(uDepth, c, 0).r;
+    ok = d < 0.99999;
+    return ok ? 1.0 / max(LinearDepth(d), 1.0e-4) : 0.0;
+}
+
+const float kRelTol = 0.002;      // 软权尺度：rel 等于它时权重约减半
+const float kRelHardCut = 0.02;   // rel 超过它：跨深度壁垒，硬拒
 
 void main() {
     ivec2 ip = ivec2(gl_FragCoord.xy);
@@ -507,13 +558,13 @@ void main() {
     float aoC = texelFetch(uAo, ip, 0).r;
     float dC = texelFetch(uDepth, ip, 0).r;
     if (dC >= 0.99999) {
-        FragColor = vec4(aoC, 0.0, 0.0, 1.0);   // 背景：不参与模糊
+        FragColor = vec4(aoC, 0.0, 0.0, 1.0);   // 背景不参与模糊
         return;
     }
     float wC = 1.0 / max(LinearDepth(dC), 1.0e-4);
 
-    // w 的屏幕梯度：两侧都有效用中心差分（平面仿射 ⇒ 精确）；单侧失效（背景/越界）
-    // 退回另一侧单边差分；都无效则 0（不退化成“全拒”）。
+    // w 屏幕梯度：两侧有效用中心差分（平面仿射 ⇒ 精确）；单侧失效（背景/越界）
+    // 退回另一侧单边差分；都无效则 0。
     bool vr, vl, vu, vd;
     float wR = WAt(ip + ivec2(1, 0), ts, vr);
     float wL = WAt(ip - ivec2(1, 0), ts, vl);
@@ -521,34 +572,44 @@ void main() {
     float wD = WAt(ip - ivec2(0, 1), ts, vd);
     float gx = (vr && vl) ? 0.5 * (wR - wL) : (vr ? (wR - wC) : (vl ? (wC - wL) : 0.0));
     float gy = (vu && vd) ? 0.5 * (wU - wD) : (vu ? (wU - wC) : (vd ? (wC - wD) : 0.0));
+    vec3 nC = NormalAt(ip, ts);
 
-    float sum = aoC;
-    float wsum = 1.0;
-    for (int dy = -2; dy <= 2; ++dy) {
-        for (int dx = -2; dx <= 2; ++dx) {
-            if (dx == 0 && dy == 0) {
-                continue;
-            }
-            ivec2 q = ip + ivec2(dx, dy);
-            if (q.x < 0 || q.y < 0 || q.x >= ts.x || q.y >= ts.y) {
-                continue;
-            }
-            bool vq;
-            float wq = WAt(q, ts, vq);
-            if (!vq) {
-                continue;
-            }
-            float wPred = wC + gx * float(dx) + gy * float(dy);
-            float rel = abs(wq - wPred) / max(abs(wPred), 1.0e-9);
-            // 同面权重：rel <= lo 全权、>= hi 归零（硬拒，杜绝跨深度壁垒串色）。
-            float wv = 1.0 - smoothstep(kDepthSoftLo, kDepthHardHi, rel);
-            if (wv <= 0.0) {
-                continue;
-            }
-            float w = exp(-float(dx * dx + dy * dy) / 4.0) * wv;
-            sum += texelFetch(uAo, q, 0).r * w;
-            wsum += w;
+    // 5-tap 高斯（σ ≈ 1.4）：k = -2..2
+    const float kW[5] = float[5](0.3679, 0.7788, 1.0, 0.7788, 0.3679);
+    float sum = aoC * kW[2];
+    float wsum = kW[2];
+
+    ivec2 step = ivec2(uDir);
+    for (int k = -2; k <= 2; ++k) {
+        if (k == 0) {
+            continue;
         }
+        ivec2 q = ip + step * k;
+        if (q.x < 0 || q.y < 0 || q.x >= ts.x || q.y >= ts.y) {
+            continue;
+        }
+        bool vq;
+        float wq = WAt(q, ts, vq);
+        if (!vq) {
+            continue;
+        }
+        // 同面判定 ①：1/z 仿射预测残差（同分辨率 ⇒ 直接代入整数像素偏移）。
+        float dx = uDir.x * float(k);
+        float dy = uDir.y * float(k);
+        float wPred = wC + gx * dx + gy * dy;
+        float rel = abs(wq - wPred) / max(abs(wPred), 1.0e-9);
+        if (rel > kRelHardCut) {
+            continue;   // ③ 跨深度壁垒：不参与
+        }
+        float wr = 1.0 / (rel + kRelTol);           // ① 深度软权
+        // 同面判定 ②：法线夹角软权（折角/异面直接压低）。
+        float wn = clamp(dot(nC, NormalAt(q, ts)), 0.0, 1.0);
+        float w = kW[2 + k] * wr * wn;
+        if (w <= 0.0) {
+            continue;
+        }
+        sum += texelFetch(uAo, q, 0).r * w;
+        wsum += w;
     }
     FragColor = vec4(sum / wsum, 0.0, 0.0, 1.0);
 }

@@ -184,39 +184,33 @@ void AoRenderer::Render(const AoPassInputs& in, unsigned int dst_fbo) {
     glBindTexture(GL_TEXTURE_2D, in.depth_tex);
     glDrawArrays(GL_TRIANGLES, 0, 3);
 
-    // ── 2) 可选深度感知双边模糊 → blur_tex_ ──
+    // ── 2) 可选同面双边模糊（可分离 5-tap：H → V 各一遍，ao/blur ping-pong）──
+    // 同面判定见 ao_shader.h 的 kAoBlurFs 注释（w=1/z 仿射残差 + 法线夹角 + 硬拒）。
     unsigned int result_tex = ao_tex_;
     if (in.cfg.blur) {
-        glBindFramebuffer(GL_FRAMEBUFFER, blur_fbo_);
-        glViewport(0, 0, in.width, in.height);
-        glDrawBuffers(1, draw_one);
-        glUseProgram(prog_blur_);
-        glUniform1i(shader_mgr_->GetUniform(prog_blur_, "uAo"), kTexUnitAoInput0);
-        glUniform1i(shader_mgr_->GetUniform(prog_blur_, "uDepth"), kTexUnitAoInput1);
-        glUniform1f(shader_mgr_->GetUniform(prog_blur_, "uNear"), in.near_plane);
-        glUniform1f(shader_mgr_->GetUniform(prog_blur_, "uFar"), in.far_plane);
-        glActiveTexture(GL_TEXTURE0 + kTexUnitAoInput0);
-        glBindTexture(GL_TEXTURE_2D, ao_tex_);
-        glActiveTexture(GL_TEXTURE0 + kTexUnitAoInput1);
-        glBindTexture(GL_TEXTURE_2D, in.depth_tex);
-        glDrawArrays(GL_TRIANGLES, 0, 3);
-
-        // 多遍 5×5 双边（ao/blur ping-pong）。单遍压不住 GTAO 在陡 AO 梯度处
-        // 残留的 1px 噪声（视觉上成条纹）；4 遍后肉眼基本消失。
-        constexpr int kBlurExtraPasses = 1;
-        for (int pass = 0; pass < kBlurExtraPasses; ++pass) {
-            const bool src_is_ao = (pass % 2) == 0;
-            glBindFramebuffer(GL_FRAMEBUFFER, src_is_ao ? ao_fbo_ : blur_fbo_);
+        auto blur_pass = [&](unsigned int src_tex, unsigned int dst_fbo,
+                             float dir_x, float dir_y) {
+            glBindFramebuffer(GL_FRAMEBUFFER, dst_fbo);
             glViewport(0, 0, in.width, in.height);
             glDrawBuffers(1, draw_one);
             glUseProgram(prog_blur_);
+            glUniform1i(shader_mgr_->GetUniform(prog_blur_, "uAo"), kTexUnitAoInput0);
+            glUniform1i(shader_mgr_->GetUniform(prog_blur_, "uDepth"), kTexUnitAoInput1);
+            glUniform1f(shader_mgr_->GetUniform(prog_blur_, "uNear"), in.near_plane);
+            glUniform1f(shader_mgr_->GetUniform(prog_blur_, "uFar"), in.far_plane);
+            glUniform1f(shader_mgr_->GetUniform(prog_blur_, "uTanHalf"),
+                        in.tan_half_fov_y);
+            glUniform1f(shader_mgr_->GetUniform(prog_blur_, "uAspect"), in.aspect);
+            glUniform2f(shader_mgr_->GetUniform(prog_blur_, "uDir"), dir_x, dir_y);
             glActiveTexture(GL_TEXTURE0 + kTexUnitAoInput0);
-            glBindTexture(GL_TEXTURE_2D, src_is_ao ? blur_tex_ : ao_tex_);
+            glBindTexture(GL_TEXTURE_2D, src_tex);
             glActiveTexture(GL_TEXTURE0 + kTexUnitAoInput1);
             glBindTexture(GL_TEXTURE_2D, in.depth_tex);
             glDrawArrays(GL_TRIANGLES, 0, 3);
-        }
-        result_tex = (kBlurExtraPasses % 2 == 0) ? blur_tex_ : ao_tex_;
+        };
+        blur_pass(ao_tex_, blur_fbo_, /*dir_x=*/1.0f, /*dir_y=*/0.0f);   // 水平遍
+        blur_pass(blur_tex_, ao_fbo_, /*dir_x=*/0.0f, /*dir_y=*/1.0f);  // 垂直遍
+        result_tex = ao_tex_;
     }
 
     // ── 3) 合成：颜色副本 × AO → dst_fbo 的 COLOR_ATTACHMENT0 ──

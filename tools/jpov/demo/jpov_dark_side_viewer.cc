@@ -7,10 +7,10 @@
 // 交互：右键 drag 转视角 / 滚轮 zoom / 方向键 5° 步进；底部面板切换 AO 算法并调
 //       半径 / 强度 / 降噪 / AO 灰度调试图。
 //
-// headless 拍摄（--capture-ao <out_dir>）：固定机位、**关闭后处理模糊**，出
-//   ao_off.png
-//   ao_gtao_raw.png / ao_gtao_high.png（4×6 / 8×12 切片×步数）+ 各自 _map
-//   ao_hbao_raw.png / ao_hbao_high.png（8×6 / 16×12 方向×步数）+ 各自 _map
+// headless 拍摄（--capture-ao <out_dir>）：固定机位，出两组对照（各带 _map）：
+//   无模糊  ：ao_gtao_raw / ao_gtao_high（4×6 / 8×12 slices×steps）
+//             ao_hbao_raw / ao_hbao_high（8×6 / 16×12 dirs×steps）
+//   同面模糊：同上的 *_blur 版本（可分离 5-tap 双边，同面判定 + 硬拒）
 //
 // 编译运行：
 //   bazel run //tools/jpov:jpov_dark_side_viewer
@@ -165,9 +165,10 @@ int RunCaptureAo(const std::string& out_dir) {
     app.SetAoDebugView(0);
     shoot("ao_off");
 
-    // 当前对比阶段：**关掉后处理模糊**，只看 GTAO / HBAO 原始算法结果。
-    app.SetAoBlur(false);
-
+    // 先拍「原始算法」（blur=false），再拍「同面双边模糊后」（blur=true）：
+    //   ao_gtao_raw / ao_gtao_high / ao_hbao_raw / ao_hbao_high       （无模糊）
+    //   ao_*_blur                                                    （可分离 5-tap 同面模糊）
+    // 每个再跟一张 AO 系数灰度图（*_map）。
     auto shoot_algo = [&](const char* tag, jpov::AoAlgorithm algo,
                           int gtao_slices, int gtao_steps,
                           int hbao_dirs, int hbao_steps) {
@@ -182,12 +183,17 @@ int RunCaptureAo(const std::string& out_dir) {
         shoot((std::string(tag) + "_map").c_str());
     };
 
-    // GTAO：默认精度（4 切片 × 6 步/侧）与提高精度（8 切片 × 12 步/侧）。
+    app.SetAoBlur(false);
     shoot_algo("ao_gtao_raw",  jpov::AoAlgorithm::kGtao, 4, 6, 8, 6);
     shoot_algo("ao_gtao_high", jpov::AoAlgorithm::kGtao, 8, 12, 8, 6);
-    // HBAO：默认精度（8 方向 × 6 步）与提高精度（16 方向 × 12 步）。
     shoot_algo("ao_hbao_raw",  jpov::AoAlgorithm::kHbao, 4, 6, 8, 6);
     shoot_algo("ao_hbao_high", jpov::AoAlgorithm::kHbao, 4, 6, 16, 12);
+
+    app.SetAoBlur(true);
+    shoot_algo("ao_gtao_raw_blur",  jpov::AoAlgorithm::kGtao, 4, 6, 8, 6);
+    shoot_algo("ao_gtao_high_blur", jpov::AoAlgorithm::kGtao, 8, 12, 8, 6);
+    shoot_algo("ao_hbao_raw_blur",  jpov::AoAlgorithm::kHbao, 4, 6, 8, 6);
+    shoot_algo("ao_hbao_high_blur", jpov::AoAlgorithm::kHbao, 4, 6, 16, 12);
 
     app.Finalize();
     return 0;
