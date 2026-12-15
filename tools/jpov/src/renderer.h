@@ -442,7 +442,7 @@ private:
     // 离群点（坏点）修复子渲染器：与 SMAA 同一张桌子，**排在 SMAA 之前**（先修坏点
     // 再抗锯齿；反过来 AA 会把单点坏点摊成灰斑，判据失效）。见 src/outlier_lut/。
     OutlierLutRenderer outlier_lut_renderer_;
-    // 屏幕空间 AO（SSAO / HBAO / GTAO）：不透明 3D（含 SSR）之后、透明层/雾之前。
+    // 屏幕空间 AO（GTAO + 同面降噪）：不透明 3D（含 SSR）之后、透明层/雾之前。
     // 见 src/ao/。
     AoRenderer ao_renderer_;
 

@@ -1,12 +1,14 @@
-// JPOV AoRenderer — 屏幕空间环境遮蔽（SSAO / HBAO / GTAO）后处理 pass
+// JPOV AoRenderer — 屏幕空间环境遮蔽（固定 GTAO 高精度 + 同面双边降噪）后处理 pass
 //
 // 生命周期：Init(shader_mgr) → 每帧 Render(inputs, dst_fbo) → Finalize()。
 //
 // 管线位置（Renderer 里）：不透明 3D（含 SSR）之后、透明层/雾合成之前。
 // 输入：全分辨率场景深度（MRT#1 R32F）+ 全分辨率 HDR 颜色副本（bgcopy）；
-// 输出：dst_fbo 的 COLOR_ATTACHMENT0（颜色 = 副本 × AO，或调试视图的 AO 灰度）。
+// 输出：dst_fbo 的 COLOR_ATTACHMENT0（颜色 = 副本 × AO）。
 //
-// 模糊：kAoBlurFs 跑 2 遍 5×5（ao/blur ping-pong）；同面深度权 = 1/z 仿射残差 + 硬拒。
+// 管线步骤：GTAO 高精度（8 slices × 12 steps/侧，固定）→ 可选同面双边降噪
+// （kAoBlurFs 跑 2 遍可分离 5-tap，ao/blur ping-pong；开关 = AoConfig::blur）
+// → 合成（AO 乘到颜色副本）。
 // 为什么需要 bgcopy：合成要读「颜色」又写回同一张颜色纹理会形成反馈环，
 // 所以调用方先把颜色 blit 到 bgcopy，再让本类读 bgcopy + AO 写回目标颜色。
 //
@@ -42,7 +44,7 @@ public:
     AoRenderer(const AoRenderer&) = delete;
     AoRenderer& operator=(const AoRenderer&) = delete;
 
-    // 编译五个 program（3 算法 + blur + composite）。
+    // 编译三个 program（GTAO + blur + composite）。
     // Pre-condition: GL context 已激活。可重复调用（先 Finalize 再重建）。
     void Init(ShaderManager* shader_mgr);
     void Finalize();
@@ -59,8 +61,6 @@ private:
     void DestroyTargets();
 
     ShaderManager* shader_mgr_ = nullptr;
-    unsigned int prog_ssao_ = 0;
-    unsigned int prog_hbao_ = 0;
     unsigned int prog_gtao_ = 0;
     unsigned int prog_blur_ = 0;
     unsigned int prog_composite_ = 0;

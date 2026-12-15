@@ -2247,23 +2247,12 @@ void Renderer::Render(const RenderCommandList& cmds,
             }
         }
 
-        // ---- AO（SSAO / HBAO / GTAO）：不透明 3D + SSR 之后、透明层/雾之前 ----
+        // ---- AO（GTAO 高精度 + 同面降噪）：不透明 3D + SSR 之后、透明层/雾之前 ----
         // 从 MRT#1 场景深度算 AO，再把 HDR 颜色副本 × AO 写回颜色纹理（颜色纹理
         // 同时被读会形成反馈环 ⇒ 先 blit 到 bgcopy，与 SSR 合成同一套做法）。
         if (cmds.ao.has_value() && cmds.ao->enabled) {
             ScopedPass ao_timer(this, PassId::kAo);
             CHECK(use_hdr) << "ao 需要 tone_mapping=true（HDR + MRT#1 场景深度）";
-            CHECK_GT(cmds.ao->radius_m, 0.0f) << "AoConfig::radius_m 必须 > 0";
-            CHECK_GE(cmds.ao->strength, 0.0f) << "AoConfig::strength 必须在 [0,1]";
-            CHECK_LE(cmds.ao->strength, 1.0f) << "AoConfig::strength 必须在 [0,1]";
-            CHECK_GE(cmds.ao->gtao_slices, 1) << "AoConfig::gtao_slices 必须 >= 1";
-            CHECK_LE(cmds.ao->gtao_slices, 16) << "AoConfig::gtao_slices 必须 <= 16";
-            CHECK_GE(cmds.ao->gtao_steps, 1) << "AoConfig::gtao_steps 必须 >= 1";
-            CHECK_LE(cmds.ao->gtao_steps, 24) << "AoConfig::gtao_steps 必须 <= 24";
-            CHECK_GE(cmds.ao->hbao_directions, 1) << "AoConfig::hbao_directions 必须 >= 1";
-            CHECK_LE(cmds.ao->hbao_directions, 32) << "AoConfig::hbao_directions 必须 <= 32";
-            CHECK_GE(cmds.ao->hbao_steps, 1) << "AoConfig::hbao_steps 必须 >= 1";
-            CHECK_LE(cmds.ao->hbao_steps, 24) << "AoConfig::hbao_steps 必须 <= 24";
             EnsureHdrBgCopy(fbo_3d_w, fbo_3d_h);
             glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo_hdr_);
             glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fbo_hdr_bgcopy_);

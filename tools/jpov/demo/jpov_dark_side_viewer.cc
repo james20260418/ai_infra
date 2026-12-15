@@ -1,16 +1,15 @@
 // JPOV dark_side viewer（dark side viewer）— 主程序
 //
-// 用途：在「一般光源照不到」的场景下肉眼对比三种屏幕空间 AO（SSAO / HBAO / GTAO）。
+// 用途：在「一般光源照不到」的场景下检验屏幕空间 AO（固定 GTAO 高精度 +
+//        同面双边降噪）。
 // 场景 = skylight viewer 标定场布局（三方块 + 灰地面 + 桌子/橡树 + 蓝人）+
 //        巨大倒 L 遮挡体（顶盖 + 后墙）挡住太阳 ⇒ 只剩单色 ambient。
 //
-// 交互：右键 drag 转视角 / 滚轮 zoom / 方向键 5° 步进；底部面板切换 AO 算法并调
-//       半径 / 强度 / 降噪 / AO 灰度调试图。
+// 交互：右键 drag 转视角 / 滚轮 zoom / 方向键 5° 步进；底部面板两个开关：
+//       AO 总开关、同面双边降噪开关。
 //
-// headless 拍摄（--capture-ao <out_dir>）：固定机位，出两组对照（各带 _map）：
-//   无模糊  ：ao_gtao_raw / ao_gtao_high（4×6 / 8×12 slices×steps）
-//             ao_hbao_raw / ao_hbao_high（8×6 / 16×12 dirs×steps）
-//   同面模糊：同上的 *_blur 版本（可分离 5-tap 双边，同面判定 + 硬拒）
+// headless 拍摄（--capture-ao <out_dir>）：固定机位，出三张：
+//   ao_off / ao_gtao_high（降噪开）/ ao_gtao_high_noblur（降噪关）
 //
 // 编译运行：
 //   bazel run //tools/jpov:jpov_dark_side_viewer
@@ -127,7 +126,7 @@ jpov_viewer::ViewConfig DefaultDarkSideView() {
     return v;
 }
 
-// headless 拍摄：关 / SSAO / HBAO / GTAO + 三张 AO 灰度图。
+// headless 拍摄：AO 关 / GTAO 高精度（降噪开 / 关）。
 int RunCaptureAo(const std::string& out_dir) {
     JPOV::Config cfg;
     cfg.title = "JPOV — dark_side viewer（headless capture）";
@@ -162,38 +161,14 @@ int RunCaptureAo(const std::string& out_dir) {
 
     // 基线：AO 关。
     app.SetAoEnabled(false);
-    app.SetAoDebugView(0);
     shoot("ao_off");
 
-    // 先拍「原始算法」（blur=false），再拍「同面双边模糊后」（blur=true）：
-    //   ao_gtao_raw / ao_gtao_high / ao_hbao_raw / ao_hbao_high       （无模糊）
-    //   ao_*_blur                                                    （可分离 5-tap 同面模糊）
-    // 每个再跟一张 AO 系数灰度图（*_map）。
-    auto shoot_algo = [&](const char* tag, jpov::AoAlgorithm algo,
-                          int gtao_slices, int gtao_steps,
-                          int hbao_dirs, int hbao_steps) {
-        app.SetAoAlgorithm(algo);
-        app.ao_.gtao_slices = gtao_slices;
-        app.ao_.gtao_steps = gtao_steps;
-        app.ao_.hbao_directions = hbao_dirs;
-        app.ao_.hbao_steps = hbao_steps;
-        app.SetAoDebugView(0);
-        shoot(tag);
-        app.SetAoDebugView(1);
-        shoot((std::string(tag) + "_map").c_str());
-    };
-
-    app.SetAoBlur(false);
-    shoot_algo("ao_gtao_raw",  jpov::AoAlgorithm::kGtao, 4, 6, 8, 6);
-    shoot_algo("ao_gtao_high", jpov::AoAlgorithm::kGtao, 8, 12, 8, 6);
-    shoot_algo("ao_hbao_raw",  jpov::AoAlgorithm::kHbao, 4, 6, 8, 6);
-    shoot_algo("ao_hbao_high", jpov::AoAlgorithm::kHbao, 4, 6, 16, 12);
-
+    // GTAO 高精度：降噪开 / 关对照。
+    app.SetAoEnabled(true);
     app.SetAoBlur(true);
-    shoot_algo("ao_gtao_raw_blur",  jpov::AoAlgorithm::kGtao, 4, 6, 8, 6);
-    shoot_algo("ao_gtao_high_blur", jpov::AoAlgorithm::kGtao, 8, 12, 8, 6);
-    shoot_algo("ao_hbao_raw_blur",  jpov::AoAlgorithm::kHbao, 4, 6, 8, 6);
-    shoot_algo("ao_hbao_high_blur", jpov::AoAlgorithm::kHbao, 4, 6, 16, 12);
+    shoot("ao_gtao_high");
+    app.SetAoBlur(false);
+    shoot("ao_gtao_high_noblur");
 
     app.Finalize();
     return 0;
@@ -252,33 +227,14 @@ int RunBenchAo(const std::string& out_dir) {
     run(kFrames);
     report("ao_off");
 
+    app.SetAoEnabled(true);
     app.SetAoBlur(true);
-    app.SetAoAlgorithm(jpov::AoAlgorithm::kGtao);
-    app.ao_.gtao_slices = 4;
-    app.ao_.gtao_steps = 6;
-    run(kFrames);
-    report("gtao_raw_blur");
-
-    app.ao_.gtao_slices = 8;
-    app.ao_.gtao_steps = 12;
     run(kFrames);
     report("gtao_high_blur");
 
     app.SetAoBlur(false);
     run(kFrames);
     report("gtao_high_noblur");
-
-    app.SetAoBlur(true);
-    app.SetAoAlgorithm(jpov::AoAlgorithm::kHbao);
-    app.ao_.hbao_directions = 8;
-    app.ao_.hbao_steps = 6;
-    run(kFrames);
-    report("hbao_raw_blur");
-
-    app.ao_.hbao_directions = 16;
-    app.ao_.hbao_steps = 12;
-    run(kFrames);
-    report("hbao_high_blur");
 
     app.SetAoEnabled(false);
     app.bench_ssr_enabled_ = true;
@@ -315,7 +271,7 @@ int main(int argc, char** argv) {
 
     // ── 交互模式 ──
     JPOV::Config cfg;
-    cfg.title  = "JPOV — dark_side viewer（AO: SSAO / HBAO / GTAO）";
+    cfg.title  = "JPOV — dark_side viewer（AO: GTAO 高精度）";
     cfg.width  = jpov_dark_side::kViewerWidth;
     cfg.height = jpov_dark_side::kViewerHeight;
     cfg.resizable  = false;

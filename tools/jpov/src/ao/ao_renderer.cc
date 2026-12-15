@@ -1,4 +1,4 @@
-// JPOV AoRenderer 实现（SSAO / HBAO / GTAO 后处理）。设计见 ao_renderer.h。
+// JPOV AoRenderer 实现（固定 GTAO 高精度 + 同面双边降噪）。设计见 ao_renderer.h。
 
 #define GL_GLEXT_PROTOTYPES
 
@@ -26,6 +26,10 @@ namespace {
 constexpr int kTexUnitAoInput0 = 0;
 constexpr int kTexUnitAoInput1 = 1;
 constexpr int kAoMaxDim = 4096;
+
+// GTAO 采样半径（米）：实现内固定常量（接口不暴露；8 × 12 slices/steps 同理），
+// 这个值是在 dark_side 标定场（1 m 方块 / 2 m 间距）上调好的。
+constexpr float kAoRadiusM = 1.0f;
 
 // 建一张单通道浮点颜色目标（R16F）+ 配套 FBO。
 void MakeR16Target(unsigned int* fbo, unsigned int* tex, int w, int h) {
@@ -61,10 +65,6 @@ void AoRenderer::Init(ShaderManager* shader_mgr) {
     CHECK(shader_mgr != nullptr);
     Finalize();
     shader_mgr_ = shader_mgr;
-    prog_ssao_ = shader_mgr_->GetOrCreate(
-        "ao_ssao", {kAoFullscreenVs, kAoSsaoFs, {}});
-    prog_hbao_ = shader_mgr_->GetOrCreate(
-        "ao_hbao", {kAoFullscreenVs, kAoHbaoFs, {}});
     prog_gtao_ = shader_mgr_->GetOrCreate(
         "ao_gtao", {kAoFullscreenVs, kAoGtaoFs, {}});
     prog_blur_ = shader_mgr_->GetOrCreate(
@@ -145,41 +145,19 @@ void AoRenderer::Render(const AoPassInputs& in, unsigned int dst_fbo) {
 
     const GLenum draw_one[1] = {GL_COLOR_ATTACHMENT0};
 
-    // ── 1) AO 计算 → ao_tex_ ──
+    // ── 1) GTAO 高精度（8 slices × 12 steps/侧）→ ao_tex_ ──
     glBindFramebuffer(GL_FRAMEBUFFER, ao_fbo_);
     glViewport(0, 0, in.width, in.height);
     glDrawBuffers(1, draw_one);
-
-    unsigned int prog = 0;
-    switch (in.cfg.algorithm) {
-        case AoAlgorithm::kSsao:
-            prog = prog_ssao_;
-            break;
-        case AoAlgorithm::kHbao:
-            prog = prog_hbao_;
-            break;
-        case AoAlgorithm::kGtao:
-            prog = prog_gtao_;
-            break;
-    }
-    CHECK(prog != 0u) << "未知 AoAlgorithm: " << static_cast<int>(in.cfg.algorithm);
-
-    glUseProgram(prog);
-    glUniform1i(shader_mgr_->GetUniform(prog, "uDepth"), kTexUnitAoInput0);
-    glUniform2f(shader_mgr_->GetUniform(prog, "uRes"),
+    glUseProgram(prog_gtao_);
+    glUniform1i(shader_mgr_->GetUniform(prog_gtao_, "uDepth"), kTexUnitAoInput0);
+    glUniform2f(shader_mgr_->GetUniform(prog_gtao_, "uRes"),
                 static_cast<float>(in.width), static_cast<float>(in.height));
-    glUniform1f(shader_mgr_->GetUniform(prog, "uNear"), in.near_plane);
-    glUniform1f(shader_mgr_->GetUniform(prog, "uFar"), in.far_plane);
-    glUniform1f(shader_mgr_->GetUniform(prog, "uTanHalf"), in.tan_half_fov_y);
-    glUniform1f(shader_mgr_->GetUniform(prog, "uAspect"), in.aspect);
-    glUniform1f(shader_mgr_->GetUniform(prog, "uRadius"), in.cfg.radius_m);
-    if (in.cfg.algorithm == AoAlgorithm::kGtao) {
-        glUniform1i(shader_mgr_->GetUniform(prog, "uSlices"), in.cfg.gtao_slices);
-        glUniform1i(shader_mgr_->GetUniform(prog, "uSteps"), in.cfg.gtao_steps);
-    } else if (in.cfg.algorithm == AoAlgorithm::kHbao) {
-        glUniform1i(shader_mgr_->GetUniform(prog, "uDirs"), in.cfg.hbao_directions);
-        glUniform1i(shader_mgr_->GetUniform(prog, "uSteps"), in.cfg.hbao_steps);
-    }
+    glUniform1f(shader_mgr_->GetUniform(prog_gtao_, "uNear"), in.near_plane);
+    glUniform1f(shader_mgr_->GetUniform(prog_gtao_, "uFar"), in.far_plane);
+    glUniform1f(shader_mgr_->GetUniform(prog_gtao_, "uTanHalf"), in.tan_half_fov_y);
+    glUniform1f(shader_mgr_->GetUniform(prog_gtao_, "uAspect"), in.aspect);
+    glUniform1f(shader_mgr_->GetUniform(prog_gtao_, "uRadius"), kAoRadiusM);
     glActiveTexture(GL_TEXTURE0 + kTexUnitAoInput0);
     glBindTexture(GL_TEXTURE_2D, in.depth_tex);
     glDrawArrays(GL_TRIANGLES, 0, 3);
@@ -220,8 +198,6 @@ void AoRenderer::Render(const AoPassInputs& in, unsigned int dst_fbo) {
     glUseProgram(prog_composite_);
     glUniform1i(shader_mgr_->GetUniform(prog_composite_, "uColor"), kTexUnitAoInput0);
     glUniform1i(shader_mgr_->GetUniform(prog_composite_, "uAo"), kTexUnitAoInput1);
-    glUniform1f(shader_mgr_->GetUniform(prog_composite_, "uStrength"), in.cfg.strength);
-    glUniform1i(shader_mgr_->GetUniform(prog_composite_, "uDebugView"), in.cfg.debug_view);
     glActiveTexture(GL_TEXTURE0 + kTexUnitAoInput0);
     glBindTexture(GL_TEXTURE_2D, in.color_copy_tex);
     glActiveTexture(GL_TEXTURE0 + kTexUnitAoInput1);

@@ -4,15 +4,12 @@
 //        倒 L 遮挡体（巨大顶盖 + 后墙，挡住太阳），见 dark_side_scene.h。
 // 光照 = SkyCommand 推导的主平行光 + **单色** ambient（明确不用三色；三色梯度会
 //        把「AO 压暗」和「环境方向性明暗」混在一起，没法判读 AO）。
-// AO   = SSAO / HBAO / GTAO 三选一（或关闭），由面板切换；参数（半径/强度/降噪/
-//        调试视图）走 AoConfig。
+// AO   = 固定 GTAO 高精度（8 slices × 12 steps/侧）+ 同面双边降噪，界面只暴露
+//        两个开关：AO 总开关、降噪开关（见 AoConfig）。
 //
 // 交互面板（单列）：
-//   0 AO 算法（关 / SSAO / HBAO / GTAO）
-//   1 AO 半径（米）
-//   2 AO 强度 [0,1]
-//   3 AO 深度感知降噪（开关）
-//   4 仅显示 AO 系数（灰度调试图）
+//   0 AO 开关（GTAO 高精度 + 同面降噪）
+//   1 AO 降噪（同面双边，开关）
 //
 // 视角变换沿用 model viewer / skylight viewer 的 ViewConfig（右键拖拽/滚轮缩放 +
 // 方向键 5° 步进）。
@@ -81,15 +78,12 @@ public:
     jpov_viewer::ArrowKeyState key_turn_;
     jpov_skylight::SkyDegrees deg_;
 
-    // ── AO 配置（单色 ambient 场景下对比三种算法）──
-    // 默认开 GTAO（资料说它最准）；面板可切到 关/SSAO/HBAO/GTAO。
+    // ── AO 配置（固定 GTAO 高精度 + 同面双边降噪）──
     // （AoConfig 自身默认 enabled=false 是为了渲染器零回归；查看器手动默认开。）
     jpov::AoConfig ao_ = []() {
         jpov::AoConfig c;
         c.enabled = true;
-        c.algorithm = jpov::AoAlgorithm::kGtao;
-        // 当前对比阶段：先看原始算法（不要后处理模糊）。
-        c.blur = false;
+        c.blur = true;
         return c;
     }();
 
@@ -103,14 +97,7 @@ public:
 
     // headless 拍摄用显式旋钮（不走 UI）。
     void SetAoEnabled(bool on) { ao_.enabled = on; }
-    void SetAoAlgorithm(jpov::AoAlgorithm a) {
-        ao_.enabled = true;
-        ao_.algorithm = a;
-    }
-    void SetAoRadius(float r) { ao_.radius_m = r; }
-    void SetAoStrength(float s) { ao_.strength = s; }
     void SetAoBlur(bool b) { ao_.blur = b; }
-    void SetAoDebugView(int v) { ao_.debug_view = v; }
 
     void InstallTextMeasure() {
         dark_ui_.SetTextMeasure(&DarkSideApp::AppTextWidth, this);
@@ -217,7 +204,7 @@ public:
                                        jpov_dark_side::kWallCenterZ},
                            /*up*/ {0.0f, 1.0f, 0.0f}, /*front*/ {0.0f, 0.0f, 1.0f});
 
-        // AO 配置交给 Renderer（不透明 3D 之后按此跑 SSAO/HBAO/GTAO）。
+        // AO 配置交给 Renderer（不透明 3D 之后按此跑 GTAO + 可选同面降噪）。
         if (ao_.enabled) {
             cmds->ao = ao_;
         }
@@ -238,7 +225,7 @@ private:
                                      /*text=*/text ? text : "", font_size);
     }
 
-    // 单列面板：AO 算法 + 参数。行数固定 5。
+    // 单列面板：AO 总开关 + 降噪开关。行数固定 2。
     void DrawPanel(const jpov::InputSnapshot& input) {
         const float w = static_cast<float>(kViewerWidth);
         const float h = static_cast<float>(kViewerHeight);
@@ -252,7 +239,7 @@ private:
         const float kRowH = 24.0f;
         const float kSpacing = 5.0f;
         const float kBottom = 16.0f;
-        const int kRows = 5;
+        const int kRows = 2;
         const float top = h - kBottom
                         - (static_cast<float>(kRows) * kRowH
                            + static_cast<float>(kRows - 1) * kSpacing);
@@ -261,32 +248,16 @@ private:
                                 {kColW, kRowH}};
         };
 
-        // 行 0：AO 算法（关 / SSAO / HBAO / GTAO）。
+        // 行 0：AO 总开关（固定 GTAO 高精度 + 同面降噪）。
         {
-            const std::vector<const char*> algos = {"AO 关", "SSAO", "HBAO", "GTAO"};
-            int sel = ao_.enabled ? (1 + static_cast<int>(ao_.algorithm)) : 0;
-            if (dark_ui_.Combo("AO 算法", &sel, algos, row(0))) {
-                if (sel == 0) {
-                    ao_.enabled = false;
-                } else {
-                    ao_.enabled = true;
-                    ao_.algorithm = static_cast<jpov::AoAlgorithm>(sel - 1);
-                }
+            const std::vector<const char*> opts = {"AO 关", "AO 开（GTAO 高精度）"};
+            int sel = ao_.enabled ? 1 : 0;
+            if (dark_ui_.Combo("AO", &sel, opts, row(0))) {
+                ao_.enabled = (sel != 0);
             }
         }
-        // 行 1：AO 半径（米）。
-        dark_ui_.SliderFloat("AO 半径 m", &ao_.radius_m, row(1), 0.1f, 3.0f, 2);
-        // 行 2：AO 强度 [0,1]（0=不压暗，1=原样相乘）。
-        dark_ui_.SliderFloat("AO 强度", &ao_.strength, row(2), 0.0f, 1.0f, 2);
-        // 行 3：深度感知降噪。
-        dark_ui_.Checkbox("AO 降噪（5×5 深度双边）", &ao_.blur, row(3));
-        // 行 4：调试视图（AO 系数灰度图）。
-        {
-            bool debug_on = ao_.debug_view != 0;
-            if (dark_ui_.Checkbox("仅显示 AO 系数（灰度）", &debug_on, row(4))) {
-                ao_.debug_view = debug_on ? 1 : 0;
-            }
-        }
+        // 行 1：同面双边降噪开关。
+        dark_ui_.Checkbox("AO 降噪（同面双边 5-tap）", &ao_.blur, row(1));
     }
 
     jpov::Ui dark_ui_;

@@ -1,32 +1,23 @@
-// JPOV AO — 屏幕空间环境遮蔽三算法（SSAO / HBAO / GTAO）的 GLSL（header-only）
+// JPOV AO — 屏幕空间环境遮蔽（固定 GTAO 高精度 + 同面双边降噪）的 GLSL（header-only）
 //
-// 三种算法共用同一套输入：全分辨率场景深度（3D pass 的 MRT#1，R32F，值 =
-// gl_FragCoord.z，1 = 远平面/背景）。法线不读 G-buffer —— 直接从深度重建
-// （ReconstructNormal：邻域上取深度差更小的那一侧 + 叉乘）。这样不侵入主 pass，
-// 也不依赖 SSR 的逐物体属性纹理。
+// 算法固定为 GTAO（Ground-Truth AO，Jimenez et al. 2016）：余弦加权切片的闭式
+// 积分（每切片两个地平线 h1/h2），8 slices × 12 steps/侧（= 192 次深度 fetch/px）。
+// 输入只有全分辨率场景深度（3D pass 的 MRT#1，R32F，值 = gl_FragCoord.z，1 = 远平面）。
+// 法线不读 G-buffer —— 直接从深度重建（ReconstructNormal：邻域上取深度差更小的
+// 那一侧 + 叉乘），不侵入主 pass，也不依赖 SSR 的逐物体属性纹理。
 //
 // 统一坐标约定：视空间，相机在原点、朝 −Z 看；P.z < 0；
 //   V = normalize(−P)：从表面指向相机的单位向量；
 //   N：视空间法线，经点乘 V 翻转保证朝向相机（dot(N, V) >= 0；注意不能只判
-//      N.z —— 俯视/仰视机位下水平面（顶盖底面/地面）的合法朝向法线 z 可正可负）。
+//      N.z —— 俯视/仰机位下水平面（顶盖底面/地面）的合法朝向法线 z 可正可负）。
 //
-// 算法数学出处：
-//   SSAO : 经典切线空间半球采样（16 点 + 深度比较 + 距离衰减）。
-//   HBAO : 「Horizon-Based Ambient Occlusion」（Bavoil & Saini）的屏幕空间地平线形式
-//          （切线平面仰角 sin t + 沿途最高地平线 sin h；W(r) = 1 − r²/R²）。
-//   GTAO : 「Practical Real-Time Strategies for Accurate Indirect Occlusion」
-//          （Jimenez et al. 2016）的余弦加权切片闭式积分（每切片两个地平线 h1/h2）。
-//
-// 噪声：每像素白噪声（Hash12）做旋转/切片相位抖动 + 步进抖动（GTAO）；由后续
-// 2 遍 5×5 深度感知双边模糊压噪（AoRenderer 的 blur 趟）。
-// 同面判定（模糊的深度权）= 1/z 屏幕仿射预测残差（SSR 升采样同款）：
+// 噪声：每像素白噪声（Hash12）做切片相位抖动 + 步进抖动；由后续 2 遍可分离 5-tap
+// 同面双边模糊压噪（AoRenderer 的 blur 趟，开关 = AoConfig::blur）。
+// 同面判定（模糊的深度权）= 1/z 屏幕仿射预测残差（梯度由法线解析推导）：
 //   1/z 在任何平面上对屏幕坐标仿射 ⇒ 平面 rel≈0；跨深度壁垒 rel 大 → 硬拒。
 // 不能拿 |zq−zC| 直接比（斜视平面每像素深度差本身可 >2% → 同面邻居被误拒 →
-// 一维模糊 → 条纹），也不能用线性深度外推（透视下线性深度不是仿射的）。
-//
-// ⚠️ ShaderManager 不支持 chunk 拼装（见 shader_manager.h），所以三种算法的 FS
-//    各自是完整源码；公共段（LinearDepth / ViewPosFromDepth / FetchViewPos /
-//    ReconstructNormal / Ign）在三个 FS 里逐字相同 —— 改一份必须同步改另外两份。
+// 一维模糊 → 条纹），也不能用线性深度外推（透视下线性深度不是仿射的），
+// 也不能拿左右邻居差分求梯度（剪影边把跨面跳变混进梯度 → 硬拒失效 → 黑边/串色）。
 
 #ifndef JPOV_SRC_AO_AO_SHADER_H_
 #define JPOV_SRC_AO_AO_SHADER_H_
@@ -52,264 +43,7 @@ void main() {
 }
 )glsl";
 
-// ── SSAO（完整源码）──
-static const char* kAoSsaoFs = R"glsl(
-#version 330 core
-in vec2 vUV;
-uniform sampler2D uDepth;
-uniform vec2  uRes;
-uniform float uNear;
-uniform float uFar;
-uniform float uTanHalf;
-uniform float uAspect;
-uniform float uRadius;
-out vec4 FragColor;
-
-float LinearDepth(float d) {
-    float ndc = 2.0 * d - 1.0;
-    float denom = (uFar + uNear) - ndc * (uFar - uNear);
-    if (!(abs(denom) > 1.0e-6)) {
-        return max(uNear, 1.0e-4);
-    }
-    return (2.0 * uNear * uFar) / denom;
-}
-vec3 ViewPosFromDepth(vec2 uv, float d) {
-    float dist = LinearDepth(d);
-    vec2 ndc = uv * 2.0 - 1.0;
-    return vec3(ndc.x * uAspect * uTanHalf * dist,
-                ndc.y * uTanHalf * dist,
-                -dist);
-}
-vec3 FetchViewPos(ivec2 ip) {
-    ivec2 ts = textureSize(uDepth, 0);
-    ip = clamp(ip, ivec2(0), ts - ivec2(1));
-    float d = texelFetch(uDepth, ip, 0).r;
-    return ViewPosFromDepth((vec2(ip) + 0.5) / uRes, d);
-}
-vec3 ReconstructNormal(ivec2 ip) {
-    vec3 P  = FetchViewPos(ip);
-    vec3 Pl = FetchViewPos(ip - ivec2(1, 0));
-    vec3 Pr = FetchViewPos(ip + ivec2(1, 0));
-    vec3 Pd = FetchViewPos(ip - ivec2(0, 1));
-    vec3 Pu = FetchViewPos(ip + ivec2(0, 1));
-    vec3 dxr = Pr - P;
-    vec3 dxl = P - Pl;
-    vec3 dx = (length(dxr) > 1.0e-6 && length(dxr) < length(dxl)) ? dxr : dxl;
-    vec3 dyu = Pu - P;
-    vec3 dyd = P - Pd;
-    vec3 dy = (length(dyu) > 1.0e-6 && length(dyu) < length(dyd)) ? dyu : dyd;
-    vec3 n = cross(dx, dy);
-    float len = length(n);
-    vec3 V = normalize(-P);
-    if (len < 1.0e-12) {
-        // 屏幕边界处邻居被 clamp 成自己（差分退化）：退回朝相机的占位法线，
-        // 避免 normalize(0) = NaN 让整片 AO 变成 0。
-        return V;
-    }
-    n /= len;
-    if (dot(n, V) < 0.0) {
-        n = -n;
-    }
-    return n;
-}
-float Ign(vec2 p) {
-    return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
-}
-const float kPi = 3.14159265358979323846;
-
-const int kSamples = 16;
-
-void main() {
-    ivec2 ip = ivec2(gl_FragCoord.xy);
-    float d = texelFetch(uDepth, ip, 0).r;
-    if (d >= 0.99999) {
-        FragColor = vec4(1.0, 0.0, 0.0, 1.0);
-        return;
-    }
-    vec3 P = ViewPosFromDepth((vec2(ip) + 0.5) / uRes, d);
-    vec3 N = ReconstructNormal(ip);
-    float rnd = Ign(vec2(ip));
-
-    // 切线基：任取与 N 不平行的参考方向，再绕 N 随机旋转。
-    vec3 ref = (abs(N.z) < 0.99) ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
-    vec3 T0 = normalize(cross(ref, N));
-    vec3 B0 = cross(N, T0);
-    float ang = rnd * 2.0 * kPi;
-    float ca = cos(ang);
-    float sa = sin(ang);
-    vec3 T = ca * T0 + sa * B0;
-    vec3 B = -sa * T0 + ca * B0;
-
-    float occ = 0.0;
-    for (int i = 0; i < kSamples; ++i) {
-        // golden-angle 半球点 + 半径向中心偏置（经典 SSAO kernel 形状）。
-        float t = (float(i) + 0.5) / float(kSamples);
-        float z = t;
-        float rr = sqrt(max(0.0, 1.0 - z * z));
-        float phi = float(i) * 2.39996323 + rnd * 2.0 * kPi;
-        vec3 h = vec3(cos(phi) * rr, sin(phi) * rr, z);
-        h *= mix(0.15, 1.0, t * t);
-        vec3 S = P + (T * h.x + B * h.y + N * h.z) * uRadius;
-        if (S.z > -1.0e-3) {
-            continue;
-        }
-        vec2 suv = vec2(S.x / (-S.z) / (uAspect * uTanHalf),
-                        S.y / (-S.z) / uTanHalf) * 0.5 + 0.5;
-        if (suv.x < 0.0 || suv.x > 1.0 || suv.y < 0.0 || suv.y > 1.0) {
-            continue;
-        }
-        ivec2 sp = ivec2(suv * uRes);
-        float sd = texelFetch(uDepth, sp, 0).r;
-        if (sd >= 0.99999) {
-            continue;
-        }
-        vec3 SP = ViewPosFromDepth((vec2(sp) + 0.5) / uRes, sd);
-        // 场景表面比采样点更靠近相机 ⇒ 采样点被遮挡。
-        if (SP.z >= S.z + 0.02 * uRadius) {
-            float range = smoothstep(0.0, 1.0,
-                                     uRadius / max(abs(P.z - SP.z), 1.0e-4));
-            occ += range;
-        }
-    }
-    float ao = clamp(1.0 - occ / float(kSamples), 0.0, 1.0);
-    FragColor = vec4(ao, 0.0, 0.0, 1.0);
-}
-)glsl";
-
-// ── HBAO（完整源码）──
-static const char* kAoHbaoFs = R"glsl(
-#version 330 core
-in vec2 vUV;
-uniform sampler2D uDepth;
-uniform vec2  uRes;
-uniform float uNear;
-uniform float uFar;
-uniform float uTanHalf;
-uniform float uAspect;
-uniform float uRadius;
-uniform int   uDirs;        // 方向数（8 默认；16/32 更高精度）
-uniform int   uSteps;       // 每方向步数（6 默认）
-out vec4 FragColor;
-
-float LinearDepth(float d) {
-    float ndc = 2.0 * d - 1.0;
-    float denom = (uFar + uNear) - ndc * (uFar - uNear);
-    if (!(abs(denom) > 1.0e-6)) {
-        return max(uNear, 1.0e-4);
-    }
-    return (2.0 * uNear * uFar) / denom;
-}
-vec3 ViewPosFromDepth(vec2 uv, float d) {
-    float dist = LinearDepth(d);
-    vec2 ndc = uv * 2.0 - 1.0;
-    return vec3(ndc.x * uAspect * uTanHalf * dist,
-                ndc.y * uTanHalf * dist,
-                -dist);
-}
-vec3 FetchViewPos(ivec2 ip) {
-    ivec2 ts = textureSize(uDepth, 0);
-    ip = clamp(ip, ivec2(0), ts - ivec2(1));
-    float d = texelFetch(uDepth, ip, 0).r;
-    return ViewPosFromDepth((vec2(ip) + 0.5) / uRes, d);
-}
-vec3 ReconstructNormal(ivec2 ip) {
-    vec3 P  = FetchViewPos(ip);
-    vec3 Pl = FetchViewPos(ip - ivec2(1, 0));
-    vec3 Pr = FetchViewPos(ip + ivec2(1, 0));
-    vec3 Pd = FetchViewPos(ip - ivec2(0, 1));
-    vec3 Pu = FetchViewPos(ip + ivec2(0, 1));
-    vec3 dxr = Pr - P;
-    vec3 dxl = P - Pl;
-    vec3 dx = (length(dxr) > 1.0e-6 && length(dxr) < length(dxl)) ? dxr : dxl;
-    vec3 dyu = Pu - P;
-    vec3 dyd = P - Pd;
-    vec3 dy = (length(dyu) > 1.0e-6 && length(dyu) < length(dyd)) ? dyu : dyd;
-    vec3 n = cross(dx, dy);
-    float len = length(n);
-    vec3 V = normalize(-P);
-    if (len < 1.0e-12) {
-        // 屏幕边界处邻居被 clamp 成自己（差分退化）：退回朝相机的占位法线，
-        // 避免 normalize(0) = NaN 让整片 AO 变成 0。
-        return V;
-    }
-    n /= len;
-    if (dot(n, V) < 0.0) {
-        n = -n;
-    }
-    return n;
-}
-float Ign(vec2 p) {
-    return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
-}
-const float kPi = 3.14159265358979323846;
-
-void main() {
-    ivec2 ip = ivec2(gl_FragCoord.xy);
-    float d = texelFetch(uDepth, ip, 0).r;
-    if (d >= 0.99999) {
-        FragColor = vec4(1.0, 0.0, 0.0, 1.0);
-        return;
-    }
-    vec3 P = ViewPosFromDepth((vec2(ip) + 0.5) / uRes, d);
-    vec3 N = ReconstructNormal(ip);
-    vec3 V = normalize(-P);
-
-    // 世界半径 → 当前深度处的屏幕像素半径（透视投影）。
-    float focalPx = 0.5 * uRes.y / uTanHalf;
-    float radiusPx = uRadius * focalPx / max(-P.z, 1.0e-3);
-    if (radiusPx < 1.0) {
-        FragColor = vec4(1.0, 0.0, 0.0, 1.0);
-        return;
-    }
-    float stepPx = radiusPx / float(uSteps + 1);
-    float noise = Ign(vec2(ip));
-
-    float occ = 0.0;
-    for (int k = 0; k < uDirs; ++k) {
-        float theta = (2.0 * kPi * (float(k) + noise)) / float(uDirs);
-        vec2 dir = vec2(cos(theta), sin(theta));
-        vec3 c3 = vec3(dir.x, dir.y, 0.0);
-        vec3 c = normalize(c3 - V * dot(c3, V));
-
-        // 切线平面在该方向上的仰角 sin(t)：tan t = −(N·c)/(N·V)。
-        float nc = dot(N, c);
-        float nv = dot(N, V);
-        float sinT = -nc / max(sqrt(nc * nc + nv * nv), 1.0e-5);
-        sinT = clamp(sinT, -1.0, 1.0);
-        float sinH = sinT;
-        ivec2 ts = textureSize(uDepth, 0);
-
-        for (int s = 1; s <= uSteps; ++s) {
-            vec2 spf = vec2(ip) + 0.5 + dir * (float(s) * stepPx);
-            ivec2 sp = ivec2(floor(spf));
-            if (sp.x < 0 || sp.y < 0 || sp.x >= ts.x || sp.y >= ts.y) {
-                continue;
-            }
-            float sd = texelFetch(uDepth, sp, 0).r;
-            if (sd >= 0.99999) {
-                continue;
-            }
-            vec3 S = ViewPosFromDepth((vec2(sp) + 0.5) / uRes, sd);
-            vec3 delta = S - P;
-            float r = length(delta);
-            if (r > uRadius || r < 1.0e-5) {
-                continue;
-            }
-            // 采样点相对「视平面」的仰角正弦。
-            float sinAlpha = dot(delta, V) / r;
-            if (sinAlpha > sinH) {
-                float w = 1.0 - (r * r) / (uRadius * uRadius);
-                occ += w * (sinAlpha - sinH);
-                sinH = sinAlpha;
-            }
-        }
-    }
-    float ao = clamp(1.0 - occ / float(uDirs), 0.0, 1.0);
-    FragColor = vec4(ao, 0.0, 0.0, 1.0);
-}
-)glsl";
-
-// ── GTAO（完整源码）──
+// ── GTAO（固定高精度：8 slices × 12 steps/侧）──
 static const char* kAoGtaoFs = R"glsl(
 #version 330 core
 in vec2 vUV;
@@ -319,10 +53,11 @@ uniform float uNear;
 uniform float uFar;
 uniform float uTanHalf;
 uniform float uAspect;
-uniform float uRadius;
-uniform int   uSlices;      // 切片数（4 默认；8/16 更高精度）
-uniform int   uSteps;       // 每侧步数（6 默认）
+uniform float uRadius;      // 世界空间采样半径（米）
 out vec4 FragColor;
+
+const int kSlices = 8;      // 切片数（XeGTAO 默认 3、Filament 4；这里取高精度）
+const int kSteps  = 12;     // 每侧步数（192 fetch/px）
 
 float LinearDepth(float d) {
     float ndc = 2.0 * d - 1.0;
@@ -370,9 +105,6 @@ vec3 ReconstructNormal(ivec2 ip) {
         n = -n;
     }
     return n;
-}
-float Ign(vec2 p) {
-    return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
 }
 // 逐像素白噪声（比 IGN 无周期性；切片相位抖动/步进抖动用）。
 float Hash12(vec2 p) {
@@ -399,17 +131,16 @@ void main() {
         FragColor = vec4(1.0, 0.0, 0.0, 1.0);
         return;
     }
-    float stepPx = radiusPx / float(uSteps + 1);
+    float stepPx = radiusPx / float(kSteps + 1);
     float noise = Hash12(vec2(ip));
-    // 逐像素步进抖动：打破离散采样格点与像素网格对齐产生的周期性条纹。
     // 逐像素步进抖动：打破离散采样格点与像素网格对齐产生的周期性条纹。
     float stepJitter = Hash12(vec2(ip) + vec2(17.0, 31.0));
     ivec2 ts = textureSize(uDepth, 0);
 
     float visibility = 0.0;
-    for (int k = 0; k < uSlices; ++k) {
+    for (int k = 0; k < kSlices; ++k) {
         // 切片方向 φ ∈ [0, π)；每切片同时向 +c / −c 两侧找地平线。
-        float phi = (kPi * (float(k) + noise)) / float(uSlices);
+        float phi = (kPi * (float(k) + noise)) / float(kSlices);
         vec2 dir = vec2(cos(phi), sin(phi));
         vec3 c3 = vec3(dir.x, dir.y, 0.0);
         vec3 c = normalize(c3 - V * dot(c3, V));
@@ -423,7 +154,7 @@ void main() {
         float cosH1 = cos(gamma - 0.5 * kPi);        // −c 侧
         float cosH2 = cos(gamma + 0.5 * kPi);        // +c 侧
 
-        for (int s = 1; s <= uSteps; ++s) {
+        for (int s = 1; s <= kSteps; ++s) {
             vec2 off = dir * ((float(s) + stepJitter) * stepPx);
 
             ivec2 sp2 = ivec2(floor(vec2(ip) + 0.5 + off));
@@ -462,7 +193,7 @@ void main() {
                           + 2.0 * h2 * sin(gamma));
         visibility += np * a;
     }
-    float ao = clamp(visibility / float(uSlices), 0.0, 1.0);
+    float ao = clamp(visibility / float(kSlices), 0.0, 1.0);
     FragColor = vec4(ao, 0.0, 0.0, 1.0);
 }
 )glsl";
@@ -476,10 +207,8 @@ void main() {
 //   ② 法线软权：clamp(dot(nC, nq), 0, 1)（SSR SsrNormalWeight），压制折角跨面。
 //   ③ 硬拒：rel > hardCut 的邻居完全不参与（防串到别的物体表皮）。
 //
-// 与 SSR 升采样的分辨率差别：SSR 是低分辨率格子→全分辨率，预测里要代入「本像素到
-// 低分 texel 中心的偏移」与格子半宽（低分存格内最近深度 = max w）的补偿；这里
-// blur 源/目标都在同一全分辨率，tap 偏移就是整数像素 (dx,dy)，直接代入即可，
-// 无半格项。
+// 梯度由法线解析推导（Δw 差分在剪影边会被跨面跳变污染 → 跨面邻居 rel≈0 →
+// 硬拒失效 → 串色/黑边；推导见 main 里的注释）。
 //
 // 归一化：中心 + 所有通过同面判定的邻居，权重全部累进 wsum，输出 Σ(w·ao)/Σw
 // （参与采样的点越多，分母同步变大 —— 加权平均守恒，不因邻数变化改变亮度）。
@@ -618,26 +347,19 @@ void main() {
 }
 )glsl";
 
-// ── 合成：把 AO 乘到 HDR 颜色上（或输出 AO 灰度调试图）──
+// ── 合成：把 AO 乘到 HDR 颜色上（AO 已经过可选 blur；强度固定为 1）──
 static const char* kAoCompositeFs = R"glsl(
 #version 330 core
 in vec2 vUV;
 uniform sampler2D uColor;    // 全分辨率 HDR 颜色副本（bgcopy）
 uniform sampler2D uAo;       // 全分辨率 AO（R16F）
-uniform float uStrength;     // [0,1]：mix(1, ao, strength)
-uniform int   uDebugView;    // 1 = 只显示 AO 灰度
 out vec4 FragColor;
 
 void main() {
     ivec2 ip = ivec2(gl_FragCoord.xy);
     vec4 c = texelFetch(uColor, ip, 0);
     float ao = clamp(texelFetch(uAo, ip, 0).r, 0.0, 1.0);
-    if (uDebugView == 1) {
-        FragColor = vec4(vec3(ao), 1.0);
-        return;
-    }
-    float m = mix(1.0, ao, clamp(uStrength, 0.0, 1.0));
-    FragColor = vec4(c.rgb * m, c.a);
+    FragColor = vec4(c.rgb * ao, c.a);
 }
 )glsl";
 
