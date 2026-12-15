@@ -955,6 +955,44 @@ inline SsrConfig DefaultWaterSsrConfig() {
     return c;
 }
 
+// ==================== 屏幕空间环境遮蔽（AO）====================
+//
+// 三种估算器共用同一套输入（全分辨率场景深度 + 相机参数；法线由深度求导），
+// 输出 AO 系数 [0,1]，在 tone map 之前乘到 3D HDR 颜色上。
+//
+// 管线位置：不透明 3D（含 SSR）之后、透明层/雾合成之前；只在 HDR 路径可用。
+// 为什么是「乘整张 3D 颜色」而不是只乘 ambient：当前主 pass 的 ambient 与直射已经
+// 在 PBR 片元里合并进同一张 RGBA16F 颜色，没有分离通道；dark_side 场景里太阳被
+// 顶盖 + 墙挡住（直射 = 0）⇒ 乘整张颜色与「只压 ambient」结果等价。
+// 若要用于有直射的通用场景，需要改成 G-buffer / 多通道分离（后续工作）。
+//
+// 三种算法（屏幕空间、确定性、单帧，无时间累积）：
+//   kSsao : 经典半球采样（切线空间 16 点 + 深度比较 + 距离衰减）
+//   kHbao : Horizon-Based AO（屏幕 8 方向 × 6 步；切线平面仰角 + 地平线积分）
+//   kGtao : Ground-Truth AO（4 切片 × 6 步；余弦加权的闭式积分）
+enum class AoAlgorithm {
+    kSsao = 0,
+    kHbao = 1,
+    kGtao = 2,
+};
+
+struct AoConfig {
+    // false（默认）= 彻底关闭：一次 pass 都不跑、逐字节零回归。
+    bool enabled = false;
+    AoAlgorithm algorithm = AoAlgorithm::kGtao;
+
+    // 半径（米，> 0）：AO 采样半球/步进的世界空间范围。
+    float radius_m = 1.0f;
+    // 强度 [0,1]：0 = 不压暗，1 = 原样相乘（混合 mix(1, ao, strength)）。
+    float strength = 1.0f;
+    // 深度感知降噪（5×5 双边，深度权重）。
+    // SSAO 半球采样的随机旋转、GTAO 少切片时的方向抖动都需要它；
+    // HBAO 方向数少时同理。默认开。
+    bool blur = true;
+    // 调试视图：0 = 正常（乘到颜色上）；1 = 只显示 AO 系数灰度图。
+    int debug_view = 0;
+};
+
 // ==================== 水体（Water）====================
 //
 // 水体介质：水面 `y <= level_y` 的半空间里充满**均质**介质（逐通道 σa / σs + HG 相位）。
@@ -2830,6 +2868,12 @@ struct RenderCommandList {
     // 未设置 / enabled=false ⇒ 一次都不跑，零开销零回归。
     // Pre-condition: 必须同时设置 env_specular（合成要重算并替换那一项）。
     std::optional<SsrConfig> ssr;
+
+    // 屏幕空间环境遮蔽（SSAO / HBAO / GTAO）：有值且 enabled 时，在不透明 3D
+    // （含 SSR）之后、透明层/雾之前，从场景深度算 AO 并乘到 HDR 颜色上。
+    // 未设置 / enabled=false ⇒ 一次都不跑，零开销零回归。
+    // Pre-condition: tone_mapping = true（需要 HDR + MRT#1 场景深度）。
+    std::optional<AoConfig> ao;
 
     // 天球背景。有值时在 3D 物体之前绘制 HDR 环境贴图作为背景，
     // 姿态由 sun.direction 定死（无 sun 时用 HDRI 原方向）。

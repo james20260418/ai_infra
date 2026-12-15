@@ -26,7 +26,7 @@
 - **多帧统计**：两端都用**指数滑动平均（EMA，α=0.1）**，稳定、可比、抗 GPU 频率抖动。
   pass 本帧没跑（没开 SSR / 没粒子）→ 不更新 EMA（避免衰减到 0），显示 `-`。
 
-## 4. Pass 清单（最新 main，15 个，执行顺序）
+## 4. Pass 清单（最新 main，16 个，执行顺序）
 
 | # | pass | 触发条件 | 实心/透明 |
 |---|---|---|---|
@@ -36,15 +36,16 @@
 | 4 | `object3d` | 有 `object3d` / 调试图元 | **实心 ③**（常规 object3d + primitives3d） |
 | 5 | `skeleton` | 有 `skinned_mesh` | **实心 ④**（蒙皮） |
 | 6 | `ssr_opaque` | `cmds.ssr.enabled` | **实心 ⑤**（实心 SSR） |
-| 7 | `particle` | 有粒子 | 透明（画进 WBO） |
-| 8 | `strip` | 有条带批 | 透明（**独立统计**） |
-| 9 | `water_skin` | `cmds.water.skin` | 透明（V1/V2；**含水皮 SSR**，见 §5） |
-| 10 | `fog_build` | `run_fog` | —（雾场烘焙） |
-| 11 | `composite` | `run_medium_composite` | —（统一合成趟） |
-| 12 | `highlight` | `cmds.highlight_style` | 后处理 |
-| 13 | `bloom` | `cmds.bloom.enabled` | 后处理 |
-| 14 | `tone_map` | HDR 路径恒有 | 后处理（含 SMAA） |
-| 15 | `2d` | 有 2D 指令 | 2D |
+| 7 | `ao` | `cmds.ao.enabled` | 后处理（SSAO / HBAO / GTAO） |
+| 8 | `particle` | 有粒子 | 透明（画进 WBO） |
+| 9 | `strip` | 有条带批 | 透明（**独立统计**） |
+| 10 | `water_skin` | `cmds.water.skin` | 透明（V1/V2；**含水皮 SSR**，见 §5） |
+| 11 | `fog_build` | `run_fog` | —（雾场烘焙） |
+| 12 | `composite` | `run_medium_composite` | —（统一合成趟） |
+| 13 | `highlight` | `cmds.highlight_style` | 后处理 |
+| 14 | `bloom` | `cmds.bloom.enabled` | 后处理 |
+| 15 | `tone_map` | HDR 路径恒有 | 后处理（含 SMAA） |
+| 16 | `2d` | 有 2D 指令 | 2D |
 
 原「object3d」一个 pass 按 renderer 拆成三个：`instanced` / `object3d` / `skeleton`。
 「实心」= `shadow` / `instanced` / `object3d` / `skeleton` / `ssr_opaque`，各自独立统计
@@ -62,7 +63,7 @@ GPU 段（或用 `glQueryCounter(GL_TIMESTAMP)` 打点算差），成本不值�
 ## 6. 实现结构
 
 - `interface/frame_timing.h`（GL-free）：`PassId` 枚举 + `PassTiming`（name/cpu_ms/gpu_ms/active）
-  + `FrameTiming`（固定 15 槽 + `total_ms`）。可脱离 GL context 单测。
+  + `FrameTiming`（固定 16 槽 + `total_ms`）。可脱离 GL context 单测。
 - `renderer.h/cc`：`Renderer` 持有 `FrameTiming` 累计器（CPU 起点时间戳 + 每 pass 的 GPU query
   池），`Render()` 里每 pass 前后打点；`frame_timing()` 返回快照。
 - `jpov.cc`：`RunOnceInternal` 把 `renderer_->frame_timing()` 拷进 `debug_`，并填 `total_ms`。

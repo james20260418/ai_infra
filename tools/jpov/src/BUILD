@@ -406,6 +406,7 @@ cc_library(
         "//tools/jpov/src/water:water_refraction_warp_mask",    # 折射扭曲 mask
         "//tools/jpov/src/strip:strip_renderer",
         "//tools/jpov/src/smaa:smaa_renderer",
+        "//tools/jpov/src/ao:ao_renderer",
         "//tools/jpov/src/outlier_lut:outlier_lut_renderer",
         ":texture_manager",
         ":gltf_loader",

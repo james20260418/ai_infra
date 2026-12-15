@@ -256,6 +256,73 @@ cc_binary(
     ],
 )
 
+# dark_side viewer（2026-12-15）：一般光源照不到的场景下对比 SSAO / HBAO / GTAO。
+# 场景 = skylight 标定场布局 + 巨大倒 L 遮挡体（顶盖 + 后墙）挡住太阳；ambient 单色。
+cc_library(
+    name = "dark_side_scene",
+    hdrs = ["demo/dark_side_scene.h"],
+    visibility = ["//visibility:public"],
+    deps = ["//tools/jpov/include/jpov:jpov"],
+    copts = ["-std=c++20"],
+)
+
+cc_library(
+    name = "dark_side_viewer_app",
+    hdrs = ["demo/dark_side_viewer_app.h"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "//tools/jpov:dark_side_scene",
+        "//tools/jpov:skylight_scene",
+        "//tools/jpov:view_config",
+        "//tools/jpov:viewer_app",
+        "//tools/jpov/interface:skeleton_types",
+        "//tools/jpov/interface:ui",
+        "//tools/jpov/include/jpov:jpov",
+    ],
+    copts = ["-std=c++20"],
+)
+
+cc_binary(
+    name = "jpov_dark_side_viewer",
+    srcs = ["demo/jpov_dark_side_viewer.cc"],
+    deps = [
+        "//tools/jpov:dark_side_scene",
+        "//tools/jpov:dark_side_viewer_app",
+        "//tools/jpov:skylight_scene",
+        "//tools/jpov:view_config",
+        "//tools/jpov:viewer_render_preference",
+        "//tools/jpov/include/jpov:jpov",
+        "//tools/jpov/interface:skeleton_types",
+        "//tools/jpov/src:gltf_loader",
+        "//tools/common:utils",
+    ],
+    target_compatible_with = [
+        "@platforms//os:linux",
+        "@platforms//cpu:x86_64",
+    ],
+)
+
+cc_binary(
+    name = "jpov_dark_side_viewer.exe",
+    srcs = ["demo/jpov_dark_side_viewer.cc"],
+    deps = [
+        "//tools/jpov:dark_side_scene",
+        "//tools/jpov:dark_side_viewer_app",
+        "//tools/jpov:skylight_scene",
+        "//tools/jpov:view_config",
+        "//tools/jpov:viewer_render_preference",
+        "//tools/jpov/include/jpov:jpov",
+        "//tools/jpov/interface:skeleton_types",
+        "//tools/jpov/src:gltf_loader",
+        "//tools/common:utils",
+    ],
+    linkopts = ["-mwindows"],
+    target_compatible_with = [
+        "@platforms//os:windows",
+        "@platforms//cpu:x86_64",
+    ],
+)
+
 # pick/highlight 查看器：三大 renderer（蒙皮蓝人 ×5 / 连衣裙实例 ×3 / 凳子 object3d ×2）
 # + 统一拾取/高亮交互（左键点选切换高亮，右键轨道 / 滚轮缩放）。
 cc_binary(
