@@ -405,9 +405,6 @@ void WaterSkinV2Renderer::DrawQuery(const Inputs& in, const WaterSsrQueryTuning&
     CHECK_NE(in.scene_depth_tex, 0u) << "DrawQuery: scene_depth_tex 不能为 0";
     CHECK(in.waves == nullptr || in.waves->v2)
         << "DrawQuery: Query 的几何口径必须与着色趟一致（waves.v2 == true）";
-    CHECK(tuning.resolution_scale > 0.0f);
-    CHECK(tuning.roughness_to_lod >= 0.0f);   // 0 = 永远锐利（与 SsrConfig 同一条语义）
-    CHECK(tuning.rough_max > 0.0f && tuning.rough_max <= 1.0f);
     CHECK(tuning.normal_truncate_main_px >= 0.0f);
     CHECK(tuning.normal_truncate_detail_px >= 0.0f);
 
@@ -452,11 +449,6 @@ void WaterSkinV2Renderer::DrawQuery(const Inputs& in, const WaterSsrQueryTuning&
                          tuning.normal_truncate_detail_px);
     glUniform1i(shader_mgr_->GetUniform(prog_query_, "uSsrClampNormal"),
                 tuning.clamp_normal_above_horizon ? 1 : 0);
-    glUniform1f(shader_mgr_->GetUniform(prog_query_, "uSsrResolutionScale"),
-                tuning.resolution_scale);
-    glUniform1f(shader_mgr_->GetUniform(prog_query_, "uSsrRoughnessToLod"),
-                tuning.roughness_to_lod);
-    glUniform1f(shader_mgr_->GetUniform(prog_query_, "uSsrRoughMax"), tuning.rough_max);
 
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, in.scene_depth_tex);

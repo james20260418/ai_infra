@@ -53,12 +53,9 @@ struct WaterSsrQueryTextures {
     int height = 0;
 };
 
-// query 趟的参数（属于**装置**的口径，由 Renderer 从 SsrConfig / WaterCommand 取）。
+// query 趟的参数（属于**装置**的口径，由 Renderer 从 WaterCommand 取）。
 // 放这里而不是放进 Inputs：它们只影响"如何向装置描述自己"，不影响水皮出图。
 struct WaterSsrQueryTuning {
-    float resolution_scale = 0.5f;    // 1/N（> 0），装置的降采样倍率
-    float roughness_to_lod = 8.0f;    // >= 0，装置的 roughness → mip 级斜率（0 = 永远锐利）
-    float rough_max = 0.35f;          // (0, 1]，rough 上限（≈ 探针 LOD cap）
     // 谱截断乘数（波长 < 3T~8T 像素的波**不进 query 法线**；0 = 该族不截断）。
     // 主波 / 细节波分开：截细节波只去噪，截主波会把水面反射"压平"。
     // 这里的 0 是"不覆盖"的中性默认；产品默认由 WaterCommand 给（主波 0 / 细节波 1）。

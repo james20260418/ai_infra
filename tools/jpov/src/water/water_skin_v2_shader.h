@@ -913,8 +913,8 @@ void ShadeAboveV2(WaterSurfaceV2 s, out WaterShadeV2 o) {
 // 输出（全分辨率三附件）：
 //   0 R32F    ：水面窗口深度（与 gl_FragCoord.z 同口径；1.0 = 这一像素不查询）
 //   1 RGBA16F ：**视空间**中心法线（与属性纹理同一套约定），a = 1 表示有水面
-//   2 RGBA16F ：.a = roughness（装置的模糊量 + 发射线截止）；rgb 恒 0
-//               （装置只读 .a，见 ssr_chain.cc 的 CHECK）。
+//   2 RGBA16F ：.a = roughness；rgb 恒 0（水皮是光滑水面 ⇒ 恒写材质 rough = 0；
+//               装置只读 .a，见 ssr_chain.cc 的 CHECK）。
 //
 // 为什么要单开一趟：装置必须在**着色之前**读到 Query（水面位置/法线），而水皮是解析
 // 求交、没有 G-buffer；它自己 WBO 里那条深度是着色之后才有的，时序上用不了。
@@ -925,9 +925,6 @@ layout(location = 1) out vec4 oQueryNormal;   // RGBA16F（视空间法线 + 有
 layout(location = 2) out vec4 oQueryRough;    // RGBA16F（只读 .a = roughness）
 
 uniform int uSsrClampNormal;         // 1 = 把 query 法线魔改到"反射方向不低于地平线"
-uniform float uSsrResolutionScale;   // 1/N（与装置同值）
-uniform float uSsrRoughnessToLod;    // SsrConfig::roughness_to_lod（SSR 像素 → mip 级）
-uniform float uSsrRoughMax;          // rough 上限（0.35 ≈ 环境探针的 LOD cap）
 
 void main() {
     // 默认 = 不查询（深度 1 / 无数据 / 粗糙度 0）：装置只认 a ≥ 0.25 的像素。
@@ -974,22 +971,11 @@ void main() {
     // （Render 侧用的是同一个 BuildLookAt；uCamRight/uCamUp/uCamFwd 就是那三行）。
     oQueryNormal = vec4(dot(Nq, uCamRight), dot(Nq, uCamUp), -dot(Nq, uCamFwd), 1.0);
 
-    // ③ rough：把"像素内法线方差"换算成装置的 mip 级（装置契约的既有输入，不是
-    //    "未解析细节波"的补偿通道）：反射方向的抖动 2σ（镜面放大 2×）→ 屏幕像素 →
-    //    SSR 像素 → mip 级（1 级 = 2 个 SSR 像素的方框平均）。
-    //    上限 0.35 是刻意的：再高就已经等价于"交给探针"，而探针那条路已经更准。
-    float pixel_angle = 2.0 * uTanHalfFov / uViewport.y;
-    float refl_sigma = sqrt(max(s.normal_var_px, 0.0));
-    float blur_screen_px = 2.0 * refl_sigma / max(pixel_angle, 1.0e-6);
-    float blur_ssr_px = blur_screen_px / max(uSsrResolutionScale, 1.0e-6);
-    float lod = log2(max(blur_ssr_px, 1.0));
-    // uSsrRoughnessToLod = 0 的语义是"永远锐利"（与 SsrConfig 字段注释一致）：
-    // 不能用 max(x, 1e-6) 除 —— 那会得到无穷大再夹到 rough_max，方向正好反了。
-    float rough = (uSsrRoughnessToLod > 0.0)
-                      ? clamp(lod / uSsrRoughnessToLod, 0.0, uSsrRoughMax)
-                      : 0.0;
-
-    oQueryRough = vec4(0.0, 0.0, 0.0, rough);
+    // ③ rough：SSR 接口的 rough 定义是**材质粗糙度**；水皮是光滑水面，材质 rough = 0。
+    //    这里不再用 dFdx(中心法线) 估屏幕空间差分 rough（那把已解析波的像素间变化
+    //    误当成材质粗糙度，N=1 时明显削平倒影）。oQueryRough 已是 (0,0,0,0)，
+    //    保持显式写出是为了说明接口输入的含义。
+    oQueryRough = vec4(0.0, 0.0, 0.0, 0.0);
 }
 )glsl";
 
