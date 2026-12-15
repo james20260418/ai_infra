@@ -102,9 +102,9 @@ cmds->ao = jpov::AoConfig{/*enabled=*/true};   // blur / half_res 用默认 true
 | object3d/skydome | `jpov_sun_path_gold_generator` | `object3d/skydome/sun_path_*.png` |
 | object3d/skydome | `jpov_sun_path_bloom_gold_generator` | `object3d/skydome/sun_path_bloom_1.png`、`sun_path_nobloom_1.png` |
 | object3d/skydome | `jpov_pick_highlight_sunny_gold_generator` | `object3d/skydome/pick_highlight_sunny_1280x720.png` |
-| object3d | `jpov_sun_shadow_gold_generator` | `object3d/sun_shadow_1280x720.png`（阴影标定，建议**待定**，见 §4） |
-| object3d | `jpov_pcf_shadow_gold_generator` | `object3d/pcf_golden_spiral_1280x720.png`（阴影 PCF A/B，建议**待定/关**） |
-| object3d | `jpov_pick_highlight_gold_generator` | `object3d/pick_highlight_1280x720.png`（拾取/高亮，建议**待定**） |
+| object3d | `jpov_sun_shadow_gold_generator` | `object3d/sun_shadow_1280x720.png`（阴影标定，建议**待定**，见 §5 决策 2） |
+| object3d | `jpov_pcf_shadow_gold_generator` | `object3d/pcf_golden_spiral_1280x720.png`（阴影 PCF A/B，建议**待定/关**，见 §5 决策 2） |
+| object3d | `jpov_pick_highlight_gold_generator` | `object3d/pick_highlight_1280x720.png`（拾取/高亮，建议**待定**，见 §5 决策 2） |
 | skeleton | `jpov_skeleton_gold_generator` | skeleton gold（3D 蒙皮 + object3d 对照） |
 | skeleton | `jpov_bone_mesh_gold_generator` | skeleton gold（火柴人） |
 | skeleton | `jpov_asset_skeleton_gold_generator` | skeleton gold（glb/fbx 资产骨架） |
