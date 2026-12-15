@@ -96,6 +96,11 @@ public:
     // 交互窗口是否绘制面板（headless 拍摄 = false，截图即纯 3D 场景）。
     void SetShowPanel(bool show) { dark_show_panel_ = show; }
 
+    // 成本对比用（仅 --bench 路径打开）：把地面标成 ssr_reflector 并挂上
+    // env_specular + SSR，用来在同一场景/分辨率下量 SSR 的 pass 耗时对标 AO。
+    bool bench_ssr_enabled_ = false;
+    float bench_ssr_scale_ = 0.5f;   // 1/N；0.5 = N=2
+
     // headless 拍摄用显式旋钮（不走 UI）。
     void SetAoEnabled(bool on) { ao_.enabled = on; }
     void SetAoAlgorithm(jpov::AoAlgorithm a) {
@@ -177,7 +182,19 @@ public:
         // ── 场景：skylight 标定场布局 + 倒 L 遮挡体 ──
         cmds->DrawObject3D(ground_mesh_, mat_ground_,
                            /*center*/ {0.0f, 0.0f, 0.0f},
-                           /*up*/ {0.0f, 1.0f, 0.0f}, /*front*/ {0.0f, 0.0f, 1.0f});
+                           /*up*/ {0.0f, 1.0f, 0.0f}, /*front*/ {0.0f, 0.0f, 1.0f},
+                           /*scale*/ 1.0f, /*highlight*/ false, /*picking_id*/ 0,
+                           /*wind*/ std::nullopt,
+                           /*ssr_reflector*/ bench_ssr_enabled_);
+        if (bench_ssr_enabled_) {
+            jpov::EnvSpecular es;
+            es.sky_scale = 1.0f;
+            cmds->env_specular = es;
+            jpov::SsrConfig sc;
+            sc.enabled = true;
+            sc.resolution_scale = bench_ssr_scale_;
+            cmds->ssr = sc;
+        }
         cmds->DrawObject3D(box_mesh_, mat_low_, jpov_skylight::BoxCenter(0),
                            /*up*/ {0.0f, 1.0f, 0.0f}, /*front*/ {0.0f, 0.0f, 1.0f});
         cmds->DrawObject3D(box_mesh_, mat_high_, jpov_skylight::BoxCenter(1),

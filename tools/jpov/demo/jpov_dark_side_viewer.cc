@@ -199,17 +199,118 @@ int RunCaptureAo(const std::string& out_dir) {
     return 0;
 }
 
+
+// 成本对标（headless）：同一场景/分辨率下量各 AO 配置的 pass 耗时，并与 SSR 对比。
+// 用法：--bench-ao <out_dir>
+//   SSR 配置：地面标记 ssr_reflector + env_specular + SSR，分辨率 scale=0.5（N=2）
+//   与 scale=1.0（N=1）各一组；AO 各组 blur on/off。
+// 输出：每帧重新跑一次；每档跑 50 帧让 pass-timing 的 EMA(α=0.1) 收敛后打一行。
+int RunBenchAo(const std::string& out_dir) {
+    JPOV::Config cfg;
+    cfg.title = "JPOV — dark_side viewer（bench）";
+    cfg.width  = jpov_dark_side::kViewerWidth;
+    cfg.height = jpov_dark_side::kViewerHeight;
+    cfg.headless = true;
+    cfg.fonts = {
+        {"fonts/NotoSansCJK-Regular.ttc", 0, jpov::kFontBuiltinCJK},
+        {"fonts/DejaVuSans.ttf",            0, jpov::kFontBuiltinLatin},
+    };
+    jpov_dark_side::DarkSideApp app(cfg);
+    app.SetShowPanel(false);
+    app.Init();
+    app.InstallBaseScene();
+    InstallModels(app);
+    InstallPerson(app);
+
+    jpov::WindowInfo winfo;
+    winfo.width  = jpov_dark_side::kViewerWidth;
+    winfo.height = jpov_dark_side::kViewerHeight;
+    jpov::InputSnapshot input{};
+    app.view_ = DefaultDarkSideView();
+    app.deg_ = jpov_skylight::SkyDegrees{};
+
+    const std::string shot = out_dir + "/bench_frame.png";
+    auto run = [&](int n) {
+        for (int i = 0; i < n; ++i) {
+            app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, shot.c_str());
+        }
+    };
+    auto report = [&](const char* tag) {
+        const jpov::FrameTiming& t = app.debug().timing;
+        const jpov::PassTiming& ao = t.pass[static_cast<int>(jpov::PassId::kAo)];
+        const jpov::PassTiming& ssr = t.pass[static_cast<int>(jpov::PassId::kSsrOpaque)];
+        LOG(INFO) << "[bench] " << tag
+                  << " total_ms=" << t.total_ms
+                  << " | ao active=" << ao.active
+                  << " cpu_ms=" << ao.cpu_ms << " gpu_ms=" << ao.gpu_ms
+                  << " | ssr active=" << ssr.active
+                  << " cpu_ms=" << ssr.cpu_ms << " gpu_ms=" << ssr.gpu_ms;
+    };
+    constexpr int kFrames = 50;
+
+    app.SetAoEnabled(false);
+    run(kFrames);
+    report("ao_off");
+
+    app.SetAoBlur(true);
+    app.SetAoAlgorithm(jpov::AoAlgorithm::kGtao);
+    app.ao_.gtao_slices = 4;
+    app.ao_.gtao_steps = 6;
+    run(kFrames);
+    report("gtao_raw_blur");
+
+    app.ao_.gtao_slices = 8;
+    app.ao_.gtao_steps = 12;
+    run(kFrames);
+    report("gtao_high_blur");
+
+    app.SetAoBlur(false);
+    run(kFrames);
+    report("gtao_high_noblur");
+
+    app.SetAoBlur(true);
+    app.SetAoAlgorithm(jpov::AoAlgorithm::kHbao);
+    app.ao_.hbao_directions = 8;
+    app.ao_.hbao_steps = 6;
+    run(kFrames);
+    report("hbao_raw_blur");
+
+    app.ao_.hbao_directions = 16;
+    app.ao_.hbao_steps = 12;
+    run(kFrames);
+    report("hbao_high_blur");
+
+    app.SetAoEnabled(false);
+    app.bench_ssr_enabled_ = true;
+    app.bench_ssr_scale_ = 0.5f;
+    run(kFrames);
+    report("ssr_N2_scale0.5");
+
+    app.bench_ssr_scale_ = 1.0f;
+    run(kFrames);
+    report("ssr_N1_scale1.0");
+
+    app.Finalize();
+    return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
     std::string capture_ao_out_dir;
+    std::string bench_ao_out_dir;
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--capture-ao") == 0 && i + 1 < argc) {
             capture_ao_out_dir = argv[i + 1];
+        } else if (std::strcmp(argv[i], "--bench-ao") == 0 && i + 1 < argc) {
+            bench_ao_out_dir = argv[i + 1];
         }
     }
     if (!capture_ao_out_dir.empty()) {
         return RunCaptureAo(capture_ao_out_dir);
+    }
+    if (!bench_ao_out_dir.empty()) {
+        return RunBenchAo(bench_ao_out_dir);
     }
 
     // ── 交互模式 ──
