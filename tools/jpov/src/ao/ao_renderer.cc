@@ -196,7 +196,7 @@ void AoRenderer::Render(const AoPassInputs& in, unsigned int dst_fbo) {
 
         // 多遍 5×5 双边（ao/blur ping-pong）。单遍压不住 GTAO 在陡 AO 梯度处
         // 残留的 1px 噪声（视觉上成条纹）；4 遍后肉眼基本消失。
-        constexpr int kBlurExtraPasses = 3;
+        constexpr int kBlurExtraPasses = 1;
         for (int pass = 0; pass < kBlurExtraPasses; ++pass) {
             const bool src_is_ao = (pass % 2) == 0;
             glBindFramebuffer(GL_FRAMEBUFFER, src_is_ao ? ao_fbo_ : blur_fbo_);
@@ -209,7 +209,7 @@ void AoRenderer::Render(const AoPassInputs& in, unsigned int dst_fbo) {
             glBindTexture(GL_TEXTURE_2D, in.depth_tex);
             glDrawArrays(GL_TRIANGLES, 0, 3);
         }
-        result_tex = ao_tex_;   // 4 遍：ao → blur → ao → blur → ao
+        result_tex = (kBlurExtraPasses % 2 == 0) ? blur_tex_ : ao_tex_;
     }
 
     // ── 3) 合成：颜色副本 × AO → dst_fbo 的 COLOR_ATTACHMENT0 ──

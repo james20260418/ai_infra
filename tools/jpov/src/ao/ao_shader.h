@@ -18,10 +18,11 @@
 //          （Jimenez et al. 2016）的余弦加权切片闭式积分（每切片两个地平线 h1/h2）。
 //
 // 噪声：每像素白噪声（Hash12）做旋转/切片相位抖动 + 步进抖动（GTAO）；由后续
-// 4 遍 5×5 深度感知双边模糊（平面预测残差深度权）压噪（AoRenderer 的 blur 趟）。
-// 为什么不只 1 遍 5×5：GTAO 在陡 AO 梯度处（剪影/接触线）有 1px 残留噪声，
-// 1 遍压不干净，视觉上成横/竖条纹；且深度权重不能拿 |zq−zC| 直接比（斜视平面
-// 每像素深度差本身就可能超过 2% → 邻居被误拒 → 只剩沿等深线的一维模糊 → 条纹）。
+// 2 遍 5×5 深度感知双边模糊压噪（AoRenderer 的 blur 趟）。
+// 同面判定（模糊的深度权）= 1/z 屏幕仿射预测残差（SSR 升采样同款）：
+//   1/z 在任何平面上对屏幕坐标仿射 ⇒ 平面 rel≈0；跨深度壁垒 rel 大 → 硬拒。
+// 不能拿 |zq−zC| 直接比（斜视平面每像素深度差本身可 >2% → 同面邻居被误拒 →
+// 一维模糊 → 条纹），也不能用线性深度外推（透视下线性深度不是仿射的）。
 //
 // ⚠️ ShaderManager 不支持 chunk 拼装（见 shader_manager.h），所以三种算法的 FS
 //    各自是完整源码；公共段（LinearDepth / ViewPosFromDepth / FetchViewPos /
@@ -403,6 +404,7 @@ void main() {
     float stepPx = radiusPx / float(kSteps + 1);
     float noise = Hash12(vec2(ip));
     // 逐像素步进抖动：打破离散采样格点与像素网格对齐产生的周期性条纹。
+    // 逐像素步进抖动：打破离散采样格点与像素网格对齐产生的周期性条纹。
     float stepJitter = Hash12(vec2(ip) + vec2(17.0, 31.0));
     ivec2 ts = textureSize(uDepth, 0);
 
@@ -486,18 +488,42 @@ float LinearDepth(float d) {
     return (2.0 * uNear * uFar) / denom;
 }
 
+// 视距 z → w = 1/z（透视下 w 对屏幕坐标是仿射的：平面预测残差恒 ≈ 0）。
+// 背景（深度 1.0）无有效 w，valid=false。
+float WAt(ivec2 p, ivec2 ts, out bool valid) {
+    p = clamp(p, ivec2(0), ts - ivec2(1));
+    float d = texelFetch(uDepth, p, 0).r;
+    valid = d < 0.99999;
+    return valid ? 1.0 / max(LinearDepth(d), 1.0e-4) : 0.0;
+}
+
+// 同面判定阈值（与 SSR 升采样同源思路，只是硬阈收紧）：
+//   rel = |w_q − w_pred| / |w_pred|
+// 同平面（含掠射）的 w 仿射 ⇒ rel ~ 1e-4；跨深度壁垒（另一个 box / 剪影）≫ 1%。
+const float kDepthSoftLo = 0.002;
+const float kDepthHardHi = 0.010;
+
 void main() {
     ivec2 ip = ivec2(gl_FragCoord.xy);
     ivec2 ts = textureSize(uAo, 0);
     float aoC = texelFetch(uAo, ip, 0).r;
-    float zC = LinearDepth(texelFetch(uDepth, ip, 0).r);
-    // 中心像素的局部分数深度梯度（用于平面预测残差）。
-    float zL = LinearDepth(texelFetch(uDepth, clamp(ip - ivec2(1, 0), ivec2(0), ts - ivec2(1)), 0).r);
-    float zR = LinearDepth(texelFetch(uDepth, clamp(ip + ivec2(1, 0), ivec2(0), ts - ivec2(1)), 0).r);
-    float zD = LinearDepth(texelFetch(uDepth, clamp(ip - ivec2(0, 1), ivec2(0), ts - ivec2(1)), 0).r);
-    float zU = LinearDepth(texelFetch(uDepth, clamp(ip + ivec2(0, 1), ivec2(0), ts - ivec2(1)), 0).r);
-    float gx = 0.5 * (zR - zL);
-    float gy = 0.5 * (zU - zD);
+    float dC = texelFetch(uDepth, ip, 0).r;
+    if (dC >= 0.99999) {
+        FragColor = vec4(aoC, 0.0, 0.0, 1.0);   // 背景：不参与模糊
+        return;
+    }
+    float wC = 1.0 / max(LinearDepth(dC), 1.0e-4);
+
+    // w 的屏幕梯度：两侧都有效用中心差分（平面仿射 ⇒ 精确）；单侧失效（背景/越界）
+    // 退回另一侧单边差分；都无效则 0（不退化成“全拒”）。
+    bool vr, vl, vu, vd;
+    float wR = WAt(ip + ivec2(1, 0), ts, vr);
+    float wL = WAt(ip - ivec2(1, 0), ts, vl);
+    float wU = WAt(ip + ivec2(0, 1), ts, vu);
+    float wD = WAt(ip - ivec2(0, 1), ts, vd);
+    float gx = (vr && vl) ? 0.5 * (wR - wL) : (vr ? (wR - wC) : (vl ? (wC - wL) : 0.0));
+    float gy = (vu && vd) ? 0.5 * (wU - wD) : (vu ? (wU - wC) : (vd ? (wC - wD) : 0.0));
+
     float sum = aoC;
     float wsum = 1.0;
     for (int dy = -2; dy <= 2; ++dy) {
@@ -509,14 +535,19 @@ void main() {
             if (q.x < 0 || q.y < 0 || q.x >= ts.x || q.y >= ts.y) {
                 continue;
             }
-            float zq = LinearDepth(texelFetch(uDepth, q, 0).r);
-            // 平面预测残差：按中心像素的深度梯度外推邻居深度再比残差。
-            // 不能直接比 |zq - zC|：斜视平面上每像素深度差本身就可能 >2%，
-            // 会把同表面的邻居当跨物体拒掉（→ 只剩沿等深线的一维模糊 → 条纹）。
-            float zPred = zC + gx * float(dx) + gy * float(dy);
-            float rel = abs(zq - zPred) / max(zC, 1.0e-3);
-            float w = exp(-float(dx * dx + dy * dy) / 4.0);
-            w *= exp(-rel / 0.02);
+            bool vq;
+            float wq = WAt(q, ts, vq);
+            if (!vq) {
+                continue;
+            }
+            float wPred = wC + gx * float(dx) + gy * float(dy);
+            float rel = abs(wq - wPred) / max(abs(wPred), 1.0e-9);
+            // 同面权重：rel <= lo 全权、>= hi 归零（硬拒，杜绝跨深度壁垒串色）。
+            float wv = 1.0 - smoothstep(kDepthSoftLo, kDepthHardHi, rel);
+            if (wv <= 0.0) {
+                continue;
+            }
+            float w = exp(-float(dx * dx + dy * dy) / 4.0) * wv;
             sum += texelFetch(uAo, q, 0).r * w;
             wsum += w;
         }
