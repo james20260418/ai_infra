@@ -16,8 +16,8 @@
 // ⑤ **DrawQuery 归还调用方 GL 状态**（`DrawQueryRestoresCallerGlState`）：
 //    FBO / active texture / 用到的 0、2 号单元绑定必须原样；P8 review 抓到的纹理泄漏与
 //    "先建目标再存状态"都在同一条链路上。
-// ⑥ **roughness_to_lod = 0 永远锐利**（`ZeroRoughToLodKeepsQuerySharp`）：
-//    0 不能被写成"除一个极小值再夹到 rough_max"（方向正好反了）。
+// ⑥ **query rough 恒为材质粗糙度 0**（`QueryRoughIsMaterialZero`）：
+//    SSR 接口的 rough 语义是材质粗糙度；水皮是光滑水面 ⇒ query rough 必须恒 0。
 //
 // 负向验证（提交前实测过）：
 //   · 把 query 的 depth 写成"欧氏 t 原样"⇒ ① 红；
@@ -25,7 +25,7 @@
 //   · 把 `if (ssr.a > 0)` 去掉、直接 mix ⇒ ③ 红（NaN 传播）；
 //   · 把钳位函数改成直接 `return N` ⇒ ④ 红（on.first > 0）；
 //   · 把 DrawQuery 的恢复段删掉 ⇒ ⑤ 红；
-//   · 把 rough 算式换回 `lod / max(x, 1e-6)` ⇒ ⑥ 红。
+//   · 把 query rough 恢复成法线差分估算 ⇒ ⑥ 红。
 //
 // 合成输入：不需要场景/物体 —— 水皮的输入只有「相机 + 平面 + 场景深度」，
 // SSR 的输入只有「L/A 两张屏幕图」，两者都能直接造出来。
@@ -597,10 +597,9 @@ TEST(WaterSsrGpu, DrawQueryRestoresCallerGlState) {
     f.TearDown();
 }
 
-// ⑥ roughness_to_lod = 0 的语义是"永远锐利"（SsrConfig 字段注释）：
-//    query 的 rough 必须恒 0，而不是"除一个极小值再夹到上限"（方向正好反了）。
-//    负向验证：把 shader 里的三元式换回 `lod / max(x,1e-6)` ⇒ 本测试红。
-TEST(WaterSsrGpu, ZeroRoughToLodKeepsQuerySharp) {
+// ⑥ SSR 接口的 rough 语义 = 材质粗糙度；水皮是光滑水面 ⇒ query rough 必须恒 0。
+//    （旧实现用 dFdx(法线) 估屏幕空间差分 rough；会把已解析波的像素间变化误当粗糙度。）
+TEST(WaterSsrGpu, QueryRoughIsMaterialZero) {
     Fixture f;
     f.SetUp();
     WaterSkinV2Renderer::Inputs in = f.BaseInputs();
@@ -615,34 +614,24 @@ TEST(WaterSsrGpu, ZeroRoughToLodKeepsQuerySharp) {
     waves.waves[2] = jpov::WaterWave{-0.7f, 0.7f, 0.8f, 0.15f, 2.2f};
     in.waves = &waves;
 
-    const auto max_rough = [&](float slope) {
-        WaterSsrQueryTuning tuning;
-        tuning.roughness_to_lod = slope;
-        f.v2.Begin(kWidth, kHeight);
-        f.v2.DrawQuery(in, tuning);
-        glBindFramebuffer(GL_FRAMEBUFFER, 0);
-        const std::vector<float> rgh = ReadRgba(f.v2.query().rough_tex);
-        float m = 0.0f;
-        int n = 0;
-        for (int py = 0; py < kHeight; ++py) {
-            for (int px = 0; px < kWidth; ++px) {
-                const size_t i = (static_cast<size_t>(py) * kWidth + px) * 4;
-                m = std::max(m, rgh[i + 3]);
-                if (rgh[i + 3] > 0.01f) {
-                    ++n;
-                }
-            }
+    WaterSsrQueryTuning tuning;
+    f.v2.Begin(kWidth, kHeight);
+    f.v2.DrawQuery(in, tuning);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    const std::vector<float> rgh = ReadRgba(f.v2.query().rough_tex);
+    float m = 0.0f;
+    for (size_t i = 0; i < rgh.size(); i += 4) {
+        m = std::max(m, rgh[i + 3]);
+    }
+    EXPECT_EQ(m, 0.0f) << "query rough 必须恒为水皮材质粗糙度 0";
+    const std::vector<float> nrm = ReadRgba(f.v2.query().normal_tex);
+    int valid = 0;
+    for (size_t i = 0; i < nrm.size(); i += 4) {
+        if (nrm[i + 3] >= 0.25f) {
+            ++valid;
         }
-        return std::pair<float, int>{m, n};
-    };
-
-    const std::pair<float, int> zero = max_rough(0.0f);
-    EXPECT_EQ(zero.first, 0.0f) << "roughness_to_lod=0 时 rough 必须恒 0（旧式会夹到 0.35）";
-    EXPECT_EQ(zero.second, 0);
-
-    const std::pair<float, int> normal = max_rough(8.0f);
-    EXPECT_GT(normal.first, 0.01f) << "有波浪时 rough 必须非 0（否则本测试测不出东西）";
-    EXPECT_GT(normal.second, 10);
+    }
+    EXPECT_GT(valid, 100) << "查询像素太少；本测试测不到东西";
     f.TearDown();
 }
 

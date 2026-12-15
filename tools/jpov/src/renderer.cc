@@ -2475,8 +2475,6 @@ void Renderer::Render(const RenderCommandList& cmds,
                                    "水面退回纯天光探针";
                         } else {
                             WaterSsrQueryTuning query_tuning;
-                            query_tuning.resolution_scale = cmds.water->ssr.resolution_scale;
-                            query_tuning.roughness_to_lod = cmds.water->ssr.roughness_to_lod;
                             query_tuning.normal_truncate_main_px =
                                 cmds.water->ssr_normal_truncate_main_px;
                             query_tuning.normal_truncate_detail_px =

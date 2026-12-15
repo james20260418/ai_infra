@@ -931,8 +931,8 @@ struct SsrConfig {
 // 没有逐像素材质）。共用一个实例会变成"调水皮把地板搞坏"。
 //
 // 与实心不同的几处（都体现在下面的默认值里）：
-//   · roughness_cutoff = 1：水面的粗糙度已经按**像素内法线方差**逐像素算好（见水皮 query
-//     pass），再按阈值跳过射线等于把远处整片倒影扔掉；
+//   · roughness_cutoff = 1：水皮 query rough 恒 0（材质粗糙度，见水皮 query pass），
+//     不会触发阈值跳过；保留 1 表示不按阈值跳过射线（否则远处整片倒影被扔掉）；
 //   · max_distance_m / max_ray_pixels 更宽松：水面上能看到的反射都很远（岸/船）；
 //   · 遮丑滤波器默认开（补洞/离群；小波关）：水面的 SSR 也是屏幕空间，1px 缝/毛刺同样要压。
 // 明确**不设**的字段：ao / backface_* / debug_coverage 只由实心 `SsrComposite` 解释，
