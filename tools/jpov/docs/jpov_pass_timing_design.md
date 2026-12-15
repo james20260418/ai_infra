@@ -36,7 +36,7 @@
 | 4 | `object3d` | 有 `object3d` / 调试图元 | **实心 ③**（常规 object3d + primitives3d） |
 | 5 | `skeleton` | 有 `skinned_mesh` | **实心 ④**（蒙皮） |
 | 6 | `ssr_opaque` | `cmds.ssr.enabled` | **实心 ⑤**（实心 SSR） |
-| 7 | `ao` | `cmds.ao.enabled` | 后处理（SSAO / HBAO / GTAO） |
+| 7 | `ao` | `cmds.ao.enabled` | 后处理（GTAO 高精度 + 同面降噪，可半分辨率） |
 | 8 | `particle` | 有粒子 | 透明（画进 WBO） |
 | 9 | `strip` | 有条带批 | 透明（**独立统计**） |
 | 10 | `water_skin` | `cmds.water.skin` | 透明（V1/V2；**含水皮 SSR**，见 §5） |

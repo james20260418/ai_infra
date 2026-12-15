@@ -5,11 +5,14 @@
 // 场景 = skylight viewer 标定场布局（三方块 + 灰地面 + 桌子/橡树 + 蓝人）+
 //        巨大倒 L 遮挡体（顶盖 + 后墙）挡住太阳 ⇒ 只剩单色 ambient。
 //
-// 交互：右键 drag 转视角 / 滚轮 zoom / 方向键 5° 步进；底部面板两个开关：
-//       AO 总开关、同面双边降噪开关。
+// 交互：右键 drag 转视角 / 滚轮 zoom / 方向键 5° 步进；底部面板三个开关：
+//       AO 总开关、同面双边降噪开关、半分辨率开关。
 //
-// headless 拍摄（--capture-ao <out_dir>）：固定机位，出三张：
-//   ao_off / ao_gtao_high（降噪开）/ ao_gtao_high_noblur（降噪关）
+// headless 拍摄（--capture-ao <out_dir>）：固定机位，出四张：
+//   ao_off
+//   ao_gtao_halfres          半分辨率 + 降噪（默认配置）
+//   ao_gtao_halfres_noblur   半分辨率，降噪关
+//   ao_gtao_fullres          全分辨率 + 降噪（对照）
 //
 // 编译运行：
 //   bazel run //tools/jpov:jpov_dark_side_viewer
@@ -59,13 +62,15 @@ void InstallModels(jpov_dark_side::DarkSideApp& app) {
         return target_h / h;
     };
 
+    constexpr float kTableHeight = 0.75f;
+    constexpr float kOakHeight = 6.0f;
     jpov::GltfObject table = load(kTableModelPath);
-    const float table_scale = scale_to_height(table, 0.75f);
+    const float table_scale = scale_to_height(table, kTableHeight);
     app.AddModel(std::move(table), /*center*/ {-2.6f, 0.0f, -0.4f},
                  /*up*/ {0, 1, 0}, /*front*/ {1, 0, 0}, table_scale);
 
     jpov::GltfObject oak = load(kOakModelPath);
-    const float oak_scale = scale_to_height(oak, 6.0f);
+    const float oak_scale = scale_to_height(oak, kOakHeight);
     app.AddModel(std::move(oak), /*center*/ {3.2f, 0.0f, -0.6f},
                  /*up*/ {0, 1, 0}, /*front*/ {-1, 0, 0}, oak_scale);
 }
@@ -120,13 +125,17 @@ void InstallPerson(jpov_dark_side::DarkSideApp& app) {
 // 默认机位：从标定场左前方斜看（避开创开右侧的橡树遮挡方块）；略俯视。
 jpov_viewer::ViewConfig DefaultDarkSideView() {
     jpov_viewer::ViewConfig v = jpov_viewer::DefaultView();
-    v.phi   = 0.12;                              // ~7° 俯视（压低机位多看顶盖/墙）
-    v.theta = -3.14159265358979323846 / 4.0;     // -45° 方位（−X/+Z 侧）
-    v.R     = 10.0;
+    constexpr double kPi = 3.14159265358979323846;
+    constexpr float kPhi = 0.12f;          // ~7° 俯视（压低机位多看顶盖/墙）
+    constexpr double kTheta = -kPi / 4.0;  // -45° 方位（−X/+Z 侧）
+    constexpr float kRadius = 10.0f;
+    v.phi   = kPhi;
+    v.theta = kTheta;
+    v.R     = kRadius;
     return v;
 }
 
-// headless 拍摄：AO 关 / GTAO 高精度（降噪开 / 关）。
+// headless 拍摄：AO 关 / 半分辨率（降噪开、关）/ 全分辨率（降噪开）。
 int RunCaptureAo(const std::string& out_dir) {
     JPOV::Config cfg;
     cfg.title = "JPOV — dark_side viewer（headless capture）";
@@ -163,12 +172,16 @@ int RunCaptureAo(const std::string& out_dir) {
     app.SetAoEnabled(false);
     shoot("ao_off");
 
-    // GTAO 高精度：降噪开 / 关对照。
+    // 默认配置：半分辨率 + 降噪；再拍降噪关、全分辨率+降噪作对照。
     app.SetAoEnabled(true);
+    app.SetAoHalfRes(true);
     app.SetAoBlur(true);
-    shoot("ao_gtao_high");
+    shoot("ao_gtao_halfres");
     app.SetAoBlur(false);
-    shoot("ao_gtao_high_noblur");
+    shoot("ao_gtao_halfres_noblur");
+    app.SetAoHalfRes(false);
+    app.SetAoBlur(true);
+    shoot("ao_gtao_fullres");
 
     app.Finalize();
     return 0;
@@ -177,9 +190,11 @@ int RunCaptureAo(const std::string& out_dir) {
 
 // 成本对标（headless）：同一场景/分辨率下量各 AO 配置的 pass 耗时，并与 SSR 对比。
 // 用法：--bench-ao <out_dir>
-//   SSR 配置：地面标记 ssr_reflector + env_specular + SSR，分辨率 scale=0.5（N=2）
-//   与 scale=1.0（N=1）各一组；AO 各组 blur on/off。
-// 输出：每帧重新跑一次；每档跑 50 帧让 pass-timing 的 EMA(α=0.1) 收敛后打一行。
+//   AO 档：半分辨率（降噪开/关）、全分辨率（降噪开）。
+//   SSR 档：地面标记 ssr_reflector + env_specular + SSR，分辨率 scale=0.5（N=2）
+//           与 scale=1.0（N=1）；注意 kSsrOpaque 只含 SSR 自身 pass，env cubemap
+//           探针在 sky 桶里（完整装置 = 两者之和）。
+// 输出：每帧重新跑一次；每档跑 kFrames 帧让 pass-timing 的 EMA(α=0.1) 收敛后打一行。
 int RunBenchAo(const std::string& out_dir) {
     JPOV::Config cfg;
     cfg.title = "JPOV — dark_side viewer（bench）";
@@ -228,13 +243,19 @@ int RunBenchAo(const std::string& out_dir) {
     report("ao_off");
 
     app.SetAoEnabled(true);
+    app.SetAoHalfRes(true);
     app.SetAoBlur(true);
     run(kFrames);
-    report("gtao_high_blur");
+    report("gtao_halfres_blur");
 
     app.SetAoBlur(false);
     run(kFrames);
-    report("gtao_high_noblur");
+    report("gtao_halfres_noblur");
+
+    app.SetAoHalfRes(false);
+    app.SetAoBlur(true);
+    run(kFrames);
+    report("gtao_fullres_blur");
 
     app.SetAoEnabled(false);
     app.bench_ssr_enabled_ = true;

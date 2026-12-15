@@ -4,12 +4,13 @@
 //        倒 L 遮挡体（巨大顶盖 + 后墙，挡住太阳），见 dark_side_scene.h。
 // 光照 = SkyCommand 推导的主平行光 + **单色** ambient（明确不用三色；三色梯度会
 //        把「AO 压暗」和「环境方向性明暗」混在一起，没法判读 AO）。
-// AO   = 固定 GTAO 高精度（8 slices × 12 steps/侧）+ 同面双边降噪，界面只暴露
-//        两个开关：AO 总开关、降噪开关（见 AoConfig）。
+// AO   = 固定 GTAO 高精度（8 slices × 12 steps/侧）+ 同面双边降噪 + 半分辨率，
+//        界面三个开关：AO 总开关、降噪开关、半分辨率开关（见 AoConfig）。
 //
 // 交互面板（单列）：
 //   0 AO 开关（GTAO 高精度 + 同面降噪）
 //   1 AO 降噪（同面双边，开关）
+//   2 AO 半分辨率（2×2 块，开关）
 //
 // 视角变换沿用 model viewer / skylight viewer 的 ViewConfig（右键拖拽/滚轮缩放 +
 // 方向键 5° 步进）。
@@ -28,6 +29,12 @@
 #include "tools/jpov/interface/ui.h"
 
 namespace jpov_dark_side {
+
+// 查看器固定参数（场景/机位）。
+inline constexpr float kAmbientBoost = 2.5f;   // 单色 ambient 提亮（仅查看器）
+inline constexpr float kCameraFovDeg = 60.0f;
+inline constexpr float kCameraNear = 0.05f;
+inline constexpr float kCameraFar = 3000.0f;
 
 using jpov_viewer::kViewerWidth;
 using jpov_viewer::kViewerHeight;
@@ -78,12 +85,12 @@ public:
     jpov_viewer::ArrowKeyState key_turn_;
     jpov_skylight::SkyDegrees deg_;
 
-    // ── AO 配置（固定 GTAO 高精度 + 同面双边降噪）──
-    // （AoConfig 自身默认 enabled=false 是为了渲染器零回归；查看器手动默认开。）
+    // ── AO 配置（固定 GTAO 高精度 + 同面双边降噪 + 半分辨率）──
+    // （AoConfig 自身默认 enabled=false 是为了渲染器零回归；查看器手动默认开；
+    //   blur / half_res 用 AoConfig 默认值 true。）
     jpov::AoConfig ao_ = []() {
         jpov::AoConfig c;
         c.enabled = true;
-        c.blur = true;
         return c;
     }();
 
@@ -98,6 +105,7 @@ public:
     // headless 拍摄用显式旋钮（不走 UI）。
     void SetAoEnabled(bool on) { ao_.enabled = on; }
     void SetAoBlur(bool b) { ao_.blur = b; }
+    void SetAoHalfRes(bool b) { ao_.half_res = b; }
 
     void InstallTextMeasure() {
         dark_ui_.SetTextMeasure(&DarkSideApp::AppTextWidth, this);
@@ -150,19 +158,19 @@ public:
         cmds->camera.position = rel;
         cmds->camera.target = {0.0f, 0.0f, 0.0f};
         cmds->camera.up = {0.0f, 1.0f, 0.0f};
-        cmds->camera.fov = 60.0f;
-        cmds->camera.near = 0.05f;
-        cmds->camera.far = 3000.0f;
+        cmds->camera.fov = kCameraFovDeg;
+        cmds->camera.near = kCameraNear;
+        cmds->camera.far = kCameraFar;
 
         // 天光 + 光照：由自由度推导；ambient **强制单色**（tricolor=false）。
         const jpov_skylight::SkyLighting nl = jpov_skylight::MakeSkyLighting(deg_, false);
         cmds->sky = nl.sky;
         cmds->sun = nl.dir_light;      // 太阳被倒 L 挡住（只剩 ambient）
         // 单色 ambient：本场景直射光被倒 L 全挡掉 ⇒ 画面只剩 ambient（原始亮度
-        // 很暗）。查看器把 ambient 强度 ×2.5 抬到一个能看清 AO 暗部的范围
-        // （纯查看器提亮：颜色仍是单色、不改天空/曝光；AO 系数图不受影响）。
+        // 很暗）。查看器把 ambient 强度 ×kAmbientBoost 抬到一个能看清 AO 暗部的
+        // 范围（纯查看器提亮：颜色仍是单色、不改天空/曝光）。
         jpov::AmbientLight ambient = nl.ambient;
-        ambient.intensity *= 2.5f;
+        ambient.intensity *= kAmbientBoost;
         cmds->ambient = ambient;
         cmds->tone_mapping = true;
 
@@ -225,7 +233,7 @@ private:
                                      /*text=*/text ? text : "", font_size);
     }
 
-    // 单列面板：AO 总开关 + 降噪开关。行数固定 2。
+    // 单列面板：AO 总开关 + 降噪开关 + 半分辨率开关。行数固定 3。
     void DrawPanel(const jpov::InputSnapshot& input) {
         const float w = static_cast<float>(kViewerWidth);
         const float h = static_cast<float>(kViewerHeight);
@@ -239,7 +247,7 @@ private:
         const float kRowH = 24.0f;
         const float kSpacing = 5.0f;
         const float kBottom = 16.0f;
-        const int kRows = 2;
+        const int kRows = 3;
         const float top = h - kBottom
                         - (static_cast<float>(kRows) * kRowH
                            + static_cast<float>(kRows - 1) * kSpacing);
@@ -258,6 +266,8 @@ private:
         }
         // 行 1：同面双边降噪开关。
         dark_ui_.Checkbox("AO 降噪（同面双边 5-tap）", &ao_.blur, row(1));
+        // 行 2：半分辨率开关（GTAO 1/2×1/2 + 同面双边升采样）。
+        dark_ui_.Checkbox("AO 半分辨率（2×2 块）", &ao_.half_res, row(2));
     }
 
     jpov::Ui dark_ui_;

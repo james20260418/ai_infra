@@ -1,7 +1,7 @@
 load("@rules_cc//cc:defs.bzl", "cc_library")
 
-# AoRenderer — 屏幕空间环境遮蔽（SSAO / HBAO / GTAO）后处理 pass。
-# 三种算法 shader + 深度感知模糊 + 合成，自包含在本目录。
+# AoRenderer — 屏幕空间环境遮蔽（固定 GTAO 高精度 + 同面双边降噪）后处理 pass。
+# GTAO（可半分辨率）+ 同面升采样 + 同面双边模糊 + 合成，自包含在本目录。
 cc_library(
     name = "ao_renderer",
     srcs = ["ao_renderer.cc"],

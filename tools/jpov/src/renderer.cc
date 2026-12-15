@@ -2247,7 +2247,7 @@ void Renderer::Render(const RenderCommandList& cmds,
             }
         }
 
-        // ---- AO（GTAO 高精度 + 同面降噪）：不透明 3D + SSR 之后、透明层/雾之前 ----
+        // ---- AO（GTAO 高精度 + 同面降噪 + 可选半分辨率）：不透明 3D + SSR 之后、透明层/雾之前 ----
         // 从 MRT#1 场景深度算 AO，再把 HDR 颜色副本 × AO 写回颜色纹理（颜色纹理
         // 同时被读会形成反馈环 ⇒ 先 blit 到 bgcopy，与 SSR 合成同一套做法）。
         if (cmds.ao.has_value() && cmds.ao->enabled) {

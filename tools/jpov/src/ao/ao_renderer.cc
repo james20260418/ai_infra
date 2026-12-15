@@ -67,6 +67,8 @@ void AoRenderer::Init(ShaderManager* shader_mgr) {
     shader_mgr_ = shader_mgr;
     prog_gtao_ = shader_mgr_->GetOrCreate(
         "ao_gtao", {kAoFullscreenVs, kAoGtaoFs, {}});
+    prog_upsample_ = shader_mgr_->GetOrCreate(
+        "ao_upsample", {kAoFullscreenVs, kAoUpsampleFs, {}});
     prog_blur_ = shader_mgr_->GetOrCreate(
         "ao_blur", {kAoFullscreenVs, kAoBlurFs, {}});
     prog_composite_ = shader_mgr_->GetOrCreate(
@@ -91,6 +93,14 @@ void AoRenderer::DestroyTargets() {
         glDeleteTextures(1, &blur_tex_);
         blur_tex_ = 0;
     }
+    if (half_fbo_) {
+        glDeleteFramebuffers(1, &half_fbo_);
+        half_fbo_ = 0;
+    }
+    if (half_tex_) {
+        glDeleteTextures(1, &half_tex_);
+        half_tex_ = 0;
+    }
     w_ = 0;
     h_ = 0;
 }
@@ -108,6 +118,7 @@ void AoRenderer::EnsureTargets(int w, int h) {
     DestroyTargets();
     MakeR16Target(&ao_fbo_, &ao_tex_, w, h);
     MakeR16Target(&blur_fbo_, &blur_tex_, w, h);
+    MakeR16Target(&half_fbo_, &half_tex_, (w + 1) / 2, (h + 1) / 2);
     w_ = w;
     h_ = h;
 }
@@ -145,22 +156,51 @@ void AoRenderer::Render(const AoPassInputs& in, unsigned int dst_fbo) {
 
     const GLenum draw_one[1] = {GL_COLOR_ATTACHMENT0};
 
-    // ── 1) GTAO 高精度（8 slices × 12 steps/侧）→ ao_tex_ ──
-    glBindFramebuffer(GL_FRAMEBUFFER, ao_fbo_);
-    glViewport(0, 0, in.width, in.height);
-    glDrawBuffers(1, draw_one);
-    glUseProgram(prog_gtao_);
-    glUniform1i(shader_mgr_->GetUniform(prog_gtao_, "uDepth"), kTexUnitAoInput0);
-    glUniform2f(shader_mgr_->GetUniform(prog_gtao_, "uRes"),
-                static_cast<float>(in.width), static_cast<float>(in.height));
-    glUniform1f(shader_mgr_->GetUniform(prog_gtao_, "uNear"), in.near_plane);
-    glUniform1f(shader_mgr_->GetUniform(prog_gtao_, "uFar"), in.far_plane);
-    glUniform1f(shader_mgr_->GetUniform(prog_gtao_, "uTanHalf"), in.tan_half_fov_y);
-    glUniform1f(shader_mgr_->GetUniform(prog_gtao_, "uAspect"), in.aspect);
-    glUniform1f(shader_mgr_->GetUniform(prog_gtao_, "uRadius"), kAoRadiusM);
-    glActiveTexture(GL_TEXTURE0 + kTexUnitAoInput0);
-    glBindTexture(GL_TEXTURE_2D, in.depth_tex);
-    glDrawArrays(GL_TRIANGLES, 0, 3);
+    // ── 1) GTAO 高精度（8 slices × 12 steps/侧）→ AO 纹理 ──
+    // half_res：半分辨率（viewpoint 一半，每片元算 2×2 全分方块）→ 同面双边升采样
+    // 写回全分辨率 ao_tex_；否则直接全分辨率写 ao_tex_。
+    auto gtao_pass = [&](unsigned int dst_fbo, int vw, int vh, int half_res) {
+        glBindFramebuffer(GL_FRAMEBUFFER, dst_fbo);
+        glViewport(0, 0, vw, vh);
+        glDrawBuffers(1, draw_one);
+        glUseProgram(prog_gtao_);
+        glUniform1i(shader_mgr_->GetUniform(prog_gtao_, "uDepth"), kTexUnitAoInput0);
+        glUniform2f(shader_mgr_->GetUniform(prog_gtao_, "uRes"),
+                    static_cast<float>(in.width), static_cast<float>(in.height));
+        glUniform1f(shader_mgr_->GetUniform(prog_gtao_, "uNear"), in.near_plane);
+        glUniform1f(shader_mgr_->GetUniform(prog_gtao_, "uFar"), in.far_plane);
+        glUniform1f(shader_mgr_->GetUniform(prog_gtao_, "uTanHalf"), in.tan_half_fov_y);
+        glUniform1f(shader_mgr_->GetUniform(prog_gtao_, "uAspect"), in.aspect);
+        glUniform1f(shader_mgr_->GetUniform(prog_gtao_, "uRadius"), kAoRadiusM);
+        glUniform1i(shader_mgr_->GetUniform(prog_gtao_, "uHalfRes"), half_res);
+        glActiveTexture(GL_TEXTURE0 + kTexUnitAoInput0);
+        glBindTexture(GL_TEXTURE_2D, in.depth_tex);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+    };
+    if (in.cfg.half_res) {
+        const int hw = (in.width + 1) / 2;
+        const int hh = (in.height + 1) / 2;
+        gtao_pass(half_fbo_, hw, hh, /*half_res=*/1);
+
+        glBindFramebuffer(GL_FRAMEBUFFER, ao_fbo_);
+        glViewport(0, 0, in.width, in.height);
+        glDrawBuffers(1, draw_one);
+        glUseProgram(prog_upsample_);
+        glUniform1i(shader_mgr_->GetUniform(prog_upsample_, "uAo"), kTexUnitAoInput0);
+        glUniform1i(shader_mgr_->GetUniform(prog_upsample_, "uDepth"), kTexUnitAoInput1);
+        glUniform1f(shader_mgr_->GetUniform(prog_upsample_, "uNear"), in.near_plane);
+        glUniform1f(shader_mgr_->GetUniform(prog_upsample_, "uFar"), in.far_plane);
+        glUniform1f(shader_mgr_->GetUniform(prog_upsample_, "uTanHalf"),
+                    in.tan_half_fov_y);
+        glUniform1f(shader_mgr_->GetUniform(prog_upsample_, "uAspect"), in.aspect);
+        glActiveTexture(GL_TEXTURE0 + kTexUnitAoInput0);
+        glBindTexture(GL_TEXTURE_2D, half_tex_);
+        glActiveTexture(GL_TEXTURE0 + kTexUnitAoInput1);
+        glBindTexture(GL_TEXTURE_2D, in.depth_tex);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+    } else {
+        gtao_pass(ao_fbo_, in.width, in.height, /*half_res=*/0);
+    }
 
     // ── 2) 可选同面双边模糊（可分离 5-tap：H → V 各一遍，ao/blur ping-pong）──
     // 同面判定见 ao_shader.h 的 kAoBlurFs 注释（w=1/z 仿射残差 + 法线夹角 + 硬拒）。

@@ -14,11 +14,10 @@
 #   output/jpov_dark_side_viewer/jpov_dark_side_viewer
 # Windows（真卡）：把整个 output/jpov_dark_side_viewer/ 目录拷过去，双击 exe。
 #
-# headless 拍摄（AO 对比，关闭后处理模糊）：
+# headless 拍摄（AO 三档对照）：
 #   output/jpov_dark_side_viewer/jpov_dark_side_viewer --capture-ao <out_dir>
-#   → ao_off.png
-#     ao_gtao_raw.png / ao_gtao_high.png + *_map
-#     ao_hbao_raw.png / ao_hbao_high.png + *_map
+#   → ao_off.png / ao_gtao_halfres.png / ao_gtao_halfres_noblur.png /
+#     ao_gtao_fullres.png
 # =============================================================================
 
 set -euo pipefail
@@ -80,8 +79,9 @@ echo ""
 echo "🧪 用法："
 echo "   交互窗口（需 DISPLAY/WSLg）："
 echo "       $OUTPUT_DIR/jpov_dark_side_viewer"
-echo "   headless 拍摄（AO 三算法对比）："
+echo "   headless 拍摄（AO 对照 / 成本对标）："
 echo "       $OUTPUT_DIR/jpov_dark_side_viewer --capture-ao <out_dir>"
+echo "       $OUTPUT_DIR/jpov_dark_side_viewer --bench-ao <out_dir>"
 echo ""
-echo "   面板：AO 算法（关 / SSAO / HBAO / GTAO）+ 半径 / 强度 / 降噪 / AO 灰度调试图。"
+echo "   面板：AO 开/关 + 同面双边降噪开关 + 半分辨率开关。"
 echo "   视角：右键 drag 转动、滚轮 zoom、方向键 5° 步进。"

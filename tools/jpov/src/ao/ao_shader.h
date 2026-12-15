@@ -11,8 +11,11 @@
 //   N：视空间法线，经点乘 V 翻转保证朝向相机（dot(N, V) >= 0；注意不能只判
 //      N.z —— 俯视/仰机位下水平面（顶盖底面/地面）的合法朝向法线 z 可正可负）。
 //
-// 噪声：每像素白噪声（Hash12）做切片相位抖动 + 步进抖动；由后续 2 遍可分离 5-tap
-// 同面双边模糊压噪（AoRenderer 的 blur 趟，开关 = AoConfig::blur）。
+// 降噪/分辨率：每像素白噪声（Hash12）做切片相位抖动 + 步进抖动；由后续 2 遍可分离
+// 5-tap 同面双边模糊压噪（AoRenderer 的 blur 趟，开关 = AoConfig::blur）。
+// 可选半分辨率（AoConfig::half_res）：GTAO 写到 1/2×1/2 目标，每片元代表 2×2 全分
+// 方块（取左上像素的深度/法线/采样原点，fetch 数 ÷4），再用 kAoUpsampleFs 按同款
+// 同面判定双边 4-tap 升回全分辨率（之后照常走可选 blur）。
 // 同面判定（模糊的深度权）= 1/z 屏幕仿射预测残差（梯度由法线解析推导）：
 //   1/z 在任何平面上对屏幕坐标仿射 ⇒ 平面 rel≈0；跨深度壁垒 rel 大 → 硬拒。
 // 不能拿 |zq−zC| 直接比（斜视平面每像素深度差本身可 >2% → 同面邻居被误拒 →
@@ -54,10 +57,12 @@ uniform float uFar;
 uniform float uTanHalf;
 uniform float uAspect;
 uniform float uRadius;      // 世界空间采样半径（米）
+uniform int   uHalfRes;     // 1 = 半分辨率输出：本片元代表 2×2 全分辨率方块
 out vec4 FragColor;
 
 const int kSlices = 8;      // 切片数（XeGTAO 默认 3、Filament 4；这里取高精度）
-const int kSteps  = 12;     // 每侧步数（192 fetch/px）
+const int kSteps  = 12;     // 每侧步数（全分辨率 8×12×2 = 192 fetch/px；半分辨率 ÷4）
+const float kBgDepth = 0.99999;  // 深度值 ≥ 它 = 远平面/背景（MRT#1 约定）
 
 float LinearDepth(float d) {
     float ndc = 2.0 * d - 1.0;
@@ -116,8 +121,11 @@ const float kPi = 3.14159265358979323846;
 
 void main() {
     ivec2 ip = ivec2(gl_FragCoord.xy);
+    if (uHalfRes != 0) {
+        ip *= 2;   // 半分辨率：每个片元算 2×2 方块左上角像素（深度/法线/采样都用全分辨率）
+    }
     float d = texelFetch(uDepth, ip, 0).r;
-    if (d >= 0.99999) {
+    if (d >= kBgDepth) {
         FragColor = vec4(1.0, 0.0, 0.0, 1.0);
         return;
     }
@@ -160,7 +168,7 @@ void main() {
             ivec2 sp2 = ivec2(floor(vec2(ip) + 0.5 + off));
             if (sp2.x >= 0 && sp2.y >= 0 && sp2.x < ts.x && sp2.y < ts.y) {
                 float sd = texelFetch(uDepth, sp2, 0).r;
-                if (sd < 0.99999) {
+                if (sd < kBgDepth) {
                     vec3 S = ViewPosFromDepth((vec2(sp2) + 0.5) / uRes, sd);
                     vec3 delta = S - P;
                     float dist = length(delta);
@@ -173,7 +181,7 @@ void main() {
             ivec2 sp1 = ivec2(floor(vec2(ip) + 0.5 - off));
             if (sp1.x >= 0 && sp1.y >= 0 && sp1.x < ts.x && sp1.y < ts.y) {
                 float sd = texelFetch(uDepth, sp1, 0).r;
-                if (sd < 0.99999) {
+                if (sd < kBgDepth) {
                     vec3 S = ViewPosFromDepth((vec2(sp1) + 0.5) / uRes, sd);
                     vec3 delta = S - P;
                     float dist = length(delta);
@@ -224,6 +232,10 @@ uniform float uAspect;    // width/height
 uniform vec2  uDir;       // (1,0) 水平遍 / (0,1) 垂直遍
 out vec4 FragColor;
 
+const float kBgDepth = 0.99999;
+const float kRelTol = 0.002;      // 软权尺度：rel 等于它时权重约减半
+const float kRelHardCut = 0.02;   // rel 超过它：跨深度壁垒，硬拒
+
 float LinearDepth(float d) {
     float ndc = 2.0 * d - 1.0;
     float denom = (uFar + uNear) - ndc * (uFar - uNear);
@@ -235,7 +247,7 @@ float LinearDepth(float d) {
 
 vec3 ViewPosAt(ivec2 p, ivec2 ts, out bool ok) {
     ivec2 c = clamp(p, ivec2(0), ts - ivec2(1));
-    ok = (texelFetch(uDepth, c, 0).r < 0.99999);
+    ok = (texelFetch(uDepth, c, 0).r < kBgDepth);
     float dist = LinearDepth(texelFetch(uDepth, c, 0).r);
     vec2 ndc = (vec2(c) + 0.5) / vec2(ts) * 2.0 - 1.0;
     return vec3(ndc.x * uAspect * uTanHalf * dist,
@@ -274,19 +286,16 @@ vec3 NormalAt(ivec2 p, ivec2 ts) {
 float WAt(ivec2 p, ivec2 ts, out bool ok) {
     ivec2 c = clamp(p, ivec2(0), ts - ivec2(1));
     float d = texelFetch(uDepth, c, 0).r;
-    ok = d < 0.99999;
+    ok = d < kBgDepth;
     return ok ? 1.0 / max(LinearDepth(d), 1.0e-4) : 0.0;
 }
-
-const float kRelTol = 0.002;      // 软权尺度：rel 等于它时权重约减半
-const float kRelHardCut = 0.02;   // rel 超过它：跨深度壁垒，硬拒
 
 void main() {
     ivec2 ip = ivec2(gl_FragCoord.xy);
     ivec2 ts = textureSize(uAo, 0);
     float aoC = texelFetch(uAo, ip, 0).r;
     float dC = texelFetch(uDepth, ip, 0).r;
-    if (dC >= 0.99999) {
+    if (dC >= kBgDepth) {
         FragColor = vec4(aoC, 0.0, 0.0, 1.0);   // 背景不参与模糊
         return;
     }
@@ -342,6 +351,141 @@ void main() {
         }
         sum += texelFetch(uAo, q, 0).r * w;
         wsum += w;
+    }
+    FragColor = vec4(sum / wsum, 0.0, 0.0, 1.0);
+}
+)glsl";
+
+// ── 半分辨率 AO 升采样（同面判定双边 4-tap）──
+//
+// 半分辨率 GTAO 每个低分辨率 texel 只算 2×2 全分辨率方块的左上角像素（= 2*low），
+// 这里用和 blur 同款的同面判定（解析法线梯度预测 1/z + 法线夹角 + 硬拒）做 4-tap
+// 双边插值升回全分辨率。低分 texel 的 wq 取它计算时的那个代表像素（2*low）。
+static const char* kAoUpsampleFs = R"glsl(
+#version 330 core
+in vec2 vUV;
+uniform sampler2D uAo;      // 半分辨率 AO
+uniform sampler2D uDepth;   // 全分辨率深度
+uniform float uNear;
+uniform float uFar;
+uniform float uTanHalf;
+uniform float uAspect;
+out vec4 FragColor;
+
+const float kBgDepth = 0.99999;
+const float kRelTol = 0.002;
+const float kRelHardCut = 0.02;
+
+float LinearDepth(float d) {
+    float ndc = 2.0 * d - 1.0;
+    float denom = (uFar + uNear) - ndc * (uFar - uNear);
+    if (!(abs(denom) > 1.0e-6)) {
+        return max(uNear, 1.0e-4);
+    }
+    return (2.0 * uNear * uFar) / denom;
+}
+vec3 ViewPosAt(ivec2 p, ivec2 ts, out bool ok) {
+    ivec2 c = clamp(p, ivec2(0), ts - ivec2(1));
+    ok = (texelFetch(uDepth, c, 0).r < kBgDepth);
+    float dist = LinearDepth(texelFetch(uDepth, c, 0).r);
+    vec2 ndc = (vec2(c) + 0.5) / vec2(ts) * 2.0 - 1.0;
+    return vec3(ndc.x * uAspect * uTanHalf * dist,
+                ndc.y * uTanHalf * dist,
+                -dist);
+}
+vec3 NormalAt(ivec2 p, ivec2 ts) {
+    bool okc;
+    vec3 P = ViewPosAt(p, ts, okc);
+    if (!okc) {
+        return vec3(0.0, 0.0, 1.0);
+    }
+    bool okl, okr, oku, okd;
+    vec3 Pl = ViewPosAt(p - ivec2(1, 0), ts, okl);
+    vec3 Pr = ViewPosAt(p + ivec2(1, 0), ts, okr);
+    vec3 Pu = ViewPosAt(p + ivec2(0, 1), ts, oku);
+    vec3 Pd = ViewPosAt(p - ivec2(0, 1), ts, okd);
+    vec3 dx = (okr && (!okl || length(Pr - P) < length(Pl - P))) ? (Pr - P) : (P - Pl);
+    vec3 dy = (oku && (!okd || length(Pu - P) < length(Pd - P))) ? (Pu - P) : (P - Pd);
+    vec3 n = cross(dx, dy);
+    float len = length(n);
+    vec3 V = normalize(-P);
+    if (len < 1.0e-12) {
+        return V;
+    }
+    n /= len;
+    if (dot(n, V) < 0.0) {
+        n = -n;
+    }
+    return n;
+}
+float WAt(ivec2 p, ivec2 ts, out bool ok) {
+    ivec2 c = clamp(p, ivec2(0), ts - ivec2(1));
+    float d = texelFetch(uDepth, c, 0).r;
+    ok = d < kBgDepth;
+    return ok ? 1.0 / max(LinearDepth(d), 1.0e-4) : 0.0;
+}
+void main() {
+    ivec2 ip = ivec2(gl_FragCoord.xy);
+    ivec2 ts = textureSize(uDepth, 0);
+    ivec2 hts = textureSize(uAo, 0);
+    float dC = texelFetch(uDepth, ip, 0).r;
+    if (dC >= kBgDepth) {
+        FragColor = vec4(1.0, 0.0, 0.0, 1.0);
+        return;
+    }
+    float wC = 1.0 / max(LinearDepth(dC), 1.0e-4);
+    vec3 nC = NormalAt(ip, ts);
+    vec2 ndc = (vec2(ip) + 0.5) / vec2(ts) * 2.0 - 1.0;
+    vec3 dirv = vec3(ndc.x * uAspect * uTanHalf, ndc.y * uTanHalf, -1.0);
+    float nd = dot(nC, dirv);
+    nd = (nd >= 0.0 ? 1.0 : -1.0) * max(abs(nd), 1.0e-4);
+    float gx = (uAspect * uTanHalf * nC.x) * wC / nd * (2.0 / float(ts.x));
+    float gy = (uTanHalf * nC.y) * wC / nd * (2.0 / float(ts.y));
+
+    // 本全分辨率像素中心在低分辨率 texel 索引坐标里的位置。
+    vec2 lp = (vec2(ip) + 0.5) * 0.5 - 0.5;
+    ivec2 i0 = ivec2(floor(lp));
+    vec2 f = lp - vec2(i0);
+
+    float sum = 0.0;
+    float wsum = 0.0;
+    for (int oy = 0; oy < 2; ++oy) {
+        for (int ox = 0; ox < 2; ++ox) {
+            int ix = i0.x + ox;
+            int iy = i0.y + oy;
+            if (ix < 0 || iy < 0 || ix >= hts.x || iy >= hts.y) {
+                continue;
+            }
+            float bw = (ox == 0 ? 1.0 - f.x : f.x) * (oy == 0 ? 1.0 - f.y : f.y);
+            // 低分 texel 的代表像素 = 2*low（GTAO 半分辨率趟算的就是它）。
+            ivec2 fp = ivec2(ix, iy) * 2;
+            bool vq;
+            float wq = WAt(fp, ts, vq);
+            if (!vq) {
+                continue;
+            }
+            float dx = 2.0 * float(ix) - float(ip.x);
+            float dy = 2.0 * float(iy) - float(ip.y);
+            float wPred = wC + gx * dx + gy * dy;
+            float rel = abs(wq - wPred) / max(abs(wPred), 1.0e-9);
+            if (rel > kRelHardCut) {
+                continue;
+            }
+            float wr = 1.0 / (rel + kRelTol);
+            float wn = clamp(dot(nC, NormalAt(fp, ts)), 0.0, 1.0);
+            float w = bw * wr * wn;
+            if (w <= 0.0) {
+                continue;
+            }
+            sum += texelFetch(uAo, ivec2(ix, iy), 0).r * w;
+            wsum += w;
+        }
+    }
+    if (wsum <= 0.0) {
+        // 兜底：没有通过同面判定的候选 → 取最近的半分辨率 texel。
+        ivec2 q = clamp(ivec2(floor(lp + 0.5)), ivec2(0), hts - ivec2(1));
+        FragColor = vec4(texelFetch(uAo, q, 0).r, 0.0, 0.0, 1.0);
+        return;
     }
     FragColor = vec4(sum / wsum, 0.0, 0.0, 1.0);
 }

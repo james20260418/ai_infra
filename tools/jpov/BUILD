@@ -256,7 +256,7 @@ cc_binary(
     ],
 )
 
-# dark_side viewer（2026-12-15）：一般光源照不到的场景下对比 SSAO / HBAO / GTAO。
+# dark_side viewer（2026-12-15）：一般光源照不到的场景下检验 GTAO 高精度 + 同面降噪。
 # 场景 = skylight 标定场布局 + 巨大倒 L 遮挡体（顶盖 + 后墙）挡住太阳；ambient 单色。
 cc_library(
     name = "dark_side_scene",
