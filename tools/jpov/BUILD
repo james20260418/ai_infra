@@ -787,3 +787,31 @@ cc_library(
     visibility = ["//tools/jpov:__subpackages__"],
     deps = ["//tools/jpov/include/jpov:jpov"],
 )
+
+# 天球 equirect 交互查看器（本地验收云图几何/畸变；非正式产品 PR）
+cc_binary(
+    name = "jpov_equirect_viewer",
+    srcs = ["demo/jpov_equirect_viewer.cc"],
+    deps = [
+        "//tools/jpov/include/jpov:jpov",
+        "//third_party/stb:stb_image",
+    ],
+    target_compatible_with = [
+        "@platforms//os:linux",
+        "@platforms//cpu:x86_64",
+    ],
+)
+
+cc_binary(
+    name = "jpov_equirect_viewer.exe",
+    srcs = ["demo/jpov_equirect_viewer.cc"],
+    deps = [
+        "//tools/jpov/include/jpov:jpov",
+        "//third_party/stb:stb_image",
+    ],
+    linkopts = ["-mwindows"],
+    target_compatible_with = [
+        "@platforms//os:windows",
+        "@platforms//cpu:x86_64",
+    ],
+)
