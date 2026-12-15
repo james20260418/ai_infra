@@ -454,6 +454,15 @@ void WaterSkinV2Renderer::DrawQuery(const Inputs& in, const WaterSsrQueryTuning&
                 tuning.clamp_normal_above_horizon ? 1 : 0);
     glUniform1i(shader_mgr_->GetUniform(prog_query_, "uSsrUnderwater"),
                 tuning.underwater ? 1 : 0);
+    // 水下 SSR 的 query 法线**必须去掉细节波**（2026-12-15）：
+    // 细节波 λ 0.3–8 m、等陡度 kA=0.07（总 RMS 坡度 ~0.40）是给着色侧的粗糙度/碎光用的；
+    // 水下抬头看水面时表面像素足迹很小（~0.02 m），按表面足迹的 T 截断几乎截不到它们，
+    // 而单条 SSR 射线会被每个细节波掰开 2·kA·f_px ≈ 87 px ⇒ 倒影逐帧剧烈抖动。
+    // 直接把 query 的细节波计数置 0（只留主波），与水上「细节波不进 SSR 射线」同口径。
+    // 只覆盖本 program 的 uniform；water 着色趟的细节波不受影响。
+    if (tuning.underwater) {
+        glUniform1i(shader_mgr_->GetUniform(prog_query_, "uWaveDetailCount"), 0);
+    }
 
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, in.scene_depth_tex);

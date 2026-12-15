@@ -1036,10 +1036,12 @@ void ShadeBelowV2(WaterSurfaceV2 s, out WaterShadeV2 o) {
     vec3 sum_c = vec3(0.0);
     float sum_a = 0.0;
     // SSR 反射图逐像素只取一次（S 个样本共用同一像素的反射辐亮度/覆盖率）：
-    // 水下支路没有按样本位移的横向拉丝，采样点恒为像素中心。
+    // 水下支路没有按样本位移的横向拉丝，采样点恒为像素中心。采样用与水上相同的
+    // 覆盖率加权双线性（预乘 lerp）—— 装置是在半分辨率上 march 再升采样的，
+    // texelFetch 最近邻会把升采样后的 1px 结构重新硬采样出来。
     vec4 ssr = vec4(0.0);
     if (uSsrOn != 0) {
-        ssr = texelFetch(uSsrReflection, ivec2(gl_FragCoord.xy), 0);
+        ssr = SsrSampleWeighted(gl_FragCoord.xy);
     }
     for (int i = 0; i < kMaxSkinSamples; ++i) {
         if (i >= S) {

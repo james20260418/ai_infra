@@ -318,6 +318,16 @@ d_i     = f_px·(R_i − R_trunc)·û / (R_trunc·F̂)         // 全分辨率�
 - `renderer.cc`：`cmds.water->ssr.enabled` 不再排除 `cam_underwater`；debug 的 streak 纹理
   仍只在水上挂。
 
+**水下 query 法线必须去掉细节波（2026-12-15 修抖动）**：
+水下近垂直看水面时表面像素足迹很小（~0.02 m），按表面足迹的 `T` 截断（3T~8T px）
+几乎截不到细节波（λ∈[0.3,8] m、等陡度 kA=0.07、总 RMS 坡度 ~0.40）。单个细节波就能把
+单条 SSR 反射方向掰开 `2·kA·f_px ≈ 87 px`，于是倒影逐帧被撕成碎斑。修法：
+`WaterSkinV2Renderer::DrawQuery` 在 `tuning.underwater` 时把 query program 的
+`uWaveDetailCount` 置 0（只留主波）；着色趟的细节波不受影响（仍参与 F/碎光）。
+同组机位的 SSR 差分时间抖动（1/60 s 连续帧）从 0.547 降到 0.149，覆盖率从
+0.138M 碎斑像素收敛到 0.030M（一个连贯的箱形反射）。另把水下着色趟的 SSR 采样从
+`texelFetch` 改为与水上相同的 `SsrSampleWeighted`（覆盖率加权双线性）。
+
 **已知缺口（不是 bug）**：
 1. **反射路径没有介质衰减**：SSR 取的是不透明 pass 的辐亮度，且装置不输出命中距离，
    无法施加 `exp(−σt·t_hit)`。目标越远，倒影相对物理值越亮。

@@ -65,7 +65,9 @@ struct WaterSsrQueryTuning {
     // 同口径；水下：R.y ≤ −sin1°，镜像方向——见 ClampNormalBelowSurface）。
     // 关掉 = 逐字用中心法线（A/B 用）。
     bool clamp_normal_above_horizon = true;
-    // 1 = 相机在水下（query 采用镜像钳位方向）。
+    // 1 = 相机在水下：query 采用镜像钳位方向，并**去掉细节波**（0.3–8 m 的细节波
+    // 等陡度 kA=0.07，在近垂直水下视角里会把单条 SSR 射线打散成 87px 级抖动；
+    // 这条判据没法用表面像素足迹的 T 截断表达，见 DrawQuery）。
     bool underwater = false;
 
 };

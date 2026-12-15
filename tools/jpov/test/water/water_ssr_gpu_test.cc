@@ -1,4 +1,4 @@
-// JPOV 水皮 SSR 的 GPU 测试 —— 锁九件事
+// JPOV 水皮 SSR 的 GPU 测试 —— 锁十件事
 //
 // ① **query 趟的 depth 口径**（`QueryDepthMatchesAnalyticPlane`）：
 //    平水面 + 已知机位 ⇒ 窗口深度必须等于解析射线∩平面再投影的值。
@@ -23,6 +23,8 @@
 //    水上 R.y ≥ +sin1°，水下沉到 R.y ≤ −sin1°（镜像）。
 // ⑨ **水下 SSR 只替换 C、不碰 α；A=0 逐字节等于深海积分**
 //    （`UnderwaterSsrReplacesDeepSeaAndZeroCoverageIsIdentity`）。
+// ⑩ **水下 query 法线排除细节波**（`UnderwaterQueryExcludesDetailWaves`）：
+//    细节波（等陡度 0.07）只会把单条 SSR 射线掰散 ⇒ 逐帧抖动；水下必须只留主波。
 //
 // 负向验证（提交前实测过）：
 //   · 把 query 的 depth 写成"欧氏 t 原样"⇒ ① 红；
@@ -1040,6 +1042,78 @@ TEST(WaterSsrGpu, UnderwaterSsrReplacesDeepSeaAndZeroCoverageIsIdentity) {
 
     glDeleteTextures(1, &zero_tex);
     glDeleteTextures(1, &mag_tex);
+    f.TearDown();
+}
+
+// ⑩ 水下 query 法线必须去掉细节波（2026-12-15 修「水下 SSR 倒影剧烈抖动」）：
+//    细节波 λ∈[0.3,8] m、等陡度 kA=0.07（总 RMS 坡度 ~0.40），水下近垂直看水面时
+//    表面像素足迹很小（~0.02 m）⇒ 按表面足迹的 T 截断截不到它们；单条 SSR 射线被
+//    每个细节波掰开 2·kA·f_px ≈ 87 px ⇒ 倒影逐帧抖动。判据：同一组「弱主波 + 强细节波」
+//    下，underwater=true 的 query 法线偏离平面法线 < 1e-3；underwater=false 时必须明显
+//    偏离（否则本测试测不出东西）。
+TEST(WaterSsrGpu, UnderwaterQueryExcludesDetailWaves) {
+    Fixture f;
+    f.SetUp();
+    WaterSkinV2Renderer::Inputs in = f.BaseInputs();
+    in.camera.position = Vec3f{0.0f, -2.0f, 0.0f};
+    in.camera.target = Vec3f{0.0f, 0.2f, -5.0f};
+    jpov::WaterWaves waves;
+    waves.v2 = true;
+    waves.enabled = true;
+    waves.num_waves = 1;
+    // 主波近乎平面（高度/坡度都可忽略）：把法线变化的来源隔离到细节波。
+    waves.waves[0] = jpov::WaterWave{1.0f, 0.0f, 100.0f, 0.001f, 0.0f};
+    waves.num_detail_waves = 4;
+    const float kDetailLam[4] = {0.5f, 0.8f, 1.2f, 2.0f};
+    const float kDetailDirX[4] = {1.0f, 0.0f, 0.6f, -0.8f};
+    const float kDetailDirZ[4] = {0.0f, 1.0f, 0.8f, 0.6f};
+    for (int i = 0; i < 4; ++i) {
+        const float lam = kDetailLam[i];
+        const float steep = 0.07f;   // 与 BuildWater 的细节波等陡度一致
+        const float amp = steep * lam / 6.28318530717958647692f;
+        waves.detail_waves[i] =
+            jpov::WaterWave{kDetailDirX[i], kDetailDirZ[i], lam, amp, 0.3f * i};
+    }
+    in.waves = &waves;
+    in.wave_time_s = 0.0f;
+
+    const CamBasis b = MakeCamBasis(in.camera);
+    // 平面世界法线 (0,1,0) 在视空间（side / upv / −fwd）的坐标。
+    const Vec3f flat_view{b.side.y(), b.upv.y(), -b.fwd.y()};
+    const auto mean_dev = [&](bool underwater) {
+        WaterSsrQueryTuning tuning;
+        tuning.underwater = underwater;
+        tuning.clamp_normal_above_horizon = false;   // 隔离：只测细节波是否被排除
+        f.v2.Begin(kWidth, kHeight);
+        f.v2.DrawQuery(in, tuning);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        const std::vector<float> nrm = ReadRgba(f.v2.query().normal_tex);
+        double sum = 0.0;
+        int n = 0;
+        for (int py = 0; py < kHeight; ++py) {
+            for (int px = 0; px < kWidth; ++px) {
+                const size_t i = (static_cast<size_t>(py) * kWidth + px) * 4;
+                if (nrm[i + 3] < 0.5f) {
+                    continue;
+                }
+                const double dx = nrm[i + 0] - flat_view.x();
+                const double dy = nrm[i + 1] - flat_view.y();
+                const double dz = nrm[i + 2] - flat_view.z();
+                sum += std::sqrt(dx * dx + dy * dy + dz * dz);
+                ++n;
+            }
+        }
+        return std::pair<double, int>{sum / std::max(n, 1), n};
+    };
+
+    const std::pair<double, int> off = mean_dev(/*underwater=*/false);
+    EXPECT_GT(off.second, 100) << "查询像素太少（机位/波浪参数不对）";
+    EXPECT_GT(off.first, 0.02)
+        << "underwater=false 时细节波必须让 query 法线明显偏离平面（否则测不出东西）";
+    const std::pair<double, int> on = mean_dev(/*underwater=*/true);
+    EXPECT_LT(on.first, 1.0e-3)
+        << "underwater=true 时 query 法线应只剩主波（细节波被排除），实际平均偏离 "
+        << on.first;
     f.TearDown();
 }
 
