@@ -524,6 +524,12 @@ float SsrHitConfidence(SsrRay ray, float s) {
     return a;
 }
 
+// 由屏幕像素连续坐标 + w=1/z 还原视空间位置（相机在原点；世界距离 = 视空间距离）。
+vec3 SsrViewPosAt(vec2 px_pos, float w) {
+    vec2 ndc = (px_pos / uRes) * 2.0 - 1.0;
+    return vec3(ndc.x * uAspect * uTanHalf, ndc.y * uTanHalf, -1.0) * (1.0 / w);
+}
+
 layout(location = 0) out vec4 FragRadiance;
 layout(location = 1) out uint FragType;
 // R8UI，位置 3（位置 2 留给 SSR_DEBUG 的 hit_s）：bit0 = 本次命中是**背面命中**。
@@ -532,6 +538,9 @@ layout(location = 3) out uint FragBackface;
 // RG32F，位置 4（2026-12-01）：命中点 Q 的连续屏幕 uv；无命中写 (-1,-1)。
 // 只有 SSR hint 细化（"喷雾"）读它：拿 2×2 邻域的 Q 当候选窗口的中心。
 layout(location = 4) out vec2 FragHitUV;
+// R32F：命中点 Q 到反射点 P 的世界空间距离（米；view 空间旋转保长）；未命中写 0。
+// 水皮用它算水下反射路径 Q→P 的介质衰减：exp(-(sigma_a+sigma_s)*|PQ|)。
+layout(location = 5) out float FragHitDist;
 #ifdef SSR_DEBUG
 layout(location = 2) out float FragHitS;    // 像素弧长；无命中 = uSentinel
 #endif
@@ -554,6 +563,7 @@ void main() {
     float a_out = 0.0;
     float hit_s = uSentinel;
     vec2 hit_uv_out = vec2(-1.0);
+    float hit_dist_out = 0.0;
 
     bool have_hit = best < uSentinel * 0.5;
     // 背面命中（2026-11-13）：march 把 s 编成 s + kSsrBackfaceBias 写出来（见 kSsrMarchFs）。
@@ -582,6 +592,18 @@ void main() {
             // A 的三个淡出（预算 / P 贴边 / Q 贴边）在这一行定稿：s 就是 P→Q 的像素距离。
             a_out = SsrHitConfidence(ray, s);
 
+            // P→Q 的世界空间长度（P = 本像素的 query 水面点；Q = 命中点）。
+            // 复用下面掠射淡出需要的 Pv/Qv，避免重复重建。
+            float w_hit = SsrWAt(ray, s);
+            float w_p = texelFetch(uQueryW, mir, 0).r;
+            vec3 Pv = vec3(0.0);
+            vec3 Qv = vec3(0.0);
+            if (w_hit > 0.0 && w_p > 0.0) {
+                Pv = SsrViewPosAt(vec2(mir) + 0.5, w_p);
+                Qv = SsrViewPosAt(pos, w_hit);
+                hit_dist_out = length(Qv - Pv);
+            }
+
             // ── 掠射淡出（2026-11-13）──
             // kappa = cos(θ_m)/cos(θ_p)：镜像视图看 Q 有多正 vs 主视图看 Q 有多掠射
             // （代码是 cm/max(cp)，与上一行同序；此前注释写反了，2026-11-13 修正）。
@@ -589,31 +611,20 @@ void main() {
             // **只动 A**：颜色/命中/距离都不变，所以下游（滤波/融合）逻辑不受影响。
             if (uGrazingFadeEnd > uGrazingFadeStart) {
                 ivec2 hcell = clamp(ivec2(pos), ivec2(0), ivec2(uRes) - 1);
-                float w_hit = SsrWAt(ray, s);
                 vec3 nq = SsrNormalOf(texelFetch(uSrcNormal, hcell, 0));
-                if (w_hit > 0.0 && dot(nq, nq) > 0.5) {
-                    float d_hit = 1.0 / w_hit;
-                    vec2 ndc_h = pos / uRes * 2.0 - 1.0;
-                    vec3 Qv = vec3(ndc_h.x * uAspect * uTanHalf, ndc_h.y * uTanHalf, -1.0) * d_hit;
-                    // 反射体像素的视空间位置与法线（P 就是本像素）
-                    float w_p = texelFetch(uQueryW, mir, 0).r;
-                    if (w_p > 0.0) {
-                        vec3 np = SsrNormalOf(texelFetch(uQueryNormal, mir, 0));
-                        vec2 uv_p = (vec2(mir) + 0.5) / uRes;
-                        vec2 ndc_p = uv_p * 2.0 - 1.0;
-                        vec3 Pv = vec3(ndc_p.x * uAspect * uTanHalf, ndc_p.y * uTanHalf, -1.0) / w_p;
-                        // 眼睛对反射平面的镜像位置（相机在原点）
-                        vec3 eye_m = 2.0 * dot(np, Pv) * np;
-                        vec3 Vp = normalize(Qv);
-                        vec3 Vm = normalize(Qv - eye_m);
-                        float cp = abs(dot(nq, Vp));
-                        float cm = abs(dot(nq, Vm));
-                        // kappa = 镜像视图的前缩 / 主视图的前缩。>1 表示"镜像里看得更大，
-                        // 但屏幕里只存了一条缝" ⇒ 需要凭空放大。（cp→0 时发散，正是最坏情形。）
-                        float kappa = cm / max(cp, 1.0e-3);
-                        // 乘上去（不是赋值）：上面三个淡出已经写进 a_out 了。
-                        a_out *= 1.0 - smoothstep(uGrazingFadeStart, uGrazingFadeEnd, kappa);
-                    }
+                if (w_hit > 0.0 && w_p > 0.0 && dot(nq, nq) > 0.5) {
+                    vec3 np = SsrNormalOf(texelFetch(uQueryNormal, mir, 0));
+                    // 眼睛对反射平面的镜像位置（相机在原点）
+                    vec3 eye_m = 2.0 * dot(np, Pv) * np;
+                    vec3 Vp = normalize(Qv);
+                    vec3 Vm = normalize(Qv - eye_m);
+                    float cp = abs(dot(nq, Vp));
+                    float cm = abs(dot(nq, Vm));
+                    // kappa = 镜像视图的前缩 / 主视图的前缩。>1 表示"镜像里看得更大，
+                    // 但屏幕里只存了一条缝" ⇒ 需要凭空放大。（cp→0 时发散，正是最坏情形。）
+                    float kappa = cm / max(cp, 1.0e-3);
+                    // 乘上去（不是赋值）：上面三个淡出已经写进 a_out 了。
+                    a_out *= 1.0 - smoothstep(uGrazingFadeStart, uGrazingFadeEnd, kappa);
                 }
             }
         } else {
@@ -634,6 +645,7 @@ void main() {
     // flag 与 type 同源（只有 kHit 才可能有背面语义）：不做任何"先写后改"的隐式约定。
     FragBackface = (type == 1u && is_backface) ? 1u : 0u;
     FragHitUV = hit_uv_out;
+    FragHitDist = hit_dist_out;
 #ifdef SSR_DEBUG
     FragHitS = hit_s;
 #endif

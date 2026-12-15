@@ -58,12 +58,16 @@ struct WaterSsrQueryTextures {
 struct WaterSsrQueryTuning {
     // 谱截断乘数（波长 < 3T~8T 像素的波**不进 query 法线**；0 = 该族不截断）。
     // 主波 / 细节波分开：截细节波只去噪，截主波会把水面反射"压平"。
-    // 这里的 0 是"不覆盖"的中性默认；产品默认由 WaterCommand 给（主波 0 / 细节波 1）。
+    // 这里的 0 是"不覆盖"的中性默认；产品默认由 WaterCommand 给（主波 1 / 细节波 1）。
     float normal_truncate_main_px = 0.0f;
     float normal_truncate_detail_px = 0.0f;
-    // 1 = 把 query 法线魔改到"反射方向 ≥ sin1°"（与着色趟 env 的钳位同口径）。
-    // 关掉 = 逐字用中心法线（A/B 用；关掉时会有 10%~20% 的射线指到水面以下）。
+    // 1 = 把 query 法线魔改到"反射方向不越过地平线"（水上：R.y ≥ sin1°，与着色趟 env
+    // 同口径；水下：R.y ≤ −sin1°，镜像方向——见 ClampNormalBelowSurface）。
+    // 关掉 = 逐字用中心法线（A/B 用）。
     bool clamp_normal_above_horizon = true;
+    // 1 = 相机在水下：query 采用镜像钳位方向（R.y ≤ −sin1°，见 ClampNormalBelowSurface）。
+    // 水下与水上共用同一份谱截断口径（主波 / 细节波都进 query，T 由 WaterCommand 给）。
+    bool underwater = false;
 
 };
 

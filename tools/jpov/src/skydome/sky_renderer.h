@@ -330,24 +330,12 @@ vec3 SkyBendDir(vec3 raw, out float gain) {
     }
     bool from_water = (uCamPos.y < uSkyBendLevelY);
 
-    // ── 法线：有波浪时取高度场在**平面交点处**的解析梯度 ──
-    // 位移对法线是一阶小量（真实交点与平面交点差 O(波高)），所以不需要精确求交，
-    // 省掉 12 次二分。与水皮那边的 N 只差 O(h·∂N)，窗缘一致性足够。
+    // ── 法线：有波浪时与水皮调同一个求交函数拿 N ──
+    // 不做“平面法线判 TIR 早退”：波浪法线能把 Snell 窗开到平面判据之外的低仰角
+    // （|raw.y| < 0.56 的像素仍可能透射天空），早退会返回未折射的 raw sky ⇒
+    // 透射天空出现硬接缝/底色错误（2026-12-15 红框实锤）。统一走下方的精确求交，
+    // 真 TIR 由矢量 Snell 的 sin2_t >= 1 分支返回 raw。
     vec3 N = vec3(0.0, 1.0, 0.0);
-    // 性能：明显全内反射的像素（水皮那边 α=1 会把天空整片盖掉）不需要精确法线——
-    // 先用平面法线判一次，确定超临界就直接返回，省掉 12 次二分。
-    // 只有窗缘附近（判据跨界的窄带）才走完整求交，避免"漏牙龈"那类两趟错位。
-    if (uSkyBendWaveOn != 0 && uWaveCount > 0) {
-        // 只在**明显**超临界时提前退出：留 15% 余量（临界 cos≈0.661 ⇒ 0.56），
-        // 否则「平面判 TIR、波浪法线判窗内」的那条窄带会拿到未折射的天空，
-        // 在水皮以 α=F 透出时形成一条缝（正是之前"漏牙龈"的同类问题）。
-        float cos_plane = clamp(abs(raw.y), 0.0, 1.0);
-        float eta_plane = (uCamPos.y < uSkyBendLevelY) ? uSkyBendIor : (1.0 / uSkyBendIor);
-        if (cos_plane < 0.56 &&
-            eta_plane * eta_plane * (1.0 - cos_plane * cos_plane) >= 1.0) {
-            return raw;   // 已确定 TIR：方向原样返回（会被水皮盖掉）
-        }
-    }
     if (uSkyBendWaveOn != 0 && uWaveCount > 0) {
         // ⚠️ 必须和水皮**调同一个求交函数**、拿到同一个 P/N。
         //    掠射时 t 对波高极敏感（Δt ≈ h/|rd.y|），用「平面交点处的梯度」近似时，

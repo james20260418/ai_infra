@@ -1,4 +1,4 @@
-// JPOV 水皮 SSR 的 GPU 测试 —— 锁六件事
+// JPOV 水皮 SSR 的 GPU 测试 —— 锁十一件事
 //
 // ① **query 趟的 depth 口径**（`QueryDepthMatchesAnalyticPlane`）：
 //    平水面 + 已知机位 ⇒ 窗口深度必须等于解析射线∩平面再投影的值。
@@ -18,6 +18,17 @@
 //    "先建目标再存状态"都在同一条链路上。
 // ⑥ **query rough 恒为材质粗糙度 0**（`QueryRoughIsMaterialZero`）：
 //    SSR 接口的 rough 语义是材质粗糙度；水皮是光滑水面 ⇒ query rough 必须恒 0。
+// ⑦ **横向拉丝**（`StreakPerSampleShiftsSsrLookupHorizontally`）：per-S 的采样位移/零回归。
+// ⑧ **水下 query 法线钳位方向**（`UnderwaterQueryNormalClampKeepsRayBelowSurface`）：
+//    水上 R.y ≥ +sin1°，水下沉到 R.y ≤ −sin1°（镜像）。
+// ⑨ **水下 SSR 只替换 C、不碰 α；A=0 逐字节等于深海积分**
+//    （`UnderwaterSsrReplacesDeepSeaAndZeroCoverageIsIdentity`）。
+// ⑩ **水下 query 与水上同配方（主波 + 细节波）**（`UnderwaterQueryIncludesDetailWaves`）：
+//    MVP 先按水上 SSR 配方走（去掉横向拉丝），谱截断 T = 1/1；
+//    必须保留细节波对 query 法线的影响，并与水上口径逐像素一致。
+// ⑪ **水下 SSR 按 PQ 距离衰减**（`UnderwaterSsrAttenuatesByHitDistance`）：
+//    打开 attenuation toggle 后，反射项 = L·T + S_deep·(1−T)，T=exp(-(σa+σs)·|PQ|)；
+//    PQ→∞ 时必须落回深海积分 S_deep（不能变黑），toggle off 回到未衰减结果。
 //
 // 负向验证（提交前实测过）：
 //   · 把 query 的 depth 写成"欧氏 t 原样"⇒ ① 红；
@@ -49,6 +60,7 @@
 
 #include "tools/jpov/include/jpov/jpov.h"
 #include "tools/jpov/src/shader_manager.h"
+#include "tools/jpov/src/water/water_medium_math.h"
 #include "tools/jpov/src/water/water_skin_v2_renderer.h"
 
 namespace {
@@ -146,6 +158,22 @@ unsigned int MakeConstantRgba(const float rgba[4]) {
         data[i + 3] = rgba[3];
     }
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, kWidth, kHeight, 0, GL_RGBA, GL_FLOAT,
+                 data.data());
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    return tex;
+}
+
+// 一整张恒值 R32F（SSR 距离图）。
+unsigned int MakeConstantR32(float value) {
+    unsigned int tex = 0;
+    glGenTextures(1, &tex);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    std::vector<float> data(static_cast<size_t>(kWidth) * kHeight, value);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_R32F, kWidth, kHeight, 0, GL_RED, GL_FLOAT,
                  data.data());
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
@@ -404,8 +432,10 @@ TEST(WaterSsrGpu, ZeroCoverageEqualsEnvOnly) {
     const float kNaN = std::numeric_limits<float>::quiet_NaN();
     const float zero_a[4] = {kNaN, kNaN, kNaN, 0.0f};
     const unsigned int zero_tex = MakeConstantRgba(zero_a);
+    const unsigned int dist_zero_tex = MakeConstantR32(0.0f);
     WaterSkinV2Renderer::Inputs in_zero = in;
     in_zero.ssr_reflection_tex = zero_tex;
+    in_zero.ssr_hit_dist_tex = dist_zero_tex;
     f.v2.Begin(kWidth, kHeight);
     f.v2.Draw(in_zero, /*sample_count=*/4);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -886,6 +916,289 @@ TEST(WaterSsrGpu, StreakPerSampleShiftsSsrLookupHorizontally) {
     }
 
     glDeleteTextures(1, &ramp);
+    f.TearDown();
+}
+
+
+// ⑧ 水下 query 法线的钳位方向：水上抬到地平线以上，水下沉到水面以下。
+//    开 ⇒ 每个被查询像素的反射方向 y ≤ −sin(1°)；关 ⇒ 一定存在高于它的像素。
+//    负向验证：把 underwater 分支换回 ClampNormalAboveHorizon ⇒ on 的违规像素 > 0（红）；
+//    把 underwater 一忽略（都走 below 分支的 no-clamp）⇒ off 仍然 > 0（不会误红）。
+TEST(WaterSsrGpu, UnderwaterQueryNormalClampKeepsRayBelowSurface) {
+    Fixture f;
+    f.SetUp();
+    WaterSkinV2Renderer::Inputs in = f.BaseInputs();
+    // 水下向上看（Rd.y > 0）；掠射的那些行反射方向接近水平，正好检验钳位方向。
+    in.camera.position = Vec3f{0.0f, -2.0f, 0.0f};
+    in.camera.target = Vec3f{0.0f, 0.2f, -5.0f};
+    jpov::WaterWaves waves;
+    waves.v2 = true;
+    waves.enabled = true;
+    waves.num_waves = 3;
+    waves.waves[0] = jpov::WaterWave{1.0f, 0.0f, 9.0f, 0.6f, 0.2f};
+    waves.waves[1] = jpov::WaterWave{0.4f, 0.9f, 5.0f, 0.35f, 1.4f};
+    waves.waves[2] = jpov::WaterWave{-0.7f, 0.7f, 3.0f, 0.2f, 2.2f};
+    in.waves = &waves;
+
+    const CamBasis b = MakeCamBasis(in.camera);
+    const float kSin1 = std::sin(1.0f * 3.14159265358979323846f / 180.0f);
+    const auto count_above = [&](bool clamp_on) {
+        WaterSsrQueryTuning tuning;
+        tuning.clamp_normal_above_horizon = clamp_on;
+        tuning.underwater = true;
+        f.v2.Begin(kWidth, kHeight);
+        f.v2.DrawQuery(in, tuning);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        const std::vector<float> nrm = ReadRgba(f.v2.query().normal_tex);
+        int above = 0;
+        int checked = 0;
+        for (int py = 0; py < kHeight; ++py) {
+            for (int px = 0; px < kWidth; ++px) {
+                const size_t i = (static_cast<size_t>(py) * kWidth + px) * 4;
+                if (nrm[i + 3] < 0.5f) {
+                    continue;
+                }
+                const Vec3f n{nrm[i] * b.side.x() + nrm[i + 1] * b.upv.x() - nrm[i + 2] * b.fwd.x(),
+                              nrm[i] * b.side.y() + nrm[i + 1] * b.upv.y() - nrm[i + 2] * b.fwd.y(),
+                              nrm[i] * b.side.z() + nrm[i + 1] * b.upv.z() - nrm[i + 2] * b.fwd.z()};
+                const Vec3f rd = b.RayAt(px, py);
+                const float dn = rd.x() * n.x() + rd.y() * n.y() + rd.z() * n.z();
+                const float ry = rd.y() - 2.0f * dn * n.y();
+                ++checked;
+                if (ry > -kSin1 + 2.0e-3f) {
+                    ++above;
+                }
+            }
+        }
+        return std::pair<int, int>{above, checked};
+    };
+
+    const std::pair<int, int> off = count_above(false);
+    EXPECT_GT(off.first, 0)
+        << "关掉钳位时必须存在反射方向高于水面以下的像素（否则本测试测不出东西）";
+    const std::pair<int, int> on = count_above(true);
+    EXPECT_GT(on.second, 100);
+    EXPECT_EQ(on.first, 0)
+        << "开钳位后水下反射方向的 y 必须 ≤ −sin1°，实际有 " << on.first << "/"
+        << on.second << " 个像素违反";
+    f.TearDown();
+}
+
+// ⑨ 水下着色：SSR 只替换「反射辐亮度」，不碰 α；A = 0 时逐字节等于纯深海积分。
+//    负向验证：把 below 的 mix 写成直接替换（不判 A）⇒ A=0+NaN 的用例变 NaN（红）；
+//    把 SSR 加在 S_deep 上（叠加而不是替换）⇒ 全遮盖红色总和增量对不上（方向仍可能过，
+//    但 A=0 逐字节那条仍要求分支正确）；把 α 也乘 A ⇒ alpha 不再逐字节相同（红）。
+TEST(WaterSsrGpu, UnderwaterSsrReplacesDeepSeaAndZeroCoverageIsIdentity) {
+    Fixture f;
+    f.SetUp();
+    WaterSkinV2Renderer::Inputs in = f.BaseInputs();
+    in.camera.position = Vec3f{0.0f, -2.0f, 0.0f};
+    in.camera.target = Vec3f{0.0f, 0.6f, -5.0f};
+    jpov::water::WaterMediumSample medium;
+    medium.level_y = in.level_y;
+    medium.ior = in.ior;
+    medium.sigma_a = {0.35f, 0.054f, 0.014f};
+    medium.sigma_s = {0.05f, 0.05f, 0.05f};
+    medium.phase_g = 0.35f;
+    medium.ambient = {0.45f, 0.55f, 0.70f};
+    medium.sun_color = {2.0f, 1.9f, 1.7f};
+    medium.sun_toward = {0.5f, 0.7071f, 0.5f};
+    medium.has_sun = true;
+    in.medium = &medium;
+
+    // 基线：没有 SSR（uSsrOn = 0）。
+    f.v2.Begin(kWidth, kHeight);
+    f.v2.Draw(in, /*sample_count=*/4);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    const std::vector<float> base = ReadRgba(f.v2.layer().accum_tex);
+
+    // A = 0 + NaN 的 L ⇒ 必须逐字节不变（L 的垃圾值不许污染 S_deep）。
+    const float kNaN = std::numeric_limits<float>::quiet_NaN();
+    const float zero_a[4] = {kNaN, kNaN, kNaN, 0.0f};
+    const unsigned int zero_tex = MakeConstantRgba(zero_a);
+    const unsigned int dist_zero_tex = MakeConstantR32(0.0f);
+    WaterSkinV2Renderer::Inputs in_zero = in;
+    in_zero.ssr_reflection_tex = zero_tex;
+    in_zero.ssr_hit_dist_tex = dist_zero_tex;
+    f.v2.Begin(kWidth, kHeight);
+    f.v2.Draw(in_zero, /*sample_count=*/4);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    const std::vector<float> got_zero = ReadRgba(f.v2.layer().accum_tex);
+    ASSERT_EQ(got_zero.size(), base.size());
+    size_t differing = 0;
+    for (size_t i = 0; i < got_zero.size(); ++i) {
+        if (got_zero[i] != base[i]) {
+            ++differing;
+        }
+    }
+    EXPECT_EQ(differing, 0u) << "水下 A=0 时必须逐字节等于纯深海积分";
+
+    // A = 1 + 品红的 L ⇒ 反射项被整条替换：红通道总和必须显著增加，α 必须逐字节不变。
+    const float magenta[4] = {4.0f, 0.0f, 4.0f, 1.0f};
+    const unsigned int mag_tex = MakeConstantRgba(magenta);
+    WaterSkinV2Renderer::Inputs in_full = in;
+    in_full.ssr_reflection_tex = mag_tex;
+    in_full.ssr_hit_dist_tex = dist_zero_tex;
+    f.v2.Begin(kWidth, kHeight);
+    f.v2.Draw(in_full, /*sample_count=*/4);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    const std::vector<float> got_full = ReadRgba(f.v2.layer().accum_tex);
+
+    double sum_r_base = 0.0;
+    double sum_r_full = 0.0;
+    double sum_b_full = 0.0;
+    double sum_g_full = 0.0;
+    double max_alpha_diff = 0.0;
+    for (size_t i = 0; i < base.size(); i += 4) {
+        sum_r_base += base[i + 0];
+        sum_r_full += got_full[i + 0];
+        sum_b_full += got_full[i + 2];
+        sum_g_full += got_full[i + 1];
+        max_alpha_diff = std::max(max_alpha_diff,
+                                  static_cast<double>(std::fabs(got_full[i + 3] - base[i + 3])));
+    }
+    EXPECT_GT(sum_r_full, sum_r_base + 100.0)
+        << "A=1 的品红 L 必须真正替换掉深海积分（红通道总和没有明显增加）";
+    // "替换"不是"叠加"：品红 L 的 G=0 ⇒ 替换后绿通道必须归零（叠加会把 S_deep 的绿留下来）。
+    EXPECT_LT(sum_g_full, 1.0e-3) << "A=1 且 L.G=0 时输出仍带绿通道 ⇒ 写成了相加而不是替换";
+    EXPECT_NEAR(sum_r_full, sum_b_full, 1.0e-3 * std::max(1.0, sum_r_full))
+        << "品红 L 的 R=B ⇒ 替换后输出 R/B 总和应相等";
+    EXPECT_LT(max_alpha_diff, 1.0e-5) << "SSR 只该改 C，不该改 α";
+
+    glDeleteTextures(1, &zero_tex);
+    glDeleteTextures(1, &mag_tex);
+    glDeleteTextures(1, &dist_zero_tex);
+    f.TearDown();
+}
+
+// ⑪ 水下 SSR 按 P→Q 距离做介质衰减：反射项 = L·T + S_deep·(1−T)，
+//    T = exp(-(σa+σs)·|PQ|)。PQ=0 ⇒ 未衰减；PQ 足够大 ⇒ 落回 S_deep（不能黑）。
+TEST(WaterSsrGpu, UnderwaterSsrAttenuatesByHitDistance) {
+    Fixture f;
+    f.SetUp();
+    WaterSkinV2Renderer::Inputs in = f.BaseInputs();
+    in.camera.position = Vec3f{0.0f, -2.0f, 0.0f};
+    in.camera.target = Vec3f{0.0f, 0.6f, -5.0f};
+    jpov::water::WaterMediumSample medium;
+    medium.level_y = in.level_y;
+    medium.ior = in.ior;
+    medium.sigma_a = {0.35f, 0.054f, 0.014f};
+    medium.sigma_s = {0.05f, 0.05f, 0.05f};
+    medium.phase_g = 0.35f;
+    medium.ambient = {0.45f, 0.55f, 0.70f};
+    medium.sun_color = {2.0f, 1.9f, 1.7f};
+    medium.sun_toward = {0.5f, 0.7071f, 0.5f};
+    medium.has_sun = true;
+    in.medium = &medium;
+
+    const float magenta[4] = {4.0f, 0.0f, 4.0f, 1.0f};
+    const unsigned int mag_tex = MakeConstantRgba(magenta);
+    const unsigned int dist_zero = MakeConstantR32(0.0f);
+    const unsigned int dist_near = MakeConstantR32(2.0f);
+    const unsigned int dist_far = MakeConstantR32(1.0e4f);
+    const auto draw_sum_r = [&](bool ssr_on, unsigned int dist) {
+        WaterSkinV2Renderer::Inputs cur = in;
+        if (ssr_on) {
+            cur.ssr_reflection_tex = mag_tex;
+            cur.ssr_hit_dist_tex = dist;
+        }
+        f.v2.Begin(kWidth, kHeight);
+        f.v2.Draw(cur, /*sample_count=*/4);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        const std::vector<float> got = ReadRgba(f.v2.layer().accum_tex);
+        double sum_r = 0.0;
+        for (size_t i = 0; i < got.size(); i += 4) {
+            sum_r += got[i + 0];
+        }
+        return sum_r;
+    };
+    const double sum_r_deep = draw_sum_r(/*ssr_on=*/false, 0);
+    const double sum_r_zero = draw_sum_r(/*ssr_on=*/true, dist_zero);
+    const double sum_r_near = draw_sum_r(/*ssr_on=*/true, dist_near);
+    const double sum_r_far = draw_sum_r(/*ssr_on=*/true, dist_far);
+
+    ASSERT_GT(sum_r_deep, 0.0);
+    ASSERT_GT(sum_r_zero, sum_r_deep + 100.0);
+    EXPECT_LT(sum_r_near, sum_r_zero - 1.0) << "PQ>0 应衰减（比未衰减更暗）";
+    EXPECT_GT(sum_r_near, sum_r_deep + 1.0) << "近距衰减后应仍高于纯深海积分";
+    EXPECT_NEAR(sum_r_far, sum_r_deep, 1.0e-3 * sum_r_deep)
+        << "PQ 极大时 T→0，必须落回 S_deep（不能衰减成黑色）";
+
+    glDeleteTextures(1, &mag_tex);
+    glDeleteTextures(1, &dist_zero);
+    glDeleteTextures(1, &dist_near);
+    glDeleteTextures(1, &dist_far);
+    f.TearDown();
+}
+
+// ⑩ 水下 query 与水上同配方：主波 + 细节波都参与，谱截断 1/1（2026-12-15 MVP）：
+//    同一组「弱主波 + 强细节波」下，underwater=true 的 query 法线必须明显偏离平面法线
+//    （证明细节波仍参与），且与 underwater=false 的口径逐像素一致（同一份配方，
+//    只有法线钳位方向不同；本测试关掉钳位以隔离这一差异）。
+TEST(WaterSsrGpu, UnderwaterQueryIncludesDetailWaves) {
+    Fixture f;
+    f.SetUp();
+    WaterSkinV2Renderer::Inputs in = f.BaseInputs();
+    in.camera.position = Vec3f{0.0f, -2.0f, 0.0f};
+    in.camera.target = Vec3f{0.0f, 0.2f, -5.0f};
+    jpov::WaterWaves waves;
+    waves.v2 = true;
+    waves.enabled = true;
+    waves.num_waves = 1;
+    // 主波近乎平面（高度/坡度都可忽略）：把法线变化的来源隔离到细节波。
+    waves.waves[0] = jpov::WaterWave{1.0f, 0.0f, 100.0f, 0.001f, 0.0f};
+    waves.num_detail_waves = 4;
+    const float kDetailLam[4] = {0.5f, 0.8f, 1.2f, 2.0f};
+    const float kDetailDirX[4] = {1.0f, 0.0f, 0.6f, -0.8f};
+    const float kDetailDirZ[4] = {0.0f, 1.0f, 0.8f, 0.6f};
+    for (int i = 0; i < 4; ++i) {
+        const float lam = kDetailLam[i];
+        const float steep = 0.07f;   // 与 BuildWater 的细节波等陡度一致
+        const float amp = steep * lam / 6.28318530717958647692f;
+        waves.detail_waves[i] =
+            jpov::WaterWave{kDetailDirX[i], kDetailDirZ[i], lam, amp, 0.3f * i};
+    }
+    in.waves = &waves;
+    in.wave_time_s = 0.0f;
+
+    const CamBasis b = MakeCamBasis(in.camera);
+    // 平面世界法线 (0,1,0) 在视空间（side / upv / −fwd）的坐标。
+    const Vec3f flat_view{b.side.y(), b.upv.y(), -b.fwd.y()};
+    const auto mean_dev = [&](bool underwater) {
+        WaterSsrQueryTuning tuning;
+        tuning.underwater = underwater;
+        tuning.clamp_normal_above_horizon = false;   // 隔离：只测细节波是否被排除
+        f.v2.Begin(kWidth, kHeight);
+        f.v2.DrawQuery(in, tuning);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        const std::vector<float> nrm = ReadRgba(f.v2.query().normal_tex);
+        double sum = 0.0;
+        int n = 0;
+        for (int py = 0; py < kHeight; ++py) {
+            for (int px = 0; px < kWidth; ++px) {
+                const size_t i = (static_cast<size_t>(py) * kWidth + px) * 4;
+                if (nrm[i + 3] < 0.5f) {
+                    continue;
+                }
+                const double dx = nrm[i + 0] - flat_view.x();
+                const double dy = nrm[i + 1] - flat_view.y();
+                const double dz = nrm[i + 2] - flat_view.z();
+                sum += std::sqrt(dx * dx + dy * dy + dz * dz);
+                ++n;
+            }
+        }
+        return std::pair<double, int>{sum / std::max(n, 1), n};
+    };
+
+    const std::pair<double, int> off = mean_dev(/*underwater=*/false);
+    EXPECT_GT(off.second, 100) << "查询像素太少（机位/波浪参数不对）";
+    EXPECT_GT(off.first, 0.02)
+        << "underwater=false 时细节波必须让 query 法线明显偏离平面（否则测不出东西）";
+    const std::pair<double, int> on = mean_dev(/*underwater=*/true);
+    EXPECT_GT(on.first, 0.02)
+        << "underwater=true 时细节波也必须参与 query 法线（与水上同配方）";
+    EXPECT_NEAR(on.first, off.first, 1.0e-6)
+        << "水下与水上 query 法线口径应一致（同一份谱截断配方，仅钳位方向不同）";
     f.TearDown();
 }
 

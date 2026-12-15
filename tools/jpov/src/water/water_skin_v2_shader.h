@@ -179,6 +179,39 @@ vec3 ClampNormalAboveHorizon(vec3 N, vec3 rd, int on) {
     return N;
 }
 
+// 水下支路的镜像口径（2026-12-14）：相机在水下看水皮时，反射方向必须落在**水面以下**
+// （R.y ≤ −sin1°）。否则掠射波面会把反射射线抬到水上——屏幕里既没有空气几何，也没有
+// 它的深度（源是实心 pass），射线只能 miss 并退回深海积分；与水上「不反射到水下」同一条
+// 理由。只钳 R，再按水下反射的符号反解法线：水下 rd·N > 0 ⇒ N ∝ rd − R。
+vec3 ClampReflectionBelowSurface(vec3 dir) {
+    if (dir.y <= -uHorizonClampSin) {
+        return normalize(dir);
+    }
+    float xz = sqrt(dir.x * dir.x + dir.z * dir.z);
+    if (xz < 1.0e-6) {
+        return vec3(0.0, -1.0, 0.0);   // 正上方（水下反射不会出现，防御）
+    }
+    float scale = sqrt(1.0 - uHorizonClampSin * uHorizonClampSin) / xz;
+    return vec3(dir.x * scale, -uHorizonClampSin, dir.z * scale);
+}
+
+vec3 ClampNormalBelowSurface(vec3 N, vec3 rd, int on) {
+    if (on == 0) {
+        return N;
+    }
+    vec3 R = reflect(rd, N);
+    if (!(R.y > -uHorizonClampSin)) {
+        return N;
+    }
+    vec3 Rc = ClampReflectionBelowSurface(R);
+    vec3 Nc = rd - Rc;
+    float nl = length(Nc);
+    if (nl > 1.0e-6 && Nc.y > 0.0) {
+        return Nc / nl;
+    }
+    return N;
+}
+
 // ── 一次求交的全部中间量（V2 版：**只有几何**，没有方差/导数类派生量）──
 struct WaterSurfaceV2 {
     bool  hit;            // 射线打中水面（t > 0）
@@ -417,6 +450,101 @@ void EmitWBO(vec3 C, float alpha, float t) {
 }
 )glsl";
 
+// ───────────── SSR 反射图采样（水上 / 水下共用）─────────────
+//
+// 为什么单独一段（2026-12-14）：水上支路用它做替身估计器（refl = mix(env, L, A)），
+// 水下支路用它替换深海积分（refl = mix(S_P(∞), L, A)）。两条支路都要声明
+// uSsrReflection/uSsrOn 并实现同一份覆盖率加权双线性；放在这里只写一遍。
+// 只由 above/below（及其 debug）拼装 —— query 趟不读反射图，不能声明这个 sampler。
+inline constexpr const char* kWaterSkinV2SsrGlsl = R"glsl(
+// ── SSR（水皮镜面项的"替换估计器"，2026-11-27）──
+// 全分辨率 RGBA32F：rgb = 命中辐亮度 L（纯辐亮度，未乘 F/未加雾），a = 覆盖率 A。
+// 语义（逐样本，因为 F 逐样本）：水上 refl_i = mix(env_i, L, A)；
+// 水下 refl_i = mix(S_P(∞), L, A)（深海积分）。
+//   A = 0 ⇒ 逐字节等于各自的兜底（旧行为）；A = 1 ⇒ 纯 SSR。
+// ⚠️ 必须先判 A > 0 再 mix：A = 0 的像素 rgb 无意义（升采样残留可能是 NaN/Inf），
+//    乘 0 会把 env 一起污染成 NaN。
+uniform sampler2D uSsrReflection;
+uniform int uSsrOn;
+uniform sampler2D uSsrHitDist;   // 全分辨率 R32F：SSR 命中点 Q → P 的距离（米）
+
+// 覆盖率加权双线性（预乘 lerp）。L 是**未预乘**的辐亮度、A 是覆盖率：
+// 直接 lerp L 会把"未覆盖 texel 的 L = 0"混进来 ⇒ 覆盖率边界一圈发黑
+//（与 2026-11-28 的"3-tap 展宽漏光"同源）。这里按 A 加权：
+//     L = Σ(Lᵢ·Aᵢ·wᵢ) / Σ(Aᵢ·wᵢ)、A = Σ(Aᵢ·wᵢ)
+// 四个 texel 全未覆盖 ⇒ A = 0 ⇒ 调用方照旧退回探针（逐字节）。
+// ⚠️ A = 0 的 texel 的 L 可能是 NaN/Inf（升采样残留）⇒ 必须**跳过**而不是乘 0
+//    （NaN × 0 仍是 NaN，会把相邻的合法像素一起污染）。
+vec4 SsrSampleWeighted(vec2 px) {
+    vec2 p = px - 0.5;               // texel 中心在 +0.5
+    vec2 base = floor(p);
+    vec2 f = p - base;
+    vec2 hi = uViewport - 1.0;
+    ivec2 i0 = ivec2(clamp(base, vec2(0.0), hi));
+    ivec2 i1 = ivec2(clamp(base + 1.0, vec2(0.0), hi));
+    vec4 s00 = texelFetch(uSsrReflection, ivec2(i0.x, i0.y), 0);
+    vec4 s10 = texelFetch(uSsrReflection, ivec2(i1.x, i0.y), 0);
+    vec4 s01 = texelFetch(uSsrReflection, ivec2(i0.x, i1.y), 0);
+    vec4 s11 = texelFetch(uSsrReflection, ivec2(i1.x, i1.y), 0);
+    float w00 = (1.0 - f.x) * (1.0 - f.y);
+    float w10 = f.x * (1.0 - f.y);
+    float w01 = (1.0 - f.x) * f.y;
+    float w11 = f.x * f.y;
+    float a00 = s00.a * w00;
+    float a10 = s10.a * w10;
+    float a01 = s01.a * w01;
+    float a11 = s11.a * w11;
+    float a = a00 + a10 + a01 + a11;
+    if (!(a > 1.0e-6)) {
+        return vec4(0.0);
+    }
+    vec3 l = vec3(0.0);
+    if (a00 > 0.0) {
+        l += s00.rgb * a00;
+    }
+    if (a10 > 0.0) {
+        l += s10.rgb * a10;
+    }
+    if (a01 > 0.0) {
+        l += s01.rgb * a01;
+    }
+    if (a11 > 0.0) {
+        l += s11.rgb * a11;
+    }
+    return vec4(l / a, a);
+}
+
+// 与 SsrSampleWeighted **同一套 A 加权双线性权重**，取 P→Q 世界距离。
+// 距离不是覆盖率量：没有覆盖的 tap 不贡献（与 L/A 同口径，避免边界把距离往 0 拉）。
+float SsrSampleHitDistWeighted(vec2 px) {
+    vec2 p = px - 0.5;
+    vec2 base = floor(p);
+    vec2 f = p - base;
+    vec2 hi = uViewport - 1.0;
+    ivec2 i0 = ivec2(clamp(base, vec2(0.0), hi));
+    ivec2 i1 = ivec2(clamp(base + 1.0, vec2(0.0), hi));
+    float w00 = (1.0 - f.x) * (1.0 - f.y);
+    float w10 = f.x * (1.0 - f.y);
+    float w01 = (1.0 - f.x) * f.y;
+    float w11 = f.x * f.y;
+    float a00 = texelFetch(uSsrReflection, i0, 0).a * w00;
+    float a10 = texelFetch(uSsrReflection, ivec2(i1.x, i0.y), 0).a * w10;
+    float a01 = texelFetch(uSsrReflection, ivec2(i0.x, i1.y), 0).a * w01;
+    float a11 = texelFetch(uSsrReflection, i1, 0).a * w11;
+    float a = a00 + a10 + a01 + a11;
+    if (!(a > 1.0e-6)) {
+        return 0.0;
+    }
+    float d = 0.0;
+    if (a00 > 0.0) d += texelFetch(uSsrHitDist, i0, 0).r * a00;
+    if (a10 > 0.0) d += texelFetch(uSsrHitDist, ivec2(i1.x, i0.y), 0).r * a10;
+    if (a01 > 0.0) d += texelFetch(uSsrHitDist, ivec2(i0.x, i1.y), 0).r * a01;
+    if (a11 > 0.0) d += texelFetch(uSsrHitDist, i1, 0).r * a11;
+    return d / a;
+}
+
+)glsl";
+
 // ───────────────────────── 水上着色（S 个样本 → 平均）─────────────────────────
 // 反射 + 太阳的像 + F + 透射率。需要 kGgxSpecularGlsl（太阳 GGX）与 uEnv*（探针）。
 inline constexpr const char* kWaterSkinV2AboveGlsl = R"glsl(
@@ -517,15 +645,6 @@ vec3 RefractionOffsetPx(WaterSurfaceV2 s) {
     return vec3(off, 1.0);
 }
 
-// ── SSR（水皮镜面项的"替换估计器"，2026-11-27）──
-// 全分辨率 RGBA32F：rgb = 命中辐亮度 L（纯辐亮度，未乘 F/未加雾），a = 覆盖率 A。
-// 语义（逐样本，因为 F 逐样本）：refl_i = mix(env_i, L, A)。
-//   A = 0 ⇒ 逐字节等于纯探针（旧行为）；A = 1 ⇒ 纯 SSR。
-// ⚠️ 必须先判 A > 0 再 mix：A = 0 的像素 rgb 无意义（升采样残留可能是 NaN/Inf），
-//    乘 0 会把 env 一起污染成 NaN。
-uniform sampler2D uSsrReflection;
-uniform int uSsrOn;
-
 // ── SSR 采样位置的横向拉丝（2026-11-30；第二版 = per-S）──
 // uSsrStreakNrm：query 趟的**法线**纹理（全分辨率 RGBA16F，视空间法线 + a = 有水面）。
 //   它是"装置真正 marched 的那条射线"：R_trunc = reflect(rd, N_query)。query 已把法线钳到
@@ -538,52 +657,6 @@ uniform int uSsrStreakOn;
 // query 趟的主波谱截断乘数（= WaterCommand::ssr_normal_truncate_main_px）。必须与 query
 // 同值，否则"被截掉的那部分"不是同一个场；T = 0 ⇒ 残差恒 0 ⇒ 拉丝自然关闭。
 uniform float uSsrStreakTruncateMainPx;
-
-// 覆盖率加权双线性（预乘 lerp）。L 是**未预乘**的辐亮度、A 是覆盖率：
-// 直接 lerp L 会把"未覆盖 texel 的 L = 0"混进来 ⇒ 覆盖率边界一圈发黑
-//（与 2026-11-28 的"3-tap 展宽漏光"同源）。这里按 A 加权：
-//     L = Σ(Lᵢ·Aᵢ·wᵢ) / Σ(Aᵢ·wᵢ)、A = Σ(Aᵢ·wᵢ)
-// 四个 texel 全未覆盖 ⇒ A = 0 ⇒ 调用方照旧退回探针（逐字节）。
-// ⚠️ A = 0 的 texel 的 L 可能是 NaN/Inf（升采样残留）⇒ 必须**跳过**而不是乘 0
-//    （NaN × 0 仍是 NaN，会把相邻的合法像素一起污染）。
-vec4 SsrSampleWeighted(vec2 px) {
-    vec2 p = px - 0.5;               // texel 中心在 +0.5
-    vec2 base = floor(p);
-    vec2 f = p - base;
-    vec2 hi = uViewport - 1.0;
-    ivec2 i0 = ivec2(clamp(base, vec2(0.0), hi));
-    ivec2 i1 = ivec2(clamp(base + 1.0, vec2(0.0), hi));
-    vec4 s00 = texelFetch(uSsrReflection, ivec2(i0.x, i0.y), 0);
-    vec4 s10 = texelFetch(uSsrReflection, ivec2(i1.x, i0.y), 0);
-    vec4 s01 = texelFetch(uSsrReflection, ivec2(i0.x, i1.y), 0);
-    vec4 s11 = texelFetch(uSsrReflection, ivec2(i1.x, i1.y), 0);
-    float w00 = (1.0 - f.x) * (1.0 - f.y);
-    float w10 = f.x * (1.0 - f.y);
-    float w01 = (1.0 - f.x) * f.y;
-    float w11 = f.x * f.y;
-    float a00 = s00.a * w00;
-    float a10 = s10.a * w10;
-    float a01 = s01.a * w01;
-    float a11 = s11.a * w11;
-    float a = a00 + a10 + a01 + a11;
-    if (!(a > 1.0e-6)) {
-        return vec4(0.0);
-    }
-    vec3 l = vec3(0.0);
-    if (a00 > 0.0) {
-        l += s00.rgb * a00;
-    }
-    if (a10 > 0.0) {
-        l += s10.rgb * a10;
-    }
-    if (a01 > 0.0) {
-        l += s01.rgb * a01;
-    }
-    if (a11 > 0.0) {
-        l += s11.rgb * a11;
-    }
-    return vec4(l / a, a);
-}
 
 // 横向拉丝的"逐像素常量"（S 个样本共享：同一个视线、同一个 û、同一条基准射线）。
 struct SsrStreakFrame {
@@ -925,6 +998,7 @@ layout(location = 1) out vec4 oQueryNormal;   // RGBA16F（视空间法线 + 有
 layout(location = 2) out vec4 oQueryRough;    // RGBA16F（只读 .a = roughness）
 
 uniform int uSsrClampNormal;         // 1 = 把 query 法线魔改到"反射方向不低于地平线"
+uniform int uSsrUnderwater;          // 1 = 相机在水下（钳位方向反过来：R.y ≤ −sin1°）
 
 void main() {
     // 默认 = 不查询（深度 1 / 无数据 / 粗糙度 0）：装置只认 a ≥ 0.25 的像素。
@@ -966,7 +1040,9 @@ void main() {
     //    着色趟的 env 路径对此的处理是 `ClampReflectionAboveHorizon`（把方向抬到 +1°）；
     //    SSR 这一侧必须**同口径**，否则两条路在同一像素上给的是两个不同的世界。
     //    钳位实现见 ClampNormalAboveHorizon（口径只有一份）。
-    vec3 Nq = ClampNormalAboveHorizon(s.N, s.rd, uSsrClampNormal);
+    vec3 Nq = (uSsrUnderwater != 0)
+                  ? ClampNormalBelowSurface(s.N, s.rd, uSsrClampNormal)
+                  : ClampNormalAboveHorizon(s.N, s.rd, uSsrClampNormal);
     // 行 = side / up / −fwd，与属性 pass 的 uWorldToView 完全同源
     // （Render 侧用的是同一个 BuildLookAt；uCamRight/uCamUp/uCamFwd 就是那三行）。
     oQueryNormal = vec4(dot(Nq, uCamRight), dot(Nq, uCamUp), -dot(Nq, uCamFwd), 1.0);
@@ -989,6 +1065,22 @@ void ShadeBelowV2(WaterSurfaceV2 s, out WaterShadeV2 o) {
     int S = SkinV2SampleCount();
     vec3 sum_c = vec3(0.0);
     float sum_a = 0.0;
+    // SSR 反射图逐像素只取一次（S 个样本共用同一像素的反射辐亮度/覆盖率）：
+    // 水下支路没有按样本位移的横向拉丝，采样点恒为像素中心。采样用与水上相同的
+    // 覆盖率加权双线性（预乘 lerp）—— 装置是在半分辨率上 march 再升采样的，
+    // texelFetch 最近邻会把升采样后的 1px 结构重新硬采样出来。
+    vec4 ssr = vec4(0.0);
+    vec3 ssr_refl = vec3(0.0);
+    vec3 ssr_trans = vec3(1.0);
+    if (uSsrOn != 0) {
+        ssr = SsrSampleWeighted(gl_FragCoord.xy);
+        if (ssr.a > 0.0) {
+            ssr_refl = ssr.rgb;
+            float pq_m = SsrSampleHitDistWeighted(gl_FragCoord.xy);
+            vec3 sigma_t = uWaterSigmaA + uWaterSigmaS;
+            ssr_trans = exp(-sigma_t * max(pq_m, 0.0));
+        }
+    }
     for (int i = 0; i < kMaxSkinSamples; ++i) {
         if (i >= S) {
             break;
@@ -1015,11 +1107,21 @@ void ShadeBelowV2(WaterSurfaceV2 s, out WaterShadeV2 o) {
         vec3 tau_deep;   // MediumAt 的 out 参数：深海反射只用 S，不需要 τ
         vec3 S_deep;
         MediumAt(P, mirror, kSkinV2DeepSeaRayT, tau_deep, S_deep);
+        // SSR 替换（不叠加）：A = 0 ⇒ 逐字节等于旧的深海积分（S_deep）。
+        // A > 0 的像素用反射图里的真实水下场景辐亮度替换掉那一整份体积积分；
+        // 混合前必须判 A > 0（A = 0 处 rgb 可能是 NaN/Inf，乘 0 会污染 S_deep）。
+        vec3 refl_i = S_deep;
+        if (ssr.a > 0.0) {
+            // 衰减的是反射目标到水面的那一段；T→0 时应落回深海色 S_deep，而不是黑。
+            // 物理上 = L_hit·T + S_deep·(1−T)（S_deep 近似被目标挡住的那段介质积分）。
+            vec3 ssr_lit = ssr_refl * ssr_trans + S_deep * (vec3(1.0) - ssr_trans);
+            refl_i = mix(S_deep, ssr_lit, clamp(ssr.a, 0.0, 1.0));
+        }
         // 调试组合：相机在水下但 **medium 关闭** ⇒ 没有深海环境可反射（S_deep ≡ 0）。
         // 环外（F == 1 的精确 TIR 分支）如果仍按 α=1 覆盖会把画面盖成黑环 ⇒
         // 那里改成不覆盖（露出场景）；窗内保留 F（反射项 0、透射来自天球折射）。
         float a_i = (uHasWater == 0 && F >= 1.0) ? 0.0 : F;
-        sum_c += a_i * S_deep;
+        sum_c += a_i * refl_i;
         sum_a += a_i;    // 环外 Fresnel 已回到 1 ⇒ α = 1（整片替换）
     }
     o.C = sum_c / float(S);
@@ -1133,8 +1235,8 @@ void main() {
 }
 )glsl";
 
-// SSR 的两个调试档（20 = 覆盖率 A，21 = 命中辐亮度 L）。**只拼进水上调试 program**
-// （水下/生产的 program 里没有 uSsrReflection，拼进去会编译失败）。
+// SSR 的两个调试档（20 = 覆盖率 A，21 = 命中辐亮度 L）。2026-12-14 起水下也拼这一段
+// （两条支路都声明了 kWaterSkinV2SsrGlsl 里的 uSsrReflection/uSsrOn）。
 // 用途：判"SSR 到底有没有在这片水面生效" —— A 全黑 = 射线没发出/没命中/被淡出吃光。
 inline constexpr const char* kWaterSkinV2SsrDebugGlsl = R"glsl(
 bool EmitSsrDebugV2(WaterSurfaceV2 s, int mode) {
@@ -1182,7 +1284,9 @@ void main() {
     RejectOccludedV2(s, uWaveDebug == 3);
     WaterShadeV2 o;
     ShadeBelowV2(s, o);
-    EmitDebugV2(s, o, uWaveDebug);
+    if (!EmitSsrDebugV2(s, uWaveDebug)) {
+        EmitDebugV2(s, o, uWaveDebug);
+    }
     oRefraction = vec4(0.0);
 }
 )glsl";

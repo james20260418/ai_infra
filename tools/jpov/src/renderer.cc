@@ -2462,8 +2462,10 @@ void Renderer::Render(const RenderCommandList& cmds,
                     //   ① query 趟：只有几何（水面窗口深度 + 视空间中心法线 + rough）；
                     //   ② 装置：**源复用上面那三张实心纹理**（颜色/深度/属性法线），Query 换水面的；
                     //   ③ 着色趟：refl = mix(env, L, A)（见 water_skin_v2_shader.h）。
-                    // 只在相机**在水上**时做：水下镜面项是 TIR + 深海积分，与探针无关。
-                    if (cmds.water->ssr.enabled && !cam_underwater) {
+                    // 水上 / 水下都做（2026-12-14）：水上镜面项 = mix(探针, SSR)，
+                    // 水下镜面项 = mix(深海积分, SSR)。query 的法线钳位方向由
+                    // query_tuning.underwater 区分（水上抬到地平线以上 / 水下压到水面以下）。
+                    if (cmds.water->ssr.enabled) {
                         // 源法线：属性 pass 可能还没跑（实心 SSR 关，或本帧一个反射体都没有）。
                         if (!ssr_attr_ready) {
                             ssr_attr_ready = DrawSsrAttrPass(cmds, fbo_3d_w, fbo_3d_h,
@@ -2481,6 +2483,7 @@ void Renderer::Render(const RenderCommandList& cmds,
                                 cmds.water->ssr_normal_truncate_detail_px;
                             query_tuning.clamp_normal_above_horizon =
                                 cmds.water->ssr_clamp_normal_above_horizon;
+                            query_tuning.underwater = cam_underwater;
                             water_skin_v2_renderer_.DrawQuery(wsi, query_tuning);
                             const WaterSsrQueryTextures q = water_skin_v2_renderer_.query();
 
@@ -2507,9 +2510,11 @@ void Renderer::Render(const RenderCommandList& cmds,
                             const SsrChainResult& ref = water_ssr_chain_.Render(
                                 wsrc, wqry, BuildSsrParams(cmds.water->ssr, ssr_cam));
                             wsi.ssr_reflection_tex = ref.reflection_tex;
+                            wsi.ssr_hit_dist_tex = ref.hit_dist_tex;
                             // 横向拉丝的依据 = query 的**法线**纹理（着色趟按样本算残差）。
                             // 只在开关打开时挂：关 = 着色趟不采样它 ⇒ 逐字节等于旧行为。
-                            if (cmds.water->ssr_streak) {
+                            // 水下支路没有探针 env、也不做横向拉丝（它的着色趟不采样该纹理）。
+                            if (cmds.water->ssr_streak && !cam_underwater) {
                                 wsi.ssr_streak_tex = q.normal_tex;
                                 wsi.ssr_streak_truncate_main_px =
                                     cmds.water->ssr_normal_truncate_main_px;

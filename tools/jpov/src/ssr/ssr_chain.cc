@@ -153,10 +153,10 @@ const SsrChainResult& SsrChain::Render(const SsrSource& source, const SsrQuery& 
     }
 
     // 反馈环（契约：不改输入、不读自身输出）。
-    // 三个输出都要查：raw_tex / backface_tex 也是本类持有的真实纹理（不是别名）。
+    // 所有输出都要查：raw_tex / backface_tex / hit_dist_tex 都是本类持有的真实纹理。
     auto own_output = [&](unsigned int tex) {
         return tex != 0 && (tex == result_.reflection_tex || tex == result_.backface_tex ||
-                            tex == result_.raw_tex);
+                            tex == result_.hit_dist_tex || tex == result_.raw_tex);
     };
     CHECK(!own_output(source.color_tex) && !own_output(source.depth_tex) &&
               !own_output(source.normal_tex) && !own_output(query.depth_tex) &&
@@ -261,6 +261,7 @@ const SsrChainResult& SsrChain::Render(const SsrSource& source, const SsrQuery& 
     // ── ⑤ 升采样：SSR 分辨率 → 全分辨率（反射图 + 背面 flag）──
     SsrUpsample::Inputs ui;
     ui.mip_tex = filter_.mip_tex();
+    ui.hit_dist_tex = outs.hit_dist_tex;
     ui.mip_levels = filter_.level_count();
     ui.down_w_tex = downsample_query_.w_tex();
     ui.down_normal_tex = downsample_query_.normal_tex();
@@ -303,6 +304,7 @@ const SsrChainResult& SsrChain::Render(const SsrSource& source, const SsrQuery& 
     result_.reflection_tex = uo.reflection_tex;
     result_.backface_tex = uo.backface_tex;
     result_.hint_debug_tex = uo.debug_overlay_tex;
+    result_.hit_dist_tex = uo.hit_dist_tex;
     result_.raw_tex = outs.radiance_tex;
     result_.width = uo.width;
     result_.height = uo.height;

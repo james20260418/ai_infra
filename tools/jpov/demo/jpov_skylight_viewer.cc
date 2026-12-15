@@ -2595,6 +2595,104 @@ int RunCaptureUnderwater(const std::string& out_dir) {
     return 0;
 }
 
+// 用法：jpov_skylight_viewer --capture-underwater-ssr <out_dir>
+//
+// 场景 5（水下）的水皮 SSR A/B：两个机位 × SSR 开/关，共 4 张。
+// 验收点：开 SSR 后水皮反射里出现被点光源照亮的橡树/海底（原先只有均匀深海积分色）。
+int RunCaptureUnderwaterSsr(const std::string& out_dir) {
+    JPOV::Config cfg;
+    cfg.title = "JPOV — 水下 SSR A/B（headless）";
+    cfg.width  = jpov_skylight::kViewerWidth;
+    cfg.height = jpov_skylight::kViewerHeight;
+    cfg.headless = true;
+    cfg.fonts = {
+        {"fonts/NotoSansCJK-Regular.ttc", 0, jpov::kFontBuiltinCJK},
+        {"fonts/DejaVuSans.ttf",            0, jpov::kFontBuiltinLatin},
+    };
+
+    jpov_skylight::SkylightApp app(cfg);
+    app.SetShowPanel(false);
+    app.SetUnderwaterScene(true);
+    app.Init();
+    InstallScene(app);
+    InstallModels(app);
+    InstallPerson(app);
+    app.BuildWaterPeople();
+
+    jpov::WindowInfo winfo;
+    winfo.width  = jpov_skylight::kViewerWidth;
+    winfo.height = jpov_skylight::kViewerHeight;
+    jpov::InputSnapshot input{};
+    app.SetWaterWaveTime(7.0f);   // 冻结：A/B 只有 SSR 开关不同
+
+    struct ViewShot {
+        const char* name;
+        bool look_up;
+    };
+    const ViewShot views[2] = {
+        {"default", false},
+        {"lookup", true},
+    };
+    for (const ViewShot& vs : views) {
+        if (vs.look_up) {
+            app.SetUnderwaterViewLookUp();
+        } else {
+            app.SetUnderwaterView();
+        }
+        app.SetWaterSsr(true);
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                    (out_dir + "/" + vs.name + "_ssr_on.png").c_str());
+        app.SetWaterSsr(false);
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                    (out_dir + "/" + vs.name + "_ssr_off.png").c_str());
+    }
+    // 平面水面（振幅 0）：把波纹对反射的切碎去掉，验证 SSR 反射的就是那个靶标。
+    app.SetUnderwaterViewLookUp();
+    app.SetWaterWaveAmplitudeScale(0.0f);
+    app.SetWaterSsr(true);
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                (out_dir + "/lookup_flat_ssr_on.png").c_str());
+    app.SetWaterSsr(false);
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                (out_dir + "/lookup_flat_ssr_off.png").c_str());
+    app.SetWaterWaveAmplitudeScale(1.0f);
+
+    // 诊断两张（抬头视角）：20 = 覆盖率 A，21 = 命中辐亮度 L。
+    app.SetUnderwaterViewLookUp();
+    app.SetWaterSsr(true);
+    app.SetWaterWaveDebug(20);
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                (out_dir + "/lookup_ssr_coverage.png").c_str());
+    app.SetWaterWaveDebug(21);
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                (out_dir + "/lookup_ssr_L.png").c_str());
+    app.SetWaterWaveDebug(0);
+
+    // 场景 7：场景 5 镜像到水上（对拍噪声）——同一份水上 SSR 配方（去掉横向拉丝），
+    // 谱截断 T = 1/1。与上面的水下默认/抬头视角一一对应。
+    app.SetUnderwaterMirrorScene(true);
+    app.BuildWaterPeople();
+    app.SetWaterWaveTime(7.0f);
+    app.SetWaterSsr(true);
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                (out_dir + "/mirror_lookup_ssr_on.png").c_str());
+    app.SetWaterSsr(false);
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                (out_dir + "/mirror_lookup_ssr_off.png").c_str());
+    app.SetWaterSsr(true);
+    app.SetWaterWaveAmplitudeScale(0.0f);
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                (out_dir + "/mirror_lookup_flat_ssr_on.png").c_str());
+    app.SetWaterSsr(false);
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                (out_dir + "/mirror_lookup_flat_ssr_off.png").c_str());
+    app.SetWaterWaveAmplitudeScale(1.0f);
+    LOG(INFO) << "underwater SSR A/B captured to " << out_dir
+              << " (default/lookup/mirror × ssr_on/ssr_off + coverage/L)";
+    app.Finalize();
+    return 0;
+}
+
 // 贴图坏点 A/B 拍摄（场景 6）：把一张真实照片贴在正对相机的 quad 上，注入椒盐坏点，
 // 同一张坏点图分别「关 / 开」LUT ⇒ 能直接看出修掉了什么、以及有没有误杀结构。
 //
@@ -2674,7 +2772,9 @@ int main(int argc, char** argv) {
     std::string water_waves_out_dir;
     std::string water_skin_v2_out_dir;   // --capture-skin-v2：水皮 V2 验收（V1/V2/截断组合）
     std::string water_underwater_out_dir;   // --capture-underwater：场景 5 的四张 A/B
+    std::string underwater_ssr_out_dir;     // --capture-underwater-ssr：水下 SSR A/B
     bool start_underwater = false;    // --underwater：直接进场景 5（水下照明）
+    bool start_underwater_mirror = false;   // --underwater-mirror：直接进场景 7（镜像到水上）
     bool start_water_waves = false;   // --water-waves：直接进水场景并打开波浪
     float wave_time_s = -1.0f;        // --wave-time：冻结到这个秒数（<0 = 不冻结）
     int water_samples = -1;           // --water-samples N：V2 每像素采样数（<0 = 用默认 4）
@@ -2735,8 +2835,12 @@ int main(int argc, char** argv) {
             water_skin_v2_out_dir = argv[i + 1];
         } else if (std::strcmp(argv[i], "--capture-underwater") == 0 && i + 1 < argc) {
             water_underwater_out_dir = argv[i + 1];
+        } else if (std::strcmp(argv[i], "--capture-underwater-ssr") == 0 && i + 1 < argc) {
+            underwater_ssr_out_dir = argv[i + 1];
         } else if (std::strcmp(argv[i], "--underwater") == 0) {
             start_underwater = true;
+        } else if (std::strcmp(argv[i], "--underwater-mirror") == 0) {
+            start_underwater_mirror = true;
         } else if (std::strcmp(argv[i], "--water-waves") == 0) {
             start_water_waves = true;
         } else if (std::strcmp(argv[i], "--wave-time") == 0 && i + 1 < argc) {
@@ -2862,6 +2966,9 @@ int main(int argc, char** argv) {
     if (!water_underwater_out_dir.empty()) {
         return RunCaptureUnderwater(water_underwater_out_dir);
     }
+    if (!underwater_ssr_out_dir.empty()) {
+        return RunCaptureUnderwaterSsr(underwater_ssr_out_dir);
+    }
     if (!water_skin_v2_out_dir.empty()) {
         return RunCaptureWaterSkinV2(water_skin_v2_out_dir);
     }
@@ -2963,6 +3070,10 @@ int main(int argc, char** argv) {
         app.SetUnderwaterScene(true);
         app.BuildWaterPeople();
     }
+    if (start_underwater_mirror) {
+        app.SetUnderwaterMirrorScene(true);
+        app.BuildWaterPeople();
+    }
     if (start_water_waves) {
         app.SetWaterScene(true);
         app.BuildWaterPeople();
@@ -3010,7 +3121,7 @@ int main(int argc, char** argv) {
     // 海面选型场自己已经摆好机位（SetOceanLab→SetOceanLabView）：不要被这里的
     // 通用默认机位覆盖（否则 --ocean-lab 进去看到的是 phi=0.25/theta=45°/R=9.5，
     // 与场景 4 下拉里的那台机位不一致）。
-    if (!start_ocean_lab && !start_underwater) {
+    if (!start_ocean_lab && !start_underwater && !start_underwater_mirror) {
         app.view_ = jpov_viewer::DefaultView();
         app.view_.phi   = 0.25;                       // 略俯视（~14°）
         app.view_.theta = 3.14159265358979323846 / 4.0;  // 45° 方位

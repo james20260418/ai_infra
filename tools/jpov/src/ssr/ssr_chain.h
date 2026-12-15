@@ -211,6 +211,9 @@ struct SsrChainResult {
     // 全分辨率 R8UI：bit0 = 这个像素的答案来自**背面命中**（几何对、颜色借用正面色）。
     // 装置只报事实：用不用、压暗多少，由消费端决定。
     unsigned int backface_tex = 0;
+    // 全分辨率 R32F：命中点 Q → 反射点 P 的世界空间距离（米；0 = 未命中/无覆盖）。
+    // 水皮水下支路用它算反射路径的介质衰减；不与 A 混用（A=0 时距离无意义）。
+    unsigned int hit_dist_tex = 0;
     // SSR 分辨率 RGBA16F：rgb = 命中颜色，a = A。**仅供调试/统计**（正确消费方式是
     // reflection_tex）；尺寸见 ssr_width/ssr_height。
     unsigned int raw_tex = 0;

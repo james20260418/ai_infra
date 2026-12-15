@@ -161,13 +161,15 @@ cc_test(
 )
 
 # 水皮 SSR 的 GPU 测试：query 趟的 depth/法线口径 + A=0 逐字节等于纯探针 + 法线钳位
-# + GL 状态归还 + query rough 恒为材质 0。见 water_ssr_gpu_test.cc 顶部（六条，含负向验证）。
+# + GL 状态归还 + query rough 恒为材质 0 + 横向拉丝 + 水下钳位/替换语义。
+# 见 water_ssr_gpu_test.cc 顶部（十条，含负向验证）。
 cc_test(
     name = "water_ssr_gpu_test",
     srcs = ["water_ssr_gpu_test.cc"],
     deps = [
         "//tools/jpov/include/jpov:jpov",
         "//tools/jpov/src:shader_manager",
+        "//tools/jpov/src/water:water_medium_math",
         "//tools/jpov/src/water:water_skin_v2_renderer",
         "@glog_static//:glog",
         "@gtest//:gtest_main",

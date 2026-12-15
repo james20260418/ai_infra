@@ -169,6 +169,10 @@ void SsrRenderer::DestroyTargets() {
         glDeleteTextures(1, &outputs_.hit_uv_tex);
         outputs_.hit_uv_tex = 0;
     }
+    if (outputs_.hit_dist_tex != 0) {
+        glDeleteTextures(1, &outputs_.hit_dist_tex);
+        outputs_.hit_dist_tex = 0;
+    }
     width_ = 0;
     height_ = 0;
     tile_ = 0;
@@ -222,6 +226,10 @@ void SsrRenderer::EnsureTargets(int w, int h, int tile, bool debug) {
     MakeTexture(&outputs_.hit_uv_tex, w, h, GL_RG32F, GL_RG, GL_FLOAT);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT4, GL_TEXTURE_2D,
                            outputs_.hit_uv_tex, 0);
+    // R32F，**总是输出**：P→Q 世界距离（米；未命中 0）。水下衰减用。
+    MakeTexture(&outputs_.hit_dist_tex, w, h, GL_R32F, GL_RED, GL_FLOAT);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT5, GL_TEXTURE_2D,
+                           outputs_.hit_dist_tex, 0);
     std::vector<GLenum> bufs{GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1};
     if (debug) {
         MakeTexture(&outputs_.hit_s_tex, w, h, GL_R32F, GL_RED, GL_FLOAT);
@@ -233,6 +241,7 @@ void SsrRenderer::EnsureTargets(int w, int h, int tile, bool debug) {
     }
     bufs.push_back(GL_COLOR_ATTACHMENT3);
     bufs.push_back(GL_COLOR_ATTACHMENT4);
+    bufs.push_back(GL_COLOR_ATTACHMENT5);
     glDrawBuffers(static_cast<GLsizei>(bufs.size()), bufs.data());
     CHECK_EQ(glCheckFramebufferStatus(GL_FRAMEBUFFER), static_cast<GLenum>(GL_FRAMEBUFFER_COMPLETE))
         << "SSR 输出 FBO 不完整（" << w << "×" << h << "，debug=" << debug << "）";
@@ -334,8 +343,14 @@ const SsrOutputs& SsrRenderer::Render(const SsrInputs& in) {
               in.source_normal_tex != outputs_.hit_s_tex &&
               in.query_w_tex != outputs_.hit_s_tex &&
               in.query_normal_tex != outputs_.hit_s_tex &&
-              in.query_rough_tex != outputs_.hit_s_tex)
-        << "输入纹理是本模块自己的 hit_s_tex（反馈环）";
+              in.query_rough_tex != outputs_.hit_s_tex &&
+              in.color_tex != outputs_.hit_dist_tex &&
+              in.source_w_tex != outputs_.hit_dist_tex &&
+              in.source_normal_tex != outputs_.hit_dist_tex &&
+              in.query_w_tex != outputs_.hit_dist_tex &&
+              in.query_normal_tex != outputs_.hit_dist_tex &&
+              in.query_rough_tex != outputs_.hit_dist_tex)
+        << "输入纹理是本模块自己的输出（反馈环）";
 
     // ── 保存调用方的 GL 状态（返回前原样恢复）──
     // ⚠️ 必须在 EnsureTargets / 尺寸查询**之前**：它们会临时绑纹理与 FBO，
