@@ -563,16 +563,19 @@ void main() {
     }
     float wC = 1.0 / max(LinearDepth(dC), 1.0e-4);
 
-    // w 屏幕梯度：两侧有效用中心差分（平面仿射 ⇒ 精确）；单侧失效（背景/越界）
-    // 退回另一侧单边差分；都无效则 0。
-    bool vr, vl, vu, vd;
-    float wR = WAt(ip + ivec2(1, 0), ts, vr);
-    float wL = WAt(ip - ivec2(1, 0), ts, vl);
-    float wU = WAt(ip + ivec2(0, 1), ts, vu);
-    float wD = WAt(ip - ivec2(0, 1), ts, vd);
-    float gx = (vr && vl) ? 0.5 * (wR - wL) : (vr ? (wR - wC) : (vl ? (wC - wL) : 0.0));
-    float gy = (vu && vd) ? 0.5 * (wU - wD) : (vu ? (wU - wC) : (vd ? (wC - wD) : 0.0));
     vec3 nC = NormalAt(ip, ts);
+    // w 屏幕梯度：**由法线解析推导**，不要拿左右邻居差分。
+    // 为什么不能用差分：剪影边上的中心像素一侧邻居属于另一表面（深度跳变），
+    // 中心差分把跳变混进梯度 → 预测残差对跨面邻居反而≈0 → 硬拒失效 → 串色/黑边。
+    // 平面方程 N·P = D（P = dir/w，dir = (ndc_x·A, ndc_y·B, −1)）⇒
+    //   w = (N·dir)/D ⇒ ∂w/∂ndc_x = A·N.x·w/(N·dir)
+    // （N 来自本像素表面重建，自带「取同侧邻居」的边缘鲁棒性）。
+    vec2 ndc = (vec2(ip) + 0.5) / vec2(ts) * 2.0 - 1.0;
+    vec3 dirv = vec3(ndc.x * uAspect * uTanHalf, ndc.y * uTanHalf, -1.0);
+    float nd = dot(nC, dirv);
+    nd = (nd >= 0.0 ? 1.0 : -1.0) * max(abs(nd), 1.0e-4);
+    float gx = (uAspect * uTanHalf * nC.x) * wC / nd * (2.0 / float(ts.x));
+    float gy = (uTanHalf * nC.y) * wC / nd * (2.0 / float(ts.y));
 
     // 5-tap 高斯（σ ≈ 1.4）：k = -2..2
     const float kW[5] = float[5](0.3679, 0.7788, 1.0, 0.7788, 0.3679);
