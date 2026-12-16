@@ -256,6 +256,41 @@ cc_binary(
     ],
 )
 
+# SSR hint 橙色像素测试工具（独立 viewer，与 skylight viewer 解耦）：
+# 无 UI、无外部资产；场景/机位/SSR 测试配置全在 demo/jpov_ssr_orange_viewer.cc 硬编码。
+cc_binary(
+    name = "jpov_ssr_orange_viewer",
+    srcs = ["demo/jpov_ssr_orange_viewer.cc"],
+    deps = [
+        "//tools/jpov/include/jpov:jpov",
+        "//third_party/stb:stb_image",
+        "//third_party/stb:stb_image_write",
+        "@glog_static//:glog",
+    ],
+    copts = ["-std=c++20"],
+    target_compatible_with = [
+        "@platforms//os:linux",
+        "@platforms//cpu:x86_64",
+    ],
+)
+
+cc_binary(
+    name = "jpov_ssr_orange_viewer.exe",
+    srcs = ["demo/jpov_ssr_orange_viewer.cc"],
+    deps = [
+        "//tools/jpov/include/jpov:jpov",
+        "//third_party/stb:stb_image",
+        "//third_party/stb:stb_image_write",
+        "@glog_static//:glog",
+    ],
+    copts = ["-std=c++20"],
+    linkopts = ["-mwindows"],
+    target_compatible_with = [
+        "@platforms//os:windows",
+        "@platforms//cpu:x86_64",
+    ],
+)
+
 # dark_side viewer（2026-12-15）：一般光源照不到的场景下检验 GTAO 高精度 + 同面降噪。
 # 场景 = skylight 标定场布局 + 巨大倒 L 遮挡体（顶盖 + 后墙）挡住太阳；ambient 单色。
 cc_library(
