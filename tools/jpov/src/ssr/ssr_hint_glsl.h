@@ -161,23 +161,50 @@ bool SsrHintBuildRay(vec2 frag, out SsrHintRay ray) {
     float d_surf = ZView(depth);
     vec3 P = dir3 * d_surf;
 
-    // 射线法线用**全分辨率原始法线**（uQueryNormal，本像素 ray.ip）。
-    // 低分 hint 只提供 Q 核（uHitUv）候选；法线不再取低分最近邻，
-    // 避免 2×2 块跨表面时低分法线来自邻面导致整条射线方向跑偏
-    //（2026-12-16 实验：喷雾 + 四色状态统计统一改用高分法线）。
+    // ── hint 用的法线：低分法线按「同面软权」升采样 ──
+    // 与主升采样同款权重：空间双线性 × 预测式 1/z 残差 × 高分法线夹角；
+    // 高分法线 (uQueryNormal) 只作为同面判定参考，最终方向由同面的低分法线
+    // 加权平均后归一化得到（避免最近邻跨表面取错法线，也避免直接换全分辨率法线
+    // 后与水皮 Q 核失配）。低分 hint 仍然只提供 Q 核（uHitUv）候选。
     vec2 f_ssr = frag / float(uScale) - 0.5;
     ray.q0 = ivec2(floor(f_ssr));
-    vec3 n_raw = texelFetch(uQueryNormal, ray.ip, 0).xyz;
-    // 数值安全：normalize(0) = NaN。没有法线数据时为 0 ⇒ 早退。
-    if (!(dot(n_raw, n_raw) > 1e-12)) {
+    vec2 t = f_ssr - vec2(ray.q0);
+
+    vec3 n_hi = NormalOf(texelFetch(uQueryNormal, ray.ip, 0));
+    if (!(dot(n_hi, n_hi) > 0.25)) {
         return false;
     }
-    vec3 n_hi = normalize(n_raw);
+    float w_hi = 1.0 / max(d_surf, 1.0e-4);
+    vec2 gw = WScreenGrad(ray.ip, w_hi);
+    ivec2 qmax = ivec2(uSsrRes) - 1;
+    vec3 n_acc = vec3(0.0);
+    for (int j = 0; j < 2; ++j) {
+        for (int i = 0; i < 2; ++i) {
+            ivec2 q = clamp(ray.q0 + ivec2(i, j), ivec2(0), qmax);
+            float ws = (i == 0 ? 1.0 - t.x : t.x) * (j == 0 ? 1.0 - t.y : t.y);
+            float w_lo = texelFetch(uDownW, q, 0).r;
+            vec3 n_lo = NormalOf(texelFetch(uDownNormal, q, 0));
+            vec2 dpx = (vec2(q) + 0.5) * float(uScale) - (vec2(ray.ip) + 0.5);
+            float w_center = w_hi + dot(gw, dpx);
+            float w_pred = w_center + 0.5 * float(uScale - 1) * (abs(gw.x) + abs(gw.y));
+            float rel = SsrRelResidual(w_pred, w_lo);
+            float wr = SsrRangeWeight(rel, uRangeDepthRatio) * SsrNormalWeight(n_hi, n_lo);
+            bool hard_reject = (rel > uHardCut);
+            float w = ws * wr;
+            if (!hard_reject) {
+                w = max(w, ws * uWeightFloor);
+            } else {
+                w = 0.0;
+            }
+            n_acc += w * n_lo;
+        }
+    }
+    vec3 n_hint = (dot(n_acc, n_acc) > 1e-12) ? normalize(n_acc) : n_hi;
     // 起点卫生：沿法线抬 d_surf·1e-3，避免起点自交（与 march 的 SsrBuildRay 同一条）。
-    P += n_hi * (d_surf * 1.0e-3);
+    P += n_hint * (d_surf * 1.0e-3);
 
     ray.P = P;
-    ray.R = reflect(normalize(P), n_hi);
+    ray.R = reflect(normalize(P), n_hint);
 
     float ray_len = min(uMaxDistance, uFar);
     if (ray.R.z > 0.0) {
