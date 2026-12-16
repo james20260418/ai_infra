@@ -161,25 +161,23 @@ bool SsrHintBuildRay(vec2 frag, out SsrHintRay ray) {
     float d_surf = ZView(depth);
     vec3 P = dir3 * d_surf;
 
-    // 低分辨率法线：**最近邻**（2026-12-03 定案）。高分曲面完全跟着低分走，
-    // 消掉双线性把两个法线混成"谁都不属于"的中间方向所引入的方向偏差
-    //（实测：低分最近邻把类型 1 的橙色 miss 从 1899 降到 846）。
+    // 射线法线用**全分辨率原始法线**（uQueryNormal，本像素 ray.ip）。
+    // 低分 hint 只提供 Q 核（uHitUv）候选；法线不再取低分最近邻，
+    // 避免 2×2 块跨表面时低分法线来自邻面导致整条射线方向跑偏
+    //（2026-12-16 实验：喷雾 + 四色状态统计统一改用高分法线）。
     vec2 f_ssr = frag / float(uScale) - 0.5;
     ray.q0 = ivec2(floor(f_ssr));
-    ivec2 qmax = ivec2(uSsrRes) - 1;
-    ivec2 owner = clamp(ivec2(floor(f_ssr + 0.5)), ivec2(0), qmax);
-    vec3 n_raw = texelFetch(uDownNormal, owner, 0).xyz;
-    // 数值安全：normalize(0) = NaN。降采样法线在"没有数据"的 texel 上是 0
-    //（以及浮点下溢到 0 的极端法线）⇒ 这条射线没有可用的起点/方向，直接判早退。
+    vec3 n_raw = texelFetch(uQueryNormal, ray.ip, 0).xyz;
+    // 数值安全：normalize(0) = NaN。没有法线数据时为 0 ⇒ 早退。
     if (!(dot(n_raw, n_raw) > 1e-12)) {
         return false;
     }
-    vec3 n_low = normalize(n_raw);
+    vec3 n_hi = normalize(n_raw);
     // 起点卫生：沿法线抬 d_surf·1e-3，避免起点自交（与 march 的 SsrBuildRay 同一条）。
-    P += n_low * (d_surf * 1.0e-3);
+    P += n_hi * (d_surf * 1.0e-3);
 
     ray.P = P;
-    ray.R = reflect(normalize(P), n_low);
+    ray.R = reflect(normalize(P), n_hi);
 
     float ray_len = min(uMaxDistance, uFar);
     if (ray.R.z > 0.0) {
