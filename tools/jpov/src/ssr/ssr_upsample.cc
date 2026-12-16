@@ -542,8 +542,7 @@ void SsrUpsample::BuildDebugOverlay(const Inputs& in, int ratio, int state) {
     // 调试绘制 program **懒编译**：只有真的用调试档才链接（也避免某些驱动上
     // 顶点纹理单元不足导致链接失败时把正常渲染一起拖死）。
     if (prog_debug_draw_ == 0) {
-        const std::string draw_vs = std::string(kSsrGlslVersion) + kSsrSameSurfaceGlsl +
-                                    kSsrUpsampleCommonHead +
+        const std::string draw_vs = std::string(kSsrGlslVersion) + kSsrUpsampleCommonHead +
                                     kSsrHintGlsl + kSsrHintDebugDrawCommon + kSsrHintDebugDrawVs;
         const std::string draw_fs = std::string(kSsrGlslVersion) + kSsrHintDebugDrawFs;
         prog_debug_draw_ = shader_mgr_->GetOrCreate("ssr_hint_debug_draw",
