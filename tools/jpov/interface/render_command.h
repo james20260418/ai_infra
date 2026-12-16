@@ -955,6 +955,33 @@ inline SsrConfig DefaultWaterSsrConfig() {
     return c;
 }
 
+// ==================== 屏幕空间环境遮蔽（AO）====================
+//
+// 固定算法：GTAO 高精度（8 slices × 12 steps/侧，余弦加权闭式积分）+ 同面双边
+// 降噪（可分离 5-tap，H/V 各一遍；开关 = blur）+ 可选半分辨率（开关 = half_res）。
+// 输入 = 全分辨率场景深度（法线由深度重建）；输出 AO 系数 [0,1]，在 tone map 之前
+// 乘到 3D HDR 颜色上。
+//
+// 管线位置：不透明 3D（含 SSR）之后、透明层/雾合成之前；只在 HDR 路径可用。
+// 为什么是「乘整张 3D 颜色」而不是只乘 ambient：当前主 pass 的 ambient 与直射已经
+// 在 PBR 片元里合并进同一张 RGBA16F 颜色，没有分离通道；dark_side 场景里太阳被
+// 顶盖 + 墙挡住（直射 = 0）⇒ 乘整张颜色与「只压 ambient」结果等价。
+// 若要用于有直射的通用场景，需要改成 G-buffer / 多通道分离（后续工作）。
+//
+// 接口只暴露三个开关（采样半径/强度/切片数等均为实现内固定常量，见 src/ao/）。
+// Pre-condition（enabled=true 时）：tone_mapping=true（需要 HDR + MRT#1 场景深度，
+// Renderer 会 CHECK）。
+struct AoConfig {
+    // false（默认）= 彻底关闭：一次 pass 都不跑、逐字节零回归（其余字段被忽略）。
+    bool enabled = false;
+    // 同面双边降噪开关：true = 2 遍可分离 5-tap 同面双边（压 GTAO 采样噪声）。
+    bool blur = true;
+    // 半分辨率开关：true = GTAO 按 1/2×1/2 渲染（每低分 texel 代表 2×2 全分方块，
+    // 采样 fetch ÷4），再按同面双边 4-tap 升回全分辨率 + 照常可选 blur。
+    // 默认开（实测与全分辨率视觉几乎无差；关掉 = 全分辨率 GTAO，作为对照/保真档）。
+    bool half_res = true;
+};
+
 // ==================== 水体（Water）====================
 //
 // 水体介质：水面 `y <= level_y` 的半空间里充满**均质**介质（逐通道 σa / σs + HG 相位）。
@@ -2830,6 +2857,12 @@ struct RenderCommandList {
     // 未设置 / enabled=false ⇒ 一次都不跑，零开销零回归。
     // Pre-condition: 必须同时设置 env_specular（合成要重算并替换那一项）。
     std::optional<SsrConfig> ssr;
+
+    // 屏幕空间环境遮蔽（固定 GTAO 高精度 + 同面降噪 + 可选半分辨率）：有值且
+    // enabled 时，在不透明 3D（含 SSR）之后、透明层/雾之前，从场景深度算 AO 并乘到
+    // HDR 颜色上。未设置 / enabled=false ⇒ 一次都不跑，零开销零回归。
+    // Pre-condition: tone_mapping = true（需要 HDR + MRT#1 场景深度）。
+    std::optional<AoConfig> ao;
 
     // 天球背景。有值时在 3D 物体之前绘制 HDR 环境贴图作为背景，
     // 姿态由 sun.direction 定死（无 sun 时用 HDRI 原方向）。
