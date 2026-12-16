@@ -256,7 +256,8 @@ struct StateCounts {
     int red = 0;
     int blue = 0;
     int orange = 0;
-    int colored() const { return green + red + blue + orange; }
+    int fb_gtmiss = 0;   // 高分 GT 不命中、低分 fallback 反而命中（紫红 state 6）
+    int colored() const { return green + red + blue + orange + fb_gtmiss; }
 };
 
 StateCounts MaskAndCountOrangeStatePng(const std::string& state_path,
@@ -330,6 +331,8 @@ StateCounts MaskAndCountOrangeStatePng(const std::string& state_path,
                 ++c.green;
             } else if (hue >= 195.0f && hue < 265.0f) {
                 ++c.blue;
+            } else if (hue >= 270.0f && hue < 340.0f) {
+                ++c.fb_gtmiss;
             }
         }
     }
@@ -858,9 +861,9 @@ int RunCapture(const std::string& out_dir, const jpov::SsrConfig& test_ssr) {
     std::string report;
     char line[256];
     std::snprintf(line, sizeof(line),
-                  "%-26s %9s %9s %9s %9s %9s %9s %9s\n",
-                  "case", "green", "red", "blue", "orange", "colored",
-                  "orange%", "orange/frame%");
+                  "%-26s %9s %9s %9s %9s %9s %9s %9s %9s\n",
+                  "case", "green", "red", "blue", "orange", "fb_gtmiss",
+                  "colored", "orange%", "orange/frame%");
     report += line;
     StateCounts total;
     int total_px = 0;
@@ -871,20 +874,21 @@ int RunCapture(const std::string& out_dir, const jpov::SsrConfig& test_ssr) {
         total.red += r.counts.red;
         total.blue += r.counts.blue;
         total.orange += r.counts.orange;
+        total.fb_gtmiss += r.counts.fb_gtmiss;
         total_px += all;
         std::snprintf(line, sizeof(line),
-                      "%-26s %9d %9d %9d %9d %9d %8.2f%% %8.3f%%\n",
+                      "%-26s %9d %9d %9d %9d %9d %9d %8.2f%% %8.3f%%\n",
                       r.name.c_str(), r.counts.green, r.counts.red,
-                      r.counts.blue, r.counts.orange, colored,
+                      r.counts.blue, r.counts.orange, r.counts.fb_gtmiss, colored,
                       colored > 0 ? 100.0 * r.counts.orange / colored : 0.0,
                       all > 0 ? 100.0 * r.counts.orange / all : 0.0);
         report += line;
     }
     const int total_colored = total.colored();
     std::snprintf(line, sizeof(line),
-                  "%-26s %9d %9d %9d %9d %9d %8.2f%% %8.3f%%\n",
+                  "%-26s %9d %9d %9d %9d %9d %9d %8.2f%% %8.3f%%\n",
                   "TOTAL", total.green, total.red, total.blue, total.orange,
-                  total_colored,
+                  total.fb_gtmiss, total_colored,
                   total_colored > 0 ? 100.0 * total.orange / total_colored : 0.0,
                   total_px > 0 ? 100.0 * total.orange / total_px : 0.0);
     report += line;

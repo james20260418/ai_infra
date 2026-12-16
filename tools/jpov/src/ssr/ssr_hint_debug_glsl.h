@@ -32,6 +32,9 @@ vec3 SsrHintStateColor() {
     if (gHintState == 5) {
         return vec3(1.0, 0.5, 0.0);
     }
+    if (gHintState == 6) {
+        return vec3(1.0, 0.0, 1.0);   // 高分 GT 不命中、低分 fallback 反而命中（错误命中）
+    }
     if (gHintState == 2) {
         return vec3(0.0, 0.0, 1.0);
     }

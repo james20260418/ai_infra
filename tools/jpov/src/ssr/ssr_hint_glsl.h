@@ -341,6 +341,7 @@ bool SsrHintSample(vec2 frag, bool want_backface, out vec3 out_color, out float 
     float hit_s = -1.0;
     bool found = false;
     bool have_window = false;
+    bool used_fallback = false;
     SsrHintRay used_ray = ray;
     for (int attempt = 0; attempt < 2; ++attempt) {
         SsrHintRay ar = ray;
@@ -400,6 +401,7 @@ bool SsrHintSample(vec2 frag, bool want_backface, out vec3 out_color, out float 
         }
         if (found) {
             used_ray = ar;
+            used_fallback = (attempt == 1);
             break;
         }
     }
@@ -417,7 +419,18 @@ bool SsrHintSample(vec2 frag, bool want_backface, out vec3 out_color, out float 
         }
         return false;
     }
-    gHintState = 3;
+    if (used_fallback) {
+        // 新像素类型：低分 fallback 窗口命中，但用 primary（高分法线）整条射线 GT 查不到命中
+        // —— 说明 low-res 法线这次是"错命中"。
+        int gt_steps = 0;
+        float gt_s = -1.0;
+        vec3 gt_color = vec3(0.0);
+        bool gt_hit = SsrHintDdaSegment(ray, want_backface, vec2(0.0, ray.s_stop),
+                                        gt_steps, gt_color, gt_s);
+        gHintState = gt_hit ? 3 : 6;
+    } else {
+        gHintState = 3;
+    }
     trace.hit = frag + used_ray.dir * hit_s;
     trace.ray_end = trace.hit;
 
