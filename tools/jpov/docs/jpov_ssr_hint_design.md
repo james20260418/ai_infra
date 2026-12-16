@@ -678,24 +678,3 @@ Danis 判定"95% 情况更好，可以收尾"，参数就此固定、不再暴�
    已把 hint 核心用到的全部 sampler 收进 `SetHintUniforms`。
 2. **`glUniform1iv/2iv` 不在 GL 1.1 导出表里**（MinGW 交叉编译链接失败）⇒ 已补进
    `third_party/gl_loader-mingw`（类型 + extern + 别名 + `LOAD_FUNC` + `DEFINE_PTR` 五处）。
-
-## 17. 橙色像素回归测试集（2026-12-15）
-
-**命令**：`jpov_skylight_viewer --capture-ssr-orange <out_dir>`
-
-一套固定的 SSR hint 状态集，专门统计命中率四色的像素个数，当前重点是**橙色（state 5）**：
-每个 case 输出 `out_dir/<case>.png`（只剩状态色的干净状态图）和一份
-`out_dir/ssr_orange_report.txt`（green/red/blue/orange、orange/colored、orange/frame）。
-
-- **实心大镜面（场景 1）**：`ground_mirror_graze`（12° 掠视）、`ground_mirror_topdown`（63° 俯视）；
-  走 `ssr_debug=3`（直出 SSR 辐亮度 `L·A`）+ `hint_debug=1`，非反射体/无覆盖为黑。
-- **demo 的树（同一个场景 1 + 镜面地板）**：`tree_willow_mirror`，近距离看树的倒影。
-- **Ocean Lab 水皮（场景 4）**：近场 45°/5 m、远场 25°/20 m、掠视 10°/18 m、俯视 60°/40 m、
-  帆船机位 20°/25 m；`water debug 21` 输出原始 SSR L，hint 状态色落在水面上。
-  另拍一张 `water debug 6` 的纯红水面 mask，把非水面的正常场景像素排除后再统计/落盘。
-- 状态色分类按 HSV 色相（容忍 `A`/tonemap 造成的亮度变化）：橙 18–55°、红 <15°/≥345°、
-  绿 85–160°、蓝 195–265°；灰阶（无有效 Q/早退）不计入四色。
-
-**扩展方式**：测试表在 `tools/jpov/demo/jpov_skylight_viewer.cc` 的 `RunCaptureSsrOrange` 里
-（`kCases` + `OrangeCaseKind`）；新的游戏场景/机位只需加一行，必要时扩 `OrangeCaseKind`。
-这套工具的目标是持续压橙色像素占比，并观察每次改动后橙色主要 pattern 是否转移。
