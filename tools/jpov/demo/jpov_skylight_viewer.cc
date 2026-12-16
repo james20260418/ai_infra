@@ -35,6 +35,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -1557,6 +1558,266 @@ int RunCaptureWaterSsr(const std::string& out_dir, const WaterSsrCaptureOpts& op
     return 0;
 }
 
+
+// ───────────────────────── SSR hint 橙色像素分析（issue-driven 持续测试集）─────────────────────────
+//
+// 用法：jpov_skylight_viewer --capture-ssr-orange <out_dir>
+//
+// 每组 case 都把 hint 调试状态色渲染成「只有状态色（或状态色×A）+ 黑底」：
+//   · 实心镜面（场景 1）：ssr_debug_=3（只输出 SSR 辐亮度），hint_debug_sel_=1 写四色状态；
+//     SsrComposite 输出 ssr_L*A ⇒ 色相仍可分类；非反射体/无覆盖 = 黑。
+//   · 水皮（Ocean Lab 场景 4）：water debug 21 输出原始 SSR L，hint_debug=1 写四色状态。
+// 统计四色状态像素个数（按 HSV 色相分类，容忍 A/tonemap 的亮度变化），输出 PNG + 文本报告。
+// 加新样例：在 kCases 里加一行（water / 非 water、phi/theta/R）；需要新场景就扩 OrangeCase。
+enum class OrangeCaseKind { kGroundMirror, kTreeMirror, kWaterSkin };
+
+struct OrangeCase {
+    const char* name;
+    OrangeCaseKind kind;
+    double phi_deg;
+    double theta_deg;
+    double R;
+};
+
+struct OrangeCaseCounts {
+    int green = 0;
+    int red = 0;
+    int blue = 0;
+    int orange = 0;
+    int colored() const { return green + red + blue + orange; }
+};
+
+OrangeCaseCounts CountOrangeStatePng(const std::string& state_path,
+                                     const std::string& mask_path) {
+    int w = 0;
+    int h = 0;
+    int comp = 0;
+    unsigned char* px = stbi_load(state_path.c_str(), &w, &h, &comp, 3);
+    CHECK(px != nullptr) << "读取状态图失败: " << state_path;
+
+    // 水皮状态图里非水面像素仍是正常场景（天空/帆船），不能参与四色统计：
+    // 用 water debug 6（纯红覆盖水面）生成 mask，把非水面像素清成黑色后再统计/落盘。
+    if (!mask_path.empty()) {
+        int mw = 0;
+        int mh = 0;
+        int mcomp = 0;
+        unsigned char* mp = stbi_load(mask_path.c_str(), &mw, &mh, &mcomp, 3);
+        CHECK(mp != nullptr) << "读取水面 mask 失败: " << mask_path;
+        CHECK_EQ(mw, w);
+        CHECK_EQ(mh, h);
+        for (int y = 0; y < h; ++y) {
+            for (int x = 0; x < w; ++x) {
+                const size_t i = (static_cast<size_t>(y) * w + x) * 3;
+                const float mr = static_cast<float>(mp[i + 0]) / 255.0f;
+                const float mg = static_cast<float>(mp[i + 1]) / 255.0f;
+                const float mb = static_cast<float>(mp[i + 2]) / 255.0f;
+                const bool water = mr > 0.55f && mg < 0.20f && mb < 0.20f;
+                if (!water) {
+                    px[i + 0] = 0;
+                    px[i + 1] = 0;
+                    px[i + 2] = 0;
+                }
+            }
+        }
+        stbi_image_free(mp);
+        CHECK(stbi_write_png(state_path.c_str(), w, h, 3, px, w * 3) != 0)
+            << "写清理后的状态图失败: " << state_path;
+    }
+
+    OrangeCaseCounts c;
+    for (int y = 0; y < h; ++y) {
+        for (int x = 0; x < w; ++x) {
+            const unsigned char* p = px + (static_cast<size_t>(y) * w + x) * 3;
+            const float r = static_cast<float>(p[0]) / 255.0f;
+            const float g = static_cast<float>(p[1]) / 255.0f;
+            const float b = static_cast<float>(p[2]) / 255.0f;
+            const float mx = std::max(r, std::max(g, b));
+            const float mn = std::min(r, std::min(g, b));
+            const float d = mx - mn;
+            if (mx < 0.03f || d < 1.0e-4f) {
+                continue;   // 黑 / 灰（无覆盖或灰阶状态）
+            }
+            const float sat = d / mx;
+            if (sat < 0.30f) {
+                continue;
+            }
+            float hue = 0.0f;
+            if (mx == r) {
+                hue = std::fmod((g - b) / d + 6.0f, 6.0f);
+            } else if (mx == g) {
+                hue = (b - r) / d + 2.0f;
+            } else {
+                hue = (r - g) / d + 4.0f;
+            }
+            hue *= 60.0f;
+            if (hue >= 18.0f && hue < 55.0f) {
+                ++c.orange;
+            } else if (hue < 15.0f || hue >= 345.0f) {
+                ++c.red;
+            } else if (hue >= 85.0f && hue < 160.0f) {
+                ++c.green;
+            } else if (hue >= 195.0f && hue < 265.0f) {
+                ++c.blue;
+            }
+        }
+    }
+    stbi_image_free(px);
+    return c;
+}
+
+int RunCaptureSsrOrange(const std::string& out_dir) {
+    std::error_code ec;
+    std::filesystem::create_directories(out_dir, ec);
+    CHECK(!ec) << "创建输出目录失败: " << out_dir << " (" << ec.message() << ")";
+
+    const float kPi = 3.14159265358979323846f;
+    JPOV::Config cfg;
+    cfg.title = "JPOV — SSR hint 橙色像素分析";
+    cfg.width  = jpov_skylight::kViewerWidth;
+    cfg.height = jpov_skylight::kViewerHeight;
+    cfg.headless = true;
+    cfg.fonts = {
+        {"fonts/NotoSansCJK-Regular.ttc", 0, jpov::kFontBuiltinCJK},
+        {"fonts/DejaVuSans.ttf",            0, jpov::kFontBuiltinLatin},
+    };
+
+    jpov_skylight::SkylightApp app(cfg);
+    app.SetShowPanel(false);
+    app.SetShowScene(true);
+    app.Init();
+    InstallScene(app);
+    InstallModels(app);
+    InstallPerson(app);
+    app.InstallShip();
+
+    jpov::WindowInfo winfo;
+    winfo.width  = jpov_skylight::kViewerWidth;
+    winfo.height = jpov_skylight::kViewerHeight;
+    jpov::InputSnapshot input{};
+
+    // 测试集：地表大镜面（掠视/俯视）、demo 里那颗树、Ocean Lab 水皮（远近/视角）。
+    // theta 统一取 34°（水面对太阳的朝向；地面只作为固定机位方位）。
+    const OrangeCase kCases[] = {
+        {"ground_mirror_graze",     OrangeCaseKind::kGroundMirror, 12.0, 34.0, 45.0},
+        {"ground_mirror_topdown",   OrangeCaseKind::kGroundMirror, 63.0, 34.0, 40.0},
+        {"tree_willow_mirror",      OrangeCaseKind::kTreeMirror,   11.5, 34.0, 12.0},
+        {"water_near_45deg_5m",     OrangeCaseKind::kWaterSkin,    45.0, 34.0,
+         5.0 / std::sin(45.0f * kPi / 180.0f)},
+        {"water_far_25deg_20m",     OrangeCaseKind::kWaterSkin,    25.0, 34.0, 20.0},
+        {"water_graze_10deg_18m",   OrangeCaseKind::kWaterSkin,    10.0, 34.0, 18.0},
+        {"water_topdown_60deg_40m", OrangeCaseKind::kWaterSkin,    60.0, 34.0, 40.0},
+        {"water_ship_20deg_25m",    OrangeCaseKind::kWaterSkin,    20.0, 34.0, 25.0},
+    };
+
+    struct Row {
+        std::string name;
+        OrangeCaseCounts counts;
+        int width = 0;
+        int height = 0;
+    };
+    std::vector<Row> rows;
+
+    for (const OrangeCase& c : kCases) {
+        if (c.kind == OrangeCaseKind::kWaterSkin) {
+            app.SetOceanLab(true);
+            app.SetSsr(false);
+            app.ssr_hint_on_ = false;
+            app.ssr_hint_debug_sel_ = 0;
+            app.ssr_debug_ = 0;
+            app.SetWaterSsr(true);
+            app.water_ssr_.hint_enabled = true;
+            app.water_ssr_.hint_debug = 1;       // 命中率四色状态
+            app.SetWaterWaveDebug(21);            // 只输出原始 SSR L（状态色/黑）
+            app.SetWaterWaveTime(7.0f);
+            app.SetWaterWaveAmplitudeScale(1.0f);
+            app.SetWaterWaveTimeFrozen(true);
+        } else {
+            app.scene_index_ = 1;                 // 场景 1：镜面地板 + 随机模型
+            app.floor_preset_ = 0;                // 档 0 = 镜面
+            app.ssr_scale_ = 0.5f;
+            app.ssr_debug_ = 3;                   // 输出 SSR 辐亮度（状态色 × A）
+            app.ssr_hint_on_ = true;
+            app.ssr_hint_debug_sel_ = 1;          // 命中率四色
+            app.SetSsr(true);
+            app.SetEnvSpecular(true, 1.0f);
+            app.SetWaterWaveDebug(0);
+            app.deg_.turbidity = jpov_skylight::kTurbidityDef;
+            app.deg_.daylight_season = 0.0f;
+            app.deg_.sun_elev_deg = 35.0f;
+            app.deg_.sun_azim_deg = 60.0f;
+        }
+        // 必须在 SetOceanLab 之后设 view（它会调 SetOceanLabView 覆盖 view_）。
+        app.view_ = jpov_viewer::DefaultView();
+        app.view_.phi = c.phi_deg * kPi / 180.0f;
+        app.view_.theta = c.theta_deg * kPi / 180.0f;
+        app.view_.R = c.R;
+
+        const std::string path = out_dir + "/" + c.name + ".png";
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, path.c_str());
+        std::string mask_path;
+        if (c.kind == OrangeCaseKind::kWaterSkin) {
+            mask_path = out_dir + "/" + c.name + "_mask.png";
+            app.SetWaterWaveDebug(6);   // 纯红覆盖水面：用于把非水面场景像素排除
+            app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, mask_path.c_str());
+            app.SetWaterWaveDebug(21);
+        }
+        Row row;
+        row.name = c.name;
+        row.counts = CountOrangeStatePng(path, mask_path);
+        if (!mask_path.empty()) {
+            std::error_code rm_ec;
+            std::filesystem::remove(mask_path, rm_ec);
+        }
+        row.width = cfg.width;
+        row.height = cfg.height;
+        rows.push_back(row);
+        LOG(INFO) << "ssr orange " << c.name << " -> " << path;
+    }
+
+    std::string report;
+    char line[256];
+    std::snprintf(line, sizeof(line),
+                  "%-26s %9s %9s %9s %9s %9s %9s %9s\n",
+                  "case", "green", "red", "blue", "orange", "colored", "orange%", "orange/frame%");
+    report += line;
+    OrangeCaseCounts total;
+    int total_px = 0;
+    for (const Row& r : rows) {
+        const int colored = r.counts.colored();
+        const int all = r.width * r.height;
+        total.green += r.counts.green;
+        total.red += r.counts.red;
+        total.blue += r.counts.blue;
+        total.orange += r.counts.orange;
+        total_px += all;
+        std::snprintf(line, sizeof(line),
+                      "%-26s %9d %9d %9d %9d %9d %8.2f%% %8.3f%%\n",
+                      r.name.c_str(), r.counts.green, r.counts.red, r.counts.blue,
+                      r.counts.orange, colored,
+                      colored > 0 ? 100.0 * r.counts.orange / colored : 0.0,
+                      all > 0 ? 100.0 * r.counts.orange / all : 0.0);
+        report += line;
+    }
+    const int total_colored = total.colored();
+    std::snprintf(line, sizeof(line),
+                  "%-26s %9d %9d %9d %9d %9d %8.2f%% %8.3f%%\n",
+                  "TOTAL", total.green, total.red, total.blue, total.orange,
+                  total_colored,
+                  total_colored > 0 ? 100.0 * total.orange / total_colored : 0.0,
+                  total_px > 0 ? 100.0 * total.orange / total_px : 0.0);
+    report += line;
+    const std::string report_path = out_dir + "/ssr_orange_report.txt";
+    std::ofstream rf(report_path);
+    CHECK(rf.good()) << "写报告失败: " << report_path;
+    rf << report;
+    rf.close();
+    std::printf("%s", report.c_str());
+    LOG(INFO) << "SSR orange report written to " << report_path;
+
+    app.Finalize();
+    return 0;
+}
+
 int RunCaptureOceanReport(const std::string& out_dir, const std::string& config_path) {
     const float kPi = 3.14159265358979323846f;
     OceanConfig oc;
@@ -2807,6 +3068,7 @@ int main(int argc, char** argv) {
     float ship_distance_m = -1.0f;         // --ship-distance：帆船离场景原点的距离（<0 = 默认）
     float water_ssr_downscale_n = -1.0f;   // --water-ssr-downscale：N（会被 snap 到 1..4 的整数）
     std::string ocean_report_out_dir;
+    std::string ssr_orange_out_dir;
     std::string ocean_config_path;
     float ocean_time_s = 7.0f;   // 海面选型场拍摄用哪个时刻（秒；冻结）
     int water_debug = 0;         // 水皮 debug 档（1=法线 2=法线方差 11=探针 LOD）
@@ -2883,6 +3145,8 @@ int main(int argc, char** argv) {
             sky_refract_out_dir = argv[i + 1];
         } else if (std::strcmp(argv[i], "--capture-ocean-report") == 0 && i + 1 < argc) {
             ocean_report_out_dir = argv[i + 1];
+        } else if (std::strcmp(argv[i], "--capture-ssr-orange") == 0 && i + 1 < argc) {
+            ssr_orange_out_dir = argv[i + 1];
         } else if (std::strcmp(argv[i], "--ocean-lab") == 0) {
             start_ocean_lab = true;
         } else if (std::strcmp(argv[i], "--capture-ocean-lab") == 0 && i + 1 < argc) {
@@ -2947,6 +3211,9 @@ int main(int argc, char** argv) {
     if (!ocean_lab_out_dir.empty()) {
         return RunCaptureOceanLab(ocean_lab_out_dir, /*show_ui=*/false, ocean_time_s,
                                   water_debug);
+    }
+    if (!ssr_orange_out_dir.empty()) {
+        return RunCaptureSsrOrange(ssr_orange_out_dir);
     }
     if (!ocean_report_out_dir.empty()) {
         return RunCaptureOceanReport(ocean_report_out_dir, ocean_config_path);
