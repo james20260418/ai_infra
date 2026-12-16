@@ -371,9 +371,13 @@ struct ClutterBox {
     float scale = 1.0f;
 };
 
+enum class RenderMode { kState, kBeauty, kBeautyHintOff, kHintSample };
+
 class SsrOrangeApp : public JPOV {
 public:
     using JPOV::JPOV;
+
+    RenderMode render_mode_ = RenderMode::kState;
 
     // 统一的 SSR 测试配置（由 main 注入；实心/水皮共用）。
     jpov::SsrConfig test_ssr_;
@@ -485,7 +489,24 @@ public:
                 DrawGroundScene(cmds);
             }
             jpov::SsrConfig sc = test_ssr_;
-            sc.debug_coverage = 3;   // 直出 SSR 辐亮度（状态色 × A）
+            if (render_mode_ == RenderMode::kState) {
+                sc.debug_coverage = 3;   // 直出 SSR 辐亮度（状态色 × A）
+                sc.hint_debug = 1;
+            } else if (render_mode_ == RenderMode::kBeauty) {
+                sc.debug_coverage = 0;
+                sc.hint_debug = 0;
+                sc.hint_enabled = true;
+            } else if (render_mode_ == RenderMode::kBeautyHintOff) {
+                sc.debug_coverage = 0;
+                sc.hint_debug = 0;
+                sc.hint_enabled = false;
+            } else {
+                sc.debug_coverage = 0;
+                sc.hint_enabled = true;
+                sc.hint_debug = 5;
+                sc.hint_debug_ratio = 50;
+                sc.hint_debug_state = 5;
+            }
             cmds->ssr = sc;
         } else {
             DrawWaterScene(cmds);
@@ -781,6 +802,8 @@ struct Row {
     StateCounts counts;
 };
 
+void SetupCaseScene(SsrOrangeApp* app, const CaseDef& c);
+
 int RunCapture(const std::string& out_dir, const jpov::SsrConfig& test_ssr) {
     std::error_code ec;
     std::filesystem::create_directories(out_dir, ec);
@@ -804,25 +827,8 @@ int RunCapture(const std::string& out_dir, const jpov::SsrConfig& test_ssr) {
 
     std::vector<Row> rows;
     for (const CaseDef& c : kCases) {
-        app.water_scene_ = (c.kind == SceneKind::kWater);
-        app.mirror_scene_ = (c.kind == SceneKind::kSsrMirror);
-        if (app.mirror_scene_) {
-            app.sun_elev_deg_ = 34.0f;
-            app.sun_azim_deg_ = 202.0f;
-            app.turbidity_ = 2.5f;
-        } else {
-            app.sun_elev_deg_ = 35.0f;
-            app.sun_azim_deg_ = app.water_scene_ ? 214.0f : 60.0f;
-            app.turbidity_ = 2.0f;
-        }
-        app.camera_target_ = c.target;
-        app.camera_fov_ = c.fov_deg;
-        app.camera_near_ = c.near_plane;
-        app.camera_far_ = c.far_plane;
-        app.env_scale_ = c.env_scale;
-        app.view_.phi = c.phi_deg * kDegToRad;
-        app.view_.theta = c.theta_deg * kDegToRad;
-        app.view_.R = c.R;
+        app.render_mode_ = RenderMode::kState;
+        SetupCaseScene(&app, c);
 
         const std::string path = out_dir + "/" + c.name + ".png";
         app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, path.c_str());
@@ -898,25 +904,102 @@ int RunCapture(const std::string& out_dir, const jpov::SsrConfig& test_ssr) {
     return 0;
 }
 
+void SetupCaseScene(SsrOrangeApp* app, const CaseDef& c) {
+    app->water_scene_ = (c.kind == SceneKind::kWater);
+    app->mirror_scene_ = (c.kind == SceneKind::kSsrMirror);
+    if (app->mirror_scene_) {
+        app->sun_elev_deg_ = 34.0f;
+        app->sun_azim_deg_ = 202.0f;
+        app->turbidity_ = 2.5f;
+    } else {
+        app->sun_elev_deg_ = 35.0f;
+        app->sun_azim_deg_ = app->water_scene_ ? 214.0f : 60.0f;
+        app->turbidity_ = 2.0f;
+    }
+    app->camera_target_ = c.target;
+    app->camera_fov_ = c.fov_deg;
+    app->camera_near_ = c.near_plane;
+    app->camera_far_ = c.far_plane;
+    app->env_scale_ = c.env_scale;
+    app->view_.phi = c.phi_deg * kDegToRad;
+    app->view_.theta = c.theta_deg * kDegToRad;
+    app->view_.R = c.R;
+}
+
+int RunVisualCapture(const std::string& out_dir, const jpov::SsrConfig& test_ssr) {
+    std::error_code ec;
+    std::filesystem::create_directories(out_dir, ec);
+    CHECK(!ec) << "创建输出目录失败: " << out_dir << " (" << ec.message() << ")";
+
+    JPOV::Config cfg;
+    cfg.title = "JPOV — SSR hint 视觉对照";
+    cfg.width = kWidth;
+    cfg.height = kHeight;
+    cfg.headless = true;
+
+    SsrOrangeApp app(cfg);
+    app.test_ssr_ = test_ssr;
+    app.Init();
+    app.InstallScene();
+
+    jpov::WindowInfo winfo;
+    winfo.width = kWidth;
+    winfo.height = kHeight;
+    jpov::InputSnapshot input{};
+
+    const char* const names[] = {"tree_mirror", "ssr_mirror_demo_view"};
+    for (const char* name : names) {
+        const CaseDef* chosen = nullptr;
+        for (const CaseDef& c : kCases) {
+            if (std::strcmp(c.name, name) == 0) {
+                chosen = &c;
+                break;
+            }
+        }
+        CHECK(chosen != nullptr) << "找不到 case: " << name;
+        SetupCaseScene(&app, *chosen);
+
+        struct Variant { RenderMode mode; const char* suffix; };
+        const Variant kVars[] = {
+            {RenderMode::kBeauty, "_beauty.png"},
+            {RenderMode::kBeautyHintOff, "_hint_off.png"},
+            {RenderMode::kHintSample, "_hint_sample.png"},
+        };
+        for (const Variant& v : kVars) {
+            app.render_mode_ = v.mode;
+            const std::string path = out_dir + "/" + name + v.suffix;
+            app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, path.c_str());
+            LOG(INFO) << "visual: " << path;
+        }
+    }
+    app.Finalize();
+    return 0;
+}
+
 void PrintUsage(const char* argv0) {
     std::printf(
         "用法: %s --out <out_dir> [--set key=value ...]\n"
-        "  --out <dir>       输出目录（必填）\n"
+        "       %s --visuals <out_dir>   # tree_mirror / ssr_mirror_demo_view 的\n"
+        "                              # beauty / hint_off / hint_sample 对照图\n"
+        "  --out <dir>       输出目录（橙色统计模式必填）\n"
         "  --set key=value  覆盖统一 SSR 测试配置（可重复），例如：\n"
         "                    --set max_ray_pixels=90 --set resolution_scale=0.25\n",
-        argv0);
+        argv0, argv0);
 }
 
 }  // namespace
 
 int main(int argc, char** argv) {
     std::string out_dir;
+    std::string visuals_dir;
     jpov::SsrConfig test_ssr = DefaultSsrTestConfig();
 
     for (int i = 1; i < argc; ++i) {
         const char* arg = argv[i];
         if (std::strcmp(arg, "--out") == 0 && i + 1 < argc) {
             out_dir = argv[++i];
+        } else if (std::strcmp(arg, "--visuals") == 0 && i + 1 < argc) {
+            visuals_dir = argv[++i];
         } else if (std::strcmp(arg, "--set") == 0 && i + 1 < argc) {
             const std::string kv = argv[++i];
             const size_t eq = kv.find('=');
@@ -940,6 +1023,9 @@ int main(int argc, char** argv) {
             PrintUsage(argv[0]);
             return 1;
         }
+    }
+    if (!visuals_dir.empty()) {
+        return RunVisualCapture(visuals_dir, test_ssr);
     }
     if (out_dir.empty()) {
         std::fprintf(stderr, "缺少 --out <out_dir>\n");
