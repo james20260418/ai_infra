@@ -42,10 +42,12 @@ void main() {
 layout(location = 0) out vec4 FragColor;
 // MRT #1：场景深度 = gl_FragCoord.z（仅 .r 被存）。vec4 + alpha=1 保证混合恒等写入。
 layout(location = 1) out vec4 FragSceneDepth;
+layout(location = 2) out vec4 FragAmbient;   // 无光照：ambient 恒 0
 uniform vec4 uColor;
 
 void main() {
     FragColor = uColor;
+    FragAmbient = vec4(0.0, 0.0, 0.0, 1.0);
     FragSceneDepth = vec4(gl_FragCoord.z, 0.0, 0.0, 1.0);
 }
 )glsl";
@@ -76,11 +78,13 @@ in vec2 vTexCoord;
 layout(location = 0) out vec4 FragColor;
 // MRT #1：场景深度 = gl_FragCoord.z（仅 .r 被存）。vec4 + alpha=1 保证混合恒等写入。
 layout(location = 1) out vec4 FragSceneDepth;
+layout(location = 2) out vec4 FragAmbient;   // 无光照：ambient 恒 0
 uniform sampler2D uTexture;
 uniform vec4 uColor;
 void main() {
     float alpha = texture(uTexture, vTexCoord).r;
     FragColor = vec4(uColor.rgb, uColor.a * alpha);
+    FragAmbient = vec4(0.0, 0.0, 0.0, 1.0);
     FragSceneDepth = vec4(gl_FragCoord.z, 0.0, 0.0, 1.0);
 }
 )glsl";

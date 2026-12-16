@@ -491,19 +491,22 @@ void main() {
 }
 )glsl";
 
-// ── 合成：把 AO 乘到 HDR 颜色上（AO 已经过可选 blur；强度固定为 1）──
+// ── 合成：other + ambient*AO（AO 只乘 MRT#2 的 ambient 项；强度固定为 1）──
 static const char* kAoCompositeFs = R"glsl(
 #version 330 core
 in vec2 vUV;
-uniform sampler2D uColor;    // 全分辨率 HDR 颜色副本（bgcopy）
+uniform sampler2D uColor;    // 全分辨率 HDR 颜色副本：直光 + 环境镜面 + 自发光（bgcopy）
+uniform sampler2D uAmbient;  // 全分辨率 HDR ambient 项副本（MRT#2；AO 只乘它）
 uniform sampler2D uAo;       // 全分辨率 AO（R16F）
 out vec4 FragColor;
 
 void main() {
     ivec2 ip = ivec2(gl_FragCoord.xy);
     vec4 c = texelFetch(uColor, ip, 0);
+    vec3 ambient = texelFetch(uAmbient, ip, 0).rgb;
     float ao = clamp(texelFetch(uAo, ip, 0).r, 0.0, 1.0);
-    FragColor = vec4(c.rgb * ao, c.a);
+    // 颜色里含完整结果：other + ambient = c；AO 只把 ambient 项压为 ambient*ao。
+    FragColor = vec4(c.rgb - ambient * (1.0 - ao), c.a);
 }
 )glsl";
 

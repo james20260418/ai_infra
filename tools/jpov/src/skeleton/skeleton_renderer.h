@@ -93,6 +93,7 @@ flat in int vTintIndex;
 layout(location = 0) out vec4 FragColor;
 // MRT #1：场景深度 = gl_FragCoord.z（窗口空间 NDC 深度）。vec4 + alpha=1 保证混合恒等写入。
 layout(location = 1) out vec4 FragSceneDepth;
+layout(location = 2) out vec4 FragAmbient;   // 间接/ambient 亮度（AO 只乘这一项）
 
 uniform vec3 uCameraPos;
 uniform float uCameraNear;   // 相机近平面距离（级联 0 的 near，级联过渡权重用）
@@ -565,9 +566,12 @@ void main() {
         }
     }
 
-    vec3 result = ambient * base_color * ao / PI + total_diffuse + total_specular
+    // 光照分层：颜色写完整结果（AO 关闭时零回归），ambient 项另写 MRT#2 供 AO 只乘它。
+    vec3 indirect = ambient * base_color * ao / PI;
+    vec3 result = indirect + total_diffuse + total_specular
                 + EnvSpecularTerm(N, V, roughness, metallic, base_color) * ao + emissive;
     FragColor = vec4(result, 1.0);
+    FragAmbient = vec4(indirect, 1.0);
     FragSceneDepth = vec4(gl_FragCoord.z, 0.0, 0.0, 1.0);
 }
 )glsl";

@@ -25,6 +25,7 @@ namespace {
 // 本 pass 是后处理，独占 unit 0..1（与 SMAA / SSR 合成同一约定：pass-local）。
 constexpr int kTexUnitAoInput0 = 0;
 constexpr int kTexUnitAoInput1 = 1;
+constexpr int kTexUnitAoInput2 = 2;
 constexpr int kAoMaxDim = 4096;
 
 // GTAO 采样半径（米）：实现内固定常量（接口不暴露；8 × 12 slices/steps 同理），
@@ -127,6 +128,7 @@ void AoRenderer::Render(const AoPassInputs& in, unsigned int dst_fbo) {
     CHECK(initialized_) << "AoRenderer::Render 需先 Init";
     CHECK(in.depth_tex != 0u) << "AoPassInputs::depth_tex 未设置";
     CHECK(in.color_copy_tex != 0u) << "AoPassInputs::color_copy_tex 未设置";
+    CHECK(in.ambient_copy_tex != 0u) << "AoPassInputs::ambient_copy_tex 未设置";
     CHECK_GT(in.width, 0);
     CHECK_GT(in.height, 0);
     CHECK_LE(in.width, kAoMaxDim);
@@ -231,20 +233,25 @@ void AoRenderer::Render(const AoPassInputs& in, unsigned int dst_fbo) {
         result_tex = ao_tex_;
     }
 
-    // ── 3) 合成：颜色副本 × AO → dst_fbo 的 COLOR_ATTACHMENT0 ──
+    // ── 3) 合成：other + ambient × AO → dst_fbo 的 COLOR_ATTACHMENT0 ──
     glBindFramebuffer(GL_FRAMEBUFFER, dst_fbo);
     glViewport(0, 0, in.width, in.height);
     glDrawBuffers(1, draw_one);
     glUseProgram(prog_composite_);
     glUniform1i(shader_mgr_->GetUniform(prog_composite_, "uColor"), kTexUnitAoInput0);
-    glUniform1i(shader_mgr_->GetUniform(prog_composite_, "uAo"), kTexUnitAoInput1);
+    glUniform1i(shader_mgr_->GetUniform(prog_composite_, "uAmbient"), kTexUnitAoInput1);
+    glUniform1i(shader_mgr_->GetUniform(prog_composite_, "uAo"), kTexUnitAoInput2);
     glActiveTexture(GL_TEXTURE0 + kTexUnitAoInput0);
     glBindTexture(GL_TEXTURE_2D, in.color_copy_tex);
     glActiveTexture(GL_TEXTURE0 + kTexUnitAoInput1);
+    glBindTexture(GL_TEXTURE_2D, in.ambient_copy_tex);
+    glActiveTexture(GL_TEXTURE0 + kTexUnitAoInput2);
     glBindTexture(GL_TEXTURE_2D, result_tex);
     glDrawArrays(GL_TRIANGLES, 0, 3);
 
     // 收尾：解绑本 pass 的纹理/程序，恢复进来时的状态。
+    glActiveTexture(GL_TEXTURE0 + kTexUnitAoInput2);
+    glBindTexture(GL_TEXTURE_2D, 0);
     glActiveTexture(GL_TEXTURE0 + kTexUnitAoInput1);
     glBindTexture(GL_TEXTURE_2D, 0);
     glActiveTexture(GL_TEXTURE0 + kTexUnitAoInput0);

@@ -40,6 +40,7 @@ public:
         const float kResH = 720.0f;
         cmds->camera.fbo_3d_width_  = kResW;
         cmds->camera.fbo_3d_height_ = kResH;
+        cmds->ao = jpov::AoConfig{/*enabled=*/true};
 
         // 相机 (0,5,0) 俯视原点，up=(0,0,1)（y-up 世界，从上向下看地面）。
         cmds->camera.position = {-1.0f, 5.0f, 1.0f};
