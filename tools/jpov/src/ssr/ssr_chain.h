@@ -102,6 +102,7 @@
 
 #include "tools/jpov/src/ssr/ssr_downsample.h"
 #include "tools/jpov/src/ssr/ssr_filter.h"
+#include "tools/jpov/src/ssr/ssr_normal_polish.h"
 #include "tools/jpov/src/ssr/ssr_renderer.h"
 #include "tools/jpov/src/ssr/ssr_slab_back.h"
 #include "tools/jpov/src/ssr/ssr_upsample.h"
@@ -184,6 +185,12 @@ struct SsrParams {
     float upsample_weight_floor = 0.0f;     // ≥ 0，权重下限（防孔洞）
     float roughness_to_lod = 0.0f;          // ≥ 0，0 = 永远锐利
 
+    // ---- 输入侧高分法线"抛光"（2026-12-16；见 ssr_normal_polish.h）----
+    // 0=关；1=同面双边；2=同面向量中值；3=同面硬门限盒式扩散。
+    int normal_polish_mode = 0;
+    int normal_polish_iterations = 1;  // >= 1
+    float normal_polish_cos_min = 0.25f;  // 硬同面判定的法线 cos 下限（mode 2/3）
+
     // ---- hint 细化（"喷雾"，2026-12-01；设计见 docs/jpov_ssr_hint_design.md）----
     // 在升采样那一趟里，用低分辨率 SSR 的命中位置（Q）当提示，在本像素自己的候选窗口
     // 里重新做全分辨率求交，命中的格子用它的颜色**覆盖 L**。
@@ -256,6 +263,7 @@ private:
 
     // 六个成员（各自拥有一份 GPU 资源；降采样有两个 —— 源与查询各一）。
     // 顺序见 .cc 的 Render —— 那是唯一编排点。
+    SsrNormalPolish normal_polish_;      // 全分辨率 query 法线同面低通（输入侧）
     SsrDownsample downsample_source_;  // 全分辨率 → SSR 分辨率（源：color + w + normal）
     SsrDownsample downsample_query_;   // 全分辨率 → SSR 分辨率（查询：w + normal + rough）
     SsrSlabBack slab_back_;            // SSR 分辨率：同面并集柱体的 back

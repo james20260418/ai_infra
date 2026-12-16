@@ -194,6 +194,8 @@ const SsrField<int> kIntFields[] = {
     {"max_ray_pixels",           &jpov::SsrConfig::max_ray_pixels},
     {"tile_size",                &jpov::SsrConfig::tile_size},
     {"filter_atrous_iterations", &jpov::SsrConfig::filter_atrous_iterations},
+    {"normal_polish_mode",       &jpov::SsrConfig::normal_polish_mode},
+    {"normal_polish_iterations", &jpov::SsrConfig::normal_polish_iterations},
 };
 
 const SsrField<bool> kBoolFields[] = {
@@ -789,9 +791,11 @@ std::string DescribeSsrConfig(const jpov::SsrConfig& c) {
     std::snprintf(line, sizeof(line),
                   "upsample_depth_tolerance=%.4f upsample_hard_cut=%.4f "
                   "upsample_weight_floor=%.6f tile_size=%d ao=%.3f "
+                  "normal_polish_mode=%d normal_polish_iterations=%d "
                   "hint_enabled=%d hint_debug=%d\n",
                   c.upsample_depth_tolerance, c.upsample_hard_cut,
                   c.upsample_weight_floor, c.tile_size, c.ao,
+                  c.normal_polish_mode, c.normal_polish_iterations,
                   c.hint_enabled ? 1 : 0, c.hint_debug);
     out += line;
     return out;

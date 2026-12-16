@@ -60,6 +60,7 @@ void SsrChain::Init(ShaderManager* shader_mgr) {
     }
     shader_mgr_ = shader_mgr;
 
+    normal_polish_.Init(shader_mgr_);
     downsample_source_.Init(shader_mgr_, SsrDownsampleKind::kSource);
     downsample_query_.Init(shader_mgr_, SsrDownsampleKind::kQuery);
     slab_back_.Init(shader_mgr_);
@@ -79,6 +80,7 @@ void SsrChain::Finalize() {
     slab_back_.Finalize();
     downsample_query_.Finalize();
     downsample_source_.Finalize();
+    normal_polish_.Finalize();
     result_ = SsrChainResult{};
     shader_mgr_ = nullptr;
     initialized_ = false;
@@ -127,6 +129,13 @@ const SsrChainResult& SsrChain::Render(const SsrSource& source, const SsrQuery& 
     CHECK_GT(params.filter_clamp_sigma, 0.0f) << "SsrParams::filter_clamp_sigma 必须 > 0";
     CHECK_GE(params.filter_atrous_iterations, 1);
     CHECK_LE(params.filter_atrous_iterations, 3);
+    CHECK_GE(params.normal_polish_mode, 0) << "normal_polish_mode 必须 ∈ [0,3]";
+    CHECK_LE(params.normal_polish_mode, 3) << "normal_polish_mode 必须 ∈ [0,3]";
+    if (params.normal_polish_mode != 0) {
+        CHECK_GE(params.normal_polish_iterations, 1);
+        CHECK_LE(params.normal_polish_cos_min, 1.0f);
+        CHECK_GE(params.normal_polish_cos_min, 0.0f);
+    }
 
     // 源的两张 + 查询的三张必须都是**声明的那个尺寸**：屏幕参数化（σ、w 对屏幕仿射）
     // 只在同一张屏幕网格上成立；尺寸不一致的症状是"倒影整体平移 + 命中错格"。
@@ -165,6 +174,24 @@ const SsrChainResult& SsrChain::Render(const SsrSource& source, const SsrQuery& 
 
     const int scale = static_cast<int>(std::lround(1.0f / params.resolution_scale));
 
+    // ── ⓪ 输入侧高分法线抛光（可选；只改 query normal 的副本）──
+    unsigned int query_normal_tex = query.normal_tex;
+    if (params.normal_polish_mode != 0) {
+        SsrNormalPolish::Inputs pi;
+        pi.depth_tex = query.depth_tex;
+        pi.normal_tex = query.normal_tex;
+        pi.full_w = source.width;
+        pi.full_h = source.height;
+        pi.near_plane = params.near_plane;
+        pi.far_plane = params.far_plane;
+        pi.mode = params.normal_polish_mode;
+        pi.iterations = params.normal_polish_iterations;
+        pi.depth_tolerance = params.upsample_depth_tolerance;
+        pi.hard_cut = params.upsample_hard_cut;
+        pi.cos_min = params.normal_polish_cos_min;
+        query_normal_tex = normal_polish_.Run(pi);
+    }
+
     // ── ① 降采样：源与查询**各跑一趟**（选点规则同源，规则只有一份实现）──
     // 实心→实心时两者输入相同，两趟结果逐字节相同 —— 多一趟是刻意的：
     // "源与查询可以不同" 是这套接口存在的理由，代码里不为同源情形留特例分支。
@@ -183,7 +210,7 @@ const SsrChainResult& SsrChain::Render(const SsrSource& source, const SsrQuery& 
     {
         SsrDownsample::Inputs qi;
         qi.depth_tex = query.depth_tex;
-        qi.normal_tex = query.normal_tex;
+        qi.normal_tex = query_normal_tex;
         qi.rough_tex = query.rough_tex;
         qi.full_w = source.width;
         qi.full_h = source.height;
@@ -266,7 +293,7 @@ const SsrChainResult& SsrChain::Render(const SsrSource& source, const SsrQuery& 
     ui.down_w_tex = downsample_query_.w_tex();
     ui.down_normal_tex = downsample_query_.normal_tex();
     ui.query_depth_tex = query.depth_tex;
-    ui.query_normal_tex = query.normal_tex;
+    ui.query_normal_tex = query_normal_tex;
     ui.query_rough_tex = query.rough_tex;
     ui.backface_tex = outs.backface_tex;
     ui.full_w = source.width;

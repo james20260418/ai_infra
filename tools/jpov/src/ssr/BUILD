@@ -137,6 +137,26 @@ cc_library(
     linkstatic = 1,
 )
 
+# 输入侧高分法线"抛光"：全分辨率 query 法线按同面判据做低通（3 种模式）。
+cc_library(
+    name = "ssr_normal_polish",
+    srcs = ["ssr_normal_polish.cc"],
+    hdrs = ["ssr_normal_polish.h"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":ssr_shader",
+        "//tools/jpov/src:shader_manager",
+        "@glog_static//:glog",
+    ] + select({
+        "@platforms//os:windows": [
+            "//third_party/gl_loader-mingw:gl_loader",
+        ],
+        "//conditions:default": [],
+    }),
+    copts = ["-std=c++20"],
+    linkstatic = 1,
+)
+
 # SSR 装置（util）：Source + Query → 全分辨率反射图。
 # 位置无关：只有这一个 target 是"任何消费者都可以直接用"的入口，
 # 它不认识 SsrConfig / 环境探针 / HDR 目标（那些属于消费者）。
@@ -148,6 +168,7 @@ cc_library(
     deps = [
         ":ssr_downsample",
         ":ssr_filter",
+        ":ssr_normal_polish",
         ":ssr_renderer",
         ":ssr_slab_back",
         ":ssr_upsample",
