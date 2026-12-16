@@ -263,6 +263,9 @@ cc_binary(
     srcs = ["demo/jpov_ssr_orange_viewer.cc"],
     deps = [
         "//tools/jpov/include/jpov:jpov",
+        "//tools/jpov/interface:skeleton_types",
+        "//tools/jpov/src:gltf_loader",
+        "//tools/common:utils",
         "//third_party/stb:stb_image",
         "//third_party/stb:stb_image_write",
         "@glog_static//:glog",
@@ -279,6 +282,9 @@ cc_binary(
     srcs = ["demo/jpov_ssr_orange_viewer.cc"],
     deps = [
         "//tools/jpov/include/jpov:jpov",
+        "//tools/jpov/interface:skeleton_types",
+        "//tools/jpov/src:gltf_loader",
+        "//tools/common:utils",
         "//third_party/stb:stb_image",
         "//third_party/stb:stb_image_write",
         "@glog_static//:glog",

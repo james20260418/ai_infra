@@ -37,6 +37,8 @@
 #include <glog/logging.h>
 
 #include "tools/jpov/include/jpov/jpov.h"
+#include "tools/jpov/interface/skeleton_types.h"
+#include "tools/common/utils.h"
 
 #include "third_party/stb/stb_image.h"
 #include "third_party/stb/stb_image_write.h"
@@ -50,7 +52,7 @@ inline constexpr float kDegToRad = kPi / 180.0f;
 
 // ── 场景/机位（全部硬编码）────────────────────────────────────────────────
 
-enum class SceneKind { kGroundMirror, kWater };
+enum class SceneKind { kGroundMirror, kWater, kSsrMirror };
 
 struct CaseDef {
     const char* name;
@@ -58,6 +60,11 @@ struct CaseDef {
     float phi_deg;
     float theta_deg;
     float R;
+    jpov::Vec3f target = {0.0f, 0.0f, 0.0f};
+    float fov_deg = 60.0f;
+    float near_plane = 0.05f;
+    float far_plane = 3000.0f;
+    float env_scale = 1.0f;
 };
 
 struct View {
@@ -85,6 +92,10 @@ const CaseDef kCases[] = {
     {"water_graze_10deg_18m",   SceneKind::kWater, 10.0f, 34.0f, 18.0f},
     {"water_topdown_60deg_40m", SceneKind::kWater, 60.0f, 34.0f, 40.0f},
     {"water_ship_20deg_25m",    SceneKind::kWater, 20.0f, 34.0f, 25.0f},
+    // SSR Mirror release demo（四段地面 + 道具/树/蓝人），截图中机位：
+    // pos (-26.5629272, 8.9114404, -15.135931) → target (0, 1, -1)，fov 45。
+    {"ssr_mirror_demo_view", SceneKind::kSsrMirror, 14.7310877f, -118.0204644f,
+     31.1127713f, {0.0f, 1.0f, -1.0f}, 45.0f, 0.1f, 1000.0f, 0.6f},
 };
 
 // ── 统一的 SSR 测试配置 ──────────────────────────────────────────────────
@@ -326,13 +337,13 @@ StateCounts MaskAndCountOrangeStatePng(const std::string& state_path,
 
 // ── 独立 App（只做这两套固定场景的渲染）────────────────────────────────
 
-jpov::MeshData MakeGroundQuad(float half) {
+jpov::MeshData MakeGroundQuad(float half_x, float half_z) {
     jpov::MeshData mesh;
     mesh.flags = static_cast<jpov::MeshVertexFlags>(
         static_cast<uint8_t>(jpov::MeshVertexFlags::kPosition) |
         static_cast<uint8_t>(jpov::MeshVertexFlags::kNormal));
-    mesh.positions = {{-half, 0.0f, half},  {half, 0.0f, half},
-                      {half, 0.0f, -half},  {-half, 0.0f, -half}};
+    mesh.positions = {{-half_x, 0.0f, half_z},  {half_x, 0.0f, half_z},
+                      {half_x, 0.0f, -half_z},  {-half_x, 0.0f, -half_z}};
     mesh.normals = {{0.0f, 1.0f, 0.0f},
                     {0.0f, 1.0f, 0.0f},
                     {0.0f, 1.0f, 0.0f},
@@ -368,16 +379,25 @@ public:
     jpov::SsrConfig test_ssr_;
 
     bool water_scene_ = false;
+    bool mirror_scene_ = false;
     bool water_mask_pass_ = false;   // true = water debug 6（纯红水面 mask）
     View view_;
+    jpov::Vec3f camera_target_ = {0.0f, 0.0f, 0.0f};
+    float camera_fov_ = 60.0f;
+    float camera_near_ = 0.05f;
+    float camera_far_ = 3000.0f;
+    float env_scale_ = 1.0f;
     float sun_elev_deg_ = 35.0f;
     float sun_azim_deg_ = 60.0f;
     float turbidity_ = 2.0f;
 
     void InstallScene() {
-        ground_mesh_ = RegisterMesh(MakeGroundQuad(/*half=*/20.0f));
+        ground_mesh_ = RegisterMesh(MakeGroundQuad(/*half_x=*/20.0f, /*half_z=*/20.0f));
+        floor_segment_mesh_ = RegisterMesh(MakeGroundQuad(/*half_x=*/2.5f, /*half_z=*/10.0f));
         box_mesh_ = RegisterMesh(
             jpov::MeshData::MakeBox(0.5f, 0.5f, 0.5f));
+        prop_box_mesh_ = RegisterMesh(
+            jpov::MeshData::MakeBox(0.45f, 0.45f, 0.45f));
         pillar_mesh_ = RegisterMesh(
             jpov::MeshData::MakeBox(0.6f, 6.0f, 0.6f));
         trunk_mesh_ = RegisterMesh(
@@ -398,8 +418,14 @@ public:
         mat_pillar_ = SolidColorMR(0.72f, 0.70f, 0.66f, 0.0f, 0.9f);
         mat_ship_ = SolidColorMR(0.38f, 0.30f, 0.22f, 0.0f, 0.65f);
         mat_sail_ = SolidColorMR(0.78f, 0.76f, 0.70f, 0.0f, 0.85f);
+        mat_prop_ = SolidColorMR(0.62f, 0.62f, 0.62f, 0.0f, 0.55f);
+        mirror_floors_[0] = SolidColorMR(0.56f, 0.56f, 0.56f, 1.0f, 0.02f);
+        mirror_floors_[1] = SolidColorMR(0.56f, 0.56f, 0.56f, 1.0f, 0.30f);
+        mirror_floors_[2] = SolidColorMR(0.56f, 0.56f, 0.56f, 0.0f, 0.20f);
+        mirror_floors_[3] = SolidColorMR(0.56f, 0.56f, 0.56f, 0.0f, 0.85f);
 
         BuildClutter();
+        LoadMirrorActors();
 
         jpov::water::WaterConfig wc;
         wc.SetWind(8.0f, 34.0f * kDegToRad);
@@ -426,13 +452,15 @@ public:
         (void)winfo;
         cmds->camera.fbo_3d_width_ = kWidth;
         cmds->camera.fbo_3d_height_ = kHeight;
-        const jpov::Vec3f pos = ViewPosition(view_);
-        cmds->camera.position = pos;
-        cmds->camera.target = {0.0f, 0.0f, 0.0f};
+        const jpov::Vec3f rel = ViewPosition(view_);
+        cmds->camera.position = {camera_target_.x() + rel.x(),
+                                 camera_target_.y() + rel.y(),
+                                 camera_target_.z() + rel.z()};
+        cmds->camera.target = camera_target_;
         cmds->camera.up = {0.0f, 1.0f, 0.0f};
-        cmds->camera.fov = 60.0f;
-        cmds->camera.near = 0.05f;
-        cmds->camera.far = 3000.0f;
+        cmds->camera.fov = camera_fov_;
+        cmds->camera.near = camera_near_;
+        cmds->camera.far = camera_far_;
 
         const jpov::Vec3f sun_dir = DirFromAngles(sun_elev_deg_, sun_azim_deg_);
         const jpov::Vec3f moon_dir = {-sun_dir.x(), -sun_dir.y(), -sun_dir.z()};
@@ -448,10 +476,14 @@ public:
         };
         cmds->tone_mapping = true;
         cmds->exposure = water_scene_ ? 0.6f : 1.0f;
-        cmds->env_specular = jpov::EnvSpecular{1.0f};
+        cmds->env_specular = jpov::EnvSpecular{env_scale_};
 
         if (!water_scene_) {
-            DrawGroundScene(cmds);
+            if (mirror_scene_) {
+                DrawSsrMirrorScene(cmds);
+            } else {
+                DrawGroundScene(cmds);
+            }
             jpov::SsrConfig sc = test_ssr_;
             sc.debug_coverage = 3;   // 直出 SSR 辐亮度（状态色 × A）
             cmds->ssr = sc;
@@ -483,6 +515,43 @@ private:
         cmds->DrawObject3D(canopy_mesh_, mat_tree_,
                            {tree_center.x() + 0.3f, 6.6f, tree_center.z() - 0.2f},
                            {0.0f, 1.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, 0.7f);
+    }
+
+    void DrawSsrMirrorScene(jpov::RenderCommandList* cmds) const {
+        for (int i = 0; i < 4; ++i) {
+            const jpov::Vec3f center{(static_cast<float>(i) - 1.5f) * 5.0f,
+                                     0.0f, 0.0f};
+            cmds->DrawObject3D(floor_segment_mesh_, mirror_floors_[i], center,
+                               {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, 1.0f,
+                               false, 0, std::nullopt, /*ssr_reflector*/ true);
+        }
+        for (int i = 0; i < 4; ++i) {
+            const float x = -9.0f + static_cast<float>(i) * 6.0f;
+            cmds->DrawObject3D(prop_box_mesh_, mat_prop_, {x, 0.45f, -2.6f},
+                               {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, 1.0f);
+        }
+        // 蓝人（蒙皮）：单实例 identity pose，位置/缩放同 release demo。
+        if (person_mesh_ != 0 && person_skeleton_id_ != 0) {
+            jpov::SkinnedInstanceState inst;
+            inst.transform.center = {-7.4f, -person_scale_ * person_min_y_ + 0.02f,
+                                     1.4f};
+            inst.transform.up = {0.0f, 1.0f, 0.0f};
+            inst.transform.front = {0.0f, 0.0f, 1.0f};
+            inst.transform.scale = person_scale_;
+            inst.pose_a = 0;
+            inst.pose_b = 0;
+            inst.ratio = 0.0f;
+            cmds->DrawMeshWithSkeleton(person_mesh_, person_skeleton_id_,
+                                       person_material_, {inst});
+        }
+        // 柳树（含 alpha-cutout 叶片）：位置/落地偏置同 release demo。
+        if (!tree_gltf_.empty()) {
+            const jpov::Vec3f center{-1.1f,
+                                     -tree_scale_ * tree_min_y_ - 0.70f,
+                                     -3.2f};
+            cmds->DrawGltfObject(tree_gltf_, center, {0.0f, 1.0f, 0.0f},
+                                 {0.0f, 0.0f, 1.0f}, tree_scale_);
+        }
     }
 
     void DrawWaterScene(jpov::RenderCommandList* cmds) const {
@@ -541,6 +610,67 @@ private:
         cmds->water = w;
     }
 
+    std::string FindFirstAsset(const char* const* candidates, int count) const {
+        for (int i = 0; i < count; ++i) {
+            const std::string p = jpov::ResolveResourcePath(candidates[i]);
+            if (FILE* f = std::fopen(p.c_str(), "rb")) {
+                std::fclose(f);
+                return p;
+            }
+        }
+        return std::string();
+    }
+
+    void LoadMirrorActors() {
+        const char* const person_candidates[] = {
+            "assets/mixamo_male.glb",
+            "tools/jpov/assets/models/characters/mixamo_male.glb",
+        };
+        const std::string person_path = FindFirstAsset(
+            person_candidates, static_cast<int>(sizeof(person_candidates) /
+                                                sizeof(person_candidates[0])));
+        CHECK(!person_path.empty())
+            << "找不到 mixamo_male.glb（运行 build_jpov_ssr_orange_viewer.sh "
+               "拷贝 assets/，或从仓库根目录运行）";
+        person_gltf_ = LoadGltf(person_path);
+        CHECK(!person_gltf_.empty() && person_gltf_.bounds_valid)
+            << "加载蓝人失败: " << person_path;
+        const float asset_h =
+            person_gltf_.bounds_max[1] - person_gltf_.bounds_min[1];
+        CHECK_GT(asset_h, 1.0e-6f);
+        person_scale_ = 1.80f / asset_h;
+        person_min_y_ = person_gltf_.bounds_min[1];
+        person_mesh_ = person_gltf_.primitives[0].mesh_id;
+        person_material_ = person_gltf_.primitives[0].material;
+        std::vector<jpov::SkeletonType> skins;
+        CHECK(jpov::LoadGltfSkeleton(person_path, &skins) && !skins.empty())
+            << "LoadGltfSkeleton 失败: " << person_path;
+        jpov::SkeletonType type = skins[0];
+        type.Validate();
+        person_skeleton_id_ = RegisterSkeleton(
+            type, {jpov::SkeletonPose::Identity(type.bone_count())});
+
+        const char* const tree_candidates[] = {
+            "assets/willow_small.glb",
+            "tools/jpov/legacy/vegetation/samples/willow_small_tex.glb",
+        };
+        const std::string tree_path = FindFirstAsset(
+            tree_candidates, static_cast<int>(sizeof(tree_candidates) /
+                                              sizeof(tree_candidates[0])));
+        CHECK(!tree_path.empty())
+            << "找不到 willow_small.glb（运行 build_jpov_ssr_orange_viewer.sh "
+               "拷贝 assets/，或从仓库根目录运行）";
+        tree_gltf_ = LoadGltf(tree_path);
+        CHECK(!tree_gltf_.empty()) << "加载柳树失败: " << tree_path;
+        if (tree_gltf_.bounds_valid) {
+            const float h = tree_gltf_.bounds_max[1] - tree_gltf_.bounds_min[1];
+            if (h > 1.0e-6f) {
+                tree_scale_ = 5.4f / h;
+                tree_min_y_ = tree_gltf_.bounds_min[1];
+            }
+        }
+    }
+
     void BuildClutter() {
         clutter_.clear();
         uint32_t s = 20261030u;
@@ -565,7 +695,9 @@ private:
     }
 
     uint32_t ground_mesh_ = 0;
+    uint32_t floor_segment_mesh_ = 0;
     uint32_t box_mesh_ = 0;
+    uint32_t prop_box_mesh_ = 0;
     uint32_t pillar_mesh_ = 0;
     uint32_t trunk_mesh_ = 0;
     uint32_t canopy_mesh_ = 0;
@@ -580,8 +712,21 @@ private:
     jpov::PBRMaterial mat_pillar_;
     jpov::PBRMaterial mat_ship_;
     jpov::PBRMaterial mat_sail_;
+    jpov::PBRMaterial mat_prop_;
+    jpov::PBRMaterial mirror_floors_[4];
 
     std::vector<ClutterBox> clutter_;
+
+    jpov::GltfObject person_gltf_;
+    uint32_t person_mesh_ = 0;
+    uint32_t person_skeleton_id_ = 0;
+    jpov::PBRMaterial person_material_;
+    float person_scale_ = 1.0f;
+    float person_min_y_ = 0.0f;
+
+    jpov::GltfObject tree_gltf_;
+    float tree_scale_ = 1.0f;
+    float tree_min_y_ = 0.0f;
 
     jpov::water::WaterConfig water_cfg_;
     jpov::WaterWaves water_waves_;
@@ -660,9 +805,21 @@ int RunCapture(const std::string& out_dir, const jpov::SsrConfig& test_ssr) {
     std::vector<Row> rows;
     for (const CaseDef& c : kCases) {
         app.water_scene_ = (c.kind == SceneKind::kWater);
-        app.sun_elev_deg_ = 35.0f;
-        app.sun_azim_deg_ = app.water_scene_ ? 214.0f : 60.0f;
-        app.turbidity_ = 2.0f;
+        app.mirror_scene_ = (c.kind == SceneKind::kSsrMirror);
+        if (app.mirror_scene_) {
+            app.sun_elev_deg_ = 34.0f;
+            app.sun_azim_deg_ = 202.0f;
+            app.turbidity_ = 2.5f;
+        } else {
+            app.sun_elev_deg_ = 35.0f;
+            app.sun_azim_deg_ = app.water_scene_ ? 214.0f : 60.0f;
+            app.turbidity_ = 2.0f;
+        }
+        app.camera_target_ = c.target;
+        app.camera_fov_ = c.fov_deg;
+        app.camera_near_ = c.near_plane;
+        app.camera_far_ = c.far_plane;
+        app.env_scale_ = c.env_scale;
         app.view_.phi = c.phi_deg * kDegToRad;
         app.view_.theta = c.theta_deg * kDegToRad;
         app.view_.R = c.R;

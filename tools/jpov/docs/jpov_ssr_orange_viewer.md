@@ -11,9 +11,10 @@ SSR hint 四色状态（重点**橙色**）像素数，作为持续压橙色的 
 - **SSR 测试配置统一管理**：整套测试只有一个 `jpov::SsrConfig`
   （`DefaultSsrTestConfig()`），实心镜面（`cmds.ssr`）与水皮（`water.ssr`）
   共用同一份对象；不再经过两套 app 默认值，避免“改了一边没改另一边”。
-- **场景配置硬编码**：两套固定场景（镜面地板 / 海面）+ 8 个固定机位全部写在
-  `tools/jpov/demo/jpov_ssr_orange_viewer.cc` 里，零外部资产依赖（不需要
-  fonts/ 或 models/）。
+- **场景配置硬编码**：三套固定场景（镜面地板 / 海面 / SSR Mirror demo 视角）+ 9 个固定机位全部写在
+  `tools/jpov/demo/jpov_ssr_orange_viewer.cc` 里。前两套零外部资产；SSR Mirror demo 用例
+  复用 demo 的两份 glb 资产（`assets/mixamo_male.glb`、`assets/willow_small.glb`，
+  由构建脚本拷贝；从仓库根直接跑也能通过相对路径回退找到）。
 
 ## 用法
 
@@ -39,7 +40,7 @@ bazel build //tools/jpov:jpov_ssr_orange_viewer
   orange/frame% 与 TOTAL
 - `ssr_orange_config.txt`：本次生效的统一 SSR 配置（复现/对比基线时看它）
 
-## 测试集（8 cases，config 全一致）
+## 测试集（9 cases，config 全一致）
 
 | case | 场景 | 机位（phi / theta / R） |
 |---|---|---|
@@ -51,10 +52,13 @@ bazel build //tools/jpov:jpov_ssr_orange_viewer
 | `water_graze_10deg_18m` | 海面 | 10° / 34° / 18 m |
 | `water_topdown_60deg_40m` | 海面 | 60° / 34° / 40 m |
 | `water_ship_20deg_25m` | 海面 | 20° / 34° / 25 m |
+| `ssr_mirror_demo_view` | SSR Mirror 四段地面 + 树/人/道具 | 截图中机位：pos (-26.5629272, 8.9114404, -15.135931) → target (0,1,-1)，fov 45° |
 
-场景/光照/水面参数按原 skylight 场景 1 / 场景 4 的硬编码值复刻；唯一差别是
+前 8 个 case 的场景/光照/水面参数按原 skylight 场景 1 / 场景 4 的硬编码值复刻；
 外部 glb 资产用等价尺寸的方块代理替代（橡树 → 方块树，荷兰帆船 → 方块帆船），
-保证工具自包含。因此基线数字与早期合在 skylight viewer 里的版本不完全相同。
+保证工具自包含。第 9 个 `ssr_mirror_demo_view` 直接复刻 release `ssr-mirror` demo
+（四段地面 + 道具 + 柳树 + 蓝人），相机取截图中 orbit 机位，资产复用 demo 的两份 glb。
+因此基线数字与早期合在 skylight viewer 里的版本不完全相同。
 
 ## 统计口径
 
@@ -92,7 +96,8 @@ water_far_25deg_20m            11308      8867      1849       133     22157    
 water_graze_10deg_18m          12907      8049      2140       156     23252     0.67%    0.017%
 water_topdown_60deg_40m         1911      3019       395        83      5408     1.53%    0.009%
 water_ship_20deg_25m            9927      8311      1777       117     20132     0.58%    0.013%
-TOTAL                         216182     35413     20187      4017    275799     1.46%    0.054%
+ssr_mirror_demo_view           11845      1029      3841      1516     18231     8.32%    0.164%
+TOTAL                         228027     36442     24028      5533    294030     1.88%    0.067%
 ```
 
 连续跑两次，全部 PNG 与报告逐字节相同（确定性）。

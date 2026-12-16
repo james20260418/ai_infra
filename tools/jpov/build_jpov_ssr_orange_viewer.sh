@@ -46,6 +46,15 @@ cp -v "$BAZEL_BIN/jpov_ssr_orange_viewer.exe" "$OUTPUT_DIR/jpov_ssr_orange_viewe
 ls -lh "$OUTPUT_DIR/"
 
 echo ""
+echo "==> 3. 拷贝 SSR Mirror demo 视角用例所需资产到 output/jpov_ssr_orange_viewer/assets/"
+mkdir -p "$OUTPUT_DIR/assets"
+cp -v "$PROJECT_DIR/tools/jpov/assets/models/characters/mixamo_male.glb" \
+      "$OUTPUT_DIR/assets/mixamo_male.glb"
+cp -v "$PROJECT_DIR/tools/jpov/legacy/vegetation/samples/willow_small_tex.glb" \
+      "$OUTPUT_DIR/assets/willow_small.glb"
+ls -lh "$OUTPUT_DIR/assets/"
+
+echo ""
 echo "============================================"
 echo "  编译完成！"
 echo "============================================"
