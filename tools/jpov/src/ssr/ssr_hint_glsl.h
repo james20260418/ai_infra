@@ -149,8 +149,10 @@ bool SsrHintFacing(vec3 ray_dir, ivec2 cell) {
 }
 
 // 反构本像素的 hint 射线。返回 false = 没有深度 / 射线退化（调用方置状态 0）。
+// use_low_normal=true ⇒ 法线取低分最近邻（main 原规则；fallback 用），
+// false ⇒ 高分原始法线（当前喷雾主规则）。
 // Pre-condition: frag 是像素中心（gl_FragCoord.xy）。
-bool SsrHintBuildRay(vec2 frag, out SsrHintRay ray) {
+bool SsrHintBuildRayEx(vec2 frag, bool use_low_normal, out SsrHintRay ray) {
     ray.ip = ivec2(frag);
     float depth = texelFetch(uQueryDepth, ray.ip, 0).r;
     if (!(depth < 1.0)) {
@@ -167,17 +169,24 @@ bool SsrHintBuildRay(vec2 frag, out SsrHintRay ray) {
     //（2026-12-16 实验：喷雾 + 四色状态统计统一改用高分法线）。
     vec2 f_ssr = frag / float(uScale) - 0.5;
     ray.q0 = ivec2(floor(f_ssr));
-    vec3 n_raw = texelFetch(uQueryNormal, ray.ip, 0).xyz;
+    vec3 n_raw;
+    if (use_low_normal) {
+        ivec2 qmax = ivec2(uSsrRes) - 1;
+        ivec2 owner = clamp(ivec2(floor(f_ssr + 0.5)), ivec2(0), qmax);
+        n_raw = texelFetch(uDownNormal, owner, 0).xyz;
+    } else {
+        n_raw = texelFetch(uQueryNormal, ray.ip, 0).xyz;
+    }
     // 数值安全：normalize(0) = NaN。没有法线数据时为 0 ⇒ 早退。
     if (!(dot(n_raw, n_raw) > 1e-12)) {
         return false;
     }
-    vec3 n_hi = normalize(n_raw);
+    vec3 n_dir = normalize(n_raw);
     // 起点卫生：沿法线抬 d_surf·1e-3，避免起点自交（与 march 的 SsrBuildRay 同一条）。
-    P += n_hi * (d_surf * 1.0e-3);
+    P += n_dir * (d_surf * 1.0e-3);
 
     ray.P = P;
-    ray.R = reflect(normalize(P), n_hi);
+    ray.R = reflect(normalize(P), n_dir);
 
     float ray_len = min(uMaxDistance, uFar);
     if (ray.R.z > 0.0) {
@@ -225,6 +234,15 @@ bool SsrHintBuildRay(vec2 frag, out SsrHintRay ray) {
     ray.inv_span = 1.0 / span;
     ray.rho = kHintRadiusTexels * float(uScale);
     return true;
+}
+
+bool SsrHintBuildRay(vec2 frag, out SsrHintRay ray) {
+    return SsrHintBuildRayEx(frag, false, ray);
+}
+
+// 低分最近邻法线（main 原规则）：fallback 用，生成 Q 的同源法线场。
+bool SsrHintBuildRayLow(vec2 frag, out SsrHintRay ray) {
+    return SsrHintBuildRayEx(frag, true, ray);
 }
 
 // 在一个 s 区间里做 1 px DDA；命中返回 true（颜色写在 out_color）。
@@ -315,65 +333,79 @@ bool SsrHintSample(vec2 frag, bool want_backface, out vec3 out_color, out float 
         return false;
     }
 
-    // ── ② 每个 Q 一个 r·N 盘 → 区间按左端点插入排序（文档 §5.4–5.5）──
-    //    最多 4 条；空的盘直接丢弃。
+    // ── ②/③ 候选窗口搜索：primary（高分法线）；primary 失败时 fallback（低分最近邻）──
+    //    最多两次；GT 分类口径不变：窗口都失败时仍用 primary（高分法线）整条射线判橙/红/蓝。
     float seg_lo[4];
     float seg_hi[4];
-    int seg_n = 0;
-    for (int k = 0; k < 4; ++k) {
-        vec2 c = trace.q[k];
-        if (c.x < 0.0) {
-            continue;
-        }
-        float a = 0.0;
-        float b = 0.0;
-        if (!SsrHintDiskSpan(frag, ray.dir, ray.s_stop, c, ray.rho, a, b)) {
-            continue;
-        }
-        int pos = seg_n;
-        while (pos > 0 && seg_lo[pos - 1] > a) {
-            seg_lo[pos] = seg_lo[pos - 1];
-            seg_hi[pos] = seg_hi[pos - 1];
-            --pos;
-        }
-        seg_lo[pos] = a;
-        seg_hi[pos] = b;
-        ++seg_n;
-    }
-
-    // ── ③ 并集内 1 px DDA：段已升序 ⇒ 第一段命中就是"最早的正面命中" ──
-    //    预算（kHintMaxSteps）在所有段之间共享，超预算就停。
     vec3 color = vec3(0.0);
     float hit_s = -1.0;
-    int steps = 0;
     bool found = false;
-    bool have_window = seg_n > 0;
-    float cur_lo = -1.0;
-    float cur_hi = -1.0;
-    for (int t = 0; t < seg_n; ++t) {
-        if (cur_lo < 0.0) {
+    bool have_window = false;
+    SsrHintRay used_ray = ray;
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        SsrHintRay ar = ray;
+        if (attempt == 1) {
+            if (!SsrHintBuildRayLow(frag, ar)) {
+                break;
+            }
+        }
+        int seg_n = 0;
+        for (int k = 0; k < 4; ++k) {
+            vec2 c = trace.q[k];
+            if (c.x < 0.0) {
+                continue;
+            }
+            float a = 0.0;
+            float b = 0.0;
+            if (!SsrHintDiskSpan(frag, ar.dir, ar.s_stop, c, ar.rho, a, b)) {
+                continue;
+            }
+            int pos = seg_n;
+            while (pos > 0 && seg_lo[pos - 1] > a) {
+                seg_lo[pos] = seg_lo[pos - 1];
+                seg_hi[pos] = seg_hi[pos - 1];
+                --pos;
+            }
+            seg_lo[pos] = a;
+            seg_hi[pos] = b;
+            ++seg_n;
+        }
+        if (attempt == 0) {
+            have_window = seg_n > 0;
+        }
+        int steps = 0;
+        float cur_lo = -1.0;
+        float cur_hi = -1.0;
+        for (int t = 0; t < seg_n; ++t) {
+            if (cur_lo < 0.0) {
+                cur_lo = seg_lo[t];
+                cur_hi = seg_hi[t];
+                continue;
+            }
+            if (seg_lo[t] <= cur_hi + 1.0) {
+                cur_hi = max(cur_hi, seg_hi[t]);
+                continue;
+            }
+            found = SsrHintDdaSegment(ar, want_backface, vec2(cur_lo, cur_hi), steps,
+                                      color, hit_s);
+            if (found || steps >= kHintMaxSteps) {
+                break;
+            }
             cur_lo = seg_lo[t];
             cur_hi = seg_hi[t];
-            continue;
         }
-        if (seg_lo[t] <= cur_hi + 1.0) {            // 合并（+1 px 容差，避免反复进出）
-            cur_hi = max(cur_hi, seg_hi[t]);
-            continue;
+        if (!found && cur_lo >= 0.0 && steps < kHintMaxSteps) {
+            found = SsrHintDdaSegment(ar, want_backface, vec2(cur_lo, cur_hi), steps,
+                                      color, hit_s);
         }
-        found = SsrHintDdaSegment(ray, want_backface, vec2(cur_lo, cur_hi), steps, color, hit_s);
-        if (found || steps >= kHintMaxSteps) {
+        if (found) {
+            used_ray = ar;
             break;
         }
-        cur_lo = seg_lo[t];
-        cur_hi = seg_hi[t];
-    }
-    if (!found && cur_lo >= 0.0 && steps < kHintMaxSteps) {
-        found = SsrHintDdaSegment(ray, want_backface, vec2(cur_lo, cur_hi), steps, color, hit_s);
     }
 
-    // ── ④ 并集没命中：再搜整条射线（只用于分类，不写回颜色）──
+    // ── ④ 两次窗口都没命中：按 primary（高分法线）整条射线分类（GT 口径不变）──
     if (!found) {
-        // 整条射线的兜底搜索单独给步数预算，避免窗口搜索把预算吃光导致误分类。
         int fallback_steps = 0;
         float dummy_s = -1.0;
         bool elsewhere = SsrHintDdaSegment(ray, want_backface, vec2(0.0, ray.s_stop),
@@ -386,7 +418,7 @@ bool SsrHintSample(vec2 frag, bool want_backface, out vec3 out_color, out float 
         return false;
     }
     gHintState = 3;
-    trace.hit = frag + ray.dir * hit_s;
+    trace.hit = frag + used_ray.dir * hit_s;
     trace.ray_end = trace.hit;
 
     // ── ⑤ 替换率：照搬主 pass 的掠射信息放大项 kappa ──
@@ -394,11 +426,11 @@ bool SsrHintSample(vec2 frag, bool want_backface, out vec3 out_color, out float 
     //   ratio = 1 - smoothstep(start, end, kappa)
     // 语义是"高分辨率结果替换低分辨率颜色的比例"；无命中在上面已早退（= 0%）。
     float ratio = 1.0;
-    ivec2 hit_cell = clamp(ivec2(floor(frag + ray.dir * hit_s)),
+    ivec2 hit_cell = clamp(ivec2(floor(frag + used_ray.dir * hit_s)),
                            ivec2(0), ivec2(uFullRes) - 1);
-    float w_hit = ray.w0 + (ray.w1 - ray.w0) * (hit_s * ray.inv_span);
+    float w_hit = used_ray.w0 + (used_ray.w1 - used_ray.w0) * (hit_s * used_ray.inv_span);
     vec4 nq_attr = texelFetch(uSrcNormal, hit_cell, 0);
-    vec4 np_attr = texelFetch(uQueryNormal, ray.ip, 0);
+    vec4 np_attr = texelFetch(uQueryNormal, used_ray.ip, 0);
     float nq2 = dot(nq_attr.xyz, nq_attr.xyz);
     float np2 = dot(np_attr.xyz, np_attr.xyz);
     if (uGrazingEnd > uGrazingStart && w_hit > 0.0 &&
@@ -407,9 +439,9 @@ bool SsrHintSample(vec2 frag, bool want_backface, out vec3 out_color, out float 
         vec3 nq = nq_attr.xyz * inversesqrt(nq2);
         vec3 np = np_attr.xyz * inversesqrt(np2);
         float d_hit = 1.0 / w_hit;
-        vec2 ndc_h = (frag + ray.dir * hit_s) / vec2(uFullRes) * 2.0 - 1.0;
+        vec2 ndc_h = (frag + used_ray.dir * hit_s) / vec2(uFullRes) * 2.0 - 1.0;
         vec3 Qv = vec3(ndc_h.x * uAspect * uTanHalfFovY, ndc_h.y * uTanHalfFovY, -1.0) * d_hit;
-        vec3 eye_m = 2.0 * dot(np, ray.P) * np;          // 眼睛对反射平面的镜像位置
+        vec3 eye_m = 2.0 * dot(np, used_ray.P) * np;          // 眼睛对反射平面的镜像位置
         vec3 Vp = normalize(Qv);
         vec3 to_m = Qv - eye_m;
         if (dot(to_m, to_m) > 1.0e-12) {
