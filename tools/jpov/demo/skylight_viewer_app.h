@@ -162,6 +162,9 @@ public:
     // 它**只**在场景 4 画（不进 models_：那是场景 0/1 共用的）。
     ModelSlot ship_;
     bool ship_on_ = true;
+    // GTAO：天光查看器默认关（标定/镜面/PCF 等 gold 复用 SkylightApp，不能无脑开）。
+    // 需要 AO 的 gold（water / ssr）和后续的 viewer 批次显式置 true。
+    bool ao_on_ = false;
 
     void AddModel(jpov::GltfObject obj, jpov::Vec3f center,
                   jpov::Vec3f up, jpov::Vec3f front, float scale = 1.0f) {
@@ -1021,6 +1024,9 @@ public:
             cmds->point_lights.push_back(lamp);
         }
         cmds->tone_mapping = true;
+        if (ao_on_) {
+            cmds->ao = jpov::AoConfig{/*enabled=*/true};
+        }
         // 曝光（EV=0 基准）。海面报告用它把「物理锚点」下的亮度对齐到照片观感；
         // 默认 1.0 ⇒ 旧行为逐字节不变。
         cmds->exposure = exposure_;
