@@ -5,7 +5,7 @@
 //   ② SsrSlabBack              —— 同面并集柱体 back（复用 V1）
 //   ③ 建 Hi-Z：level 0 seed（front=w_cell, back=min(三源)）+ 每级 2×2 聚合
 //   ④ trace：每像素一条射线，stackless 逐层遍历 → 取色 + A
-//   ④b 预算耗尽掩码的同面黄金角柔边（可选，budget_feather_px > 0）→ A *= 1 − M
+//   ④b 预算耗尽附近的门控 à-trous 小波遮丑（可选，budget_denoise_px > 0）
 //   ⑤ 恢复调用方 GL 状态
 
 #define GL_GLEXT_PROTOTYPES
@@ -46,10 +46,13 @@ constexpr int kTexUnitQueryRough = 4;
 constexpr int kTexUnitSlab = 5;
 constexpr int kTexUnitColor = 6;
 constexpr int kTexUnitHiZBase = 7;
-// 柔边一趟的两个输入（trace 之后才用；不占用上面的槽位）
-constexpr int kTexUnitFeatherRefl = kTexUnitHiZBase + kSsrV2MaxHiZLevels;  // 20
-constexpr int kTexUnitFeatherType = kTexUnitFeatherRefl + 1;              // 21
-constexpr int kTexUnitCount = kTexUnitFeatherType + 1;                   // 22
+// ④b 门控小波遮丑的输入（trace 之后才用；不占用上面的槽位）
+constexpr int kTexUnitPostSrc = kTexUnitHiZBase + kSsrV2MaxHiZLevels;  // 20
+constexpr int kTexUnitPostAux = kTexUnitPostSrc + 1;                   // 21
+constexpr int kTexUnitCount = kTexUnitPostAux + 1;                     // 22
+// 预算耗尽附近小波：固定 2 趟（step 1 后 2）；gate 块 8×8 像素。
+constexpr int kBudgetGateTile = 8;
+constexpr int kBudgetAtrousIters = 2;
 
 void MakeTexture(unsigned int* tex, int w, int h, GLint internal_format, GLenum format,
                  GLenum type) {
@@ -115,15 +118,21 @@ void SsrV2Renderer::Init(ShaderManager* shader_mgr) {
     const std::string seed_src = std::string(kSsrGlslVersion) + kSsrV2SeedFs;
     const std::string down_src = std::string(kSsrGlslVersion) + kSsrV2DownsampleFs;
     const std::string trace_src = std::string(kSsrGlslVersion) + kSsrCommonGlsl + kSsrV2TraceFs;
-    // 柔边用了 SsrRelResidual/SsrRangeWeight（kSsrSameSurfaceGlsl）+ SsrNormalOf 等（common）
-    const std::string feather_src = std::string(kSsrGlslVersion) + kSsrSameSurfaceGlsl +
-                                    kSsrCommonGlsl + kSsrV2BudgetFeatherFs;
+    // 门控小波：gate 建图 / 膨胀自包含；à-trous 用了 kSsrSameSurfaceGlsl + common
+    const std::string gate_src = std::string(kSsrGlslVersion) + kSsrV2GateFs;
+    const std::string gate_dilate_src = std::string(kSsrGlslVersion) + kSsrV2GateDilateFs;
+    const std::string budget_atrous_src = std::string(kSsrGlslVersion) + kSsrSameSurfaceGlsl +
+                                          kSsrCommonGlsl + kSsrV2BudgetAtrousFs;
     prog_seed_ = shader_mgr_->GetOrCreate("ssr_v2_seed", {kSsrFullscreenVs, seed_src.c_str(), {}});
     prog_down_ = shader_mgr_->GetOrCreate("ssr_v2_down", {kSsrFullscreenVs, down_src.c_str(), {}});
     prog_trace_ =
         shader_mgr_->GetOrCreate("ssr_v2_trace", {kSsrFullscreenVs, trace_src.c_str(), {}});
-    prog_feather_ =
-        shader_mgr_->GetOrCreate("ssr_v2_feather", {kSsrFullscreenVs, feather_src.c_str(), {}});
+    prog_gate_ =
+        shader_mgr_->GetOrCreate("ssr_v2_gate", {kSsrFullscreenVs, gate_src.c_str(), {}});
+    prog_gate_dilate_ =
+        shader_mgr_->GetOrCreate("ssr_v2_gate_dilate", {kSsrFullscreenVs, gate_dilate_src.c_str(), {}});
+    prog_budget_atrous_ = shader_mgr_->GetOrCreate(
+        "ssr_v2_budget_atrous", {kSsrFullscreenVs, budget_atrous_src.c_str(), {}});
 
     initialized_ = true;
 }
@@ -140,7 +149,9 @@ void SsrV2Renderer::Finalize() {
     prog_seed_ = 0;   // program 归 ShaderManager（按名缓存），这里只清 id
     prog_down_ = 0;
     prog_trace_ = 0;
-    prog_feather_ = 0;
+    prog_gate_ = 0;
+    prog_gate_dilate_ = 0;
+    prog_budget_atrous_ = 0;
     result_ = SsrChainResult{};
     shader_mgr_ = nullptr;
     initialized_ = false;
@@ -176,14 +187,26 @@ void SsrV2Renderer::DestroyTargets() {
         glDeleteTextures(1, &type_tex_);
         type_tex_ = 0;
     }
-    if (feather_tex_ != 0) {
-        glDeleteTextures(1, &feather_tex_);
-        feather_tex_ = 0;
+    for (int i = 0; i < 2; ++i) {
+        if (gate_tex_[i] != 0) {
+            glDeleteTextures(1, &gate_tex_[i]);
+            gate_tex_[i] = 0;
+        }
+        if (denoise_tex_[i] != 0) {
+            glDeleteTextures(1, &denoise_tex_[i]);
+            denoise_tex_[i] = 0;
+        }
     }
-    if (fbo_feather_ != 0) {
-        glDeleteFramebuffers(1, &fbo_feather_);
-        fbo_feather_ = 0;
+    if (gate_fbo_ != 0) {
+        glDeleteFramebuffers(1, &gate_fbo_);
+        gate_fbo_ = 0;
     }
+    if (denoise_fbo_ != 0) {
+        glDeleteFramebuffers(1, &denoise_fbo_);
+        denoise_fbo_ = 0;
+    }
+    gate_w_ = 0;
+    gate_h_ = 0;
     if (fbo_trace_ != 0) {
         glDeleteFramebuffers(1, &fbo_trace_);
         fbo_trace_ = 0;
@@ -193,7 +216,8 @@ void SsrV2Renderer::DestroyTargets() {
 }
 
 void SsrV2Renderer::EnsureTargets(int w, int h) {
-    if (w == width_ && h == height_ && fbo_trace_ != 0 && fbo_feather_ != 0 && hiz_levels_ > 0) {
+    if (w == width_ && h == height_ && fbo_trace_ != 0 && gate_fbo_ != 0 && denoise_fbo_ != 0 &&
+        hiz_levels_ > 0) {
         return;
     }
     DestroyTargets();
@@ -247,14 +271,27 @@ void SsrV2Renderer::EnsureTargets(int w, int h) {
     CHECK_EQ(glCheckFramebufferStatus(GL_FRAMEBUFFER), static_cast<GLenum>(GL_FRAMEBUFFER_COMPLETE))
         << "SSR V2 输出 FBO 不完整（" << w << "×" << h << "）";
 
-    // ── 柔边输出（全分辨率 RGBA32F；单 color attachment）──
-    MakeTexture(&feather_tex_, w, h, GL_RGBA32F, GL_RGBA, GL_FLOAT);
-    glGenFramebuffers(1, &fbo_feather_);
-    glBindFramebuffer(GL_FRAMEBUFFER, fbo_feather_);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, feather_tex_, 0);
+    // ── ④b 门控小波遮丑的中间资源 ──
+    // gate：1/8 粗粒度 R8（0/1），两张（建图 → 膨胀）；
+    // denoise：全分辨率 RGBA32F 两张（à-trous ping-pong）。
+    gate_w_ = (w + kBudgetGateTile - 1) / kBudgetGateTile;
+    gate_h_ = (h + kBudgetGateTile - 1) / kBudgetGateTile;
+    for (int i = 0; i < 2; ++i) {
+        MakeTexture(&gate_tex_[i], gate_w_, gate_h_, GL_R8, GL_RED, GL_UNSIGNED_BYTE);
+        MakeTexture(&denoise_tex_[i], w, h, GL_RGBA32F, GL_RGBA, GL_FLOAT);
+    }
+    glGenFramebuffers(1, &gate_fbo_);
+    glBindFramebuffer(GL_FRAMEBUFFER, gate_fbo_);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, gate_tex_[0], 0);
     glDrawBuffers(1, &build_buf);
     CHECK_EQ(glCheckFramebufferStatus(GL_FRAMEBUFFER), static_cast<GLenum>(GL_FRAMEBUFFER_COMPLETE))
-        << "SSR V2 柔边 FBO 不完整（" << w << "×" << h << "）";
+        << "SSR V2 gate FBO 不完整（" << gate_w_ << "×" << gate_h_ << "）";
+    glGenFramebuffers(1, &denoise_fbo_);
+    glBindFramebuffer(GL_FRAMEBUFFER, denoise_fbo_);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, denoise_tex_[0], 0);
+    glDrawBuffers(1, &build_buf);
+    CHECK_EQ(glCheckFramebufferStatus(GL_FRAMEBUFFER), static_cast<GLenum>(GL_FRAMEBUFFER_COMPLETE))
+        << "SSR V2 denoise FBO 不完整（" << w << "×" << h << "）";
 
     glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(prev_fbo));
 
@@ -294,7 +331,7 @@ const SsrChainResult& SsrV2Renderer::Render(const SsrSource& source, const SsrQu
     CHECK(params.fade_hit_edge_pixels >= 0.0f);
     CHECK_GE(v2.max_level, 0) << "SsrV2Params::max_level 必须 ≥ 0";
     CHECK_GT(v2.max_iterations, 0) << "SsrV2Params::max_iterations 必须 > 0";
-    CHECK_GE(v2.budget_feather_px, 0) << "SsrV2Params::budget_feather_px 必须 ≥ 0";
+    CHECK_GE(v2.budget_denoise_px, 0) << "SsrV2Params::budget_denoise_px 必须 ≥ 0";
 
     // 六张纹理必须与 width×height 一致（与 V1 同样的契约）。
     {
@@ -511,31 +548,62 @@ const SsrChainResult& SsrV2Renderer::Render(const SsrSource& source, const SsrQu
 
     glDrawArrays(GL_TRIANGLES, 0, 3);
 
-    // ── ④b 预算耗尽掩码的同面黄金角柔边（budget_feather_px > 0 才跑）──
-    // 读 trace 的 reflection_tex_ + type_tex_（type=4 = Exhausted），用查询面的
-    // w / 法线做同面引导，输出 feather_tex_（A *= 1 − M）。后面的 SsrFilter 与
-    // 最终结果都改用这一张（未过滤的 raw 也指向它）。
-    const bool feather_on = v2.budget_feather_px > 0;
-    if (feather_on) {
-        glBindFramebuffer(GL_FRAMEBUFFER, fbo_feather_);
-        glViewport(0, 0, source.width, source.height);
-        glUseProgram(prog_feather_);
-        set2f(prog_feather_, "uRes", static_cast<float>(source.width),
-              static_cast<float>(source.height));
-        set1i(prog_feather_, "uRadiusPx", v2.budget_feather_px);
-        // 同面引导阈值：与 SsrFilter 的默认 guide_depth_tol / guide_normal_cos 一致
-        set1f(prog_feather_, "uGuideDepthTol", 0.15f);
-        set1f(prog_feather_, "uGuideCosMin", 0.85f);
-        glActiveTexture(GL_TEXTURE0 + kTexUnitFeatherRefl);
-        glBindTexture(GL_TEXTURE_2D, reflection_tex_);
-        glActiveTexture(GL_TEXTURE0 + kTexUnitFeatherType);
+    // ── ④b 预算耗尽附近的门控 à-trous 小波遮丑（budget_denoise_px > 0 才跑）──
+    // ① gate0：1/8 粗 map，每个 8×8 块里有没有 type=4（Exhausted）
+    // ② gate1：粗 map 按 halo=ceil(radius_px/8) 膨胀（"附近"）
+    // ③ 全分辨率门控 à-trous 2 趟（step 1/2）：gate=0 像素直接复制（1 fetch），
+    //    gate=1 才跑 5×5 B3 小波（同 V1 遮丑③）。输出 denoise_tex_[1] 作为 traced 反射。
+    const bool denoise_on = v2.budget_denoise_px > 0;
+    unsigned int post_refl_tex = reflection_tex_;
+    if (denoise_on) {
+        const int halo = std::max(1, (v2.budget_denoise_px + kBudgetGateTile - 1) / kBudgetGateTile);
+        // ① gate0
+        glBindFramebuffer(GL_FRAMEBUFFER, gate_fbo_);
+        glViewport(0, 0, gate_w_, gate_h_);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                               gate_tex_[0], 0);
+        glUseProgram(prog_gate_);
+        set2i(prog_gate_, "uFineRes", source.width, source.height);
+        glActiveTexture(GL_TEXTURE0 + kTexUnitPostAux);
         glBindTexture(GL_TEXTURE_2D, type_tex_);
-        // uQueryW / uQueryNormal 仍绑在 trace 用的 unit 上（同一帧内未动）
-        set1i(prog_feather_, "uRefl", kTexUnitFeatherRefl);
-        set1i(prog_feather_, "uType", kTexUnitFeatherType);
-        set1i(prog_feather_, "uQueryW", kTexUnitQueryW);
-        set1i(prog_feather_, "uQueryNormal", kTexUnitQueryNormal);
+        set1i(prog_gate_, "uType", kTexUnitPostAux);
         glDrawArrays(GL_TRIANGLES, 0, 3);
+        // ② gate1 = dilate(gate0, halo)
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                               gate_tex_[1], 0);
+        glUseProgram(prog_gate_dilate_);
+        set2i(prog_gate_dilate_, "uPrevDim", gate_w_, gate_h_);
+        set1i(prog_gate_dilate_, "uHalo", halo);
+        glActiveTexture(GL_TEXTURE0 + kTexUnitPostSrc);
+        glBindTexture(GL_TEXTURE_2D, gate_tex_[0]);
+        set1i(prog_gate_dilate_, "uGatePrev", kTexUnitPostSrc);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+        // ③ 门控 à-trous（2 趟；ping-pong reflection → denoise[0] → denoise[1]）
+        glBindFramebuffer(GL_FRAMEBUFFER, denoise_fbo_);
+        glViewport(0, 0, source.width, source.height);
+        glUseProgram(prog_budget_atrous_);
+        set2f(prog_budget_atrous_, "uRes", static_cast<float>(source.width),
+              static_cast<float>(source.height));
+        set1f(prog_budget_atrous_, "uGuideDepthTol", 0.15f);
+        set1f(prog_budget_atrous_, "uGuideCosMin", 0.85f);
+        set1i(prog_budget_atrous_, "uGateTile", kBudgetGateTile);
+        set1i(prog_budget_atrous_, "uQueryW", kTexUnitQueryW);
+        set1i(prog_budget_atrous_, "uQueryNormal", kTexUnitQueryNormal);
+        glActiveTexture(GL_TEXTURE0 + kTexUnitPostAux);
+        glBindTexture(GL_TEXTURE_2D, gate_tex_[1]);
+        set1i(prog_budget_atrous_, "uGate", kTexUnitPostAux);
+        unsigned int src_tex = reflection_tex_;
+        for (int it = 0; it < kBudgetAtrousIters; ++it) {
+            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                                   denoise_tex_[it], 0);
+            glActiveTexture(GL_TEXTURE0 + kTexUnitPostSrc);
+            glBindTexture(GL_TEXTURE_2D, src_tex);
+            set1i(prog_budget_atrous_, "uSrc", kTexUnitPostSrc);
+            set1i(prog_budget_atrous_, "uStep", 1 << it);
+            glDrawArrays(GL_TRIANGLES, 0, 3);
+            src_tex = denoise_tex_[it];
+        }
+        post_refl_tex = src_tex;
     }
 
     // ── ⑤ 恢复调用方状态 ──
@@ -562,7 +630,7 @@ const SsrChainResult& SsrV2Renderer::Render(const SsrSource& source, const SsrQu
 
     // ── 遮丑三件套（可选；默认关）：复用 V1 的 SsrFilter（补洞 → 离群 → à-trous）。
     //    跑在 V2 的 SSR 分辨率（= 全分辨率）。三件套全关时不跑。
-    const unsigned int traced_refl_tex = feather_on ? feather_tex_ : reflection_tex_;
+    const unsigned int traced_refl_tex = post_refl_tex;
     unsigned int final_refl_tex = traced_refl_tex;
     const bool any_filter_real =
         params.filter_hole_fill || params.filter_outlier_clamp || params.filter_atrous;

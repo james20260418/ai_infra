@@ -3,12 +3,13 @@
 // 与 V1（src/ssr/ssr_shader.h）**并列**：V1 走「降采样 → 分段并行 DDA → 滤波 → 升采样」；
 // V2 不做升降采样，全分辨率 **N=1**，用 Hi-Z 金字塔（min-max）做 stackless 逐层遍历。
 //
-// 四份 FS（后两份拼在 kSsrCommonGlsl 之后，共用 V1 的射线反构 / 判据 / 朝向判据）：
+// 六份 FS（trace 之后的几份拼在 kSsrCommonGlsl 之后，共用 V1 的射线反构 / 判据 / 朝向判据）：
 //   kSsrV2SeedFs          —— level 0：每 texel 的 [front=w_cell, back=min(三源)]（RG32F）
 //   kSsrV2DownsampleFs    —— level L：2×2 取 front=max、back=min（**只聚合非空 texel**）
 //   kSsrV2TraceFs         —— 每 SSR 像素一条射线：stackless Hi-Z 遍历 + resolve（取色 + A）
-//   kSsrV2BudgetFeatherFs —— trace 之后：把 type=4（预算耗尽）布尔掩码做同面黄金角柔边，
-//                            乘进 A（替代按迭代数衰减——后者在 Hi-Z 下是块量化，会出格纹）
+//   kSsrV2GateFs          —— 1/8 粗粒度 gate：每个 8×8 块里有没有 type=4（预算耗尽）
+//   kSsrV2GateDilateFs    —— 粗 gate 膨胀（把「附近」放大为 halo 圈）
+//   kSsrV2BudgetAtrousFs  —— 门控 à-trous 小波遮丑：只在 gate=1 的像素上跑（其余直通）
 //
 // 判据不变（与 V1 SsrCellHit 同式；level 0 的 [back, front] 就是该 texel 的柱体）：
 //   区间 [w_in, w_out] ∩ [back, front] ≠ ∅  ⇒ 可能命中
@@ -144,9 +145,9 @@ float SsrV2AdvanceEps(float sigma) {
 // ── A 的淡出 ──
 // 贴边 P/Q 与掠射 kappa 与 ssr_shader.h::kSsrResolveFs 逐字同式；
 // **不带 s_span 预算淡出**（uFadeBudget 由宿主固定为 0）。
-// Phase 2 的预算衰减不在 resolve：改由后置一趟「预算耗尽掩码的同面黄金角柔边」
-// 完成（见文件末尾的 kSsrV2BudgetFeatherFs）——按迭代数做逐像素衰减会在 Hi-Z 下
-// 被粗块粒度量化成格子纹（2026-12-17 Danis 实测）。
+// Phase 2 的预算衰减不在 resolve：改由后置「预算耗尽附近的门控 à-trous 小波遮丑」
+// 完成（见文件末尾的 kSsrV2GateFs / kSsrV2GateDilateFs / kSsrV2BudgetAtrousFs）——
+// 按迭代数做逐像素衰减会在 Hi-Z 下被粗块粒度量化成格子纹（2026-12-17 Danis 实测）。
 float SsrV2FadeWeight(float remain_px, float width_px) {
     if (!(width_px > 0.0)) {
         return 1.0;
@@ -393,31 +394,77 @@ void main() {
 }
 )glsl";
 
-// ── 预算耗尽掩码的同面黄金角柔边（Phase 2 的 A 预算衰减）──
+// ── 预算耗尽附近的门控小波遮丑（Phase 2 的 A 预算衰减）──
 //
-// 为什么不用「迭代次数淡出」：Hi-Z 的迭代数被粗块粒度量化（相邻像素成块阶梯），
-// 拿它当 A 的乘子会在画面上织出格子纹（2026-12-17 Danis 实测）。
-// 改用它：trace 已经输出 type=4（Exhausted：没命中、且灭点落在几何上 = 预算/搜索失败）。
-// 这个布尔掩码是像素级的（“喷雾状”但不呈块）。用一圈同面（引导深度+法线）的
-// 黄金角（Vogel）螺旋采样把它柔化：得到 M = 局部邻居里耗尽的加权比例；
-// 命中像素的 A *= 1 − M。于是「预算边界」被抹成一条连续渐变带，
-// 不再有格子，也不需要 TAA（纯空间、确定性）。
-//
-// 每像素把螺旋按 interleaved gradient noise 旋转一下，避免所有像素用同一朝向
-// 的核导致规则斑驳。采样数固定 64（16 实测 M 的估计噪声偏大 → A 出细噪点）；
-// 引导阈值与 SsrFilter 相同（深度 0.15 / 法线 0.85）。
-// 这些不进旋钮——旋钮只有半径（宿主传 uRadiusPx）。
-inline constexpr const char* kSsrV2BudgetFeatherFs = R"glsl(
-uniform sampler2D uRefl;      // trace 输出 RGBA32F
-uniform usampler2D uType;     // R8UI：1 = 命中，4 = 预算耗尽
-uniform int uRadiusPx;        // 柔边半径（SSR 像素）；≤ 0 等价于关（宿主不跑这趟）
-uniform float uGuideDepthTol; // 同面软权尺度（相对残差，同 SsrFilter）
-uniform float uGuideCosMin;   // 同面硬门限（法线 cos）
+// 背景（2026-12-17 Danis 定）：
+//   · 按迭代数逐像素衰减 → Hi-Z 迭代数被粗块量化 ⇒ 格子纹（已弃）。
+//   · 全屏同面黄金角（Vogel）柔边 A → 效果可以但 192 fetch/px 太贵（已弃）。
+//   · 本方案：只有「预算耗尽（type=4）附近」才做 **à-trous 小波**（与 V1 遮丑③同核），
+//     其它像素直通。先做一张 1/8 粗粒度 gate（8×8 块里有没有 type=4），在粗图上膨胀
+//     halo 圈得到「附近」，然后全分辨率 à-trous 逐像素先读 gate：gate=0 直接复制（1 fetch），
+//     gate=1 才跑 5×5 B3 核（与 ssr_filter.cc::kSsrFilterAtrousFs 同式：A 当样本数一起平均，
+//     颜色按 A 加权，深度/法线同面引导）。两趟（step 1/2）够用；成本只落在 gate 内像素。
+inline constexpr const char* kSsrV2GateFs = R"glsl(
+uniform usampler2D uType;
+uniform ivec2 uFineRes;
+layout(location = 0) out float FragGate;
 
+// 每个粗 texel = 一个 8×8 细块：块内只要有一个 type=4（Exhausted）就置 1。
+const int kTile = 8;
+void main() {
+    ivec2 gp = ivec2(gl_FragCoord.xy);
+    ivec2 p0 = gp * kTile;
+    float m = 0.0;
+    for (int j = 0; j < kTile; ++j) {
+        for (int i = 0; i < kTile; ++i) {
+            ivec2 q = p0 + ivec2(i, j);
+            if (q.x < uFineRes.x && q.y < uFineRes.y &&
+                texelFetch(uType, q, 0).r == 4u) {
+                m = 1.0;
+            }
+        }
+    }
+    FragGate = m;
+}
+)glsl";
+
+// 粗 gate 膨胀：halo = ceil(radius_px / 8) 个粗 texel 的 (2h+1)² 邻域里只要有一个 1 → 1。
+inline constexpr const char* kSsrV2GateDilateFs = R"glsl(
+uniform sampler2D uGatePrev;
+uniform ivec2 uPrevDim;
+uniform int uHalo;
+layout(location = 0) out float FragGate;
+
+void main() {
+    ivec2 gp = ivec2(gl_FragCoord.xy);
+    float m = 0.0;
+    for (int j = -uHalo; j <= uHalo; ++j) {
+        for (int i = -uHalo; i <= uHalo; ++i) {
+            ivec2 q = clamp(gp + ivec2(i, j), ivec2(0), uPrevDim - 1);
+            if (texelFetch(uGatePrev, q, 0).r > 0.5) {
+                m = 1.0;
+            }
+        }
+    }
+    FragGate = m;
+}
+)glsl";
+
+// 门控 à-trous：gate=0 直接返回中心（不改任何像素）；gate=1 跑 5×5 B3（同 V1 遮丑③）。
+// 直接用 kSsrCommonGlsl 的 uRes / uQueryW / uQueryNormal / SsrNormalOf + kSsrSameSurfaceGlsl。
+inline constexpr const char* kSsrV2BudgetAtrousFs = R"glsl(
+uniform sampler2D uSrc;      // 输入反射（RGBA32F：rgb + A）
+uniform sampler2D uGate;     // 1/8 粗 gate（膨胀后）
+uniform int uGateTile;       // gate 的粗化倍率（8）
+uniform int uStep;           // à-trous 步长（1 / 2）
+uniform float uGuideDepthTol;
+uniform float uGuideCosMin;
 layout(location = 0) out vec4 FragColor;
 
-// 每像素的 1/z 梯度（与 ssr_filter.cc 的 SsrWGrad 同式；uQueryW = 查询面深度）
-vec2 SsrV2FeatherGrad(ivec2 p, float w_c) {
+const float kB3[5] = float[5](1.0, 4.0, 6.0, 4.0, 1.0);
+
+// 与 ssr_filter.cc::SsrWGrad 同式（查询面 1/z 的屏幕梯度；平面精确）
+vec2 SsrV2PostGrad(ivec2 p, float w_c) {
     ivec2 hi = ivec2(uRes) - 1;
     vec2 g;
     float wx1 = texelFetch(uQueryW, clamp(p + ivec2(1, 0), ivec2(0), hi), 0).r;
@@ -437,8 +484,8 @@ vec2 SsrV2FeatherGrad(ivec2 p, float w_c) {
     return g;
 }
 
-// 邻居 q 的同面权重（与 ssr_filter.cc 的 SsrGuideWeight 同式；0 = 跨面）
-float SsrV2FeatherWeight(ivec2 p, ivec2 q, float w_c, vec2 gw, vec3 n_c) {
+// 与 ssr_filter.cc::SsrGuideWeight 同式（0 = 跨面/无几何）
+float SsrV2PostWeight(ivec2 p, ivec2 q, float w_c, vec2 gw, vec3 n_c) {
     float w_n = texelFetch(uQueryW, q, 0).r;
     if (!(w_n > 0.0)) {
         return 0.0;
@@ -462,39 +509,42 @@ float SsrV2FeatherWeight(ivec2 p, ivec2 q, float w_c, vec2 gw, vec3 n_c) {
 
 void main() {
     ivec2 p = ivec2(gl_FragCoord.xy);
-    vec4 refl = texelFetch(uRefl, p, 0);
-    if (!(uRadiusPx > 0)) {
-        FragColor = refl;
+    vec4 center = texelFetch(uSrc, p, 0);
+    if (texelFetch(uGate, p / uGateTile, 0).r <= 0.5) {
+        FragColor = center;   // 预算耗尽附近以外：直通（1 fetch）
         return;
     }
     float w_c = texelFetch(uQueryW, p, 0).r;
-    vec3 n_c = SsrNormalOf(texelFetch(uQueryNormal, p, 0));
-    vec2 gw = SsrV2FeatherGrad(p, w_c);
-
-    // 中心也计入（权重 1）；i = 0..N−1 走一圈 Vogel 螺旋。
-    float sum_w = 1.0;
-    float sum_m = (texelFetch(uType, p, 0).r == 4u) ? 1.0 : 0.0;
-
-    // 逐像素旋转：interleaved gradient noise（Jimenez），去规则性斑驳。
-    float rot = 6.28318530718 *
-                fract(52.9829189 * fract(0.06711056 * float(p.x) + 0.00583715 * float(p.y)));
-    const int kN = 64;
-    for (int i = 0; i < kN; ++i) {
-        float fi = (float(i) + 0.5) / float(kN);
-        float r = sqrt(fi) * float(uRadiusPx);
-        float th = float(i) * 2.399963229728653 + rot;   // 黄金角
-        vec2 off = vec2(cos(th), sin(th)) * r;
-        ivec2 q = clamp(ivec2(floor(vec2(p) + 0.5 + off)), ivec2(0), ivec2(uRes) - 1);
-        float wq = SsrV2FeatherWeight(p, q, w_c, gw, n_c);
-        if (!(wq > 0.0)) {
-            continue;
-        }
-        float m = (texelFetch(uType, q, 0).r == 4u) ? 1.0 : 0.0;
-        sum_w += wq;
-        sum_m += wq * m;
+    if (!(w_c > 0.0)) {
+        FragColor = center;
+        return;
     }
-    float m_soft = (sum_w > 0.0) ? clamp(sum_m / sum_w, 0.0, 1.0) : 0.0;
-    FragColor = vec4(refl.rgb, clamp(refl.a, 0.0, 1.0) * (1.0 - m_soft));
+    vec3 n_c = SsrNormalOf(texelFetch(uQueryNormal, p, 0));
+    vec2 gw = SsrV2PostGrad(p, w_c);
+    vec3 acc_c = vec3(0.0);
+    float acc_a = 0.0;
+    float wsum = 0.0;
+    for (int j = -2; j <= 2; ++j) {
+        for (int i = -2; i <= 2; ++i) {
+            ivec2 o = ivec2(i, j) * uStep;
+            ivec2 q = clamp(p + o, ivec2(0), ivec2(uRes) - 1);
+            float w = kB3[i + 2] * kB3[j + 2] * SsrV2PostWeight(p, q, w_c, gw, n_c);
+            if (!(w > 0.0)) {
+                continue;
+            }
+            vec4 t = texelFetch(uSrc, q, 0);
+            acc_c += w * t.rgb * t.a;
+            acc_a += w * t.a;
+            wsum += w;
+        }
+    }
+    if (!(wsum > 1.0e-6)) {
+        FragColor = center;
+        return;
+    }
+    float a = acc_a / wsum;
+    vec3 c = (acc_a > 1.0e-6) ? (acc_c / acc_a) : center.rgb;
+    FragColor = vec4(c, a);
 }
 )glsl";
 

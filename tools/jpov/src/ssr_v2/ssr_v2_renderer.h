@@ -22,15 +22,17 @@
 // ── Phase 2（A 的预算衰减，2026-12-17 Danis 定）──
 //   · 按「迭代次数」淡出在 Hi-Z 下不行：迭代数被粗块粒度量化 ⇒ 全图织出格子纹
 //     （Danis 实测；Babylon 线性式成立的前提是固定步长 marcher 的 iter ≈ 连续距离）。
-//   · 改成：trace 输出 type=4（Exhausted = 预算/搜索失败）布尔掩码 →
-//     kSsrV2BudgetFeatherFs 做一趟「同面黄金角（Vogel）螺旋柔边」得 M → A *= 1 − M。
-//   · 纯空间、确定性、O(1) 趟、无需 TAA。半径 = budget_feather_px（0 = 关）。
+//   · 改成「预算耗尽附近的门控 à-trous 小波遮丑」：
+//     trace 的 type=4（Exhausted）→ 1/8 粗 gate（8×8 块内是否耗尽）→ 粗图膨胀 halo 圈
+//     → 全分辨率门控 à-trous（gate=0 像素直通 1 fetch；gate=1 才跑 5×5 B3 小波）。
+//     只在「附近」付代价；纯空间、确定性、无需 TAA。半径 = budget_denoise_px（0 = 关）。
 //
 // 输入/输出类型直接复用 ssr_chain.h 的 SsrSource / SsrQuery / SsrParams / SsrChainResult
 // （同契约：全分辨率进、全分辨率出；rgb 纯辐亮度；a = A；a=0 时 rgb 无意义）。
 //
 // 采样器槽位：公共 6 张（uSrcW/uQueryW/uSrcNormal/uQueryNormal/uQueryRough/uSlabBack）
-//   + uColor + Hi-Z 13 层 = 20 个，低于本机 fragment 纹理单元上限（32）。
+//   + uColor + Hi-Z 13 层 = 20 个；④b 门控小波再用 20/21 两个（uSrc/uGate 或 uType）
+//   ⇒ 22 个，低于本机 fragment 纹理单元上限（32）。
 //
 // 资源所有权与 V1 相同：输入纹理调用方所有（只借）；本类自持的目标在 Finalize 释放；
 // 所有目标懒创建、尺寸变化才重建（Render 热路径零分配）。
@@ -53,10 +55,10 @@ struct SsrV2Params {
     int max_level = 0;
     // 每像素迭代硬上限（= 最坏时间复杂度上界；一条迭代 = 一次 Hi-Z fetch + 跨格算术）。
     int max_iterations = 64;
-    // Phase 2：预算耗尽掩码的「同面黄金角柔边」半径（SSR 像素）。0 = 关闭（A 不做预算衰减）。
-    // 半径 > 0 时 trace 之后再跑一趟：M = 同面邻域里 type=4（Exhausted）的加权比例，
-    // A *= 1 − M。见 ssr_v2_shader.h::kSsrV2BudgetFeatherFs。
-    int budget_feather_px = 16;
+    // Phase 2：预算耗尽附近的「门控 à-trous 小波遮丑」半径（SSR 像素，8 像素对齐）。0 = 关。
+    // > 0 时 trace 之后：type=4 → 1/8 粗 gate → 膨胀 halo 圈 → 只在 gate=1 的像素上跑
+    // 5×5 B3 小波（2 趟，step 1/2），其余直通。见 ssr_v2_shader.h 的 kSsrV2Gate* / kSsrV2BudgetAtrousFs。
+    int budget_denoise_px = 16;
 };
 
 class SsrV2Renderer {
@@ -89,7 +91,10 @@ private:
     unsigned int prog_seed_ = 0;    // level 0 建塔
     unsigned int prog_down_ = 0;    // level L 建塔（2×2 聚合）
     unsigned int prog_trace_ = 0;   // Hi-Z 遍历 + resolve
-    unsigned int prog_feather_ = 0;    // 预算耗尽掩码的同面黄金角柔边
+    // Phase 2：预算耗尽附近的门控小波遮丑（gate 建图 / gate 膨胀 / 门控 à-trous）
+    unsigned int prog_gate_ = 0;
+    unsigned int prog_gate_dilate_ = 0;
+    unsigned int prog_budget_atrous_ = 0;
 
     // 复用 V1 的输入准备（scale = 1 时是"全分辨率直通"，只做 w 换算与纹理复制）。
     SsrDownsample ds_source_;   // 源：color + w + normal
@@ -114,9 +119,16 @@ private:
     unsigned int hit_dist_tex_ = 0;     // R32F：P→Q 世界距离（米）
     unsigned int type_tex_ = 0;         // R8UI：SsrResultType（遮丑滤波器用它区分"结构空位"与"淡出"）
     unsigned int fbo_trace_ = 0;
-    // 柔边一趟的输出（RGBA32F，全分辨率；trace 之后、SsrFilter 之前）
-    unsigned int feather_tex_ = 0;
-    unsigned int fbo_feather_ = 0;
+
+    // Phase 2 门控小波遮丑的中间资源（trace 之后、SsrFilter 之前）：
+    //   gate_tex_[0/1] = 1/8 粗 gate（R8：0/1）；gate_fbo_ 复用（逐趟换 attachment）
+    //   denoise_tex_[0/1] = 全分辨率 RGBA32F 的 ping-pong（2 趟 à-trous 用）
+    unsigned int gate_tex_[2] = {0, 0};
+    unsigned int gate_fbo_ = 0;
+    unsigned int denoise_tex_[2] = {0, 0};
+    unsigned int denoise_fbo_ = 0;
+    int gate_w_ = 0;
+    int gate_h_ = 0;
 
     int width_ = 0;
     int height_ = 0;
