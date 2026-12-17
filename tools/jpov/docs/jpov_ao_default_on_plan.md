@@ -1,6 +1,11 @@
 # JPOV GTAO 默认开启：分析 + 改动列表
 
-> 状态：**计划/分析（2026-12-15）**，待确认后按列表落改动。
+> 状态：**已落地（2026-12-17，PR #309）**。
+> 最终配置：GTAO `kAoRadiusM=1.0 m` + 同面双边模糊 3 遍（`kAoBlurIterations=3`）+ 半分辨率；
+> `AoConfig::enabled` 默认 **true**（`RenderCommandList::ao` 不再是 optional）——
+> 所有 3D 不透明 draw（object3d/skinned/instanced）且 HDR 的帧**默认带 AO**；
+> 纯 2D / 无 3D draw / LDR 路径自动跳过（LDR 路径会给一次 warning）。
+> 按 §3.2「保持关」的标定 gold 已显式 `cmds.ao.enabled = false`（object3d 纯色、text3d depth/alpha 等）。
 > 背景：GTAO 高精度 + 同面双边降噪 + 半分辨率已合入（PR #308，`AoConfig{enabled, blur, half_res}`）。
 > 目标：把它定位成 **CSM 级别的基础特性** —— 3D 场景默认带 AO，新加的功能（viewer / release demo / gold）
 > 必须带着 GTAO 看效果。

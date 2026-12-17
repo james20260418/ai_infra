@@ -968,8 +968,9 @@ inline SsrConfig DefaultWaterSsrConfig() {
 // Pre-condition（enabled=true 时）：tone_mapping=true（需要 HDR + MRT#1 场景深度，
 // Renderer 会 CHECK）。
 struct AoConfig {
-    // false（默认）= 彻底关闭：一次 pass 都不跑、逐字节零回归（其余字段被忽略）。
-    bool enabled = false;
+    // true（默认）= 默认开启（GTAO 定位为 CSM 级别的基础特性：HDR 3D 场景默认带 AO）。
+    // false = 显式关闭：一次 pass 都不跑、逐字节零回归（其余字段被忽略）。
+    bool enabled = true;
     // 同面双边降噪开关：true = 5-tap 同面双边 H+V 连跑 3 遍（压 GTAO 采样噪声）。
     bool blur = true;
     // 半分辨率开关：true = GTAO 按 1/2×1/2 渲染（每低分 texel 代表 2×2 全分方块，
@@ -2854,11 +2855,15 @@ struct RenderCommandList {
     // Pre-condition: 必须同时设置 env_specular（合成要重算并替换那一项）。
     std::optional<SsrConfig> ssr;
 
-    // 屏幕空间环境遮蔽（固定 GTAO 高精度 + 同面降噪 + 可选半分辨率）：有值且
-    // enabled 时，在不透明 3D 之后、SSR/透明层之前，从场景深度算 AO，只乘 ambient 项（MRT#2）
-    // HDR 颜色上。未设置 / enabled=false ⇒ 一次都不跑，零开销零回归。
-    // Pre-condition: tone_mapping = true（需要 HDR + MRT#1 场景深度）。
-    std::optional<AoConfig> ao;
+    // 屏幕空间环境遮蔽（GTAO 高精度 + 同面降噪 + 可选半分辨率）：
+    // **默认开启**（enabled=true）：只要有 3D 不透明 draw（object3d/skinned/instanced）
+    // 且走 HDR 路径（tone_mapping=true），Renderer 在不透明 3D 之后、SSR/透明层之前
+    // 从场景深度算 AO，只乘 ambient 项（MRT#2）。
+    // 显式关闭：`cmds.ao.enabled = false`（或 `AoConfig{/*enabled=*/false}`）⇒ 一次都不跑、
+    // 零开销零回归。没有 3D 不透明 draw 的帧（纯 2D/天空）自动跳过。
+    // Pre-condition（enabled=true 且要跑）：tone_mapping = true（HDR + MRT#1 场景深度；
+    // 不满足时 Renderer 会 LOG(WARNING) 并跳过，不跑 AO）。
+    AoConfig ao;
 
     // 天球背景。有值时在 3D 物体之前绘制 HDR 环境贴图作为背景，
     // 姿态由 sun.direction 定死（无 sun 时用 HDRI 原方向）。

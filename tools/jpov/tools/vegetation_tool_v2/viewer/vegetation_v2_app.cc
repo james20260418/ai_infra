@@ -1178,8 +1178,8 @@ class VegetationV2App : public JPOV {
     }
     const bool debug_cards = mode_ == Mode::kRaw && !(has_leaf_ && show_leaf_);
     // GTAO：真实叶/glb 视图开；debug 绿卡视图（cards gold）保持关（标定用）。
-    if (!debug_cards) {
-      cmds->ao = jpov::AoConfig{/*enabled=*/true};
+    if (debug_cards) {
+      cmds->ao.enabled = false;
     }
     // 一个 type 一个绘制单元：type 过滤对「贴图 / 绿卡 / 标签」同时生效，
     // 不会再出现「绿卡还在、标签已经按 type 过滤掉」这种不一致。

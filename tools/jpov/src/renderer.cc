@@ -2240,9 +2240,16 @@ void Renderer::Render(const RenderCommandList& cmds,
         // 然后写回颜色纹理：final = other + ambient × AO。
         // 位置放在 SSR 之前：SSR 反射到的场景颜色自带 AO；且反射高光不再被接收像素的 AO 压暗。
         // 颜色/ambient 同时被读会形成反馈环 ⇒ 先把两个附件 blit 到 bgcopy 的两张副本。
-        if (cmds.ao.has_value() && cmds.ao->enabled) {
+        const bool has_3d_opaque = !cmds.object3d.empty() ||
+                                   !cmds.skinned_mesh.empty() ||
+                                   !cmds.instanced_object.empty();
+        if (cmds.ao.enabled && has_3d_opaque && !use_hdr) {
+            LOG_FIRST_N(WARNING, 3)
+                << "AO: tone_mapping=false（LDR 路径）→ 跳过 AO（AO 需要 HDR；"
+                << "不需要 AO 请显式 cmds.ao.enabled=false 消除本提示）";
+        }
+        if (cmds.ao.enabled && has_3d_opaque && use_hdr) {
             ScopedPass ao_timer(this, PassId::kAo);
-            CHECK(use_hdr) << "ao 需要 tone_mapping=true（HDR + MRT#1 场景深度）";
             EnsureHdrBgCopy(fbo_3d_w, fbo_3d_h);
             glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo_hdr_);
             glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fbo_hdr_bgcopy_);
@@ -2266,7 +2273,7 @@ void Renderer::Render(const RenderCommandList& cmds,
             ai.tan_half_fov_y =
                 std::tan(0.5f * cmds.camera.fov * 3.14159265358979323846f / 180.0f);
             ai.aspect = static_cast<float>(fbo_3d_w) / static_cast<float>(fbo_3d_h);
-            ai.cfg = *cmds.ao;
+            ai.cfg = cmds.ao;
             ao_renderer_.Render(ai, fbo_hdr_);
             // Render 里的合成只写了 COLOR_ATTACHMENT0；主 pass 后续假设“3D FBO 已绑
             // + MRT 三附件”，这里重新绑定恢复。
