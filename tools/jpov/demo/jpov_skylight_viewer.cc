@@ -2535,6 +2535,68 @@ int RunCaptureSsr(const std::string& out_dir) {
     return 0;
 }
 
+// 用法：jpov_skylight_viewer --capture-ssr-v2 <out_dir>
+//
+// SSR V2（Hi-Z，Phase 1）的对照拍摄：同一机位、同一场景（镜面地板 + 随机模型）
+//   v1_n1.png       V1 全分辨率（N=1）—— 对照基准
+//   v2_l0.png       V2 max_level=0（level 0 only，应等价逐像素 DDA）
+//   v2_l1/l2/l4/l6.png  V2 max_level = 1 / 2 / 4 / 6（逐级加大）
+// 观察点：max_level=0 应与 v1_n1 视觉一致；加大后空旷区/远处命中变多，掠射区迭代变多。
+int RunCaptureSsrV2(const std::string& out_dir) {
+    JPOV::Config cfg;
+    cfg.title = "JPOV — SSR V2 (Hi-Z) A/B (headless)";
+    cfg.width  = jpov_skylight::kViewerWidth;
+    cfg.height = jpov_skylight::kViewerHeight;
+    cfg.headless = true;
+    cfg.fonts = {
+        {"fonts/NotoSansCJK-Regular.ttc", 0, jpov::kFontBuiltinCJK},
+        {"fonts/DejaVuSans.ttf",            0, jpov::kFontBuiltinLatin},
+    };
+
+    jpov_skylight::SkylightApp app(cfg);
+    app.SetShowPanel(false);
+    app.Init();
+    InstallScene(app);
+    InstallModels(app);
+    InstallPerson(app);
+
+    jpov::WindowInfo winfo;
+    winfo.width  = jpov_skylight::kViewerWidth;
+    winfo.height = jpov_skylight::kViewerHeight;
+    jpov::InputSnapshot input{};
+
+    app.scene_index_ = 1;
+    app.SetEnvSpecular(true, 1.0f);
+    app.deg_.turbidity = jpov_skylight::kTurbidityDef;
+    app.deg_.daylight_season = 0.0f;
+    app.deg_.sun_elev_deg = 35.0f;
+    app.deg_.sun_azim_deg = 60.0f;
+    app.view_ = jpov_viewer::DefaultView();
+    app.view_.phi   = 0.21f;   // ≈12°：和 --capture-ssr 同一机位（掠射最能暴露问题）
+    app.view_.theta = 0.6f;
+    app.view_.R     = 45.0f;
+
+    app.SetSsr(true);
+    app.ssr_scale_ = 1.0f;   // V1 对照也用 N=1（UI 里把「SSR 降采样倍率 1:N」调到 1）
+    app.ssr_debug_ = 0;
+
+    app.ssr_v2_on_ = false;
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                (out_dir + "/v1_n1.png").c_str());
+
+    app.ssr_v2_on_ = true;
+    const int levels[] = {0, 1, 2, 4, 6};
+    for (int lvl : levels) {
+        app.ssr_v2_max_level_ = lvl;
+        app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                    (out_dir + "/v2_l" + std::to_string(lvl) + ".png").c_str());
+    }
+
+    LOG(INFO) << "SSR V2 A/B captured to " << out_dir;
+    app.Finalize();
+    return 0;
+}
+
 // 用法：jpov_skylight_viewer --capture-underwater <out_dir>
 //
 // 场景 5（水下照明衰减）的四张 A/B：两个开关的全排列。
@@ -2813,6 +2875,7 @@ int main(int argc, char** argv) {
     float smaa_threshold = 0.1f;
     std::string outlier_out_dir;
     std::string outlier_photo_out_dir;
+    std::string ssr_v2_out_dir;
     float outlier_k = 3.0f;          // --outlier-k：MAD 倍数（小=激进）
     float outlier_floor = 0.04f;     // --outlier-floor：tol 的绝对下限（LDR luma）
     float outlier_strength = 1.0f;   // --outlier-strength：全局修复强度 [0,1]
@@ -2825,6 +2888,8 @@ int main(int argc, char** argv) {
             env_out_dir = argv[i + 1];
         } else if (std::strcmp(argv[i], "--capture-ssr") == 0 && i + 1 < argc) {
             ssr_out_dir = argv[i + 1];
+        } else if (std::strcmp(argv[i], "--capture-ssr-v2") == 0 && i + 1 < argc) {
+            ssr_v2_out_dir = argv[i + 1];
         } else if (std::strcmp(argv[i], "--capture-materials") == 0 && i + 1 < argc) {
             mat_out_dir = argv[i + 1];
         } else if (std::strcmp(argv[i], "--capture-water") == 0 && i + 1 < argc) {
@@ -3004,6 +3069,9 @@ int main(int argc, char** argv) {
     }
     if (!ssr_out_dir.empty()) {
         return RunCaptureSsr(ssr_out_dir);
+    }
+    if (!ssr_v2_out_dir.empty()) {
+        return RunCaptureSsrV2(ssr_v2_out_dir);
     }
     if (!smaa_out_dir.empty()) {
         return RunCaptureSmaa(smaa_out_dir, smaa_threshold);

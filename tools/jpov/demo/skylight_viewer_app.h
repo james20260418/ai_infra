@@ -896,6 +896,11 @@ public:
     // 只对 ssr_reflector 的物体生效（镜面地板）；**必须同时开环境镜面**（合成要重算并替换
     // 那一项，没有 env 就没有可替换的对象）。关掉时整条链路零开销。
     bool  ssr_on_ = false;
+    // SSR V2（Hi-Z，2026-12-17 Phase 1）：与 V1 并列的另一条装置（全分辨率 N=1、
+    // 不做升降采样）。max_level=0 = 只走 level 0（等价逐像素 DDA）；逐级加大看效果。
+    bool  ssr_v2_on_ = false;
+    int   ssr_v2_max_level_ = 0;
+    int   ssr_v2_max_iterations_ = 64;
     // 地面材质档位（镜面 / 金属 / 石砖 / 岩石 / 四段拼接）。见 skylight_scene.h 的预设。
     int   floor_preset_ = 0;
     // 地面材质覆盖（headless 拍摄专用；不设 = 用 floor_preset_ 的预设）。
@@ -1471,6 +1476,9 @@ public:
         if (ssr_on_ && env_specular_on_) {
             jpov::SsrConfig sc;
             sc.enabled = true;
+            sc.ssr_version = ssr_v2_on_ ? 2 : 1;
+            sc.v2_max_level = ssr_v2_max_level_;
+            sc.v2_max_iterations = ssr_v2_max_iterations_;
             sc.resolution_scale = ssr_scale_;
             sc.thickness_pixels = ssr_thickness_px_;
             sc.max_ray_pixels = ssr_max_ray_px_;
@@ -1538,8 +1546,9 @@ private:
         constexpr int kOceanLabPanelRows = 23;   // 场景4：两列各 0..22（最底两行是折射参数）
         constexpr int kWaterPanelRows    = 17;   // 场景3：两列各 0..16（row(0,16) 短波风速）
         constexpr int kUnderwaterRows    = 11;   // 场景5：row(0,0..10)
-        // 场景0/1/2/6：row(0,0..19) + row(1,0..15)；row(1,15) 是场景6 专用的坏点密度档
-        constexpr int kDefaultPanelRows  = 20;
+        // 场景0/1/2/6：row(0,0..19) + row(1,0..22)；row(1,15) 是场景6 专用的坏点密度档，
+        // row(1,20..22) 是 SSR V2（Hi-Z）的三行控件。
+        constexpr int kDefaultPanelRows  = 23;
         const int kRows = IsOceanLab()   ? kOceanLabPanelRows
                         : (IsUnderwater() || IsUnderwaterMirror()) ? kUnderwaterRows
                         : IsWaterScene() ? kWaterPanelRows
@@ -2040,7 +2049,8 @@ private:
         // ② / ③ 贴边：P（倒影显示位置）和 Q（反射源）各自一条缓冲带。
         ui_.SliderFloat("A 淡出·预算带 px", &ssr_fade_budget_px_, row(1, 4), 0.0f, 120.0f, 0);
         ui_.SliderFloat("A 淡出·反射体贴边 px", &ssr_fade_edge_px_, row(1, 5), 0.0f, 240.0f, 0);
-        ui_.SliderFloat("A 淡出·命中点贴边 px", &ssr_fade_hit_edge_px_, row(1, 5), 0.0f, 240.0f, 0);
+        // ③ 命中点贴边：原来与 ② 共用 row(1,5)（两个控件重叠）；改到空的 row(1,16)。
+        ui_.SliderFloat("A 淡出·命中点贴边 px", &ssr_fade_hit_edge_px_, row(1, 16), 0.0f, 240.0f, 0);
 
         // ── 右列 7..8：遮丑滤波器 ③（2026-11-13）──
         ui_.Checkbox("遮丑③ 边缘保持小波", &ssr_filter_atrous_, row(1, 6));
@@ -2107,6 +2117,23 @@ private:
                 ssr_hint_debug_ratio_ = static_cast<int>(std::lround(hratio));
             }
             // 算法参数已固定（r=2.0 / 4 邻并集 / 低分最近邻），不再暴露这些旋钮。
+        }
+
+        // ── 右列 20..22：SSR V2（Hi-Z，2026-12-17 Phase 1）──
+        // 与 V1 对比用法：V1 把上面「降采样倍率 1:N」调到 1（N=1），然后勾选/取消本开关。
+        // max_level=0 时 V2 退化成逐像素 DDA（判据与 V1 同；覆盖 = max_iterations 步）；
+        // 逐级加大看 Hi-Z 效果。注意 Phase 1 的 V2 不带 V1 的粗滤波/磨砂（LOD）。
+        ui_.Checkbox("SSR V2 (Hi-Z 追踪)", &ssr_v2_on_, row(1, 20));
+        {
+            float lv = static_cast<float>(ssr_v2_max_level_);
+            if (ui_.SliderFloat("SSR V2 最大层 level (0=逐像素)", &lv, row(1, 21),
+                                0.0f, 12.0f, 0)) {
+                ssr_v2_max_level_ = static_cast<int>(std::lround(lv));
+            }
+            float it = static_cast<float>(ssr_v2_max_iterations_);
+            if (ui_.SliderFloat("SSR V2 最大迭代步数", &it, row(1, 22), 8.0f, 256.0f, 0)) {
+                ssr_v2_max_iterations_ = static_cast<int>(std::lround(it));
+            }
         }
     }
 
