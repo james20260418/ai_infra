@@ -772,17 +772,19 @@ struct SsrConfig {
     // ── V1 / V2 版本选择（2026-12-17）──
     // 1 = V1：降采样 + 分段并行 DDA + 滤波 + 升采样（SsrChain）。
     // 2 = V2：全分辨率 **N=1**、不做升降采样、Hi-Z 金字塔（stackless 逐层遍历）。
-    //     Phase 1：全分辨率 Hi-Z 遍历；Phase 2：A 带迭代次数淡出窗口（见 v2_iter_fade_start）。
-    //     不用 s_span 预算衰减；A 保留 V1 的贴边与掠射。
+    //     Phase 1：全分辨率 Hi-Z 遍历；Phase 2：A 带「预算耗尽掩码的同面黄金角柔边」
+    //     （type=4 Exhausted 布尔掩码 → 同面 Vogel 螺旋平均得 M → A *= 1 − M）。
+    //     不用 s_span 预算衰减；也不用按迭代数衰减（Hi-Z 迭代数被粗块量化会织出格纹）。
     int ssr_version = 1;
     // V2：允许升到的最高层。0 = 只走 level 0（等价逐像素 DDA）——先跑通它再逐级加大。
     int v2_max_level = 0;
     // V2：每像素迭代硬上限（最坏时间上界 = 该值）。
     int v2_max_iterations = 64;
-    // V2：迭代淡出起点。iter ≤ 它不衰减；iter 到 v2_max_iterations 之间按预算带淡到 0
-    // （与 V1 的 s_span 预算淡出同形状）。必须 ≥ 0；≥ v2_max_iterations ⇒ 关闭迭代淡出。
-    // 默认 54（配 max_iterations=64 ⇒ 最后 10 步淡出；避免全图衰减出格子纹）。
-    int v2_iter_fade_start = 54;
+    // V2：预算耗尽掩码的「同面黄金角柔边」半径（SSR 像素）。0 = 关闭（A 不做预算衰减）。
+    // > 0 时 trace 之后多跑一趟（纯空间、确定性、O(1)）：把 type=4（Exhausted）的
+    // 布尔掩码在同面邻域里用 Vogel 螺旋加权平均得到 M，命中像素 A *= 1 − M。
+    // 默认 16。
+    int v2_budget_feather_px = 16;
 
     // SSR 的**降采样倍率**（1/N）：N ∈ {1,2,3,4}，用 resolution_scale = 1/N 表达
     // （1.0 / 0.5 / 0.3333 / 0.25，其它值直接 FATAL）。

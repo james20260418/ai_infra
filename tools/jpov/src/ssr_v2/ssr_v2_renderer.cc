@@ -5,6 +5,7 @@
 //   ② SsrSlabBack              —— 同面并集柱体 back（复用 V1）
 //   ③ 建 Hi-Z：level 0 seed（front=w_cell, back=min(三源)）+ 每级 2×2 聚合
 //   ④ trace：每像素一条射线，stackless 逐层遍历 → 取色 + A
+//   ④b 预算耗尽掩码的同面黄金角柔边（可选，budget_feather_px > 0）→ A *= 1 − M
 //   ⑤ 恢复调用方 GL 状态
 
 #define GL_GLEXT_PROTOTYPES
@@ -45,7 +46,10 @@ constexpr int kTexUnitQueryRough = 4;
 constexpr int kTexUnitSlab = 5;
 constexpr int kTexUnitColor = 6;
 constexpr int kTexUnitHiZBase = 7;
-constexpr int kTexUnitCount = kTexUnitHiZBase + kSsrV2MaxHiZLevels;   // 20
+// 柔边一趟的两个输入（trace 之后才用；不占用上面的槽位）
+constexpr int kTexUnitFeatherRefl = kTexUnitHiZBase + kSsrV2MaxHiZLevels;  // 20
+constexpr int kTexUnitFeatherType = kTexUnitFeatherRefl + 1;              // 21
+constexpr int kTexUnitCount = kTexUnitFeatherType + 1;                   // 22
 
 void MakeTexture(unsigned int* tex, int w, int h, GLint internal_format, GLenum format,
                  GLenum type) {
@@ -107,14 +111,19 @@ void SsrV2Renderer::Init(ShaderManager* shader_mgr) {
     slab_back_.Init(shader_mgr_);
     filter_.Init(shader_mgr_);
 
-    // 三份 FS 都是「版本头 + 公共块（V1 的射线反构/判据）+ 各自 main」拼出来的。
+    // 四份 FS 都是「版本头 + 公共块（V1 的射线反构/判据）+ 各自 main」拼出来的。
     const std::string seed_src = std::string(kSsrGlslVersion) + kSsrV2SeedFs;
     const std::string down_src = std::string(kSsrGlslVersion) + kSsrV2DownsampleFs;
     const std::string trace_src = std::string(kSsrGlslVersion) + kSsrCommonGlsl + kSsrV2TraceFs;
+    // 柔边用了 SsrRelResidual/SsrRangeWeight（kSsrSameSurfaceGlsl）+ SsrNormalOf 等（common）
+    const std::string feather_src = std::string(kSsrGlslVersion) + kSsrSameSurfaceGlsl +
+                                    kSsrCommonGlsl + kSsrV2BudgetFeatherFs;
     prog_seed_ = shader_mgr_->GetOrCreate("ssr_v2_seed", {kSsrFullscreenVs, seed_src.c_str(), {}});
     prog_down_ = shader_mgr_->GetOrCreate("ssr_v2_down", {kSsrFullscreenVs, down_src.c_str(), {}});
     prog_trace_ =
         shader_mgr_->GetOrCreate("ssr_v2_trace", {kSsrFullscreenVs, trace_src.c_str(), {}});
+    prog_feather_ =
+        shader_mgr_->GetOrCreate("ssr_v2_feather", {kSsrFullscreenVs, feather_src.c_str(), {}});
 
     initialized_ = true;
 }
@@ -131,6 +140,7 @@ void SsrV2Renderer::Finalize() {
     prog_seed_ = 0;   // program 归 ShaderManager（按名缓存），这里只清 id
     prog_down_ = 0;
     prog_trace_ = 0;
+    prog_feather_ = 0;
     result_ = SsrChainResult{};
     shader_mgr_ = nullptr;
     initialized_ = false;
@@ -166,6 +176,14 @@ void SsrV2Renderer::DestroyTargets() {
         glDeleteTextures(1, &type_tex_);
         type_tex_ = 0;
     }
+    if (feather_tex_ != 0) {
+        glDeleteTextures(1, &feather_tex_);
+        feather_tex_ = 0;
+    }
+    if (fbo_feather_ != 0) {
+        glDeleteFramebuffers(1, &fbo_feather_);
+        fbo_feather_ = 0;
+    }
     if (fbo_trace_ != 0) {
         glDeleteFramebuffers(1, &fbo_trace_);
         fbo_trace_ = 0;
@@ -175,7 +193,7 @@ void SsrV2Renderer::DestroyTargets() {
 }
 
 void SsrV2Renderer::EnsureTargets(int w, int h) {
-    if (w == width_ && h == height_ && fbo_trace_ != 0 && hiz_levels_ > 0) {
+    if (w == width_ && h == height_ && fbo_trace_ != 0 && fbo_feather_ != 0 && hiz_levels_ > 0) {
         return;
     }
     DestroyTargets();
@@ -229,6 +247,15 @@ void SsrV2Renderer::EnsureTargets(int w, int h) {
     CHECK_EQ(glCheckFramebufferStatus(GL_FRAMEBUFFER), static_cast<GLenum>(GL_FRAMEBUFFER_COMPLETE))
         << "SSR V2 输出 FBO 不完整（" << w << "×" << h << "）";
 
+    // ── 柔边输出（全分辨率 RGBA32F；单 color attachment）──
+    MakeTexture(&feather_tex_, w, h, GL_RGBA32F, GL_RGBA, GL_FLOAT);
+    glGenFramebuffers(1, &fbo_feather_);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo_feather_);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, feather_tex_, 0);
+    glDrawBuffers(1, &build_buf);
+    CHECK_EQ(glCheckFramebufferStatus(GL_FRAMEBUFFER), static_cast<GLenum>(GL_FRAMEBUFFER_COMPLETE))
+        << "SSR V2 柔边 FBO 不完整（" << w << "×" << h << "）";
+
     glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(prev_fbo));
 
     width_ = w;
@@ -267,7 +294,7 @@ const SsrChainResult& SsrV2Renderer::Render(const SsrSource& source, const SsrQu
     CHECK(params.fade_hit_edge_pixels >= 0.0f);
     CHECK_GE(v2.max_level, 0) << "SsrV2Params::max_level 必须 ≥ 0";
     CHECK_GT(v2.max_iterations, 0) << "SsrV2Params::max_iterations 必须 > 0";
-    CHECK_GE(v2.iter_fade_start, 0) << "SsrV2Params::iter_fade_start 必须 ≥ 0";
+    CHECK_GE(v2.budget_feather_px, 0) << "SsrV2Params::budget_feather_px 必须 ≥ 0";
 
     // 六张纹理必须与 width×height 一致（与 V1 同样的契约）。
     {
@@ -449,7 +476,6 @@ const SsrChainResult& SsrV2Renderer::Render(const SsrSource& source, const SsrQu
         std::min(v2.max_level, std::max(hiz_levels_ - 1, 0));   // 屏幕小的时候自然钳制
     set1i(prog_trace_, "uMaxLevel", max_level);
     set1i(prog_trace_, "uMaxIterations", v2.max_iterations);
-    set1i(prog_trace_, "uIterFadeStart", v2.iter_fade_start);
 
     glActiveTexture(GL_TEXTURE0 + kTexUnitSrcW);
     glBindTexture(GL_TEXTURE_2D, ds_source_.w_tex());
@@ -485,6 +511,33 @@ const SsrChainResult& SsrV2Renderer::Render(const SsrSource& source, const SsrQu
 
     glDrawArrays(GL_TRIANGLES, 0, 3);
 
+    // ── ④b 预算耗尽掩码的同面黄金角柔边（budget_feather_px > 0 才跑）──
+    // 读 trace 的 reflection_tex_ + type_tex_（type=4 = Exhausted），用查询面的
+    // w / 法线做同面引导，输出 feather_tex_（A *= 1 − M）。后面的 SsrFilter 与
+    // 最终结果都改用这一张（未过滤的 raw 也指向它）。
+    const bool feather_on = v2.budget_feather_px > 0;
+    if (feather_on) {
+        glBindFramebuffer(GL_FRAMEBUFFER, fbo_feather_);
+        glViewport(0, 0, source.width, source.height);
+        glUseProgram(prog_feather_);
+        set2f(prog_feather_, "uRes", static_cast<float>(source.width),
+              static_cast<float>(source.height));
+        set1i(prog_feather_, "uRadiusPx", v2.budget_feather_px);
+        // 同面引导阈值：与 SsrFilter 的默认 guide_depth_tol / guide_normal_cos 一致
+        set1f(prog_feather_, "uGuideDepthTol", 0.15f);
+        set1f(prog_feather_, "uGuideCosMin", 0.85f);
+        glActiveTexture(GL_TEXTURE0 + kTexUnitFeatherRefl);
+        glBindTexture(GL_TEXTURE_2D, reflection_tex_);
+        glActiveTexture(GL_TEXTURE0 + kTexUnitFeatherType);
+        glBindTexture(GL_TEXTURE_2D, type_tex_);
+        // uQueryW / uQueryNormal 仍绑在 trace 用的 unit 上（同一帧内未动）
+        set1i(prog_feather_, "uRefl", kTexUnitFeatherRefl);
+        set1i(prog_feather_, "uType", kTexUnitFeatherType);
+        set1i(prog_feather_, "uQueryW", kTexUnitQueryW);
+        set1i(prog_feather_, "uQueryNormal", kTexUnitQueryNormal);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+    }
+
     // ── ⑤ 恢复调用方状态 ──
     glUseProgram(static_cast<GLuint>(prev_program));
     for (int u = 0; u < kTexUnitCount; ++u) {
@@ -509,7 +562,8 @@ const SsrChainResult& SsrV2Renderer::Render(const SsrSource& source, const SsrQu
 
     // ── 遮丑三件套（可选；默认关）：复用 V1 的 SsrFilter（补洞 → 离群 → à-trous）。
     //    跑在 V2 的 SSR 分辨率（= 全分辨率）。三件套全关时不跑。
-    unsigned int final_refl_tex = reflection_tex_;
+    const unsigned int traced_refl_tex = feather_on ? feather_tex_ : reflection_tex_;
+    unsigned int final_refl_tex = traced_refl_tex;
     const bool any_filter_real =
         params.filter_hole_fill || params.filter_outlier_clamp || params.filter_atrous;
     if (any_filter_real) {
@@ -522,7 +576,7 @@ const SsrChainResult& SsrV2Renderer::Render(const SsrSource& source, const SsrQu
         fc.atrous = params.filter_atrous;
         fc.clamp_sigma = params.filter_clamp_sigma;
         fc.atrous_iterations = params.filter_atrous_iterations;
-        filter_.Run(reflection_tex_, type_tex_, source.width, source.height, fg, fc);
+        filter_.Run(traced_refl_tex, type_tex_, source.width, source.height, fg, fc);
         final_refl_tex = filter_.mip_tex();   // level 0 = 过滤后的全分辨率结果
     }
 
@@ -530,7 +584,7 @@ const SsrChainResult& SsrV2Renderer::Render(const SsrSource& source, const SsrQu
     result_.reflection_tex = final_refl_tex;
     result_.backface_tex = backface_tex_;
     result_.hit_dist_tex = hit_dist_tex_;
-    result_.raw_tex = reflection_tex_;
+    result_.raw_tex = traced_refl_tex;
     result_.hint_debug_tex = 0;
     result_.width = source.width;
     result_.height = source.height;

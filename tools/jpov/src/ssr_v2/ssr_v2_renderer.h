@@ -13,17 +13,18 @@
 // ── Phase 1（结构，2026-12-17 Danis 定）──
 //   · **不加** s_span（预算）衰减；fade_budget_pixels 在这里**强制为 0**。
 //   · A 只保留 V1 的其它效应（反射体贴边 / 命中点贴边 / 掠射 kappa）。
-// ── Phase 2（A 的预算衰减，2026-12-17 Danis 定）──
-//   · 用「迭代次数」淡出替代 s_span：只在 iter > iter_fade_start 后淡出
-//     （A *= SsrV2FadeWeight(maxIter − iter, maxIter − fadeStart)；iter = 实际迭代数）。
-//   · 不从头线性衰减：Danis 实测全图衰减会出现「格子衫」纹理（Hi-Z 迭代数被粗块粒度量化）。
-//   · 用实际迭代数而非剩余像素：Hi-Z 下"贵" = 反复升降层，与 s_span 无对应关系。
 //   · 正确性先过关：`max_level = 0` 时整条循环退化成逐像素 DDA（level 0 的
 //     [back, front] 就是该 texel 的柱体 ⇒ 判据与 V1 的 SsrCellHit 逐字等价）。
 //     先跑通 0，再逐级把 max_level 加大。
 //   · 与 V1 共享的"踩过的坑"：窗口深度→w 的预处理（SsrDownsample，scale=1 直通）、
 //     同面并集柱体（SsrSlabBack）、朝向判据（法线，不是 w_in）和背面命中编码、
 //     起点格跳过、`s = 格内中点`、A 的三条淡出（除预算带外）。
+// ── Phase 2（A 的预算衰减，2026-12-17 Danis 定）──
+//   · 按「迭代次数」淡出在 Hi-Z 下不行：迭代数被粗块粒度量化 ⇒ 全图织出格子纹
+//     （Danis 实测；Babylon 线性式成立的前提是固定步长 marcher 的 iter ≈ 连续距离）。
+//   · 改成：trace 输出 type=4（Exhausted = 预算/搜索失败）布尔掩码 →
+//     kSsrV2BudgetFeatherFs 做一趟「同面黄金角（Vogel）螺旋柔边」得 M → A *= 1 − M。
+//   · 纯空间、确定性、O(1) 趟、无需 TAA。半径 = budget_feather_px（0 = 关）。
 //
 // 输入/输出类型直接复用 ssr_chain.h 的 SsrSource / SsrQuery / SsrParams / SsrChainResult
 // （同契约：全分辨率进、全分辨率出；rgb 纯辐亮度；a = A；a=0 时 rgb 无意义）。
@@ -52,9 +53,10 @@ struct SsrV2Params {
     int max_level = 0;
     // 每像素迭代硬上限（= 最坏时间复杂度上界；一条迭代 = 一次 Hi-Z fetch + 跨格算术）。
     int max_iterations = 64;
-    // Phase 2：迭代淡出起点。iter ≤ 它 A 不衰减（正常命中不受罚）；从它到 max_iterations
-    // 线性窗口淡到 0（smoothstep，复用 SsrV2FadeWeight）。≥ max_iterations ⇒ 关闭淡出。
-    int iter_fade_start = 54;
+    // Phase 2：预算耗尽掩码的「同面黄金角柔边」半径（SSR 像素）。0 = 关闭（A 不做预算衰减）。
+    // 半径 > 0 时 trace 之后再跑一趟：M = 同面邻域里 type=4（Exhausted）的加权比例，
+    // A *= 1 − M。见 ssr_v2_shader.h::kSsrV2BudgetFeatherFs。
+    int budget_feather_px = 16;
 };
 
 class SsrV2Renderer {
@@ -87,6 +89,7 @@ private:
     unsigned int prog_seed_ = 0;    // level 0 建塔
     unsigned int prog_down_ = 0;    // level L 建塔（2×2 聚合）
     unsigned int prog_trace_ = 0;   // Hi-Z 遍历 + resolve
+    unsigned int prog_feather_ = 0;    // 预算耗尽掩码的同面黄金角柔边
 
     // 复用 V1 的输入准备（scale = 1 时是"全分辨率直通"，只做 w 换算与纹理复制）。
     SsrDownsample ds_source_;   // 源：color + w + normal
@@ -111,6 +114,9 @@ private:
     unsigned int hit_dist_tex_ = 0;     // R32F：P→Q 世界距离（米）
     unsigned int type_tex_ = 0;         // R8UI：SsrResultType（遮丑滤波器用它区分"结构空位"与"淡出"）
     unsigned int fbo_trace_ = 0;
+    // 柔边一趟的输出（RGBA32F，全分辨率；trace 之后、SsrFilter 之前）
+    unsigned int feather_tex_ = 0;
+    unsigned int fbo_feather_ = 0;
 
     int width_ = 0;
     int height_ = 0;

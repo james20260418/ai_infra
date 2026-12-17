@@ -3,10 +3,12 @@
 // 与 V1（src/ssr/ssr_shader.h）**并列**：V1 走「降采样 → 分段并行 DDA → 滤波 → 升采样」；
 // V2 不做升降采样，全分辨率 **N=1**，用 Hi-Z 金字塔（min-max）做 stackless 逐层遍历。
 //
-// 三份 FS（都拼在 kSsrCommonGlsl 之后，共用 V1 的射线反构 / 判据 / 朝向判据）：
-//   kSsrV2SeedFs       —— level 0：每 texel 的 [front=w_cell, back=min(三源)]（RG32F）
-//   kSsrV2DownsampleFs —— level L：2×2 取 front=max、back=min（**只聚合非空 texel**）
-//   kSsrV2TraceFs      —— 每 SSR 像素一条射线：stackless Hi-Z 遍历 + resolve（取色 + A）
+// 四份 FS（后两份拼在 kSsrCommonGlsl 之后，共用 V1 的射线反构 / 判据 / 朝向判据）：
+//   kSsrV2SeedFs          —— level 0：每 texel 的 [front=w_cell, back=min(三源)]（RG32F）
+//   kSsrV2DownsampleFs    —— level L：2×2 取 front=max、back=min（**只聚合非空 texel**）
+//   kSsrV2TraceFs         —— 每 SSR 像素一条射线：stackless Hi-Z 遍历 + resolve（取色 + A）
+//   kSsrV2BudgetFeatherFs —— trace 之后：把 type=4（预算耗尽）布尔掩码做同面黄金角柔边，
+//                            乘进 A（替代按迭代数衰减——后者在 Hi-Z 下是块量化，会出格纹）
 //
 // 判据不变（与 V1 SsrCellHit 同式；level 0 的 [back, front] 就是该 texel 的柱体）：
 //   区间 [w_in, w_out] ∩ [back, front] ≠ ∅  ⇒ 可能命中
@@ -125,7 +127,6 @@ uniform float uFadeEdge;
 uniform float uFadeHitEdge;
 uniform int uMaxLevel;        // 允许升到的最高层（0 = 只走 level 0 = 等价逐像素 DDA）
 uniform int uMaxIterations;   // 每像素迭代硬上限
-uniform int uIterFadeStart;   // 迭代淡出起点：iter ≤ 它 A 不衰减；≥ uMaxIterations ⇒ 关
 
 layout(location = 0) out vec4 FragRadiance;   // rgb = 命中辐亮度，a = 覆盖率 A
 layout(location = 1) out uint FragBackface;   // bit0 = 本次命中是背面命中
@@ -142,8 +143,10 @@ float SsrV2AdvanceEps(float sigma) {
 
 // ── A 的淡出 ──
 // 贴边 P/Q 与掠射 kappa 与 ssr_shader.h::kSsrResolveFs 逐字同式；
-// **不带 s_span 预算淡出**（uFadeBudget 由宿主固定为 0）——
-// Phase 2 改用「迭代次数」淡出窗口：iter ≤ start 不衰减，start..maxIter 之间淡到 0（见下）。
+// **不带 s_span 预算淡出**（uFadeBudget 由宿主固定为 0）。
+// Phase 2 的预算衰减不在 resolve：改由后置一趟「预算耗尽掩码的同面黄金角柔边」
+// 完成（见文件末尾的 kSsrV2BudgetFeatherFs）——按迭代数做逐像素衰减会在 Hi-Z 下
+// 被粗块粒度量化成格子纹（2026-12-17 Danis 实测）。
 float SsrV2FadeWeight(float remain_px, float width_px) {
     if (!(width_px > 0.0)) {
         return 1.0;
@@ -156,7 +159,7 @@ float SsrV2DistToEdge(vec2 p) {
     return min(min(p.x, uRes.x - p.x), min(p.y, uRes.y - p.y));
 }
 
-float SsrV2HitConfidence(SsrRay ray, float s, float iter_used) {
+float SsrV2HitConfidence(SsrRay ray, float s) {
     float a = SsrV2FadeWeight(uMaxRayPixels - s, uFadeBudget);
     if (uFadeEdge > 0.0) {
         a *= SsrV2FadeWeight(SsrV2DistToEdge(ray.s0), uFadeEdge);
@@ -164,14 +167,6 @@ float SsrV2HitConfidence(SsrRay ray, float s, float iter_used) {
     if (uFadeHitEdge > 0.0) {
         a *= SsrV2FadeWeight(SsrV2DistToEdge(ray.s0 + ray.dir * s), uFadeHitEdge);
     }
-    // Phase 2：迭代次数淡出**带起点**（Danis 2026-12-17 观察到的「格子衫」后改）：
-    //   iter ≤ uIterFadeStart ⇒ 权重 1（正常命中不受罚）；
-    //   iter ∈ (start, maxIter] ⇒ 按 (maxIter − iter)/(maxIter − start) 淡到 0。
-    // 不从头线性衰减是因为 Hi-Z 下「用了几步」被粗块粒度量化 ⇒ 全图会显出格纹。
-    // 形状复用 SsrV2FadeWeight（与 V1 的 s_span 预算带同一个 smoothstep）；
-    // width ≤ 0（start ≥ maxIter）⇒ 函数返回 1 = 关闭迭代淡出。
-    a *= SsrV2FadeWeight(float(uMaxIterations) - iter_used,
-                         float(uMaxIterations - uIterFadeStart));
     return a;
 }
 
@@ -253,8 +248,6 @@ void main() {
             // ── stackless Hi-Z 遍历 ──
             float best = uSentinel;
             float backface = -1.0;   // 最早的背面命中候选（<0 = 没有）
-            float iter_used = 0.0;      // 命中时用掉的迭代数（Phase 2 衰减的分子）
-            float backface_iter = 0.0;  // 背面候选被找到时的迭代数
             float sigma = ray.enter;
             int level = 0;
 
@@ -330,12 +323,10 @@ void main() {
                 float s_mid = 0.5 * (sigma + s_out);
                 if (SsrHitFacing(ray.d3, c)) {
                     best = s_mid;
-                    iter_used = float(iter + 1);
                     break;
                 }
                 if (backface < 0.0) {
                     backface = s_mid;
-                    backface_iter = float(iter + 1);
                 }
                 sigma = s_out + SsrV2AdvanceEps(s_out);
             }
@@ -343,7 +334,6 @@ void main() {
             // 正面命中优先；整段都没有正面命中时，报最早的背面命中（与 V1 同一编码）。
             if (!(best < uSentinel * 0.5) && backface >= 0.0) {
                 best = backface + kSsrBackfaceBias;
-                iter_used = backface_iter;
             }
 
             // ── resolve（与 ssr_shader.h::kSsrResolveFs 同式）──
@@ -365,8 +355,8 @@ void main() {
                 vec2 pos = ray.s0 + ray.dir * s;
                 rgb = texture(uColor, pos / uRes).rgb;
                 type = 1u;
-                // A：不含 s_span 预算淡出；Phase 2 的迭代次数衰减在 hit confidence 内
-                a_out = SsrV2HitConfidence(ray, s, iter_used);
+                // A：不含 s_span 预算淡出；预算衰减由后置的「预算耗尽掩码柔边」做
+                a_out = SsrV2HitConfidence(ray, s);
 
                 float w_hit = SsrWAt(ray, s);
                 vec3 Pv = vec3(0.0);
@@ -400,6 +390,111 @@ void main() {
     FragBackface = (type == 1u && is_backface) ? 1u : 0u;
     FragHitDist = hit_dist_out;
     FragType = type;
+}
+)glsl";
+
+// ── 预算耗尽掩码的同面黄金角柔边（Phase 2 的 A 预算衰减）──
+//
+// 为什么不用「迭代次数淡出」：Hi-Z 的迭代数被粗块粒度量化（相邻像素成块阶梯），
+// 拿它当 A 的乘子会在画面上织出格子纹（2026-12-17 Danis 实测）。
+// 改用它：trace 已经输出 type=4（Exhausted：没命中、且灭点落在几何上 = 预算/搜索失败）。
+// 这个布尔掩码是像素级的（“喷雾状”但不呈块）。用一圈同面（引导深度+法线）的
+// 黄金角（Vogel）螺旋采样把它柔化：得到 M = 局部邻居里耗尽的加权比例；
+// 命中像素的 A *= 1 − M。于是「预算边界」被抹成一条连续渐变带，
+// 不再有格子，也不需要 TAA（纯空间、确定性）。
+//
+// 每像素把螺旋按 interleaved gradient noise 旋转一下，避免所有像素用同一朝向
+// 的核导致规则斑驳。采样数固定 64（16 实测 M 的估计噪声偏大 → A 出细噪点）；
+// 引导阈值与 SsrFilter 相同（深度 0.15 / 法线 0.85）。
+// 这些不进旋钮——旋钮只有半径（宿主传 uRadiusPx）。
+inline constexpr const char* kSsrV2BudgetFeatherFs = R"glsl(
+uniform sampler2D uRefl;      // trace 输出 RGBA32F
+uniform usampler2D uType;     // R8UI：1 = 命中，4 = 预算耗尽
+uniform int uRadiusPx;        // 柔边半径（SSR 像素）；≤ 0 等价于关（宿主不跑这趟）
+uniform float uGuideDepthTol; // 同面软权尺度（相对残差，同 SsrFilter）
+uniform float uGuideCosMin;   // 同面硬门限（法线 cos）
+
+layout(location = 0) out vec4 FragColor;
+
+// 每像素的 1/z 梯度（与 ssr_filter.cc 的 SsrWGrad 同式；uQueryW = 查询面深度）
+vec2 SsrV2FeatherGrad(ivec2 p, float w_c) {
+    ivec2 hi = ivec2(uRes) - 1;
+    vec2 g;
+    float wx1 = texelFetch(uQueryW, clamp(p + ivec2(1, 0), ivec2(0), hi), 0).r;
+    if (wx1 > 0.0) {
+        g.x = wx1 - w_c;
+    } else {
+        float wx0 = texelFetch(uQueryW, clamp(p - ivec2(1, 0), ivec2(0), hi), 0).r;
+        g.x = (wx0 > 0.0) ? (w_c - wx0) : 0.0;
+    }
+    float wy1 = texelFetch(uQueryW, clamp(p + ivec2(0, 1), ivec2(0), hi), 0).r;
+    if (wy1 > 0.0) {
+        g.y = wy1 - w_c;
+    } else {
+        float wy0 = texelFetch(uQueryW, clamp(p - ivec2(0, 1), ivec2(0), hi), 0).r;
+        g.y = (wy0 > 0.0) ? (w_c - wy0) : 0.0;
+    }
+    return g;
+}
+
+// 邻居 q 的同面权重（与 ssr_filter.cc 的 SsrGuideWeight 同式；0 = 跨面）
+float SsrV2FeatherWeight(ivec2 p, ivec2 q, float w_c, vec2 gw, vec3 n_c) {
+    float w_n = texelFetch(uQueryW, q, 0).r;
+    if (!(w_n > 0.0)) {
+        return 0.0;
+    }
+    float nw = 1.0;
+    vec3 n_raw = texelFetch(uQueryNormal, q, 0).xyz;
+    if (dot(n_raw, n_raw) > 0.25) {
+        float c = dot(n_c, normalize(n_raw));
+        if (c < uGuideCosMin) {
+            return 0.0;
+        }
+        nw = c;
+    }
+    float pred = w_c + dot(gw, vec2(q - p));
+    float rel = SsrRelResidual(pred, w_n);
+    if (rel > 4.0 * uGuideDepthTol) {
+        return 0.0;
+    }
+    return SsrRangeWeight(rel, uGuideDepthTol) * nw;
+}
+
+void main() {
+    ivec2 p = ivec2(gl_FragCoord.xy);
+    vec4 refl = texelFetch(uRefl, p, 0);
+    if (!(uRadiusPx > 0)) {
+        FragColor = refl;
+        return;
+    }
+    float w_c = texelFetch(uQueryW, p, 0).r;
+    vec3 n_c = SsrNormalOf(texelFetch(uQueryNormal, p, 0));
+    vec2 gw = SsrV2FeatherGrad(p, w_c);
+
+    // 中心也计入（权重 1）；i = 0..N−1 走一圈 Vogel 螺旋。
+    float sum_w = 1.0;
+    float sum_m = (texelFetch(uType, p, 0).r == 4u) ? 1.0 : 0.0;
+
+    // 逐像素旋转：interleaved gradient noise（Jimenez），去规则性斑驳。
+    float rot = 6.28318530718 *
+                fract(52.9829189 * fract(0.06711056 * float(p.x) + 0.00583715 * float(p.y)));
+    const int kN = 64;
+    for (int i = 0; i < kN; ++i) {
+        float fi = (float(i) + 0.5) / float(kN);
+        float r = sqrt(fi) * float(uRadiusPx);
+        float th = float(i) * 2.399963229728653 + rot;   // 黄金角
+        vec2 off = vec2(cos(th), sin(th)) * r;
+        ivec2 q = clamp(ivec2(floor(vec2(p) + 0.5 + off)), ivec2(0), ivec2(uRes) - 1);
+        float wq = SsrV2FeatherWeight(p, q, w_c, gw, n_c);
+        if (!(wq > 0.0)) {
+            continue;
+        }
+        float m = (texelFetch(uType, q, 0).r == 4u) ? 1.0 : 0.0;
+        sum_w += wq;
+        sum_m += wq * m;
+    }
+    float m_soft = (sum_w > 0.0) ? clamp(sum_m / sum_w, 0.0, 1.0) : 0.0;
+    FragColor = vec4(refl.rgb, clamp(refl.a, 0.0, 1.0) * (1.0 - m_soft));
 }
 )glsl";
 
