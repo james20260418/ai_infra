@@ -2275,6 +2275,7 @@ void Renderer::Render(const RenderCommandList& cmds,
             const GLenum mrt_ao[3] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1,
                                       GL_COLOR_ATTACHMENT2};
             glDrawBuffers(3, mrt_ao);
+            glReadBuffer(GL_COLOR_ATTACHMENT0);   // bgcopy 读 ambient 把它留在 ATTACHMENT2
         }
 
         // SSR：**不透明 3D + AO 之后、半透明之前**，用屏幕数据替换环境镜面项。
@@ -3914,8 +3915,12 @@ unsigned int Renderer::DrawHighlightPass(const RenderCommandList& cmds,
     glBindTexture(GL_TEXTURE_2D, 0);
 
     // 2) 场景 color 从 HDR FBO blit 到 hl FBO（得到含 PBR 本色的底色）。
+    //    ⚠️ 必须显式指定 read buffer = COLOR_ATTACHMENT0：glReadBuffer 是 FBO 状态，
+    //    AO 的 bgcopy 读 ambient 时把它留在 ATTACHMENT2 上了 —— 不设就读到 ambient
+    //    纹理（画面变成「只有环境光」的暗图）。
     glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo_hdr_);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, hl_fbo_);
+    glReadBuffer(GL_COLOR_ATTACHMENT0);
     glBlitFramebuffer(
         0, 0, fbo_w, fbo_h,
         0, 0, hl_fbo_w_, hl_fbo_h_,
