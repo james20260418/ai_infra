@@ -769,6 +769,22 @@ struct SsrConfig {
     // 开总闸。false = 整条链路（属性 pass / 降采样 / SSR / 合成）一次都不跑，零开销。
     bool enabled = false;
 
+    // ── V1 / V2 版本选择（2026-12-17）──
+    // 1 = V1：降采样 + 分段并行 DDA + 滤波 + 升采样（SsrChain）。
+    // 2 = V2：全分辨率 **N=1**、不做升降采样、Hi-Z 金字塔（stackless 逐层遍历）。
+    //     Phase 1：全分辨率 Hi-Z 遍历；Phase 2：预算耗尽 forced-hit fallback
+    //     （迭代用光无 level-0 命中 → 取最早的 level-1 块重叠中点当命中）。
+    //     不用 s_span 预算衰减；也不用按迭代数/贴图的 A 淡出（格子纹/太贵，均已弃）。
+    int ssr_version = 1;
+    // V2：允许升到的最高层。0 = 只走 level 0（等价逐像素 DDA）——先跑通它再逐级加大。
+    int v2_max_level = 0;
+    // V2：每像素迭代硬上限（最坏时间上界 = 该值）。
+    int v2_max_iterations = 64;
+    // V2：预算耗尽 forced-hit fallback（默认开）。迭代用光仍无 level-0 命中时，
+    // 取遍历中出现过的最早 level-1 块（2×2）重叠的中点作为近似命中。
+    // 优先级：level-0 正面 > level-0 背面 > level-1 强制命中 > 未命中(type=4)。
+    bool v2_exhausted_fallback = true;
+
     // SSR 的**降采样倍率**（1/N）：N ∈ {1,2,3,4}，用 resolution_scale = 1/N 表达
     // （1.0 / 0.5 / 0.3333 / 0.25，其它值直接 FATAL）。
     // 这是**唯一的成本旋钮**：成本 ∝ 面积，画面损失只是反射的锐度。

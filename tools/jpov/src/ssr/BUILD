@@ -209,6 +209,7 @@ cc_library(
         ":ssr_composite",
         ":ssr_params",
         ":ssr_shader",
+        "//tools/jpov/src/ssr_v2:ssr_v2_renderer",
         "//tools/jpov/interface:render_command",
         "//tools/jpov/src:shader_manager",
         # 蒙皮属性 pass 复用主 pass 的 kSkinnedVs（不抄蒙皮代码）

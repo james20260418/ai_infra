@@ -44,6 +44,7 @@ void SsrOpaqueReflection::Init(ShaderManager* shader_mgr) {
         shader_mgr_->GetOrCreate("ssr_attr_skinned", {kSkinnedVs, kSsrAttrSkinnedFs, {}});
 
     chain_.Init(shader_mgr_);
+    v2_.Init(shader_mgr_);
     composite_.Init(shader_mgr_);
     initialized_ = true;
 }
@@ -53,6 +54,7 @@ void SsrOpaqueReflection::Finalize() {
         return;
     }
     composite_.Finalize();
+    v2_.Finalize();
     chain_.Finalize();
     prog_attr_ = 0;
     prog_attr_cutout_ = 0;
@@ -84,6 +86,8 @@ void SsrOpaqueReflection::Render(const SsrPassInputs& in, unsigned int dst_fbo) 
     CHECK(in.cfg.fade_hit_edge_pixels >= 0.0f)
         << "SsrConfig::fade_hit_edge_pixels 必须 ≥ 0（0 = 关闭），得到 "
         << in.cfg.fade_hit_edge_pixels;
+    CHECK(in.cfg.ssr_version == 1 || in.cfg.ssr_version == 2)
+        << "SsrConfig::ssr_version 只支持 1（V1 链）或 2（V2 Hi-Z），得到 " << in.cfg.ssr_version;
 
     // ── SsrConfig → SsrParams（映射的唯一一份：ssr_params.h）──
     SsrCamera cam;
@@ -109,8 +113,17 @@ void SsrOpaqueReflection::Render(const SsrPassInputs& in, unsigned int dst_fbo) 
     qry.normal_tex = in.attr_tex;
     qry.rough_tex = in.attr_mat_tex;   // 只读 .a = roughness
 
-    const SsrChainResult& result = chain_.Render(src, qry, p);
-    hint_debug_tex_ = result.hint_debug_tex;
+    const SsrChainResult* result = nullptr;
+    if (in.cfg.ssr_version == 2) {
+        SsrV2Params v2p;
+        v2p.max_level = in.cfg.v2_max_level;
+        v2p.max_iterations = in.cfg.v2_max_iterations;
+        v2p.exhausted_fallback = in.cfg.v2_exhausted_fallback;
+        result = &v2_.Render(src, qry, p, v2p);
+    } else {
+        result = &chain_.Render(src, qry, p);
+    }
+    hint_debug_tex_ = result->hint_debug_tex;
 
     // ── 合成：用 SSR 结果替换 3D pass 已加的环境镜面项（写回 3D FBO 的颜色）──
     SsrCompositeInputs ci;
@@ -118,14 +131,17 @@ void SsrOpaqueReflection::Render(const SsrPassInputs& in, unsigned int dst_fbo) 
     ci.attr_tex = in.attr_tex;
     ci.attr_mat_tex = in.attr_mat_tex;
     ci.scene_depth_tex = in.scene_depth_tex;
-    ci.reflection_tex = result.reflection_tex;
-    ci.backface_tex = result.backface_tex;
-    ci.raw_ssr_tex = result.raw_tex;
+    ci.reflection_tex = result->reflection_tex;
+    ci.backface_tex = result->backface_tex;
+    ci.raw_ssr_tex = result->raw_tex;
     ci.full_w = in.full_w;
     ci.full_h = in.full_h;
-    ci.ssr_w = result.ssr_width;
-    ci.ssr_h = result.ssr_height;
-    ci.scale = static_cast<int>(std::lround(1.0f / in.cfg.resolution_scale));
+    ci.ssr_w = result->ssr_width;
+    ci.ssr_h = result->ssr_height;
+    // V2 全分辨率（scale=1）；V1 按配置的 1/N。
+    ci.scale = (in.cfg.ssr_version == 2)
+                   ? 1
+                   : static_cast<int>(std::lround(1.0f / in.cfg.resolution_scale));
     ci.near_plane = in.near_plane;
     ci.far_plane = in.far_plane;
     ci.tan_half_fov_y = in.tan_half_fov_y;
