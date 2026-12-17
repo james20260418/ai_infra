@@ -142,6 +142,7 @@ public:
         cmds->sun     = nl.dir_light;
         cmds->ambient = nl.ambient;
         cmds->tone_mapping = true;   // fog pass 要求线性 HDR 域
+        cmds->ao = jpov::AoConfig{/*enabled=*/true};
 
         // 场景：灰地面 + 橡树。
         cmds->DrawObject3D(ground_mesh_, ground_mat_,

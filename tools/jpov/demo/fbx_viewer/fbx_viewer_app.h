@@ -520,6 +520,7 @@ public:
         cmds->sun     = light.sun;
         cmds->ambient = light.ambient;
         cmds->tone_mapping = true;
+        cmds->ao = jpov::AoConfig{/*enabled=*/true};
         // 地面板：中心下沉半厚 → 顶面 y=0，脚踩地。
         cmds->DrawObject3D(ground_mesh_, jpov_viewer::GroundMaterial(),
                            /*center*/ {0.0f, -kGroundHalfThickness, 0.0f},

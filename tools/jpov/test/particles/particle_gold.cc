@@ -213,6 +213,7 @@ public:
         ambient.intensity = 0.5f;
         cmds->ambient = ambient;
         cmds->tone_mapping = true;
+        cmds->ao = jpov::AoConfig{/*enabled=*/true};
 
         cmds->DrawObject3D(fuel_mesh_, fuel_mat_,
                            {0.0f, 0.125f, 0.0f},
