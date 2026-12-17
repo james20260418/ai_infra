@@ -32,6 +32,11 @@ constexpr int kAoMaxDim = 4096;
 // 这个值是在 dark_side 标定场（1 m 方块 / 2 m 间距）上调好的。
 constexpr float kAoRadiusM = 1.0f;
 
+// 同面双边降噪迭代次数：把 5-tap 的 H+V 一对 pass 连跑 3 遍（等效核变宽，
+// σ_eff ≈ 1.4·√3 ≈ 2.4 px；每次迭代仍受同面硬拒保护，不跨深度墙串色）。
+// 2026-12-17 Danis 定为 GTAO 最终配置（R=1.0 m + 3 遍模糊）。
+constexpr int kAoBlurIterations = 3;
+
 // 建一张单通道浮点颜色目标（R16F）+ 配套 FBO。
 void MakeR16Target(unsigned int* fbo, unsigned int* tex, int w, int h) {
     glGenTextures(1, tex);
@@ -204,7 +209,7 @@ void AoRenderer::Render(const AoPassInputs& in, unsigned int dst_fbo) {
         gtao_pass(ao_fbo_, in.width, in.height, /*half_res=*/0);
     }
 
-    // ── 2) 可选同面双边模糊（可分离 5-tap：H → V 各一遍，ao/blur ping-pong）──
+    // ── 2) 可选同面双边模糊（可分离 5-tap：H → V，ao/blur ping-pong，重复 3 遍）──
     // 同面判定见 ao_shader.h 的 kAoBlurFs 注释（w=1/z 仿射残差 + 法线夹角 + 硬拒）。
     unsigned int result_tex = ao_tex_;
     if (in.cfg.blur) {
@@ -228,8 +233,10 @@ void AoRenderer::Render(const AoPassInputs& in, unsigned int dst_fbo) {
             glBindTexture(GL_TEXTURE_2D, in.depth_tex);
             glDrawArrays(GL_TRIANGLES, 0, 3);
         };
-        blur_pass(ao_tex_, blur_fbo_, /*dir_x=*/1.0f, /*dir_y=*/0.0f);   // 水平遍
-        blur_pass(blur_tex_, ao_fbo_, /*dir_x=*/0.0f, /*dir_y=*/1.0f);  // 垂直遍
+        for (int it = 0; it < kAoBlurIterations; ++it) {
+            blur_pass(ao_tex_, blur_fbo_, /*dir_x=*/1.0f, /*dir_y=*/0.0f);   // 水平遍
+            blur_pass(blur_tex_, ao_fbo_, /*dir_x=*/0.0f, /*dir_y=*/1.0f);  // 垂直遍
+        }
         result_tex = ao_tex_;
     }
 

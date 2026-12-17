@@ -958,7 +958,7 @@ inline SsrConfig DefaultWaterSsrConfig() {
 // ==================== 屏幕空间环境遮蔽（AO）====================
 //
 // 固定算法：GTAO 高精度（8 slices × 12 steps/侧，余弦加权闭式积分）+ 同面双边
-// 降噪（可分离 5-tap，H/V 各一遍；开关 = blur）+ 可选半分辨率（开关 = half_res）。
+// 降噪（可分离 5-tap，H/V 一对 pass 重复 3 遍；开关 = blur）+ 可选半分辨率（开关 = half_res）。
 // 输入 = 全分辨率场景深度（法线由深度重建）；输出 AO 系数 [0,1]，在 tone map 之前
 // 只乘 ambient/间接光项（实心 pass 的 ambient 由 MRT#2 单独输出；直光/环境镜面/自发光不受影响）。
 //
@@ -970,7 +970,7 @@ inline SsrConfig DefaultWaterSsrConfig() {
 struct AoConfig {
     // false（默认）= 彻底关闭：一次 pass 都不跑、逐字节零回归（其余字段被忽略）。
     bool enabled = false;
-    // 同面双边降噪开关：true = 2 遍可分离 5-tap 同面双边（压 GTAO 采样噪声）。
+    // 同面双边降噪开关：true = 5-tap 同面双边 H+V 连跑 3 遍（压 GTAO 采样噪声）。
     bool blur = true;
     // 半分辨率开关：true = GTAO 按 1/2×1/2 渲染（每低分 texel 代表 2×2 全分方块，
     // 采样 fetch ÷4），再按同面双边 4-tap 升回全分辨率 + 照常可选 blur。
