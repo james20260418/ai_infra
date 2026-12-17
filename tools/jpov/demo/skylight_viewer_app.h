@@ -896,8 +896,9 @@ public:
     // 只对 ssr_reflector 的物体生效（镜面地板）；**必须同时开环境镜面**（合成要重算并替换
     // 那一项，没有 env 就没有可替换的对象）。关掉时整条链路零开销。
     bool  ssr_on_ = false;
-    // SSR V2（Hi-Z，2026-12-17 Phase 1）：与 V1 并列的另一条装置（全分辨率 N=1、
+    // SSR V2（Hi-Z，2026-12-17）：与 V1 并列的另一条装置（全分辨率 N=1、
     // 不做升降采样）。max_level=0 = 只走 level 0（等价逐像素 DDA）；逐级加大看效果。
+    // Phase 2：A 带「迭代次数」线性衰减（A *= 1 − iter/max_iterations）。
     bool  ssr_v2_on_ = false;
     int   ssr_v2_max_level_ = 0;
     int   ssr_v2_max_iterations_ = 64;
@@ -2119,10 +2120,10 @@ private:
             // 算法参数已固定（r=2.0 / 4 邻并集 / 低分最近邻），不再暴露这些旋钮。
         }
 
-        // ── 右列 20..22：SSR V2（Hi-Z，2026-12-17 Phase 1）──
+        // ── 右列 20..22：SSR V2（Hi-Z，2026-12-17）──
         // 与 V1 对比用法：V1 把上面「降采样倍率 1:N」调到 1（N=1），然后勾选/取消本开关。
         // max_level=0 时 V2 退化成逐像素 DDA（判据与 V1 同；覆盖 = max_iterations 步）；
-        // 逐级加大看 Hi-Z 效果。注意 Phase 1 的 V2 不带 V1 的粗滤波/磨砂（LOD）。
+        // 逐级加大看 Hi-Z 效果。注意 V2 不做粗糙度→LOD 磨砂（三件套滤波与 V1 共用）。
         ui_.Checkbox("SSR V2 (Hi-Z 追踪)", &ssr_v2_on_, row(1, 20));
         {
             float lv = static_cast<float>(ssr_v2_max_level_);

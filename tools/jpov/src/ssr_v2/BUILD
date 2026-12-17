@@ -1,6 +1,6 @@
 load("@rules_cc//cc:defs.bzl", "cc_library")
 
-# SSR V2（Hi-Z 加速，Phase 1）的 GLSL：seed / 2×2 聚合 / trace+resolve。
+# SSR V2（Hi-Z 加速，Phase 1 + Phase 2）的 GLSL：seed / 2×2 聚合 / trace+resolve。
 cc_library(
     name = "ssr_v2_shader",
     hdrs = ["ssr_v2_shader.h"],
@@ -10,7 +10,7 @@ cc_library(
 )
 
 # SsrV2Renderer — 全分辨率 N=1 的 Hi-Z 屏幕空间反射（与 V1 的 SsrChain 并列）。
-# Phase 1：不做升降采样、不加迭代/s_span 衰减（A 只保留贴边与掠射）。
+# Phase 1：不做升降采样；Phase 2：A 的预算衰减 = 迭代次数线性衰减（无 s_span）。
 cc_library(
     name = "ssr_v2_renderer",
     srcs = ["ssr_v2_renderer.cc"],

@@ -1,4 +1,4 @@
-// JPOV SSR V2 —— Hi-Z 加速的屏幕空间反射（Phase 1）的 GLSL。
+// JPOV SSR V2 —— Hi-Z 加速的屏幕空间反射（Phase 2）的 GLSL。
 //
 // 与 V1（src/ssr/ssr_shader.h）**并列**：V1 走「降采样 → 分段并行 DDA → 滤波 → 升采样」；
 // V2 不做升降采样，全分辨率 **N=1**，用 Hi-Z 金字塔（min-max）做 stackless 逐层遍历。
@@ -139,9 +139,10 @@ float SsrV2AdvanceEps(float sigma) {
     return max(1.0e-4, abs(sigma) * 2.0e-6);
 }
 
-// ── A 的淡出（与 ssr_shader.h::kSsrResolveFs 逐字同式）──
-// 注意：**Phase 1 不带 s_span 预算淡出**（uFadeBudget 由宿主固定为 0），
-// 贴边 P/Q 与掠射 kappa 照旧（"其他 A 效应一律保留"）。
+// ── A 的淡出 ──
+// 贴边 P/Q 与掠射 kappa 与 ssr_shader.h::kSsrResolveFs 逐字同式；
+// **不带 s_span 预算淡出**（uFadeBudget 由宿主固定为 0）——
+// Phase 2 改用「迭代次数」线性衰减：A *= 1 − iter/maxIterations（见下）。
 float SsrV2FadeWeight(float remain_px, float width_px) {
     if (!(width_px > 0.0)) {
         return 1.0;
@@ -154,7 +155,7 @@ float SsrV2DistToEdge(vec2 p) {
     return min(min(p.x, uRes.x - p.x), min(p.y, uRes.y - p.y));
 }
 
-float SsrV2HitConfidence(SsrRay ray, float s) {
+float SsrV2HitConfidence(SsrRay ray, float s, float iter_used) {
     float a = SsrV2FadeWeight(uMaxRayPixels - s, uFadeBudget);
     if (uFadeEdge > 0.0) {
         a *= SsrV2FadeWeight(SsrV2DistToEdge(ray.s0), uFadeEdge);
@@ -162,6 +163,10 @@ float SsrV2HitConfidence(SsrRay ray, float s) {
     if (uFadeHitEdge > 0.0) {
         a *= SsrV2FadeWeight(SsrV2DistToEdge(ray.s0 + ray.dir * s), uFadeHitEdge);
     }
+    // Phase 2：Babylon 式「迭代次数」衰减（线性、从头开始、maxIterations 为标尺）。
+    // 走到硬上限时系数正好 0，与"迭代耗尽（type=4）"的 A=0 连续；越贵越不可信，
+    // 把 A 让给兜底（env）。iter_used 是实际烧掉的迭代数（含升/降层）。
+    a *= 1.0 - clamp(iter_used / float(uMaxIterations), 0.0, 1.0);
     return a;
 }
 
@@ -243,6 +248,8 @@ void main() {
             // ── stackless Hi-Z 遍历 ──
             float best = uSentinel;
             float backface = -1.0;   // 最早的背面命中候选（<0 = 没有）
+            float iter_used = 0.0;      // 命中时用掉的迭代数（Phase 2 衰减的分子）
+            float backface_iter = 0.0;  // 背面候选被找到时的迭代数
             float sigma = ray.enter;
             int level = 0;
 
@@ -318,10 +325,12 @@ void main() {
                 float s_mid = 0.5 * (sigma + s_out);
                 if (SsrHitFacing(ray.d3, c)) {
                     best = s_mid;
+                    iter_used = float(iter + 1);
                     break;
                 }
                 if (backface < 0.0) {
                     backface = s_mid;
+                    backface_iter = float(iter + 1);
                 }
                 sigma = s_out + SsrV2AdvanceEps(s_out);
             }
@@ -329,6 +338,7 @@ void main() {
             // 正面命中优先；整段都没有正面命中时，报最早的背面命中（与 V1 同一编码）。
             if (!(best < uSentinel * 0.5) && backface >= 0.0) {
                 best = backface + kSsrBackfaceBias;
+                iter_used = backface_iter;
             }
 
             // ── resolve（与 ssr_shader.h::kSsrResolveFs 同式）──
@@ -350,8 +360,8 @@ void main() {
                 vec2 pos = ray.s0 + ray.dir * s;
                 rgb = texture(uColor, pos / uRes).rgb;
                 type = 1u;
-                // A：Phase 1 不带 s_span 预算淡出（宿主把 uFadeBudget 固定为 0）
-                a_out = SsrV2HitConfidence(ray, s);
+                // A：不含 s_span 预算淡出；Phase 2 的迭代次数衰减在 hit confidence 内
+                a_out = SsrV2HitConfidence(ray, s, iter_used);
 
                 float w_hit = SsrWAt(ray, s);
                 vec3 Pv = vec3(0.0);

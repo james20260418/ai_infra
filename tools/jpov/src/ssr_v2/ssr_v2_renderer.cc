@@ -1,4 +1,4 @@
-// JPOV SSR V2 实现（Hi-Z 加速，Phase 1）。设计与契约见 ssr_v2_renderer.h。
+// JPOV SSR V2 实现（Hi-Z 加速，Phase 1 + Phase 2）。设计与契约见 ssr_v2_renderer.h。
 //
 // 一趟五步，全部是"绑定 + draw"（Render 热路径零分配）：
 //   ① SsrDownsample(scale=1) ×2 —— 窗口深度 → w 与输入副本（复用 V1 预处理）
@@ -439,7 +439,8 @@ const SsrChainResult& SsrV2Renderer::Render(const SsrSource& source, const SsrQu
     const float gf1 = std::min(std::max(params.grazing_fade_end, 0.0f), 64.0f);
     set1f(prog_trace_, "uGrazingFadeStart", gf0);
     set1f(prog_trace_, "uGrazingFadeEnd", gf1);
-    // Phase 1：**不带 s_span 预算淡出**（Danis 2026-12-17 定）；只保留贴边与掠射。
+    // s_span 预算淡出不用（Danis 2026-12-17 定）；预算衰减由 trace 里的迭代次数线性衰减承担；
+    // 这里只保留贴边与掠射。
     set1f(prog_trace_, "uFadeBudget", 0.0f);
     set1f(prog_trace_, "uFadeEdge", params.fade_edge_pixels);
     set1f(prog_trace_, "uFadeHitEdge", params.fade_hit_edge_pixels);

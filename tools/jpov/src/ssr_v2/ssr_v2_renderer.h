@@ -1,4 +1,4 @@
-// JPOV SSR V2 —— Hi-Z 加速的屏幕空间反射（Phase 1）
+// JPOV SSR V2 —— Hi-Z 加速的屏幕空间反射（Phase 1 + Phase 2）
 //
 // 与 V1（ssr_chain.h 的 SsrChain）**并列**的另一条路：
 //
@@ -10,9 +10,13 @@
 // Hi-Z 用 64 次迭代就能覆盖整屏（空旷处整块跳过），代价是"同一预算下
 // 掠射/大平面会退化成逐像素"——那正是 max_iterations 硬上限 + 后续 A 衰减要管的事。
 //
-// ── Phase 1 的边界（2026-12-17 Danis 定）──
-//   · **不加** 迭代次数衰减、**不加** s_span（预算）衰减；A 只保留 V1 的其它效应
-//     （反射体贴边 / 命中点贴边 / 掠射 kappa）—— 所以 fade_budget_pixels 在这里**强制为 0**。
+// ── Phase 1（结构，2026-12-17 Danis 定）──
+//   · **不加** s_span（预算）衰减；fade_budget_pixels 在这里**强制为 0**。
+//   · A 只保留 V1 的其它效应（反射体贴边 / 命中点贴边 / 掠射 kappa）。
+// ── Phase 2（A 的预算衰减，2026-12-17 Danis 定）──
+//   · 用 Babylon 式「迭代次数」线性衰减替代 s_span：A *= 1 − iter/maxIterations
+//     （iter = 该命中实际烧掉的迭代数，含升/降层；分母 = SsrV2Params::max_iterations）。
+//   · 用实际迭代数而非剩余像素：Hi-Z 下"贵" = 反复升降层，与 s_span 无对应关系。
 //   · 正确性先过关：`max_level = 0` 时整条循环退化成逐像素 DDA（level 0 的
 //     [back, front] 就是该 texel 的柱体 ⇒ 判据与 V1 的 SsrCellHit 逐字等价）。
 //     先跑通 0，再逐级把 max_level 加大。
