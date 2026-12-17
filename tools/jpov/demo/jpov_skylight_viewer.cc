@@ -2537,12 +2537,12 @@ int RunCaptureSsr(const std::string& out_dir) {
 
 // 用法：jpov_skylight_viewer --capture-ssr-v2 <out_dir>
 //
-// SSR V2（Hi-Z，Phase 2：A 带预算耗尽附近的门控 à-trous 小波遮丑）的对照拍摄：同一机位、同一场景（镜面地板 + 随机模型）
+// SSR V2（Hi-Z，Phase 2：预算耗尽 forced-hit fallback）的对照拍摄：同一机位、同一场景（镜面地板 + 随机模型）
 //   v1_n1.png       V1 全分辨率（N=1）—— 对照基准
 //   v2_l0.png       V2 max_level=0（level 0 only，命中集等价逐像素 DDA）
 //   v2_l1/l2/l4/l6.png  V2 max_level = 1 / 2 / 4 / 6（逐级加大）
-// 观察点：max_level=0 命中集与 v1_n1 相同；A 额外带预算耗尽附近的门控小波（默认半径 16 px，
-// 只影响 type=4 耗尽像素附近的像素）；加大 level 后空旷区/远处命中变多。
+// 观察点：max_level=0 命中集与 v1_n1 相同；预算耗尽（迭代用光无 level-0 命中）时
+// 取最早的 level-1 块重叠当命中（默认开）；加大 level 后空旷区/远处命中变多。
 int RunCaptureSsrV2(const std::string& out_dir) {
     JPOV::Config cfg;
     cfg.title = "JPOV — SSR V2 (Hi-Z) A/B (headless)";

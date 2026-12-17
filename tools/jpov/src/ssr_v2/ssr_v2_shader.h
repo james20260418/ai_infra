@@ -3,13 +3,11 @@
 // 与 V1（src/ssr/ssr_shader.h）**并列**：V1 走「降采样 → 分段并行 DDA → 滤波 → 升采样」；
 // V2 不做升降采样，全分辨率 **N=1**，用 Hi-Z 金字塔（min-max）做 stackless 逐层遍历。
 //
-// 六份 FS（trace 之后的几份拼在 kSsrCommonGlsl 之后，共用 V1 的射线反构 / 判据 / 朝向判据）：
-//   kSsrV2SeedFs          —— level 0：每 texel 的 [front=w_cell, back=min(三源)]（RG32F）
-//   kSsrV2DownsampleFs    —— level L：2×2 取 front=max、back=min（**只聚合非空 texel**）
-//   kSsrV2TraceFs         —— 每 SSR 像素一条射线：stackless Hi-Z 遍历 + resolve（取色 + A）
-//   kSsrV2GateFs          —— 1/8 粗粒度 gate：每个 8×8 块里有没有 type=4（预算耗尽）
-//   kSsrV2GateDilateFs    —— 粗 gate 膨胀（把「附近」放大为 halo 圈）
-//   kSsrV2BudgetAtrousFs  —— 门控 à-trous 小波遮丑：只在 gate=1 的像素上跑（其余直通）
+// 三份 FS：
+//   kSsrV2SeedFs       —— level 0：每 texel 的 [front=w_cell, back=min(三源)]（RG32F）
+//   kSsrV2DownsampleFs —— level L：2×2 取 front=max、back=min（**只聚合非空 texel**）
+//   kSsrV2TraceFs      —— 每 SSR 像素一条射线：stackless Hi-Z 遍历 + resolve（取色 + A）
+//                         + 预算耗尽 forced-hit fallback（uExhaustedFallback）
 //
 // 判据不变（与 V1 SsrCellHit 同式；level 0 的 [back, front] 就是该 texel 的柱体）：
 //   区间 [w_in, w_out] ∩ [back, front] ≠ ∅  ⇒ 可能命中
@@ -128,6 +126,11 @@ uniform float uFadeEdge;
 uniform float uFadeHitEdge;
 uniform int uMaxLevel;        // 允许升到的最高层（0 = 只走 level 0 = 等价逐像素 DDA）
 uniform int uMaxIterations;   // 每像素迭代硬上限
+// 预算耗尽 forced-hit fallback：1 = 开。迭代用光仍无 level-0 命中时，
+// 用遍历中最早遇到的 level-1 块重叠（2×2 块）的中点当命中（"强制命中"）。
+// 灵感：FidelityFX SSSR 的 mostDetailedMip / Uludag 的 HIZ_STOP_LEVEL ——
+// 在粗层直接接受近似命中；这里是"只在预算用完时"才退到粗层候选。
+uniform int uExhaustedFallback;
 
 layout(location = 0) out vec4 FragRadiance;   // rgb = 命中辐亮度，a = 覆盖率 A
 layout(location = 1) out uint FragBackface;   // bit0 = 本次命中是背面命中
@@ -145,9 +148,10 @@ float SsrV2AdvanceEps(float sigma) {
 // ── A 的淡出 ──
 // 贴边 P/Q 与掠射 kappa 与 ssr_shader.h::kSsrResolveFs 逐字同式；
 // **不带 s_span 预算淡出**（uFadeBudget 由宿主固定为 0）。
-// Phase 2 的预算衰减不在 resolve：改由后置「预算耗尽附近的门控 à-trous 小波遮丑」
-// 完成（见文件末尾的 kSsrV2GateFs / kSsrV2GateDilateFs / kSsrV2BudgetAtrousFs）——
-// 按迭代数做逐像素衰减会在 Hi-Z 下被粗块粒度量化成格子纹（2026-12-17 Danis 实测）。
+// 预算耗尽的处理不在 resolve 里"淡出 A"，而在 trace 循环里做 forced-hit fallback：
+//   迭代用光仍无 level-0 命中时，取遍历中遇到过的最早的 level-1 块重叠当命中。
+//   （A 淡出方案都试过：按迭代数 → 格子纹；全屏黄金角/门控小波 → 太贵/不合适的糊。）
+//   见 ssr_v2_shader.h 里 uExhaustedFallback 的注释。
 float SsrV2FadeWeight(float remain_px, float width_px) {
     if (!(width_px > 0.0)) {
         return 1.0;
@@ -249,6 +253,7 @@ void main() {
             // ── stackless Hi-Z 遍历 ──
             float best = uSentinel;
             float backface = -1.0;   // 最早的背面命中候选（<0 = 没有）
+            float fallback_s = -1.0; // 最早的 level-1 块重叠（预算耗尽 forced-hit 候补）
             float sigma = ray.enter;
             int level = 0;
 
@@ -316,6 +321,11 @@ void main() {
                     level = min(level + 1, uMaxLevel);
                     continue;
                 }
+                // level-1 块重叠：记下"最早"的一个作为预算耗尽的强制命中候补
+                // （块内中点；只在 uExhaustedFallback 且 final 无 level-0 命中时启用）。
+                if (level == 1 && fallback_s < 0.0) {
+                    fallback_s = 0.5 * (sigma + s_out);
+                }
                 if (level > 0) {
                     level -= 1;   // 降层细看（不前进）
                     continue;
@@ -335,6 +345,11 @@ void main() {
             // 正面命中优先；整段都没有正面命中时，报最早的背面命中（与 V1 同一编码）。
             if (!(best < uSentinel * 0.5) && backface >= 0.0) {
                 best = backface + kSsrBackfaceBias;
+            }
+            // 预算耗尽 forced-hit：精确命中与背面都没有时，退到最早的 level-1 块重叠。
+            // （优先级：level-0 正面 > level-0 背面 > level-1 强制命中 > 未命中）
+            if (uExhaustedFallback != 0 && !(best < uSentinel * 0.5) && fallback_s >= 0.0) {
+                best = fallback_s;
             }
 
             // ── resolve（与 ssr_shader.h::kSsrResolveFs 同式）──
@@ -356,7 +371,7 @@ void main() {
                 vec2 pos = ray.s0 + ray.dir * s;
                 rgb = texture(uColor, pos / uRes).rgb;
                 type = 1u;
-                // A：不含 s_span 预算淡出；预算衰减由后置的「预算耗尽掩码柔边」做
+                // A：不含 s_span 预算淡出（预算耗尽改由 forced-hit fallback 处理）
                 a_out = SsrV2HitConfidence(ray, s);
 
                 float w_hit = SsrWAt(ray, s);
@@ -391,160 +406,6 @@ void main() {
     FragBackface = (type == 1u && is_backface) ? 1u : 0u;
     FragHitDist = hit_dist_out;
     FragType = type;
-}
-)glsl";
-
-// ── 预算耗尽附近的门控小波遮丑（Phase 2 的 A 预算衰减）──
-//
-// 背景（2026-12-17 Danis 定）：
-//   · 按迭代数逐像素衰减 → Hi-Z 迭代数被粗块量化 ⇒ 格子纹（已弃）。
-//   · 全屏同面黄金角（Vogel）柔边 A → 效果可以但 192 fetch/px 太贵（已弃）。
-//   · 本方案：只有「预算耗尽（type=4）附近」才做 **à-trous 小波**（与 V1 遮丑③同核），
-//     其它像素直通。先做一张 1/8 粗粒度 gate（8×8 块里有没有 type=4），在粗图上膨胀
-//     halo 圈得到「附近」，然后全分辨率 à-trous 逐像素先读 gate：gate=0 直接复制（1 fetch），
-//     gate=1 才跑 5×5 B3 核（与 ssr_filter.cc::kSsrFilterAtrousFs 同式：A 当样本数一起平均，
-//     颜色按 A 加权，深度/法线同面引导）。两趟（step 1/2）够用；成本只落在 gate 内像素。
-inline constexpr const char* kSsrV2GateFs = R"glsl(
-uniform usampler2D uType;
-uniform ivec2 uFineRes;
-layout(location = 0) out float FragGate;
-
-// 每个粗 texel = 一个 8×8 细块：块内只要有一个 type=4（Exhausted）就置 1。
-const int kTile = 8;
-void main() {
-    ivec2 gp = ivec2(gl_FragCoord.xy);
-    ivec2 p0 = gp * kTile;
-    float m = 0.0;
-    for (int j = 0; j < kTile; ++j) {
-        for (int i = 0; i < kTile; ++i) {
-            ivec2 q = p0 + ivec2(i, j);
-            if (q.x < uFineRes.x && q.y < uFineRes.y &&
-                texelFetch(uType, q, 0).r == 4u) {
-                m = 1.0;
-            }
-        }
-    }
-    FragGate = m;
-}
-)glsl";
-
-// 粗 gate 膨胀：halo = ceil(radius_px / 8) 个粗 texel 的 (2h+1)² 邻域里只要有一个 1 → 1。
-inline constexpr const char* kSsrV2GateDilateFs = R"glsl(
-uniform sampler2D uGatePrev;
-uniform ivec2 uPrevDim;
-uniform int uHalo;
-layout(location = 0) out float FragGate;
-
-void main() {
-    ivec2 gp = ivec2(gl_FragCoord.xy);
-    float m = 0.0;
-    for (int j = -uHalo; j <= uHalo; ++j) {
-        for (int i = -uHalo; i <= uHalo; ++i) {
-            ivec2 q = clamp(gp + ivec2(i, j), ivec2(0), uPrevDim - 1);
-            if (texelFetch(uGatePrev, q, 0).r > 0.5) {
-                m = 1.0;
-            }
-        }
-    }
-    FragGate = m;
-}
-)glsl";
-
-// 门控 à-trous：gate=0 直接返回中心（不改任何像素）；gate=1 跑 5×5 B3（同 V1 遮丑③）。
-// 直接用 kSsrCommonGlsl 的 uRes / uQueryW / uQueryNormal / SsrNormalOf + kSsrSameSurfaceGlsl。
-inline constexpr const char* kSsrV2BudgetAtrousFs = R"glsl(
-uniform sampler2D uSrc;      // 输入反射（RGBA32F：rgb + A）
-uniform sampler2D uGate;     // 1/8 粗 gate（膨胀后）
-uniform int uGateTile;       // gate 的粗化倍率（8）
-uniform int uStep;           // à-trous 步长（1 / 2）
-uniform float uGuideDepthTol;
-uniform float uGuideCosMin;
-layout(location = 0) out vec4 FragColor;
-
-const float kB3[5] = float[5](1.0, 4.0, 6.0, 4.0, 1.0);
-
-// 与 ssr_filter.cc::SsrWGrad 同式（查询面 1/z 的屏幕梯度；平面精确）
-vec2 SsrV2PostGrad(ivec2 p, float w_c) {
-    ivec2 hi = ivec2(uRes) - 1;
-    vec2 g;
-    float wx1 = texelFetch(uQueryW, clamp(p + ivec2(1, 0), ivec2(0), hi), 0).r;
-    if (wx1 > 0.0) {
-        g.x = wx1 - w_c;
-    } else {
-        float wx0 = texelFetch(uQueryW, clamp(p - ivec2(1, 0), ivec2(0), hi), 0).r;
-        g.x = (wx0 > 0.0) ? (w_c - wx0) : 0.0;
-    }
-    float wy1 = texelFetch(uQueryW, clamp(p + ivec2(0, 1), ivec2(0), hi), 0).r;
-    if (wy1 > 0.0) {
-        g.y = wy1 - w_c;
-    } else {
-        float wy0 = texelFetch(uQueryW, clamp(p - ivec2(0, 1), ivec2(0), hi), 0).r;
-        g.y = (wy0 > 0.0) ? (w_c - wy0) : 0.0;
-    }
-    return g;
-}
-
-// 与 ssr_filter.cc::SsrGuideWeight 同式（0 = 跨面/无几何）
-float SsrV2PostWeight(ivec2 p, ivec2 q, float w_c, vec2 gw, vec3 n_c) {
-    float w_n = texelFetch(uQueryW, q, 0).r;
-    if (!(w_n > 0.0)) {
-        return 0.0;
-    }
-    float nw = 1.0;
-    vec3 n_raw = texelFetch(uQueryNormal, q, 0).xyz;
-    if (dot(n_raw, n_raw) > 0.25) {
-        float c = dot(n_c, normalize(n_raw));
-        if (c < uGuideCosMin) {
-            return 0.0;
-        }
-        nw = c;
-    }
-    float pred = w_c + dot(gw, vec2(q - p));
-    float rel = SsrRelResidual(pred, w_n);
-    if (rel > 4.0 * uGuideDepthTol) {
-        return 0.0;
-    }
-    return SsrRangeWeight(rel, uGuideDepthTol) * nw;
-}
-
-void main() {
-    ivec2 p = ivec2(gl_FragCoord.xy);
-    vec4 center = texelFetch(uSrc, p, 0);
-    if (texelFetch(uGate, p / uGateTile, 0).r <= 0.5) {
-        FragColor = center;   // 预算耗尽附近以外：直通（1 fetch）
-        return;
-    }
-    float w_c = texelFetch(uQueryW, p, 0).r;
-    if (!(w_c > 0.0)) {
-        FragColor = center;
-        return;
-    }
-    vec3 n_c = SsrNormalOf(texelFetch(uQueryNormal, p, 0));
-    vec2 gw = SsrV2PostGrad(p, w_c);
-    vec3 acc_c = vec3(0.0);
-    float acc_a = 0.0;
-    float wsum = 0.0;
-    for (int j = -2; j <= 2; ++j) {
-        for (int i = -2; i <= 2; ++i) {
-            ivec2 o = ivec2(i, j) * uStep;
-            ivec2 q = clamp(p + o, ivec2(0), ivec2(uRes) - 1);
-            float w = kB3[i + 2] * kB3[j + 2] * SsrV2PostWeight(p, q, w_c, gw, n_c);
-            if (!(w > 0.0)) {
-                continue;
-            }
-            vec4 t = texelFetch(uSrc, q, 0);
-            acc_c += w * t.rgb * t.a;
-            acc_a += w * t.a;
-            wsum += w;
-        }
-    }
-    if (!(wsum > 1.0e-6)) {
-        FragColor = center;
-        return;
-    }
-    float a = acc_a / wsum;
-    vec3 c = (acc_a > 1.0e-6) ? (acc_c / acc_a) : center.rgb;
-    FragColor = vec4(c, a);
 }
 )glsl";
 

@@ -10,7 +10,7 @@ cc_library(
 )
 
 # SsrV2Renderer — 全分辨率 N=1 的 Hi-Z 屏幕空间反射（与 V1 的 SsrChain 并列）。
-# Phase 1：不做升降采样；Phase 2：A 的预算衰减 = 预算耗尽附近的门控 à-trous 小波（无 s_span）。
+# Phase 1：不做升降采样；Phase 2：预算耗尽 forced-hit fallback（level-1 块近似命中）。
 cc_library(
     name = "ssr_v2_renderer",
     srcs = ["ssr_v2_renderer.cc"],
