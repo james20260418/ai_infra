@@ -21,6 +21,7 @@ cc_library(
         "//tools/jpov/src:shader_manager",
         "//tools/jpov/src/ssr:ssr_chain",
         "//tools/jpov/src/ssr:ssr_downsample",
+        "//tools/jpov/src/ssr:ssr_filter",
         "//tools/jpov/src/ssr:ssr_math",
         "//tools/jpov/src/ssr:ssr_shader",
         "//tools/jpov/src/ssr:ssr_slab_back",

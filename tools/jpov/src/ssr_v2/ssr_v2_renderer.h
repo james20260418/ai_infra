@@ -36,6 +36,7 @@
 
 #include "tools/jpov/src/shader_manager.h"
 #include "tools/jpov/src/ssr/ssr_chain.h"
+#include "tools/jpov/src/ssr/ssr_filter.h"
 
 namespace jpov {
 
@@ -83,6 +84,9 @@ private:
     SsrDownsample ds_source_;   // 源：color + w + normal
     SsrDownsample ds_query_;    // 查询：w + normal + rough
     SsrSlabBack slab_back_;     // 同面并集柱体 back（全分辨率）
+    // 遮丑三件套（补洞 / 离群 / à-trous）：直接复用 V1 的 SsrFilter（同一份 GLSL）。
+    // 全分辨率（V2 的 SSR 分辨率就是全分辨率）；三件套全关时不跑（默认关）。
+    SsrFilter filter_;
 
     // Hi-Z 金字塔：每层独立纹理（R32G32F：x = front(max w)，y = back(min back)）。
     // ⚠️ 不做成同一张带 mip 的纹理：建第 L 级要渲染进第 L 级同时采样第 L-1 级，
@@ -97,6 +101,7 @@ private:
     unsigned int reflection_tex_ = 0;   // RGBA32F：rgb = L，a = A
     unsigned int backface_tex_ = 0;     // R8UI：bit0 = 背面命中
     unsigned int hit_dist_tex_ = 0;     // R32F：P→Q 世界距离（米）
+    unsigned int type_tex_ = 0;         // R8UI：SsrResultType（遮丑滤波器用它区分"结构空位"与"淡出"）
     unsigned int fbo_trace_ = 0;
 
     int width_ = 0;

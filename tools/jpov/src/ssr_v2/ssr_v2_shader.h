@@ -129,6 +129,7 @@ uniform int uMaxIterations;   // 每像素迭代硬上限
 layout(location = 0) out vec4 FragRadiance;   // rgb = 命中辐亮度，a = 覆盖率 A
 layout(location = 1) out uint FragBackface;   // bit0 = 本次命中是背面命中
 layout(location = 2) out float FragHitDist;   // P→Q 世界距离（米；未命中 0）
+layout(location = 3) out uint FragType;       // SsrResultType：0=None 1=Hit 2=Sky 3=Offscreen 4=Exhausted
 
 // 跨格时加的推进量（SSR 像素）。取 max(绝对下限, 相对下限)：
 //   ⚠️ 只用固定 1e-4 不够 —— pos = s0 + dir*sigma 在 sigma ~ 1e3 时 ulp ≈ 1.5e-4，
@@ -383,6 +384,7 @@ void main() {
     FragRadiance = vec4(rgb, a_out);
     FragBackface = (type == 1u && is_backface) ? 1u : 0u;
     FragHitDist = hit_dist_out;
+    FragType = type;
 }
 )glsl";
 

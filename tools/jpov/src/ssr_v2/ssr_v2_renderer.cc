@@ -105,6 +105,7 @@ void SsrV2Renderer::Init(ShaderManager* shader_mgr) {
     ds_source_.Init(shader_mgr_, SsrDownsampleKind::kSource);
     ds_query_.Init(shader_mgr_, SsrDownsampleKind::kQuery);
     slab_back_.Init(shader_mgr_);
+    filter_.Init(shader_mgr_);
 
     // 三份 FS 都是「版本头 + 公共块（V1 的射线反构/判据）+ 各自 main」拼出来的。
     const std::string seed_src = std::string(kSsrGlslVersion) + kSsrV2SeedFs;
@@ -123,6 +124,7 @@ void SsrV2Renderer::Finalize() {
         return;
     }
     DestroyTargets();
+    filter_.Finalize();
     slab_back_.Finalize();
     ds_query_.Finalize();
     ds_source_.Finalize();
@@ -159,6 +161,10 @@ void SsrV2Renderer::DestroyTargets() {
     if (hit_dist_tex_ != 0) {
         glDeleteTextures(1, &hit_dist_tex_);
         hit_dist_tex_ = 0;
+    }
+    if (type_tex_ != 0) {
+        glDeleteTextures(1, &type_tex_);
+        type_tex_ = 0;
     }
     if (fbo_trace_ != 0) {
         glDeleteFramebuffers(1, &fbo_trace_);
@@ -209,15 +215,17 @@ void SsrV2Renderer::EnsureTargets(int w, int h) {
     MakeTexture(&reflection_tex_, w, h, GL_RGBA32F, GL_RGBA, GL_FLOAT);
     MakeTexture(&backface_tex_, w, h, GL_R8UI, GL_RED_INTEGER, GL_UNSIGNED_BYTE);
     MakeTexture(&hit_dist_tex_, w, h, GL_R32F, GL_RED, GL_FLOAT);
+    MakeTexture(&type_tex_, w, h, GL_R8UI, GL_RED_INTEGER, GL_UNSIGNED_BYTE);
     glGenFramebuffers(1, &fbo_trace_);
     glBindFramebuffer(GL_FRAMEBUFFER, fbo_trace_);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
                            reflection_tex_, 0);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, GL_TEXTURE_2D, backface_tex_, 0);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT2, GL_TEXTURE_2D, hit_dist_tex_, 0);
-    const GLenum trace_bufs[3] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1,
-                                  GL_COLOR_ATTACHMENT2};
-    glDrawBuffers(3, trace_bufs);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT3, GL_TEXTURE_2D, type_tex_, 0);
+    const GLenum trace_bufs[4] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1,
+                                  GL_COLOR_ATTACHMENT2, GL_COLOR_ATTACHMENT3};
+    glDrawBuffers(4, trace_bufs);
     CHECK_EQ(glCheckFramebufferStatus(GL_FRAMEBUFFER), static_cast<GLenum>(GL_FRAMEBUFFER_COMPLETE))
         << "SSR V2 输出 FBO 不完整（" << w << "×" << h << "）";
 
@@ -496,8 +504,27 @@ const SsrChainResult& SsrV2Renderer::Render(const SsrSource& source, const SsrQu
         glEnable(GL_SCISSOR_TEST);
     }
 
+    // ── 遮丑三件套（可选；默认关）：复用 V1 的 SsrFilter（补洞 → 离群 → à-trous）。
+    //    跑在 V2 的 SSR 分辨率（= 全分辨率）。三件套全关时不跑。
+    unsigned int final_refl_tex = reflection_tex_;
+    const bool any_filter_real =
+        params.filter_hole_fill || params.filter_outlier_clamp || params.filter_atrous;
+    if (any_filter_real) {
+        SsrFilterGuides fg;
+        fg.down_w_tex = ds_query_.w_tex();
+        fg.down_normal_tex = ds_query_.normal_tex();
+        SsrFilterConfig fc;
+        fc.hole_fill = params.filter_hole_fill;
+        fc.outlier_clamp = params.filter_outlier_clamp;
+        fc.atrous = params.filter_atrous;
+        fc.clamp_sigma = params.filter_clamp_sigma;
+        fc.atrous_iterations = params.filter_atrous_iterations;
+        filter_.Run(reflection_tex_, type_tex_, source.width, source.height, fg, fc);
+        final_refl_tex = filter_.mip_tex();   // level 0 = 过滤后的全分辨率结果
+    }
+
     // ── 结果（全分辨率；raw_tex 指向同一张，仅调试档 4 消费）──
-    result_.reflection_tex = reflection_tex_;
+    result_.reflection_tex = final_refl_tex;
     result_.backface_tex = backface_tex_;
     result_.hit_dist_tex = hit_dist_tex_;
     result_.raw_tex = reflection_tex_;
