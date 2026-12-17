@@ -678,6 +678,7 @@ public:
         cmds->sun     = light.dir_light;
         cmds->ambient = light.ambient;
         cmds->tone_mapping = true;
+        cmds->ao = jpov::AoConfig{/*enabled=*/true};
 
         // ── 场景：地面 + 人体 reference + 衣服。──
         if (ground_y_ != ground_y_last_built_) {
