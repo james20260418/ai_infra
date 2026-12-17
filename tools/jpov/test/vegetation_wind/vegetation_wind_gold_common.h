@@ -215,6 +215,7 @@ public:
             .intensity = 0.35f,
         };
         cmds->tone_mapping = true;
+        cmds->ao = jpov::AoConfig{/*enabled=*/true};
 
         // 地面：扁 box，顶面贴 y=0。
         cmds->DrawObject3D(ground_mesh_, jpov::PBRMaterial::SolidColor(jpov::kColorWhite),

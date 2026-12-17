@@ -184,6 +184,7 @@ inline float ScaleToHeight(const jpov::GltfObject& o, float target_h) {
 inline void AssembleScene(jpov_skylight::SkylightApp& app) {
     app.SetShowPanel(false);
     app.scene_index_ = 1;
+    app.ao_on_ = true;
 
     app.box_mesh_ = app.RegisterMesh(jpov::MeshData::MakeBox(
         jpov_skylight::kBoxHalf, jpov_skylight::kBoxHalf, jpov_skylight::kBoxHalf));

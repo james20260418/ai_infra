@@ -42,6 +42,7 @@ public:
         const float kResH = 720.0f;
         cmds->camera.fbo_3d_width_  = kResW;
         cmds->camera.fbo_3d_height_ = kResH;
+        cmds->ao = jpov::AoConfig{/*enabled=*/true};
 
         // 相机：3/4 视角完整看 pliers（长轴沿 Z，长度 ~0.18），
         // 距离适中（~0.11）既能看清全部细节又不裁切边缘。

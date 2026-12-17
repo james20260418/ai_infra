@@ -82,6 +82,7 @@ public:
         constexpr float kResW = 1280.0f, kResH = 720.0f;
         cmds->camera.fbo_3d_width_  = kResW;
         cmds->camera.fbo_3d_height_ = kResH;
+        cmds->ao = jpov::AoConfig{/*enabled=*/true};
         // 相机与 bone_mesh gold 相同（对准原点附近，斜俯视角）。
         cmds->camera.position = {4.0f, 2.5f, 4.0f};
         cmds->camera.target   = {0.0f, 1.0f, 0.0f};

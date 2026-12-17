@@ -196,6 +196,9 @@ private:
 
     unsigned int fbo_hdr_ = 0, color_tex_hdr_ = 0, depth_tex_hdr_ = 0;
     unsigned int scene_depth_tex_hdr_ = 0;   // MRT #1（普通单采样 R32F 纹理）
+    // MRT #2：ambient/间接光项（RGBA16F）。实心 pass 把 ambient 单独写这里，
+    // AO 合成时只乘这一项（other + ambient×AO），避免 AO 压到直光/高光。
+    unsigned int color_ambient_tex_hdr_ = 0;
     int fbo_hdr_w_ = 0, fbo_hdr_h_ = 0;
 
     // 折射 mask：水皮 pass 之后、合成之前算；同一帧供 warp 做源/命中判定。
@@ -205,6 +208,7 @@ private:
     // 折射 warp：背景拷贝（输入）+ 输出（color0 = 原 HDR 颜色纹理，
     // color1 = 折射后的场景深度）。尺寸变化才重建。
     unsigned int fbo_hdr_bgcopy_ = 0, color_tex_hdr_bgcopy_ = 0;
+    unsigned int color_tex_hdr_ambient_bgcopy_ = 0;   // bgcopy FBO 附件1（MRT#2 ambient 副本）
     int fbo_hdr_bgcopy_w_ = 0, fbo_hdr_bgcopy_h_ = 0;
     unsigned int fbo_refr_warp_ = 0, refr_depth_tex_ = 0;
     int fbo_refr_warp_w_ = 0, fbo_refr_warp_h_ = 0;

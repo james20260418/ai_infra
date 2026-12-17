@@ -69,6 +69,7 @@ public:
         };
 
         cmds->tone_mapping = true;
+        cmds->ao = jpov::AoConfig{/*enabled=*/true};
 
         // 地面：扁 box，白色。center=(0,-0.1,0) 使顶面贴 y=0。
         cmds->DrawObject3D(

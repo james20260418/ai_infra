@@ -37,6 +37,7 @@ public:
         const float kResH = 720.0f;
         cmds->camera.fbo_3d_width_  = kResW;
         cmds->camera.fbo_3d_height_ = kResH;
+        cmds->ao.enabled = false;   // 纯色链路标定 gold：显式关 AO（同 generator）
 
         // Camera (1,1,1) 看向原点
         cmds->camera.position = {1.0f, 1.0f, 1.0f};

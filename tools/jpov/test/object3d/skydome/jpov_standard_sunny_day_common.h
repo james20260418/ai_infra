@@ -68,6 +68,7 @@ public:
         const float kResH = 720.0f;
         cmds->camera.fbo_3d_width_  = kResW;
         cmds->camera.fbo_3d_height_ = kResH;
+        cmds->ao = jpov::AoConfig{/*enabled=*/true};
 
         const jpov::Vec3f scene_center = {0.0f, 2.5f, 0.0f};
         cmds->camera.position = {4.0f, 2.5f, 4.0f};

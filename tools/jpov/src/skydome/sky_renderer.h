@@ -65,6 +65,7 @@ layout(location = 0) out vec4 FragColor;
 // MRT #1：场景深度。天空是背景（全屏三角形，NDC z=1），恒写 1.0（= 最远）。
 // vec4 + alpha=1 保证在全局 alpha 混合下恒等写入。
 layout(location = 1) out vec4 FragSceneDepth;
+layout(location = 2) out vec4 FragAmbient;   // 天空不是 ambient 项（AO 不作用于天）
 // uSkyOutput 选择本趟要输出什么（见 SkyOutput）：
 //   0 = 完整天空（含日月盘/光晕）；1 = 环境反射探针（不含日月盘/光晕，下半球用**地色**）。
 // 分离成多趟绘制：日月盘是光源，不该成为远处收敛色，也不该在反射里再算一次
@@ -537,6 +538,7 @@ void main() {
     vec3 sky_env = (dir.y >= 0.0) ? sky_atmo : (uGroundColor * uIntensity);
     vec3 out_color = (uSkyOutput == 1) ? sky_env : sky;
     FragColor = vec4(out_color, 1.0);
+    FragAmbient = vec4(0.0, 0.0, 0.0, 1.0);
     FragSceneDepth = vec4(1.0, 0.0, 0.0, 1.0);
 }
 )glsl";

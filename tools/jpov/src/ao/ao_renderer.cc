@@ -25,11 +25,17 @@ namespace {
 // 本 pass 是后处理，独占 unit 0..1（与 SMAA / SSR 合成同一约定：pass-local）。
 constexpr int kTexUnitAoInput0 = 0;
 constexpr int kTexUnitAoInput1 = 1;
+constexpr int kTexUnitAoInput2 = 2;
 constexpr int kAoMaxDim = 4096;
 
 // GTAO 采样半径（米）：实现内固定常量（接口不暴露；8 × 12 slices/steps 同理），
 // 这个值是在 dark_side 标定场（1 m 方块 / 2 m 间距）上调好的。
 constexpr float kAoRadiusM = 1.0f;
+
+// 同面双边降噪迭代次数：把 5-tap 的 H+V 一对 pass 连跑 3 遍（等效核变宽，
+// σ_eff ≈ 1.4·√3 ≈ 2.4 px；每次迭代仍受同面硬拒保护，不跨深度墙串色）。
+// 2026-12-17 Danis 定为 GTAO 最终配置（R=1.0 m + 3 遍模糊）。
+constexpr int kAoBlurIterations = 3;
 
 // 建一张单通道浮点颜色目标（R16F）+ 配套 FBO。
 void MakeR16Target(unsigned int* fbo, unsigned int* tex, int w, int h) {
@@ -127,6 +133,7 @@ void AoRenderer::Render(const AoPassInputs& in, unsigned int dst_fbo) {
     CHECK(initialized_) << "AoRenderer::Render 需先 Init";
     CHECK(in.depth_tex != 0u) << "AoPassInputs::depth_tex 未设置";
     CHECK(in.color_copy_tex != 0u) << "AoPassInputs::color_copy_tex 未设置";
+    CHECK(in.ambient_copy_tex != 0u) << "AoPassInputs::ambient_copy_tex 未设置";
     CHECK_GT(in.width, 0);
     CHECK_GT(in.height, 0);
     CHECK_LE(in.width, kAoMaxDim);
@@ -202,7 +209,7 @@ void AoRenderer::Render(const AoPassInputs& in, unsigned int dst_fbo) {
         gtao_pass(ao_fbo_, in.width, in.height, /*half_res=*/0);
     }
 
-    // ── 2) 可选同面双边模糊（可分离 5-tap：H → V 各一遍，ao/blur ping-pong）──
+    // ── 2) 可选同面双边模糊（可分离 5-tap：H → V，ao/blur ping-pong，重复 3 遍）──
     // 同面判定见 ao_shader.h 的 kAoBlurFs 注释（w=1/z 仿射残差 + 法线夹角 + 硬拒）。
     unsigned int result_tex = ao_tex_;
     if (in.cfg.blur) {
@@ -226,25 +233,32 @@ void AoRenderer::Render(const AoPassInputs& in, unsigned int dst_fbo) {
             glBindTexture(GL_TEXTURE_2D, in.depth_tex);
             glDrawArrays(GL_TRIANGLES, 0, 3);
         };
-        blur_pass(ao_tex_, blur_fbo_, /*dir_x=*/1.0f, /*dir_y=*/0.0f);   // 水平遍
-        blur_pass(blur_tex_, ao_fbo_, /*dir_x=*/0.0f, /*dir_y=*/1.0f);  // 垂直遍
+        for (int it = 0; it < kAoBlurIterations; ++it) {
+            blur_pass(ao_tex_, blur_fbo_, /*dir_x=*/1.0f, /*dir_y=*/0.0f);   // 水平遍
+            blur_pass(blur_tex_, ao_fbo_, /*dir_x=*/0.0f, /*dir_y=*/1.0f);  // 垂直遍
+        }
         result_tex = ao_tex_;
     }
 
-    // ── 3) 合成：颜色副本 × AO → dst_fbo 的 COLOR_ATTACHMENT0 ──
+    // ── 3) 合成：other + ambient × AO → dst_fbo 的 COLOR_ATTACHMENT0 ──
     glBindFramebuffer(GL_FRAMEBUFFER, dst_fbo);
     glViewport(0, 0, in.width, in.height);
     glDrawBuffers(1, draw_one);
     glUseProgram(prog_composite_);
     glUniform1i(shader_mgr_->GetUniform(prog_composite_, "uColor"), kTexUnitAoInput0);
-    glUniform1i(shader_mgr_->GetUniform(prog_composite_, "uAo"), kTexUnitAoInput1);
+    glUniform1i(shader_mgr_->GetUniform(prog_composite_, "uAmbient"), kTexUnitAoInput1);
+    glUniform1i(shader_mgr_->GetUniform(prog_composite_, "uAo"), kTexUnitAoInput2);
     glActiveTexture(GL_TEXTURE0 + kTexUnitAoInput0);
     glBindTexture(GL_TEXTURE_2D, in.color_copy_tex);
     glActiveTexture(GL_TEXTURE0 + kTexUnitAoInput1);
+    glBindTexture(GL_TEXTURE_2D, in.ambient_copy_tex);
+    glActiveTexture(GL_TEXTURE0 + kTexUnitAoInput2);
     glBindTexture(GL_TEXTURE_2D, result_tex);
     glDrawArrays(GL_TRIANGLES, 0, 3);
 
     // 收尾：解绑本 pass 的纹理/程序，恢复进来时的状态。
+    glActiveTexture(GL_TEXTURE0 + kTexUnitAoInput2);
+    glBindTexture(GL_TEXTURE_2D, 0);
     glActiveTexture(GL_TEXTURE0 + kTexUnitAoInput1);
     glBindTexture(GL_TEXTURE_2D, 0);
     glActiveTexture(GL_TEXTURE0 + kTexUnitAoInput0);

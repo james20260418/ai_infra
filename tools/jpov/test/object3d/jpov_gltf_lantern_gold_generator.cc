@@ -40,6 +40,7 @@ public:
         const float kResH = 720.0f;
         cmds->camera.fbo_3d_width_  = kResW;
         cmds->camera.fbo_3d_height_ = kResH;
+        cmds->ao = jpov::AoConfig{/*enabled=*/true};
 
         // 相机：3/4 视角（同 pliers test 的三光源风格），适配 lantern 大包围盒
         // （±7.7 × ±12.8 × ±2.3，远高于 pliers 的 ~0.18）。距离放大到 34 能

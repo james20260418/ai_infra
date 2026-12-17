@@ -99,6 +99,7 @@ public:
 
         cmds->camera.fbo_3d_width_  = kResW;
         cmds->camera.fbo_3d_height_ = kResH;
+        cmds->ao.enabled = false;   // 3D 文字 depth/alpha 排序测试：与 AO 无关，显式关
         // 与 repeated_mrquad 一致的相机 / 光照 / 材质。
         cmds->camera.position = {5.5f, 4.0f, 5.5f};
         cmds->camera.target   = {0.0f, 0.0f, 0.0f};

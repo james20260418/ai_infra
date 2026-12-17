@@ -32,6 +32,8 @@ public:
         const float kResH = 720.0f;
         cmds->camera.fbo_3d_width_  = kResW;
         cmds->camera.fbo_3d_height_ = kResH;
+        // 纯色链路标定 gold：AO 会扰动逐像素阈值 → 显式关（GTAO 默认开）。
+        cmds->ao.enabled = false;
 
         // ---- 设置 Camera ----
         cmds->camera.position = {1.0f, 1.0f, 1.0f};

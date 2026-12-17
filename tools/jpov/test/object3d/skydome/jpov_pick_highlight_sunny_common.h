@@ -123,6 +123,7 @@ public:
         };
 
         cmds->tone_mapping = true;
+        cmds->ao = jpov::AoConfig{/*enabled=*/true};
 
         // 全局高亮样式（统一金黄边框，屏幕恒定像素宽）。draw_highlight=false 时不设，零开销。
         if (draw_highlight) {

@@ -68,6 +68,7 @@ public:
         const float kResH = 720.0f;
         cmds->camera.fbo_3d_width_  = kResW;
         cmds->camera.fbo_3d_height_ = kResH;
+        cmds->ao = jpov::AoConfig{/*enabled=*/true};
 
         // camera: 中心拉远到 (3,3,3)，3/4 高角望向场景中心（同点光源版）
         const jpov::Vec3f scene_center = {0.0f, 0.6f, 0.0f};

@@ -793,6 +793,7 @@ public:
         cmds->sun = light.dir_light;
         cmds->ambient = light.ambient;
         cmds->tone_mapping = true;
+        cmds->ao = jpov::AoConfig{/*enabled=*/true};
         if (smaa_) {
             cmds->smaa = jpov::SmaaConfig{};
             cmds->smaa->enabled = true;
