@@ -2541,7 +2541,7 @@ int RunCaptureSsr(const std::string& out_dir) {
 //   v1_n1.png       V1 全分辨率（N=1）—— 对照基准
 //   v2_l0.png       V2 max_level=0（level 0 only，命中集等价逐像素 DDA）
 //   v2_l1/l2/l4/l6.png  V2 max_level = 1 / 2 / 4 / 6（逐级加大）
-// 观察点：max_level=0 命中集与 v1_n1 相同，但 A 额外乘了 1 − iter/max_iterations；
+// 观察点：max_level=0 命中集与 v1_n1 相同，但 A 额外带迭代淡出（iter > 起点才衰减）；
 // 加大后空旷区/远处命中变多、迭代变少（A 变亮），掠射区迭代变多（A 变暗）。
 int RunCaptureSsrV2(const std::string& out_dir) {
     JPOV::Config cfg;

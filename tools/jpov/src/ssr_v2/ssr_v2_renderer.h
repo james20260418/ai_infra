@@ -14,8 +14,9 @@
 //   · **不加** s_span（预算）衰减；fade_budget_pixels 在这里**强制为 0**。
 //   · A 只保留 V1 的其它效应（反射体贴边 / 命中点贴边 / 掠射 kappa）。
 // ── Phase 2（A 的预算衰减，2026-12-17 Danis 定）──
-//   · 用 Babylon 式「迭代次数」线性衰减替代 s_span：A *= 1 − iter/maxIterations
-//     （iter = 该命中实际烧掉的迭代数，含升/降层；分母 = SsrV2Params::max_iterations）。
+//   · 用「迭代次数」淡出替代 s_span：只在 iter > iter_fade_start 后淡出
+//     （A *= SsrV2FadeWeight(maxIter − iter, maxIter − fadeStart)；iter = 实际迭代数）。
+//   · 不从头线性衰减：Danis 实测全图衰减会出现「格子衫」纹理（Hi-Z 迭代数被粗块粒度量化）。
 //   · 用实际迭代数而非剩余像素：Hi-Z 下"贵" = 反复升降层，与 s_span 无对应关系。
 //   · 正确性先过关：`max_level = 0` 时整条循环退化成逐像素 DDA（level 0 的
 //     [back, front] 就是该 texel 的柱体 ⇒ 判据与 V1 的 SsrCellHit 逐字等价）。
@@ -51,6 +52,9 @@ struct SsrV2Params {
     int max_level = 0;
     // 每像素迭代硬上限（= 最坏时间复杂度上界；一条迭代 = 一次 Hi-Z fetch + 跨格算术）。
     int max_iterations = 64;
+    // Phase 2：迭代淡出起点。iter ≤ 它 A 不衰减（正常命中不受罚）；从它到 max_iterations
+    // 线性窗口淡到 0（smoothstep，复用 SsrV2FadeWeight）。≥ max_iterations ⇒ 关闭淡出。
+    int iter_fade_start = 54;
 };
 
 class SsrV2Renderer {

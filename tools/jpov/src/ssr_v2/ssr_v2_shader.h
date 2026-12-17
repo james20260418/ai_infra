@@ -125,6 +125,7 @@ uniform float uFadeEdge;
 uniform float uFadeHitEdge;
 uniform int uMaxLevel;        // 允许升到的最高层（0 = 只走 level 0 = 等价逐像素 DDA）
 uniform int uMaxIterations;   // 每像素迭代硬上限
+uniform int uIterFadeStart;   // 迭代淡出起点：iter ≤ 它 A 不衰减；≥ uMaxIterations ⇒ 关
 
 layout(location = 0) out vec4 FragRadiance;   // rgb = 命中辐亮度，a = 覆盖率 A
 layout(location = 1) out uint FragBackface;   // bit0 = 本次命中是背面命中
@@ -142,7 +143,7 @@ float SsrV2AdvanceEps(float sigma) {
 // ── A 的淡出 ──
 // 贴边 P/Q 与掠射 kappa 与 ssr_shader.h::kSsrResolveFs 逐字同式；
 // **不带 s_span 预算淡出**（uFadeBudget 由宿主固定为 0）——
-// Phase 2 改用「迭代次数」线性衰减：A *= 1 − iter/maxIterations（见下）。
+// Phase 2 改用「迭代次数」淡出窗口：iter ≤ start 不衰减，start..maxIter 之间淡到 0（见下）。
 float SsrV2FadeWeight(float remain_px, float width_px) {
     if (!(width_px > 0.0)) {
         return 1.0;
@@ -163,10 +164,14 @@ float SsrV2HitConfidence(SsrRay ray, float s, float iter_used) {
     if (uFadeHitEdge > 0.0) {
         a *= SsrV2FadeWeight(SsrV2DistToEdge(ray.s0 + ray.dir * s), uFadeHitEdge);
     }
-    // Phase 2：Babylon 式「迭代次数」衰减（线性、从头开始、maxIterations 为标尺）。
-    // 走到硬上限时系数正好 0，与"迭代耗尽（type=4）"的 A=0 连续；越贵越不可信，
-    // 把 A 让给兜底（env）。iter_used 是实际烧掉的迭代数（含升/降层）。
-    a *= 1.0 - clamp(iter_used / float(uMaxIterations), 0.0, 1.0);
+    // Phase 2：迭代次数淡出**带起点**（Danis 2026-12-17 观察到的「格子衫」后改）：
+    //   iter ≤ uIterFadeStart ⇒ 权重 1（正常命中不受罚）；
+    //   iter ∈ (start, maxIter] ⇒ 按 (maxIter − iter)/(maxIter − start) 淡到 0。
+    // 不从头线性衰减是因为 Hi-Z 下「用了几步」被粗块粒度量化 ⇒ 全图会显出格纹。
+    // 形状复用 SsrV2FadeWeight（与 V1 的 s_span 预算带同一个 smoothstep）；
+    // width ≤ 0（start ≥ maxIter）⇒ 函数返回 1 = 关闭迭代淡出。
+    a *= SsrV2FadeWeight(float(uMaxIterations) - iter_used,
+                         float(uMaxIterations - uIterFadeStart));
     return a;
 }
 

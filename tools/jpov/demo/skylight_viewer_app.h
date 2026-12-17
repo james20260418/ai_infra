@@ -898,10 +898,11 @@ public:
     bool  ssr_on_ = false;
     // SSR V2（Hi-Z，2026-12-17）：与 V1 并列的另一条装置（全分辨率 N=1、
     // 不做升降采样）。max_level=0 = 只走 level 0（等价逐像素 DDA）；逐级加大看效果。
-    // Phase 2：A 带「迭代次数」线性衰减（A *= 1 − iter/max_iterations）。
+    // Phase 2：A 带「迭代次数」淡出（只在用掉 v2_iter_fade_start 后淡到 0）。
     bool  ssr_v2_on_ = false;
     int   ssr_v2_max_level_ = 0;
     int   ssr_v2_max_iterations_ = 64;
+    int   ssr_v2_iter_fade_start_ = 54;
     // 地面材质档位（镜面 / 金属 / 石砖 / 岩石 / 四段拼接）。见 skylight_scene.h 的预设。
     int   floor_preset_ = 0;
     // 地面材质覆盖（headless 拍摄专用；不设 = 用 floor_preset_ 的预设）。
@@ -1480,6 +1481,7 @@ public:
             sc.ssr_version = ssr_v2_on_ ? 2 : 1;
             sc.v2_max_level = ssr_v2_max_level_;
             sc.v2_max_iterations = ssr_v2_max_iterations_;
+            sc.v2_iter_fade_start = ssr_v2_iter_fade_start_;
             sc.resolution_scale = ssr_scale_;
             sc.thickness_pixels = ssr_thickness_px_;
             sc.max_ray_pixels = ssr_max_ray_px_;
@@ -1547,9 +1549,9 @@ private:
         constexpr int kOceanLabPanelRows = 23;   // 场景4：两列各 0..22（最底两行是折射参数）
         constexpr int kWaterPanelRows    = 17;   // 场景3：两列各 0..16（row(0,16) 短波风速）
         constexpr int kUnderwaterRows    = 11;   // 场景5：row(0,0..10)
-        // 场景0/1/2/6：row(0,0..19) + row(1,0..22)；row(1,15) 是场景6 专用的坏点密度档，
-        // row(1,20..22) 是 SSR V2（Hi-Z）的三行控件。
-        constexpr int kDefaultPanelRows  = 23;
+        // 场景0/1/2/6：row(0,0..19) + row(1,0..23)；row(1,15) 是场景6 专用的坏点密度档，
+        // row(1,20..23) 是 SSR V2（Hi-Z）的四行控件。
+        constexpr int kDefaultPanelRows  = 24;
         const int kRows = IsOceanLab()   ? kOceanLabPanelRows
                         : (IsUnderwater() || IsUnderwaterMirror()) ? kUnderwaterRows
                         : IsWaterScene() ? kWaterPanelRows
@@ -2120,10 +2122,11 @@ private:
             // 算法参数已固定（r=2.0 / 4 邻并集 / 低分最近邻），不再暴露这些旋钮。
         }
 
-        // ── 右列 20..22：SSR V2（Hi-Z，2026-12-17）──
+        // ── 右列 20..23：SSR V2（Hi-Z，2026-12-17）──
         // 与 V1 对比用法：V1 把上面「降采样倍率 1:N」调到 1（N=1），然后勾选/取消本开关。
         // max_level=0 时 V2 退化成逐像素 DDA（判据与 V1 同；覆盖 = max_iterations 步）；
         // 逐级加大看 Hi-Z 效果。注意 V2 不做粗糙度→LOD 磨砂（三件套滤波与 V1 共用）。
+        // 第 23 行：迭代淡出起点（iter ≤ 它 A 不衰减；≥ 最大迭代步数 = 关闭淡出）。
         ui_.Checkbox("SSR V2 (Hi-Z 追踪)", &ssr_v2_on_, row(1, 20));
         {
             float lv = static_cast<float>(ssr_v2_max_level_);
@@ -2134,6 +2137,11 @@ private:
             float it = static_cast<float>(ssr_v2_max_iterations_);
             if (ui_.SliderFloat("SSR V2 最大迭代步数", &it, row(1, 22), 8.0f, 256.0f, 0)) {
                 ssr_v2_max_iterations_ = static_cast<int>(std::lround(it));
+            }
+            float fs = static_cast<float>(ssr_v2_iter_fade_start_);
+            if (ui_.SliderFloat("SSR V2 迭代淡出起点 (≥步数=关)", &fs, row(1, 23),
+                                0.0f, 256.0f, 0)) {
+                ssr_v2_iter_fade_start_ = static_cast<int>(std::lround(fs));
             }
         }
     }

@@ -86,6 +86,9 @@ void SsrOpaqueReflection::Render(const SsrPassInputs& in, unsigned int dst_fbo) 
     CHECK(in.cfg.fade_hit_edge_pixels >= 0.0f)
         << "SsrConfig::fade_hit_edge_pixels 必须 ≥ 0（0 = 关闭），得到 "
         << in.cfg.fade_hit_edge_pixels;
+    CHECK(in.cfg.v2_iter_fade_start >= 0)
+        << "SsrConfig::v2_iter_fade_start 必须 ≥ 0（≥ v2_max_iterations 即关闭），得到 "
+        << in.cfg.v2_iter_fade_start;
     CHECK(in.cfg.ssr_version == 1 || in.cfg.ssr_version == 2)
         << "SsrConfig::ssr_version 只支持 1（V1 链）或 2（V2 Hi-Z），得到 " << in.cfg.ssr_version;
 
@@ -118,6 +121,7 @@ void SsrOpaqueReflection::Render(const SsrPassInputs& in, unsigned int dst_fbo) 
         SsrV2Params v2p;
         v2p.max_level = in.cfg.v2_max_level;
         v2p.max_iterations = in.cfg.v2_max_iterations;
+        v2p.iter_fade_start = in.cfg.v2_iter_fade_start;
         result = &v2_.Render(src, qry, p, v2p);
     } else {
         result = &chain_.Render(src, qry, p);

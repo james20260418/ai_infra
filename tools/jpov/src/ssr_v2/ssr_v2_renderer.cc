@@ -267,6 +267,7 @@ const SsrChainResult& SsrV2Renderer::Render(const SsrSource& source, const SsrQu
     CHECK(params.fade_hit_edge_pixels >= 0.0f);
     CHECK_GE(v2.max_level, 0) << "SsrV2Params::max_level 必须 ≥ 0";
     CHECK_GT(v2.max_iterations, 0) << "SsrV2Params::max_iterations 必须 > 0";
+    CHECK_GE(v2.iter_fade_start, 0) << "SsrV2Params::iter_fade_start 必须 ≥ 0";
 
     // 六张纹理必须与 width×height 一致（与 V1 同样的契约）。
     {
@@ -439,7 +440,7 @@ const SsrChainResult& SsrV2Renderer::Render(const SsrSource& source, const SsrQu
     const float gf1 = std::min(std::max(params.grazing_fade_end, 0.0f), 64.0f);
     set1f(prog_trace_, "uGrazingFadeStart", gf0);
     set1f(prog_trace_, "uGrazingFadeEnd", gf1);
-    // s_span 预算淡出不用（Danis 2026-12-17 定）；预算衰减由 trace 里的迭代次数线性衰减承担；
+    // s_span 预算淡出不用（Danis 2026-12-17 定）；预算衰减由 trace 里的迭代次数淡出窗口承担；
     // 这里只保留贴边与掠射。
     set1f(prog_trace_, "uFadeBudget", 0.0f);
     set1f(prog_trace_, "uFadeEdge", params.fade_edge_pixels);
@@ -448,6 +449,7 @@ const SsrChainResult& SsrV2Renderer::Render(const SsrSource& source, const SsrQu
         std::min(v2.max_level, std::max(hiz_levels_ - 1, 0));   // 屏幕小的时候自然钳制
     set1i(prog_trace_, "uMaxLevel", max_level);
     set1i(prog_trace_, "uMaxIterations", v2.max_iterations);
+    set1i(prog_trace_, "uIterFadeStart", v2.iter_fade_start);
 
     glActiveTexture(GL_TEXTURE0 + kTexUnitSrcW);
     glBindTexture(GL_TEXTURE_2D, ds_source_.w_tex());
