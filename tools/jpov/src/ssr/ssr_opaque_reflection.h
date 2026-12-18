@@ -24,6 +24,7 @@
 #include "tools/jpov/src/shader_manager.h"
 #include "tools/jpov/src/ssr/ssr_chain.h"
 #include "tools/jpov/src/ssr/ssr_composite.h"
+#include "tools/jpov/src/ssr_v3/ssr_v3_renderer.h"
 
 namespace jpov {
 
@@ -105,7 +106,8 @@ private:
     unsigned int prog_attr_skinned_ = 0;
     unsigned int hint_debug_tex_ = 0;   // 每帧从 SsrChainResult 刷新  // 蒙皮变体（VS 复用 kSkinnedVs）
 
-    SsrChain chain_;          // 装置（位置无关）
+    SsrChain chain_;          // 装置（位置无关，V1）
+    SsrV3Renderer v3_;        // 装置（全分辨率纯 DDA，V3）
     SsrComposite composite_;  // 消费端（替换环境镜面项）
 
     bool initialized_ = false;

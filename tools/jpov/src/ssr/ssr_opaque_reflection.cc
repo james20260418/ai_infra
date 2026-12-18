@@ -44,6 +44,7 @@ void SsrOpaqueReflection::Init(ShaderManager* shader_mgr) {
         shader_mgr_->GetOrCreate("ssr_attr_skinned", {kSkinnedVs, kSsrAttrSkinnedFs, {}});
 
     chain_.Init(shader_mgr_);
+    v3_.Init(shader_mgr_);
     composite_.Init(shader_mgr_);
     initialized_ = true;
 }
@@ -53,6 +54,7 @@ void SsrOpaqueReflection::Finalize() {
         return;
     }
     composite_.Finalize();
+    v3_.Finalize();
     chain_.Finalize();
     prog_attr_ = 0;
     prog_attr_cutout_ = 0;
@@ -76,6 +78,8 @@ void SsrOpaqueReflection::Render(const SsrPassInputs& in, unsigned int dst_fbo) 
     CHECK_GT(in.far_plane, in.near_plane);
     CHECK_GT(in.tan_half_fov_y, 0.0f);
     CHECK_GT(in.aspect, 0.0f);
+    CHECK(in.cfg.ssr_version == 1 || in.cfg.ssr_version == 3)
+        << "SsrConfig::ssr_version 只支持 1（V1 链）或 3（V3 纯 DDA），得到 " << in.cfg.ssr_version;
     // 面板/调用方能给的都拦住（NaN 用 "≥/>" 天然拦下：NaN 与任何数比较都为假）。
     CHECK(in.cfg.fade_budget_pixels >= 0.0f)
         << "SsrConfig::fade_budget_pixels 必须 ≥ 0（0 = 关闭），得到 " << in.cfg.fade_budget_pixels;
@@ -109,7 +113,8 @@ void SsrOpaqueReflection::Render(const SsrPassInputs& in, unsigned int dst_fbo) 
     qry.normal_tex = in.attr_tex;
     qry.rough_tex = in.attr_mat_tex;   // 只读 .a = roughness
 
-    const SsrChainResult& result = chain_.Render(src, qry, p);
+    const SsrChainResult& result =
+        (in.cfg.ssr_version == 3) ? v3_.Render(src, qry, p) : chain_.Render(src, qry, p);
     hint_debug_tex_ = result.hint_debug_tex;
 
     // ── 合成：用 SSR 结果替换 3D pass 已加的环境镜面项（写回 3D FBO 的颜色）──
@@ -126,6 +131,9 @@ void SsrOpaqueReflection::Render(const SsrPassInputs& in, unsigned int dst_fbo) 
     ci.ssr_w = result.ssr_width;
     ci.ssr_h = result.ssr_height;
     ci.scale = static_cast<int>(std::lround(1.0f / in.cfg.resolution_scale));
+    if (in.cfg.ssr_version == 3) {
+        ci.scale = 1;   // V3 全分辨率
+    }
     ci.near_plane = in.near_plane;
     ci.far_plane = in.far_plane;
     ci.tan_half_fov_y = in.tan_half_fov_y;

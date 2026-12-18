@@ -1495,6 +1495,10 @@ int RunCaptureWaterSsr(const std::string& out_dir, const WaterSsrCaptureOpts& op
     app.InstallShip();
     app.InstallTextMeasure();
     app.SetOceanLab(true);
+    // 与 --capture-ssr 的 SSR_V3=1 对齐：headless 验收可以切水皮 SSR 的 V3 供应商。
+    if (std::getenv("SSR_V3") != nullptr) {
+        app.water_ssr_.ssr_version = 3;
+    }
     if (ssr_truncate_px >= 0.0f) {
         app.water_ssr_truncate_main_px_ = ssr_truncate_px;
         app.water_ssr_truncate_detail_px_ = ssr_truncate_px;
@@ -2342,6 +2346,10 @@ int RunCaptureSsr(const std::string& out_dir) {
     }
 
     // (a) 关 SSR
+    // V3 纯 DDA A/B（SSR_V3=1）：同一机位/场景跑 V3（全分辨率，无降采样）。
+    if (std::getenv("SSR_V3") != nullptr) {
+        app.ssr_version_ = 3;
+    }
     app.SetSsr(false);
     app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, (out_dir + "/ssr_off.png").c_str());
 

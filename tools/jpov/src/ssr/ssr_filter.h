@@ -49,10 +49,10 @@ class ShaderManager;
 // 同样的洞（成本 ×N²，模糊量还一样大）。升采样自己产生的那 1~2 px 台阶由融合层的
 // 双边核负责，不在这三条的职责里。
 //
-// 引导纹理（可选）：w = 1/z 与视空间法线，**SSR 分辨率**（就是降采样那两张）。
+// 引导纹理（可选）：w = 1/z 与视空间法线，**SSR 分辨率**（V1 = 降采样那两张；V3 = w-prep + 查询法线）。
 // 打开了任何一条却没给引导 ⇒ 直接 FATAL（采样未绑定纹理是不可预期的，不静默兜底）。
 struct SsrFilterGuides {
-    unsigned int down_w_tex = 0;       // R32F，w = 1/z（0 = 天空/无几何）
+    unsigned int down_w_tex = 0;       // w = 1/z（0 = 天空/无几何）；V1 给 R32F，V3 给 R16F
     unsigned int down_normal_tex = 0;  // RGBA16F，rgb = 三维视空间法线
 };
 

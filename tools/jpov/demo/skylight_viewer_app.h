@@ -899,6 +899,7 @@ public:
     // 只对 ssr_reflector 的物体生效（镜面地板）；**必须同时开环境镜面**（合成要重算并替换
     // 那一项，没有 env 就没有可替换的对象）。关掉时整条链路零开销。
     bool  ssr_on_ = false;
+    int   ssr_version_ = 1;        // 1 = V1 链；3 = V3 纯 DDA（全分辨率，无降采样）
     // 地面材质档位（镜面 / 金属 / 石砖 / 岩石 / 四段拼接）。见 skylight_scene.h 的预设。
     int   floor_preset_ = 0;
     // 地面材质覆盖（headless 拍摄专用；不设 = 用 floor_preset_ 的预设）。
@@ -1477,6 +1478,7 @@ public:
         if (ssr_on_ && env_specular_on_) {
             jpov::SsrConfig sc;
             sc.enabled = true;
+            sc.ssr_version = ssr_version_;
             sc.resolution_scale = ssr_scale_;
             sc.thickness_pixels = ssr_thickness_px_;
             sc.max_ray_pixels = ssr_max_ray_px_;
@@ -1769,6 +1771,13 @@ private:
                 // 横向拉丝（2026-11-30）：把被谱截断丢掉的**主波**坡度补回横向的倒影位移
                 //（只补切向分量：径向那半会让倒影上下滑 = 幽灵倒影，图像域做不了）。
                 ui_.Checkbox("水皮 SSR 横向拉丝", &water_ssr_streak_, row(1, 17));
+                // 水皮 SSR 的 V3 供应商（与实心 pass 同一个装置，开关各自独立）。
+                {
+                    bool water_ssr_v3 = (water_ssr_.ssr_version == 3);
+                    if (ui_.Checkbox("水皮 SSR V3（纯 DDA）", &water_ssr_v3, row(1, 18))) {
+                        water_ssr_.ssr_version = water_ssr_v3 ? 3 : 1;
+                    }
+                }
                 // 远景帆船的远近（沿固定世界方位推远/拉近；改机位不会让它跟着跑）
                 if (ui_.SliderFloat("帆船 距离 m (0~1000)", &ship_distance_f_, row(0, 19),
                                     0.0f, 1000.0f, 0)) {
@@ -1874,6 +1883,13 @@ private:
                 // 水下 SSR 的开关与验收机位（2026-12-14）：水皮的「反射项」现在从
                 // 深海积分换成 A·SSR + (1−A)·S_P(∞)；关掉 = 逐字节回到旧的深海积分。
                 ui_.Checkbox("水皮 SSR 倒影（水下）", &water_ssr_.enabled, row(1, 7));
+                // 水皮 SSR 的 V3 供应商（水下与海面共用 water_ssr_，同一个开关）。
+                {
+                    bool water_ssr_v3 = (water_ssr_.ssr_version == 3);
+                    if (ui_.Checkbox("水皮 SSR V3（纯 DDA）", &water_ssr_v3, row(1, 10))) {
+                        water_ssr_.ssr_version = water_ssr_v3 ? 3 : 1;
+                    }
+                }
                 if (ui_.Button("SSR 抬头视角", row(1, 8))) {
                     if (IsUnderwaterMirror()) {
                         SetUnderwaterMirrorView();
@@ -1981,6 +1997,14 @@ private:
             int dsel = ssr_debug_;
             if (ui_.Combo("SSR 调试", &dsel, dbg, row(0, 2))) {
                 ssr_debug_ = dsel;
+            }
+            // V3 供应商切换（2026-12-18）：开 = 实心 pass 的 SSR 走 V3（全分辨率纯 DDA，
+            // 水皮共用同一实现）；关 = V1 链。V3 无降采样 ⇒ 降采样滑条/ hint 对它无效。
+            {
+                bool ssr_v3 = (ssr_version_ == 3);
+                if (ui_.Checkbox("SSR V3（纯 DDA）", &ssr_v3, row(1, 18))) {
+                    ssr_version_ = ssr_v3 ? 3 : 1;
+                }
             }
 
         }
