@@ -123,13 +123,6 @@ uniform float uMaxRayPixels;
 // **必须与 ssr_math.h::kBackfaceBias 一致**（CPU 镜像对拍用）。
 const float kSsrBackfaceBias = 1.0e5;
 
-// FragType 的取值（与 ssr_renderer.h::SsrResult 一一对应）。
-const uint kSsrTypeNone = 0u;
-const uint kSsrTypeHit = 1u;
-const uint kSsrTypeSky = 2u;
-const uint kSsrTypeOffscreen = 3u;
-const uint kSsrTypeExhausted = 4u;
-
 // 屏幕射线：σ = 未裁剪线段上的像素弧长，w = 1/d 对 σ 仿射（ssr_math.h::ScreenRay）。
 struct SsrRay {
     vec2 s0;
@@ -182,16 +175,6 @@ float SsrWAt(SsrRay ray, float sigma) {
 // 老模型（只有 c·T 时）两条都是比较/乘法、内层零除法；2026-11-13 加入柱体 back 后
 // 每格只剩 1 次除法（见下面的代数改写），其余仍是比较。
 // cell 是本格坐标：要取那一格的柱体 back。
-// 三源里的两源纯算术判据（c·T 与 t_min）。与 ssr_math.h::CellHit 同一形式；
-// 交叉相乘写成比较，内层零除法：w_max·(1+c) ≥ w_cell ⟺ w_max ≥ back_ct 等。
-// 第三源（同面并集 slab）要 fetch，由调用方按自己的顺序拼（V3 刻意放到最后）。
-bool SsrThicknessBackHit(float w_max, float w_cell) {
-    if (w_max * (1.0 + uThicknessC) >= w_cell) {
-        return true;   // c·T：T = c·z ⇒ back = w/(1+c)
-    }
-    return w_max * (1.0 + uMinThickness * w_cell) >= w_cell;   // t_min 的 far 端
-}
-
 bool SsrCellHit(float w_in, float w_out, float w_cell, ivec2 cell) {
     float w_min = min(w_in, w_out);
     float w_max = max(w_in, w_out);
@@ -205,13 +188,21 @@ bool SsrCellHit(float w_in, float w_out, float w_cell, ivec2 cell) {
     //   ① 同面并集（uSlabBack）      ② c·T：back = w/(1+c)
     //   ③ 全局最小厚度 t_min：back = 1/(1/w + t_min)
     // 三者都只往远处扩 ⇒ 取 min（w 越小越远）。区间 [w_min,w_max] ∩ [back,w_cell] 即命中。
-    // 三源取"或"（任意一源认为命中即命中），与"back 取 min 后比较"完全等价。
-    // 顺序：纯算术两源先判，slab fetch 放到最后（多数命中/穿透省一次纹理读取）。
-    if (SsrThicknessBackHit(w_max, w_cell)) {
+    float back = texelFetch(uSlabBack, cell, 0).r;
+    // 三源取最厚：同面并集 / c·T / 全局最小厚度。三者都只往远处扩 ⇒ back 取 min。
+    //
+    // 2026-11-13：判据**交叉相乘**写成比较，内层彻底无除法（原来每格 3 次）。
+    //   w_max ≥ back_ct   ⟺ w_max·(1+c) ≥ w_cell            （T = c·z）
+    //   w_max ≥ back_tmin ⟺ w_max·(1 + t·w_cell) ≥ w_cell   （1/(1/w+t) = w/(1+t·w)，两边乘正数）
+    //   w_max ≥ back_slab ⟺ 直接比较（纹理值）
+    // 三者取"或"（任意一源认为命中即命中），与"back 取 min 后比较"完全等价。
+    if (back > 0.0 && w_max >= back) {
         return true;
     }
-    float back = texelFetch(uSlabBack, cell, 0).r;
-    return back > 0.0 && w_max >= back;
+    if (w_max * (1.0 + uThicknessC) >= w_cell) {
+        return true;
+    }
+    return w_max * (1.0 + uMinThickness * w_cell) >= w_cell;
 }
 
 // 命中面朝向判据（2026-10-30 第一档）。ssr_math.h::HitFacesRay
@@ -329,68 +320,6 @@ bool SsrVanishingPoint(vec3 dir_view, out vec2 vp) {
                     dir_view.y / (-dir_view.z * uTanHalf));
     vp = (ndc * 0.5 + 0.5) * uRes;
     return true;
-}
-
-// ── 遮丑：A 的淡出（2026-11-13）与 P/Q 视空间重建（resolve 与 V3 trace 共用）──
-// 单位一律 SSR 像素（V1 接入层把全分辨率像素 /N；V3 全分辨率直接传）。
-// 0 = 关闭该条；淡出与掠射是乘法关系，任意一条为 0 即交回 env 兜底。
-uniform float uGrazingFadeStart;   // kappa 起淡
-uniform float uGrazingFadeEnd;     // kappa 全淡
-uniform float uFadeBudget;         // ① 命中点离 march 预算还有多远（P→Q = s）
-uniform float uFadeEdge;           // ② 反射体像素 P 贴边
-uniform float uFadeHitEdge;        // ③ 命中点 Q 贴边
-
-// 剩余可用距离 → smoothstep 权重（width <= 0 ⇒ 1 = 关闭）。
-float SsrFadeWeight(float remain_px, float width_px) {
-    if (!(width_px > 0.0)) {
-        return 1.0;
-    }
-    float t = clamp(remain_px / width_px, 0.0, 1.0);
-    return t * t * (3.0 - 2.0 * t);
-}
-
-// 到最近画面边的像素距离（uRes = SSR 栅格尺寸）。
-float SsrDistToEdge(vec2 p) {
-    return min(min(p.x, uRes.x - p.x), min(p.y, uRes.y - p.y));
-}
-
-// 命中点 s 处的 A（ssr_math.h::HitConfidence 的逐字镜像）。
-float SsrHitConfidence(SsrRay ray, float s) {
-    float a = SsrFadeWeight(uMaxRayPixels - s, uFadeBudget);
-    if (uFadeEdge > 0.0) {
-        a *= SsrFadeWeight(SsrDistToEdge(ray.s0), uFadeEdge);
-    }
-    if (uFadeHitEdge > 0.0) {
-        a *= SsrFadeWeight(SsrDistToEdge(ray.s0 + ray.dir * s), uFadeHitEdge);
-    }
-    return a;
-}
-
-// 由屏幕像素连续坐标 + w=1/z 还原视空间位置（相机在原点；世界距离 = 视空间距离）。
-vec3 SsrViewPosAt(vec2 px_pos, float w) {
-    vec2 ndc = (px_pos / uRes) * 2.0 - 1.0;
-    return vec3(ndc.x * uAspect * uTanHalf, ndc.y * uTanHalf, -1.0) * (1.0 / w);
-}
-
-// 掠射淡出乘数：kappa = cos(θ_m)/cos(θ_p)（镜像视图 vs 主视图对 Q 的前缩比）。
-// 关闭（end <= start）或 Q 没有法线数据时返回 1。**只动 A**，颜色/距离不变。
-float SsrGrazingFade(vec4 attr_q, vec4 attr_p, vec3 Pv, vec3 Qv) {
-    if (!(uGrazingFadeEnd > uGrazingFadeStart)) {
-        return 1.0;
-    }
-    vec3 nq = SsrNormalOf(attr_q);
-    if (!(dot(nq, nq) > 0.5)) {
-        return 1.0;
-    }
-    vec3 np = SsrNormalOf(attr_p);
-    // 眼睛对反射平面的镜像位置（相机在原点）
-    vec3 eye_m = 2.0 * dot(np, Pv) * np;
-    vec3 Vp = normalize(Qv);
-    vec3 Vm = normalize(Qv - eye_m);
-    float cp = abs(dot(nq, Vp));
-    float cm = abs(dot(nq, Vm));
-    float kappa = cm / max(cp, 1.0e-3);
-    return 1.0 - smoothstep(uGrazingFadeStart, uGrazingFadeEnd, kappa);
 }
 
 )glsl";
@@ -561,6 +490,45 @@ void main() {
 inline constexpr const char* kSsrResolveFs = R"glsl(
 uniform sampler2D uSlice;
 uniform sampler2D uColor;
+uniform float uGrazingFadeStart;   // kappa 起淡
+uniform float uGrazingFadeEnd;     // kappa 全淡
+// A 的三个淡出（2026-11-13）。单位一律 **SSR 像素**（接入层把屏幕像素 / N）。
+// 0 = 关闭该条；三条都是乘法，互不干扰。语义与曲线见 ssr_math.h 的 ②.5 节。
+uniform float uFadeBudget;         // ① 命中点离 march 预算还有多远（P→Q = s）
+uniform float uFadeEdge;           // ② 反射体像素 P 贴边
+uniform float uFadeHitEdge;        // ③ 命中点 Q 贴边
+
+// 剩余可用距离 → 权重。width ≤ 0 ⇒ 1（关闭）。
+float SsrFadeWeight(float remain_px, float width_px) {
+    if (!(width_px > 0.0)) {
+        return 1.0;
+    }
+    float t = clamp(remain_px / width_px, 0.0, 1.0);
+    return t * t * (3.0 - 2.0 * t);
+}
+
+// 到最近画面边的像素距离（uRes = SSR 栅格尺寸）。
+float SsrDistToEdge(vec2 p) {
+    return min(min(p.x, uRes.x - p.x), min(p.y, uRes.y - p.y));
+}
+
+// 命中点 s 处的 A（ssr_math.h::HitConfidence 的逐字镜像）。
+float SsrHitConfidence(SsrRay ray, float s) {
+    float a = SsrFadeWeight(uMaxRayPixels - s, uFadeBudget);
+    if (uFadeEdge > 0.0) {
+        a *= SsrFadeWeight(SsrDistToEdge(ray.s0), uFadeEdge);
+    }
+    if (uFadeHitEdge > 0.0) {
+        a *= SsrFadeWeight(SsrDistToEdge(ray.s0 + ray.dir * s), uFadeHitEdge);
+    }
+    return a;
+}
+
+// 由屏幕像素连续坐标 + w=1/z 还原视空间位置（相机在原点；世界距离 = 视空间距离）。
+vec3 SsrViewPosAt(vec2 px_pos, float w) {
+    vec2 ndc = (px_pos / uRes) * 2.0 - 1.0;
+    return vec3(ndc.x * uAspect * uTanHalf, ndc.y * uTanHalf, -1.0) * (1.0 / w);
+}
 
 layout(location = 0) out vec4 FragRadiance;
 layout(location = 1) out uint FragType;
@@ -589,7 +557,7 @@ void main() {
         }
     }
 
-    uint type = kSsrTypeNone;
+    uint type = 0u;            // kNone
     vec3 rgb = vec3(0.0);
     // 输出给滤波层的 **A**（覆盖率/置信度）：命中=1，掠射淡出时 <1，非命中=0。
     float a_out = 0.0;
@@ -602,13 +570,13 @@ void main() {
     // T² 的 min 归约保证"有正面命中就一定不是背面命中"。
     bool is_backface = have_hit && best >= kSsrBackfaceBias;
     if (!SsrHasDepth(texelFetch(uQueryW, mir, 0).r)) {
-        type = kSsrTypeNone;               // 本像素不是反射候选
+        type = 0u;                         // kNone：本像素不是反射候选
     } else if (SsrRoughnessAt(mir) > uRoughnessCutoff) {
-        type = kSsrTypeNone;               // 太粗糙，本像素没有发射线
+        type = 0u;                         // kNone：太粗糙，本像素没有发射线
     } else {
         SsrRay ray;
         if (!SsrBuildRay(mir, ray)) {
-            type = kSsrTypeOffscreen;      // 整条射线在屏幕外
+            type = 3u;                     // kOffscreen：整条射线在屏幕外
         } else if (have_hit) {
             // s 是**命中格内的中点** ⇒ floor 回去一定是那个命中格（ssr_math.h::CellAtSigma）。
             float s = clamp(is_backface ? (best - kSsrBackfaceBias) : best, ray.enter, ray.exit);
@@ -620,7 +588,7 @@ void main() {
             rgb = texture(uColor, pos / uRes).rgb;
             hit_uv_out = pos / uRes;   // 只给 hint 细化用（连续坐标）
             hit_s = s;
-            type = kSsrTypeHit;
+            type = 1u;                     // kHit
             // A 的三个淡出（预算 / P 贴边 / Q 贴边）在这一行定稿：s 就是 P→Q 的像素距离。
             a_out = SsrHitConfidence(ray, s);
 
@@ -637,32 +605,45 @@ void main() {
             }
 
             // ── 掠射淡出（2026-11-13）──
-            // kappa = cos(θ_m)/cos(θ_p)：镜像视图看 Q 有多正 vs 主视图看 Q 有多掠射。
+            // kappa = cos(θ_m)/cos(θ_p)：镜像视图看 Q 有多正 vs 主视图看 Q 有多掠射
+            // （代码是 cm/max(cp)，与上一行同序；此前注释写反了，2026-11-13 修正）。
             // kappa 大 ⇒ 需要的源信息在屏幕空间里根本不存在（缝/极掠射）⇒ A 淡出、交回 env。
             // **只动 A**：颜色/命中/距离都不变，所以下游（滤波/融合）逻辑不受影响。
-            if (uGrazingFadeEnd > uGrazingFadeStart && w_hit > 0.0 && w_p > 0.0) {
+            if (uGrazingFadeEnd > uGrazingFadeStart) {
                 ivec2 hcell = clamp(ivec2(pos), ivec2(0), ivec2(uRes) - 1);
-                a_out *= SsrGrazingFade(texelFetch(uSrcNormal, hcell, 0),
-                                        texelFetch(uQueryNormal, mir, 0), Pv, Qv);
+                vec3 nq = SsrNormalOf(texelFetch(uSrcNormal, hcell, 0));
+                if (w_hit > 0.0 && w_p > 0.0 && dot(nq, nq) > 0.5) {
+                    vec3 np = SsrNormalOf(texelFetch(uQueryNormal, mir, 0));
+                    // 眼睛对反射平面的镜像位置（相机在原点）
+                    vec3 eye_m = 2.0 * dot(np, Pv) * np;
+                    vec3 Vp = normalize(Qv);
+                    vec3 Vm = normalize(Qv - eye_m);
+                    float cp = abs(dot(nq, Vp));
+                    float cm = abs(dot(nq, Vm));
+                    // kappa = 镜像视图的前缩 / 主视图的前缩。>1 表示"镜像里看得更大，
+                    // 但屏幕里只存了一条缝" ⇒ 需要凭空放大。（cp→0 时发散，正是最坏情形。）
+                    float kappa = cm / max(cp, 1.0e-3);
+                    // 乘上去（不是赋值）：上面三个淡出已经写进 a_out 了。
+                    a_out *= 1.0 - smoothstep(uGrazingFadeStart, uGrazingFadeEnd, kappa);
+                }
             }
         } else {
             // 没命中：按**灭点**分类（旧版按 ray.exits 分，语义是反的）。
             vec2 vp;
             if (!SsrVanishingPoint(ray.d3, vp) ||
                 vp.x < 0.0 || vp.y < 0.0 || vp.x >= uRes.x || vp.y >= uRes.y) {
-                type = kSsrTypeOffscreen;
+                type = 3u;                 // kOffscreen
             } else {
                 ivec2 vpi = clamp(ivec2(vp), ivec2(0), ivec2(uRes) - 1);
                 // 灭点处**没有深度数据** = 反射方向真的指向天空；有几何 = 我们漏检/预算不够。
-                type = SsrHasDepth(texelFetch(uSrcW, vpi, 0).r) ? kSsrTypeExhausted
-                                                                : kSsrTypeSky;
+                type = SsrHasDepth(texelFetch(uSrcW, vpi, 0).r) ? 4u : 2u;
             }
         }
     }
     FragRadiance = vec4(rgb, a_out);
     FragType = type;
     // flag 与 type 同源（只有 kHit 才可能有背面语义）：不做任何"先写后改"的隐式约定。
-    FragBackface = (type == kSsrTypeHit && is_backface) ? 1u : 0u;
+    FragBackface = (type == 1u && is_backface) ? 1u : 0u;
     FragHitUV = hit_uv_out;
     FragHitDist = hit_dist_out;
 #ifdef SSR_DEBUG
