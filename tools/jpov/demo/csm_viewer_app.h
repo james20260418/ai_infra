@@ -116,6 +116,7 @@ public:
 
     // ── 水皮（纯水皮、介质关）──
     bool water_on_ = false;
+    bool csm_on_ = true;   // 面板开关：关 = 无 CSM 阴影（A/B 用）
     jpov::water::WaterConfig water_cfg_;
     jpov::water::WaterQuality water_quality_;
     jpov::WaterWaves water_waves_;
@@ -265,6 +266,7 @@ public:
         cmds->ambient = nl.ambient;
         cmds->tone_mapping = true;
         cmds->exposure = 1.0f;
+        cmds->csm_enabled = csm_on_;
 
         // 环境镜面（金属方块验收 + 水皮反射必须有它）。
         jpov::EnvSpecular es;
@@ -366,7 +368,7 @@ private:
         const float kRowH = 24.0f;
         const float kSpacing = 5.0f;
         const float kBottom = 16.0f;
-        constexpr int kRows = 6;
+        constexpr int kRows = 7;
         const float top = h - kBottom
                         - (static_cast<float>(kRows) * kRowH
                            + static_cast<float>(kRows - 1) * kSpacing);
@@ -414,6 +416,8 @@ private:
         if (ui_.Checkbox("纯水皮（介质关，§1.6）", &water_on_, row(5))) {
             preset_sel_ = 0;
         }
+        // 行 6：CSM 阴影总开关（A/B：关 = 太阳直射照常、完全无影）。
+        ui_.Checkbox("CSM 阴影（关 = 无影 A/B）", &csm_on_, row(6));
     }
 
     jpov::Ui ui_;

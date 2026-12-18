@@ -2840,6 +2840,13 @@ struct RenderCommandList {
     // 并对直射光施加阴影因子。
     std::optional<DirectionalLight> sun;
 
+    // CSM 阴影总开关（默认 true）。
+    //   false = 本帧跳过 shadow pass；PBR/实例/蒙皮/水皮/条带/雾等所有消费 CSM 的
+    //   路径按「无级联」上传（uCascadeCount=0）⇒ 太阳直射光仍在、只是完全没有影子。
+    //   与 ShadowConfig 分工：后者决定「级联怎么生成」（Init 期固定），本字段是
+    //   **每帧**的总闸，用于 A/B 排查阴影相关画面问题（零回归：默认 true 与旧行为逐位相同）。
+    bool csm_enabled = true;
+
     // 阴影 PCF 采样核（每帧可切；不改变 shadow map 几何/FBO）。无 sun 时不生效。
     // 默认 = 黄金角螺旋 N=12 / R=2 纹素（见 ShadowPcfConfig）。切到
     // ShadowPcfConfig::Mode::kGrid 即退回原固定 3×3 PCF，用于 A/B 对比。

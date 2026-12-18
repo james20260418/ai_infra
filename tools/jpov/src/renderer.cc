@@ -1807,6 +1807,12 @@ void Renderer::Render(const RenderCommandList& cmds,
         // 环境光。eff_sun=用户配的 cmds.sun（可为空）；eff_ambient=用户配的
         // cmds.ambient，未配则用默认值）
         const std::optional<DirectionalLight> eff_sun = cmds.sun;
+        // CSM 总闸（cmds.csm_enabled=false ⇒ cascade_count=0：不跑 shadow pass、
+        // 所有消费者按 uCascadeCount=0 上传，太阳直射保留、影子全关）。
+        jpov::ShadowConfig eff_shadow = shadow_cfg_;
+        if (!cmds.csm_enabled) {
+            eff_shadow.cascade_count = 0;
+        }
         std::optional<AmbientLight> eff_ambient = cmds.ambient;
         // 天体必须有非零角半径：0 意味着「没有带宽」⇒ 镜面上 D 恒为 0（高光静默消失）
         // 或极端值。按 docs/jpov_specular_bandwidth.md 的口径，这是配置错误，不静默容忍。
@@ -1819,7 +1825,7 @@ void Renderer::Render(const RenderCommandList& cmds,
         // 先渲染场景深度到阴影纹理，主 pass 的 PBR shader 才能采样做影子。
         // DrawShadowPass 内部会绑定 shadow FBO 并改变 GL 状态，放在 Ensure3DFBO/
         // EnsureHDRFBO 之前：后续 Ensure+FBO + bind + clear 会恢复正常 3D 状态。
-        if (eff_sun.has_value()) {
+        if (eff_sun.has_value() && eff_shadow.cascade_count > 0) {
             EnsureShadowFBO(shadow_cfg_);
             ScopedPass shadow_timer(this, PassId::kShadow);
             DrawShadowPass(cmds, *eff_sun);
@@ -2101,33 +2107,33 @@ void Renderer::Render(const RenderCommandList& cmds,
             Object3DRenderer::UploadSunData(shader_mgr_,
                 DrawObject3DProg(), DrawObject3DProgFull(),
                 shadow_fbos_, shadow_vp_, shadow_depth_vp_,
-                shadow_texel_world_, shadow_cfg_, cmds.shadow_pcf, eff_sun);
+                shadow_texel_world_, eff_shadow, cmds.shadow_pcf, eff_sun);
             // cutout 变体 program 同源，也需 sun/阴影 uniform。
             Object3DRenderer::UploadSunData(shader_mgr_,
                 DrawObject3DProgCutout(), DrawObject3DProgFullCutout(),
                 shadow_fbos_, shadow_vp_, shadow_depth_vp_,
-                shadow_texel_world_, shadow_cfg_, cmds.shadow_pcf, eff_sun);
+                shadow_texel_world_, eff_shadow, cmds.shadow_pcf, eff_sun);
             // 实例 program 同源，也需 sun/阴影 uniform。
             InstancedObjectRenderer::UploadSunData(shader_mgr_,
                 DrawInstancedObjectProg(), DrawInstancedObjectProgFull(),
                 shadow_fbos_, shadow_vp_, shadow_depth_vp_,
-                shadow_texel_world_, shadow_cfg_, cmds.shadow_pcf, eff_sun);
+                shadow_texel_world_, eff_shadow, cmds.shadow_pcf, eff_sun);
             InstancedObjectRenderer::UploadSunData(shader_mgr_,
                 DrawInstancedObjectProgCutout(), DrawInstancedObjectProgFullCutout(),
                 shadow_fbos_, shadow_vp_, shadow_depth_vp_,
-                shadow_texel_world_, shadow_cfg_, cmds.shadow_pcf, eff_sun);
+                shadow_texel_world_, eff_shadow, cmds.shadow_pcf, eff_sun);
             // 蒙皮 program 也要 sun/ambient（若这批里带骨物体）—— 蒙皮走
             // SkeletonRenderer::DrawSkinnedMesh，其本身不上传光照。
             if (!cmds.skinned_mesh.empty()) {
                 SkeletonRenderer::UploadSunData(shader_mgr_,
                     SkinnedMeshProg(),
                     shadow_fbos_, shadow_vp_, shadow_depth_vp_,
-                    shadow_texel_world_, shadow_cfg_, cmds.shadow_pcf, eff_sun);
+                    shadow_texel_world_, eff_shadow, cmds.shadow_pcf, eff_sun);
                 // cutout 变体同源，也需 sun/阴影 uniform。
                 SkeletonRenderer::UploadSunData(shader_mgr_,
                     SkinnedMeshProgCutout(),
                     shadow_fbos_, shadow_vp_, shadow_depth_vp_,
-                    shadow_texel_world_, shadow_cfg_, cmds.shadow_pcf, eff_sun);
+                    shadow_texel_world_, eff_shadow, cmds.shadow_pcf, eff_sun);
             }
         }
 
@@ -2395,7 +2401,8 @@ void Renderer::Render(const RenderCommandList& cmds,
                 strip_renderer_.SetUnderwaterAttenuation(water_atten_ptr);
                 const bool strips_need_csm = StripBatchesNeedCsm(cmds);
                 StripCsmShadow strips_csm;
-                if (strips_need_csm && cmds.sun.has_value() && !shadow_fbos_.empty()) {
+                if (strips_need_csm && cmds.sun.has_value() && !shadow_fbos_.empty() &&
+                    eff_shadow.cascade_count > 0) {
                     strips_csm.sun = cmds.sun;
                     strips_csm.cfg = shadow_cfg_;
                     strips_csm.fbos = shadow_fbos_;
@@ -2531,7 +2538,8 @@ void Renderer::Render(const RenderCommandList& cmds,
                     const int samples = cmds.water->waves.v2_sample_count;
                     // CSM：与 strip 同一套填法（阴影 pass 属于主链路，水皮只是消费者）。
                     WaterCsmShadow water_csm;
-                    if (eff_sun.has_value() && !shadow_fbos_.empty()) {
+                    if (eff_sun.has_value() && !shadow_fbos_.empty() &&
+                        eff_shadow.cascade_count > 0) {
                         water_csm.sun = eff_sun;
                         water_csm.cfg = shadow_cfg_;
                         water_csm.fbos = shadow_fbos_;
@@ -2736,8 +2744,8 @@ void Renderer::Render(const RenderCommandList& cmds,
                     ff_light.ambient_color = ambient_color;
                     ff_light.ambient_intensity = ambient_intensity;
                     ff_light.sun = eff_sun;
-                    ff_light.shadow_cfg = shadow_cfg_;
-                    if (eff_sun.has_value()) {
+                    ff_light.shadow_cfg = eff_shadow;
+                    if (eff_sun.has_value() && eff_shadow.cascade_count > 0) {
                         ff_light.shadow_fbos = shadow_fbos_;
                         std::memcpy(ff_light.shadow_vp, shadow_vp_, sizeof(shadow_vp_));
                         std::memcpy(ff_light.shadow_depth_vp, shadow_depth_vp_,
