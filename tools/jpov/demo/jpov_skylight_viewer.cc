@@ -2603,6 +2603,54 @@ int RunCaptureUnderwater(const std::string& out_dir) {
     return 0;
 }
 
+// 用法：jpov_skylight_viewer --capture-underwater-caustics <out_dir>
+//
+// 场景 5 的焦散 A/B：同一机位/同一冻结时间，只切 caustic 开/关，并给两个 ε 精度档。
+// 判据：关 = 既有水下照明；开 = 海底/方块/人身上出现与主波曲率一致的亮暗纹路，
+// 且 ε 变小时纹路更细、更大时更平滑（不应出现逐像素白点）。
+int RunCaptureUnderwaterCaustics(const std::string& out_dir) {
+    JPOV::Config cfg;
+    cfg.title = "JPOV — 水下焦散 A/B（headless）";
+    cfg.width  = jpov_skylight::kViewerWidth;
+    cfg.height = jpov_skylight::kViewerHeight;
+    cfg.headless = true;
+    cfg.fonts = {
+        {"fonts/NotoSansCJK-Regular.ttc", 0, jpov::kFontBuiltinCJK},
+        {"fonts/DejaVuSans.ttf",            0, jpov::kFontBuiltinLatin},
+    };
+
+    jpov_skylight::SkylightApp app(cfg);
+    app.SetShowPanel(false);
+    app.SetUnderwaterScene(true);
+    app.Init();
+    InstallScene(app);
+    InstallModels(app);
+    InstallPerson(app);
+    app.BuildWaterPeople();
+
+    jpov::WindowInfo winfo;
+    winfo.width  = jpov_skylight::kViewerWidth;
+    winfo.height = jpov_skylight::kViewerHeight;
+    jpov::InputSnapshot input{};
+    app.SetWaterWaveTime(7.0f);
+
+    app.SetWaterCaustics(false);
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                (out_dir + "/caustic_off.png").c_str());
+    app.SetWaterCaustics(true, 0.05f);
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                (out_dir + "/caustic_on_eps005.png").c_str());
+    app.SetWaterCaustics(true, 0.10f);
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                (out_dir + "/caustic_on_eps010.png").c_str());
+    app.SetWaterCaustics(true, 0.25f);
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo,
+                (out_dir + "/caustic_on_eps025.png").c_str());
+    LOG(INFO) << "underwater caustics A/B captured to " << out_dir;
+    app.Finalize();
+    return 0;
+}
+
 // 用法：jpov_skylight_viewer --capture-underwater-ssr <out_dir>
 //
 // 场景 5（水下）的水皮 SSR A/B：两个机位 × SSR 开/关，共 4 张。
@@ -2780,6 +2828,7 @@ int main(int argc, char** argv) {
     std::string water_waves_out_dir;
     std::string water_skin_v2_out_dir;   // --capture-skin-v2：水皮 V2 验收（V1/V2/截断组合）
     std::string water_underwater_out_dir;   // --capture-underwater：场景 5 的四张 A/B
+    std::string underwater_caustic_out_dir; // --capture-underwater-caustics：焦散 A/B
     std::string underwater_ssr_out_dir;     // --capture-underwater-ssr：水下 SSR A/B
     bool start_underwater = false;    // --underwater：直接进场景 5（水下照明）
     bool start_underwater_mirror = false;   // --underwater-mirror：直接进场景 7（镜像到水上）
@@ -2843,6 +2892,8 @@ int main(int argc, char** argv) {
             water_skin_v2_out_dir = argv[i + 1];
         } else if (std::strcmp(argv[i], "--capture-underwater") == 0 && i + 1 < argc) {
             water_underwater_out_dir = argv[i + 1];
+        } else if (std::strcmp(argv[i], "--capture-underwater-caustics") == 0 && i + 1 < argc) {
+            underwater_caustic_out_dir = argv[i + 1];
         } else if (std::strcmp(argv[i], "--capture-underwater-ssr") == 0 && i + 1 < argc) {
             underwater_ssr_out_dir = argv[i + 1];
         } else if (std::strcmp(argv[i], "--underwater") == 0) {
@@ -2973,6 +3024,9 @@ int main(int argc, char** argv) {
     }
     if (!water_underwater_out_dir.empty()) {
         return RunCaptureUnderwater(water_underwater_out_dir);
+    }
+    if (!underwater_caustic_out_dir.empty()) {
+        return RunCaptureUnderwaterCaustics(underwater_caustic_out_dir);
     }
     if (!underwater_ssr_out_dir.empty()) {
         return RunCaptureUnderwaterSsr(underwater_ssr_out_dir);

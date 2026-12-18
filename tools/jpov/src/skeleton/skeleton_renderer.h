@@ -29,6 +29,7 @@
 #include "tools/jpov/interface/camera.h"
 #include "tools/jpov/src/env_specular.h"
 #include "tools/jpov/src/water/water_underwater_shading.h"
+#include "tools/jpov/src/water/water_wave_shader.h"
 #include "tools/jpov/src/instance_buffer.h"
 #include "tools/jpov/src/mesh_manager.h"
 #include "tools/jpov/src/shader_manager.h"
@@ -453,7 +454,8 @@ float geometrySmith(vec3 N, vec3 V, vec3 L, float roughness) {
     float NdotL = max(dot(N, L), 0.0);
     return geometrySchlickGGX(NdotV, roughness) * geometrySchlickGGX(NdotL, roughness);
 }
-)glsl") + kEnvSpecularGlsl + water::kUnderwaterAttenGlsl + R"glsl(
+)glsl") + kEnvSpecularGlsl + water::kWaterWaveGlsl + water::kUnderwaterAttenGlsl +
+          water::kWaterCausticGlsl + R"glsl(
 void main() {
     vec3 N = normalize(vWorldNormal);
     vec3 V = normalize(uCameraPos - vWorldPos);
@@ -528,6 +530,7 @@ void main() {
     vec3 w_amb_atten;
     vec3 w_sun_atten;
     WaterAttenuation(vWorldPos, w_amb_atten, w_sun_atten);
+    w_sun_atten *= WaterCausticGain(vWorldPos);
     ambient *= w_amb_atten;
 
     vec3 total_diffuse = vec3(0.0);

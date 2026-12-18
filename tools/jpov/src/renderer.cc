@@ -26,6 +26,7 @@
 #include "tools/jpov/src/fog/fog_renderer.h"
 #include "tools/jpov/src/water/water_medium_math.h"
 #include "tools/jpov/src/water/water_underwater_shading.h"
+#include "tools/jpov/src/water/water_wave_uniforms.h"
 #include "tools/jpov/src/water/water_medium_shader.h"
 #include "tools/jpov/src/orm_unpack.h"
 #include "tools/jpov/src/transparent_layer.h"   // TransparentLayerSet（粒子/条带/水皮三条透明 pass 共用）
@@ -1961,6 +1962,10 @@ void Renderer::Render(const RenderCommandList& cmds,
                 << "attenuate_sun=true 但没有 cmds.sun：水下直射衰减没有太阳方向";
             water_atten = water::BuildUnderwaterAttenuation(
                 water_medium, water_atten_ambient, water_atten_sun && water_medium.has_sun);
+            water_atten.caustic =
+                water_atten_sun && cmds.water->caustics && cmds.water->waves.enabled &&
+                cmds.water->waves.num_waves > 0;
+            water_atten.caustic_eps_m = cmds.water->caustic_eps_m;
             water_atten_ptr = &water_atten;
         }
 
@@ -2156,6 +2161,23 @@ void Renderer::Render(const RenderCommandList& cmds,
 
         // 水下照明衰减 uniform：与 ambient/sun 同样的分组（一个 program 都不能漏 ——
         // 漏掉的 program 会沿用上一帧的开关，A/B 时看起来像"某个 pass 不听话"）。
+        // 焦散用的波浪 uniform（PBR 程序已拼 kWaterWaveGlsl）。即使本帧不画水也上传
+        // 一份确定的关态，避免程序沿用上一帧的 uWave*。谱截断用 1/1（与场景默认同一条线）；
+        // 焦散侧另有 detail 波的第一次折叠截断（见 WaterCausticWaveAt）。
+        water::WaveUniformParams pbr_wave_params;
+        if (water_present) {
+            pbr_wave_params.time_s = static_cast<float>(cmds.water->time_s);
+            pbr_wave_params.depth_m = cmds.water->depth_m;
+        }
+        pbr_wave_params.debug = 0;
+        pbr_wave_params.displacement = true;
+        pbr_wave_params.has_flow_tex = false;
+        pbr_wave_params.truncate_px_main = 1.0f;
+        pbr_wave_params.truncate_px_detail = 1.0f;
+        const WaterWaves* pbr_waves =
+            (water_present && cmds.water->caustics && cmds.water->waves.enabled)
+                ? &cmds.water->waves
+                : nullptr;
         if (!cmds.object3d.empty() || !cmds.instanced_object.empty()) {
             const unsigned int atten_progs[] = {
                 DrawObject3DProg(),        DrawObject3DProgFull(),
@@ -2165,12 +2187,17 @@ void Renderer::Render(const RenderCommandList& cmds,
             };
             for (unsigned int p : atten_progs) {
                 water::UploadUnderwaterAttenuation(shader_mgr_, p, water_atten_ptr);
+                water::UploadWaterWaveUniforms(shader_mgr_, p, pbr_waves, pbr_wave_params);
             }
         }
         if (!cmds.skinned_mesh.empty()) {
             water::UploadUnderwaterAttenuation(shader_mgr_, SkinnedMeshProg(), water_atten_ptr);
             water::UploadUnderwaterAttenuation(shader_mgr_, SkinnedMeshProgCutout(),
                                                water_atten_ptr);
+            water::UploadWaterWaveUniforms(shader_mgr_, SkinnedMeshProg(), pbr_waves,
+                                           pbr_wave_params);
+            water::UploadWaterWaveUniforms(shader_mgr_, SkinnedMeshProgCutout(), pbr_waves,
+                                           pbr_wave_params);
         }
 
         // 环境镜面（IBL specular）uniform。

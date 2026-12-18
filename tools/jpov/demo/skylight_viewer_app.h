@@ -332,9 +332,18 @@ public:
     // 两个独立开关（面板）。只在本场景写进 WaterCommand，其它场景保持默认 false ⇒ 零回归。
     bool water_atten_ambient_ = true;
     bool water_atten_sun_ = true;
+    // 水下平行光焦散（主波高度场，昂贵版）。场景 5 默认开；其它场景不写 WaterCommand。
+    bool water_caustics_on_ = true;
+    float water_caustic_eps_m_ = 0.05f;
     void SetWaterAttenuation(bool ambient, bool sun) {
         water_atten_ambient_ = ambient;
         water_atten_sun_ = sun;
+    }
+    void SetWaterCaustics(bool on, float eps_m = 0.05f) {
+        water_caustics_on_ = on;
+        if (eps_m > 0.0f) {
+            water_caustic_eps_m_ = eps_m;
+        }
     }
 
     // instanced pass 用的橡树（InstallModels 里顺手存下；asset 只加载一次）。
@@ -592,6 +601,8 @@ public:
     jpov::WaterWaves water_waves_ = MakeDefaultWaves();
     bool water_waves_on_ = false;
     float water_wave_amp_scale_ = 1.0f;
+    // 水下焦散调试：只放大主波振幅（细节波不动），用来观察主波曲率何时开始折叠。
+    float water_main_wave_amp_scale_ = 1.0f;
     // true ⇒ 帧内直接用 water_waves_.num_waves（capture 用整份配置覆盖时打开）。
     bool water_use_config_count_ = false;
     void SetWaterWaves(bool on) { water_waves_on_ = on; }
@@ -602,6 +613,9 @@ public:
         water_use_config_count_ = true;
     }
     void SetWaterWaveAmplitudeScale(float scale) { water_wave_amp_scale_ = scale; }
+    void SetWaterMainWaveAmplitudeScale(float scale) {
+        water_main_wave_amp_scale_ = scale;
+    }
     void SetWaterFlowTexture(uint32_t id) { water_waves_.flow_texture_id = id; }
     void SetWaterWaveDisplacement(bool on) { water_waves_.displacement = on; }
     // 时间控制：开启冻结后 time_s 用它（否则按宿主授时的 elapsed 前进）。
@@ -1399,6 +1413,8 @@ public:
             // 不夹这一下就会 abort（2026-11-27 review 发现）。
             w.attenuate_ambient = underwater && water_atten_ambient_ && sigma_nonzero;
             w.attenuate_sun = underwater && water_atten_sun_ && sigma_nonzero;
+            w.caustics = underwater && water_atten_sun_ && water_caustics_on_ && sigma_nonzero;
+            w.caustic_eps_m = water_caustic_eps_m_;
             w.medium.sigma_a = sa;
             w.medium.sigma_s = {ss, ss, ss};
             w.medium.phase_g = lab_water ? water_cfg_.phase_g : water_phase_g_;
@@ -1408,7 +1424,8 @@ public:
                 EnsureLabWater();
                 jpov::WaterWaves wv = lab_waves_;
                 for (int i = 0; i < wv.num_waves; ++i) {
-                    wv.waves[i].amplitude_m *= water_wave_amp_scale_;
+                    wv.waves[i].amplitude_m *=
+                        water_wave_amp_scale_ * water_main_wave_amp_scale_;
                 }
                 for (int i = 0; i < wv.num_detail_waves; ++i) {
                     wv.detail_waves[i].amplitude_m *= water_wave_amp_scale_;
@@ -1545,7 +1562,7 @@ private:
         // ⚠️ 改某个面板的 row 索引时，只需改对应的那个常量。
         constexpr int kOceanLabPanelRows = 23;   // 场景4：两列各 0..22（最底两行是折射参数）
         constexpr int kWaterPanelRows    = 17;   // 场景3：两列各 0..16（row(0,16) 短波风速）
-        constexpr int kUnderwaterRows    = 11;   // 场景5：row(0,0..10)
+        constexpr int kUnderwaterRows    = 13;   // 场景5：row(0,0..10)、row(1,0..12)
         // 场景0/1/2/6：row(0,0..19) + row(1,0..15)；row(1,15) 是场景6 专用的坏点密度档
         constexpr int kDefaultPanelRows  = 20;
         const int kRows = IsOceanLab()   ? kOceanLabPanelRows
@@ -1835,6 +1852,9 @@ private:
                                 kTurbidityMin, kTurbidityMax, 1);
                 ui_.Checkbox("ambient 衰减（水下）", &water_atten_ambient_, row(0, 4));
                 ui_.Checkbox("平行光衰减（水下）", &water_atten_sun_, row(0, 5));
+                // 右列 11/12 是空位；row(0,9) 已被下方只读 gain 文本占用，不能写左列。
+                ui_.Checkbox("平行光焦散（水下）", &water_caustics_on_, row(1, 11));
+                ui_.SliderFloat("焦散 ε m", &water_caustic_eps_m_, row(1, 12), 0.01f, 0.5f, 3);
                 // 水体介质开关：水下关掉 = **支持的调试组合**（2026-11-27 Danis）——
                 // 水皮在水下把 TIR 环改成不覆盖（露出场景），不会崩也不会黑环。
                 // 关掉介质时仍保留照明侧衰减（σ 照旧来自 medium 配置），
@@ -1897,8 +1917,10 @@ private:
                         SetUnderwaterViewLookUp();
                     }
                 }
-                // 振幅 0 = 平面水面：反射不再是碎斑，可以直接看清 SSR 反射的靶标。
-                ui_.SliderFloat("波浪振幅", &water_wave_amp_scale_, row(1, 9), 0.0f, 2.0f, 2);
+                // 主波幅度倍率：1 = 默认海况；放大后主波曲率/折叠深度下降，可观察焦散。
+                // 只改主波，detail waves 不参与焦散。
+                ui_.SliderFloat("主波幅度 ×（焦散调试）", &water_main_wave_amp_scale_,
+                                row(1, 9), 0.0f, 10.0f, 2);
                 // 只读：海底深度处的两个逐通道增益（让「开关改了什么」可核对，
                 // 观感上的差异大部分被水体的注入色吃掉了，数字不会骗人）。
                 {

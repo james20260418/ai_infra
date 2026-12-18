@@ -375,6 +375,7 @@ cc_library(
         "//tools/jpov/interface:geom",
 
         "//tools/jpov/src/water:water_underwater_shading",
+        "//tools/jpov/src/water:water_wave_uniforms",
         "//tools/jpov/src:debug_overlay_headers",
         "//tools/jpov/src:instance_buffer",
         "//tools/jpov/src:transparent_layer",
@@ -470,6 +471,7 @@ cc_library(
         "//tools/jpov/interface:render_command",
         "//tools/jpov/interface:camera",
         "//tools/jpov/src/water:water_underwater_shading",
+        "//tools/jpov/src/water:water_wave_math",
         "@glog_static//:glog",
     ] + select({
         "@platforms//os:windows": [
@@ -511,6 +513,7 @@ cc_library(
         "//tools/jpov/interface:render_command",
         "//tools/jpov/interface:camera",
         "//tools/jpov/src/water:water_underwater_shading",
+        "//tools/jpov/src/water:water_wave_math",
         "@glog_static//:glog",
     ] + select({
         "@platforms//os:windows": [

@@ -50,6 +50,12 @@ void NormalizedDir(float dx, float dz, float* out_x, float* out_z) {
 
 void UploadWaterWaveUniforms(ShaderManager& shader_mgr, unsigned int prog,
                              const WaterWaves* w, const WaveUniformParams& p) {
+    if (prog == 0) {
+        return;
+    }
+    // 与 UploadUnderwaterAttenuation 同一约定：自己设当前 program，调用方不必猜
+    // 上一个 pass 留下的是哪个（蒙皮两变体连传时曾因此拿错 program 的 location）。
+    glUseProgram(prog);
     const bool on = (w != nullptr) && w->enabled && w->num_waves > 0;
     if (on) {
         // 时间/深度是**每帧输入**，不校验的话 NaN 时间会一路变成 sin(NaN)=NaN：
@@ -87,7 +93,10 @@ void UploadWaterWaveUniforms(ShaderManager& shader_mgr, unsigned int prog,
     //    GL 保证数组 uniform 的 location 连续 ⇒ loc+i 就是第 i 个元素。
     const int wave_l_loc = shader_mgr.GetUniform(prog, "uWaveL[0]");
     const int wave_dir_loc = shader_mgr.GetUniform(prog, "uWaveDir[0]");
-    for (int i = 0; i < count; ++i) {
+    // 数组基址可能是 -1（该程序没消费这组 uniform，被链接器优化掉）。
+    // 必须整组跳过：`-1 + i` 会写到 location 0..，污染别的 uniform 并触发
+    // GL_INVALID_OPERATION（焦散接入 PBR 时实测 1282）。
+    for (int i = 0; i < count && wave_l_loc >= 0 && wave_dir_loc >= 0; ++i) {
         const WaterWave& wv = w->waves[i];
         CHECK_GT(wv.wavelength_m, 0.0f) << "WaterWave.wavelength_m 必须 > 0";
         CHECK_GE(wv.amplitude_m, 0.0f) << "WaterWave.amplitude_m 必须 >= 0";
@@ -113,6 +122,9 @@ void UploadWaterWaveUniforms(ShaderManager& shader_mgr, unsigned int prog,
     glUniform1f(shader_mgr.GetUniform(prog, "uWaveWarpAmp"), warp_amp > 0.0f ? warp_amp : 0.0f);
     const int warp_loc = shader_mgr.GetUniform(prog, "uWaveWarp[0]");
     for (int j = 0; j < WaterWaves::kWarpCarriers; ++j) {
+        if (warp_loc < 0) {
+            break;
+        }
         if (warp_amp <= 0.0f) {
             glUniform4f(warp_loc + j, 1.0f, 1.0f, 0.0f, 0.0f);
             continue;
@@ -141,7 +153,7 @@ void UploadWaterWaveUniforms(ShaderManager& shader_mgr, unsigned int prog,
     glUniform1i(shader_mgr.GetUniform(prog, "uWaveDetailCount"), detail_count);
     const int detail_l_loc = shader_mgr.GetUniform(prog, "uWaveDetailL[0]");
     const int detail_dir_loc = shader_mgr.GetUniform(prog, "uWaveDetailDir[0]");
-    for (int i = 0; i < detail_count; ++i) {
+    for (int i = 0; i < detail_count && detail_l_loc >= 0 && detail_dir_loc >= 0; ++i) {
         const WaterWave& dv = w->detail_waves[i];
         CHECK_GT(dv.wavelength_m, 0.0f) << "detail_waves.wavelength_m 必须 > 0";
         CHECK_GE(dv.amplitude_m, 0.0f) << "detail_waves.amplitude_m 必须 >= 0";

@@ -289,9 +289,12 @@ void WaveSampleAt(vec2 p, float t, float footprint, bool need_grad,
     }
 }
 
-// 细节短波：**只改法线梯度，不改高度**（不参与求交）。
-void WaveDetailGrad(vec2 p, float t, float footprint,
-                    vec2 wu, vec2 wdux, vec2 wduz, out vec2 grad) {
+// 细节短波的高度/梯度。水皮只用梯度（细节波不进求交/不改几何）；焦散需要它的
+// 高度当曲率来源，所以把两者放在同一个循环里，避免两份公式漂移。
+void WaveDetailSampleAt(vec2 p, float t, float footprint,
+                        vec2 wu, vec2 wdux, vec2 wduz,
+                        out float h, out vec2 grad) {
+    h = 0.0;
     grad = vec2(0.0);
     if (uWaveDetailCount <= 0) {
         return;
@@ -309,7 +312,7 @@ void WaveDetailGrad(vec2 p, float t, float footprint,
         float lod_amp = WaveLodAmp(k, footprint, uWaveTruncatePxDetail);
         float amp = L.y * lod_amp;
         if (amp == 0.0) {
-            continue;   // 亚像素（lod_amp=0）或已淡出：省掉下面的 cos
+            continue;   // 亚像素（lod_amp=0）或已淡出：省掉下面的 sin/cos
         }
         float omega = L.w;
         float warp_scale = (warp_u_slope_d > 0.0)
@@ -318,8 +321,16 @@ void WaveDetailGrad(vec2 p, float t, float footprint,
         float wk = k * warp_scale;
         float phase = k * dot(d, p) - omega * t + L.z + wk * dot(wu, d);
         vec2 g = vec2(k * d.x, k * d.y) + vec2(wk * dot(wdux, d), wk * dot(wduz, d));
+        h += amp * sin(phase);
         grad += amp * g * cos(phase);
     }
+}
+
+// 细节短波：**只改法线梯度，不改高度**（不参与求交）。
+void WaveDetailGrad(vec2 p, float t, float footprint,
+                    vec2 wu, vec2 wdux, vec2 wduz, out vec2 grad) {
+    float h;
+    WaveDetailSampleAt(p, t, footprint, wu, wdux, wduz, h, grad);
 }
 
 vec3 WaveNormalFromGrad(vec2 grad) {

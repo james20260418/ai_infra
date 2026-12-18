@@ -58,6 +58,7 @@ cc_library(
         "//tools/jpov/interface:render_command",
         "//tools/jpov/interface:camera",
         "//tools/jpov/src/water:water_underwater_shading",
+        "//tools/jpov/src/water:water_wave_math",
         "@glog_static//:glog",
     ] + select({
         "@platforms//os:windows": [

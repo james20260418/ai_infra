@@ -1251,6 +1251,15 @@ struct WaterCommand {
     bool attenuate_ambient = false;
     bool attenuate_sun = false;
 
+    // 水下平行光焦散（照明侧，主波 + 细节短波高度场求导）。
+    // 只在片元位于水下且 attenuate_sun=true 时有意义；默认 false = 零回归。
+    // 当前是「昂贵版」：每个 PBR 片元做 7 次波浪求值（2 次落点反解 + 4 个中心差分邻居）。
+    // 细节波超过“第一次折叠深度”的短波会被平滑截断，避免单根反解产生高频摩尔纹。
+    bool caustics = false;
+    // 中心差分步长（米，> 0）。太小时会踩到数值噪声，太大时焦散会被抹平。
+    // 这是本轮唯一的“计算精度”旋钮。
+    float caustic_eps_m = 0.05f;
+
     // 水面波浪（法线扰动/高度置换）。enabled = false ⇒ 纯平面（零回归）。
     // ⚠️ 波浪只改**界面几何**（水皮求交与法线）；水体介质仍按 level_y 的半空间积分
     //    （波浪化介质见 known_issue §11.5，另 PR）。

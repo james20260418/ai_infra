@@ -36,6 +36,8 @@ void UploadUnderwaterAttenuation(ShaderManager& shader_mgr, unsigned int prog,
         glUniform3f(shader_mgr.GetUniform(prog, "uWaterAttenSunToward"), 0.0f, 1.0f, 0.0f);
         glUniform1f(shader_mgr.GetUniform(prog, "uWaterAttenAmbientT"),
                     kAmbientInterfaceTransmittance);
+        glUniform1i(shader_mgr.GetUniform(prog, "uWaterCausticOn"), 0);
+        glUniform1f(shader_mgr.GetUniform(prog, "uWaterCausticEpsM"), 0.05f);
         return;
     }
     glUniform1i(shader_mgr.GetUniform(prog, "uWaterAttenAmbient"), atten->ambient ? 1 : 0);
@@ -49,6 +51,9 @@ void UploadUnderwaterAttenuation(ShaderManager& shader_mgr, unsigned int prog,
     glUniform3f(shader_mgr.GetUniform(prog, "uWaterAttenSunToward"),
                 atten->sun_toward.x(), atten->sun_toward.y(), atten->sun_toward.z());
     glUniform1f(shader_mgr.GetUniform(prog, "uWaterAttenAmbientT"), atten->ambient_t);
+    glUniform1i(shader_mgr.GetUniform(prog, "uWaterCausticOn"),
+                (atten->caustic && atten->sun) ? 1 : 0);
+    glUniform1f(shader_mgr.GetUniform(prog, "uWaterCausticEpsM"), atten->caustic_eps_m);
 }
 
 }  // namespace water

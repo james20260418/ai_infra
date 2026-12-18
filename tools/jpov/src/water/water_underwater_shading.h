@@ -51,6 +51,8 @@ struct UnderwaterAttenuation {
     Vec3f kd = {0.0f, 0.0f, 0.0f};            // K_d = σa + (1−g)·σs（1/m）
     Vec3f sun_toward = {0.0f, 1.0f, 0.0f};    // 指向太阳（空气侧，单位）
     float ambient_t = kAmbientInterfaceTransmittance;  // 界面漫射透射率（≈0.94）
+    bool caustic = false;                      // 主波+细节短波焦散（只乘在直射太阳项上）
+    float caustic_eps_m = 0.05f;               // 落点映射中心差分步长（米）
 
     bool enabled() const { return ambient || sun; }
 };
@@ -170,6 +172,143 @@ void WaterAttenuation(vec3 wp, out vec3 out_ambient, out vec3 out_sun) {
     if (uWaterAttenAmbient != 0) {
         out_ambient = uWaterAttenAmbientT * exp(-uWaterAttenKd * d);
     }
+}
+)glsl";
+
+// 水下平行光焦散（昂贵版）：主波+细节短波高度场 → 水面 Snell 折射 → 水底落点映射的 2×2
+// 雅可比行列式。需要先拼 `kWaterWaveGlsl`（WaveSampleAt / WaveNormalFromGrad /
+// uWaveTime）和 `kUnderwaterAttenGlsl`（uWaterAtten* / WaterAttenFresnel），再拼本段。
+//
+// 最终倍率只乘在直射太阳项上，环境光不焦散。`uWaterCausticOn == 0` 逐字节恒等 1。
+inline constexpr const char* kWaterCausticGlsl = R"glsl(
+uniform int   uWaterCausticOn;
+uniform float uWaterCausticEpsM;
+
+// 焦散用高度场：主波 + 细节波（细节波是浅水短波曲率的主要来源）。
+// 关键截断：detail 波若在到达接收面之前已经多次折叠（focus = B·A·k² 超过阈值），
+// 单根反解的 1/|detJ| 不再成立（真实解要累加多个水面分支），直接压掉它，避免
+// 高频摩尔纹/闪烁。这里用平滑权重，避免在阈值处产生硬边。
+void WaterCausticWaveAt(vec2 p, float footprint, float depth_m, float ior,
+                        out float h, out vec2 grad) {
+    WaveSampleAt(p, uWaveTime, footprint, /*need_grad=*/true, h, grad);
+    if (uWaveDetailCount <= 0) {
+        return;
+    }
+    vec2 wu, wdux, wduz;
+    WaveWarpAt(p, /*need_grad=*/true, wu, wdux, wduz);
+    float hd = 0.0;
+    vec2 gd = vec2(0.0);
+    // 逐波折叠滤波：B = d·(1−1/n)。B·A·k² = 1 即第一次折叠深度等于接收深度。
+    // 0.35~0.5 是“接近第一次折叠”的保守带宽；超过 0.5 的短波只作为粗糙度，不进焦散。
+    float B = max(depth_m, 0.0) * max(1.0 - 1.0 / ior, 0.0);
+    float warp_u_slope_d = WaveWarpSlopeBound();
+    for (int i = 0; i < 64; ++i) {
+        if (i >= uWaveDetailCount) {
+            break;
+        }
+        vec4 L = uWaveDetailL[i];
+        vec2 d = uWaveDetailDir[i];
+        float dl = length(d);
+        d = (dl > 1.0e-6) ? d / dl : vec2(1.0, 0.0);
+        float k = L.x;
+        float amp = L.y * WaveLodAmp(k, footprint, uWaveTruncatePxDetail);
+        if (amp == 0.0) {
+            continue;
+        }
+        float focus = B * amp * k * k;
+        amp *= 1.0 - smoothstep(0.35, 0.5, focus);
+        if (amp == 0.0) {
+            continue;
+        }
+        float warp_scale = (warp_u_slope_d > 0.0)
+                               ? min(1.0, kWarpSlopeLimit / (k * warp_u_slope_d))
+                               : 1.0;
+        float wk = k * warp_scale;
+        float phase = k * dot(d, p) - L.w * uWaveTime + L.z + wk * dot(wu, d);
+        vec2 g = vec2(k * d.x, k * d.y) + vec2(wk * dot(wdux, d), wk * dot(wduz, d));
+        hd += amp * sin(phase);
+        gd += amp * g * cos(phase);
+    }
+    h += hd;
+    grad += gd;
+}
+
+// 一个水面点 xz → 水底（接收平面 y = receiver_y）的落点水平坐标。
+// 同时输出该点的水面法线（中心点用来算局部菲涅尔 / 入射角）。
+vec2 WaterCausticQ(vec2 xz, vec3 s, float level_y, float ior, float receiver_y,
+                   float footprint, out vec3 out_N) {
+    float h;
+    vec2 grad;
+    float depth_m = max(level_y - receiver_y, 0.0);
+    WaterCausticWaveAt(xz, footprint, depth_m, ior, h, grad);
+    out_N = WaveNormalFromGrad(grad);
+    float ci = max(-dot(s, out_N), 0.0);
+    float ct = sqrt(max(1.0 - (1.0 - ci * ci) / (ior * ior), 1.0e-6));
+    vec3 T = s / ior + (ci / ior - ct) * out_N;
+    float ty = min(T.y, -1.0e-4);
+    float t = (receiver_y - (level_y + h)) / ty;
+    return xz + t * T.xz;
+}
+
+// 返回相对平坦水面的直射倍率（平坦 / 无波 / 无太阳 = 1）。昂贵版：每个片元
+// 2 次反解 + 1 次中心点 + 4 个中心差分邻居，共 7 次波浪求值（主波+截断后的细节）。
+float WaterCausticGain(vec3 wp) {
+    // 导数必须在所有片元上取（不能放到后面的深度 early-return 里，否则是发散控制流）。
+    float footprint = max(length(fwidth(wp.xz)), 1.0e-4);
+    if (uWaterCausticOn == 0 || uWaveCount <= 0) {
+        return 1.0;
+    }
+    float d = uWaterAttenLevelY - wp.y;
+    if (!(d > 0.0) || !(uWaterAttenIor > 1.0)) {
+        return 1.0;
+    }
+    vec3 s = normalize(-uWaterAttenSunToward);   // 光传播方向（朝下）
+    if (!(s.y < -1.0e-4)) {
+        return 1.0;   // 太阳在地平线以下：WaterAttenuation 已把直射清零
+    }
+    float level_y = uWaterAttenLevelY;
+    float ior = uWaterAttenIor;
+    float receiver_y = wp.y;
+
+    // 平水面的逆映射给一个起点（斜阳下焦散图案会随太阳方位平移）。
+    float ci0 = -s.y;
+    float ct0 = sqrt(max(1.0 - (1.0 - ci0 * ci0) / (ior * ior), 1.0e-6));
+    vec3 T0 = s / ior + (ci0 / ior - ct0) * vec3(0.0, 1.0, 0.0);
+    float t0 = (receiver_y - level_y) / min(T0.y, -1.0e-4);
+    vec2 x = wp.xz - t0 * T0.xz;
+
+    // 固定点反解：找水面点 x 使 q(x) ≈ wp.xz。波浪高度会让平水起点有偏移。
+    vec3 Nc;
+    vec2 qc;
+    for (int it = 0; it < 2; ++it) {
+        qc = WaterCausticQ(x, s, level_y, ior, receiver_y, footprint, Nc);
+        x += wp.xz - qc;
+    }
+    qc = WaterCausticQ(x, s, level_y, ior, receiver_y, footprint, Nc);
+
+    // 中心差分求 J = ∂q/∂x。左右各取一个 eps：等价于把曲率低通到 2·eps。
+    float eps = max(uWaterCausticEpsM, 1.0e-3);
+    vec3 dummy;
+    vec2 qx = WaterCausticQ(x + vec2(eps, 0.0), s, level_y, ior, receiver_y, footprint, dummy);
+    vec2 qxm = WaterCausticQ(x - vec2(eps, 0.0), s, level_y, ior, receiver_y, footprint, dummy);
+    vec2 qz = WaterCausticQ(x + vec2(0.0, eps), s, level_y, ior, receiver_y, footprint, dummy);
+    vec2 qzm = WaterCausticQ(x - vec2(0.0, eps), s, level_y, ior, receiver_y, footprint, dummy);
+    float inv = 1.0 / (2.0 * eps);
+    float jxx = (qx.x - qxm.x) * inv;
+    float jzx = (qx.y - qxm.y) * inv;
+    float jxz = (qz.x - qzm.x) * inv;
+    float jzz = (qz.y - qzm.y) * inv;
+    float det = jxx * jzz - jxz * jzx;
+    // 折叠处 1/|det| 是真实奇点；先给一个下限（最大 20×）防止白点/闪烁。
+    float det_abs = max(abs(det), 0.05);
+
+    float ci = max(-dot(s, Nc), 0.0);
+    float ny = max(Nc.y, 1.0e-3);
+    float r_local = WaterAttenFresnel(ci, 1.0, ior);
+    float r_flat = WaterAttenFresnel(ci0, 1.0, ior);
+    float gain = (ci * (1.0 - r_local) / (ny * det_abs)) /
+                 max(ci0 * (1.0 - r_flat), 1.0e-6);
+    return min(gain, 20.0);
 }
 )glsl";
 
