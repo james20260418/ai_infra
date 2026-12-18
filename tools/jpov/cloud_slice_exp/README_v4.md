@@ -213,3 +213,24 @@ python3 tools/jpov/cloud_slice_exp/render_cloud_v4.py --rebuild \
   v4 0.78 → **v5 0.57**；细节观感接近 old/v4。
 - 产物：`anim_sunrise/frames_x0.125/`（v5，48 帧 256 步）、`sunrise_x0.125.mp4`；
   备份 `frames_x0.125_prev_v4_20261218/`。workspace：`cloud_sunrise_eighth_v5.mp4` 等。
+
+### 8.4 碎片感 / 分辨率（2026-12-18 五轮 / v6）
+
+- 反馈：①云碎片感偏强、有被「侵蚀过度」的感觉；②细节不再有周期纹，但像素级云纹发糊。
+- ①碎片感：
+  - 量化（768² 密度场 D>0.25 连通域）：v5 有 3152 个（小碎片占比 0.083）vs 无细节基线 689
+    （0.016）——v5 的 `SHAPE_DETAIL_AMP=1.0` / `DENSITY_DETAIL_AMP=0.6` / 扭曲 900 /
+    ray detail 3.2 把云缘切太碎。
+  - 修法：`SHAPE_DETAIL_AMP 1.0→0.15`、`DENSITY_DETAIL_AMP 0.6→0.15`、`CLOUD_WARP_DETAIL_M
+    900→400`、`DETAIL_ERODE 0.5→0.40`、`COVER_TH 0.02→0.06` → 碎片 1486 个（0.037），
+    同时用 ray-march 细节把 crispness 找回（见②）。
+- ②分辨率（三处瓶颈 + 对策）：
+  - 输出：800×450 → **1280×720 原生**（原来 1.6× 上采样，必然糊）；
+  - 3D 噪声体：**128³ → 256³**（6km 周期下体素 47m→23m；2200m detail 17→8.6m；
+    1100m detail 8.6→4.3m；550m detail 4.3→2.1m）。`build_cloud_v4.py` NV 支持
+    `CLOUD_NV` 环境变量（默认 256；atlas rows 通用化）。构建 213s / `noise_vol.npy` 268MB。
+  - ray-march 加回第 3 个细节层 `MARCH_DETAIL_AMP_3=1.4`：`vol[...,1]` 在 550m 尺度，
+    256³ 下波长 8.6–69m（近景 1–5 px），直接以全像素分辨率补嘴感；`AMP_1/2 = 2.8/1.2`。
+  - 仍存瓶颈：密度场网格 768²（62.5m）承载不了 <100m 的形状细节（在线化应逐步程序化采样
+    3D 噪声，而非烘死 768³ 网格）。
+- 结果（第 30 帧近云）：细节接近 old/v4，无竖纹；云缘更圆润少碎片；碎片连通域 1486（v5 3152）。

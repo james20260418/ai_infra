@@ -4,7 +4,7 @@
 每帧：
   - 按仰角插值 scene（sunset → day 调色板 / sun_color / ambient / exposure / glow）
   - 按当前 sun_dir 重建太阳透过率体积（res_div=2, 40 步 × 160 m）
-  - 800×450、256 步（2026-12-18 提高步数：远云掠射不再片状/颗粒）
+  - 1280×720 原生、128 步（2026-12-18：原生分辨率去掉上采样模糊；步数 48→128 消远云片状）
 
 用法：
   cd /james_pm/ai_infra_1
@@ -28,8 +28,8 @@ import render_cloud_v4 as r  # noqa: E402
 
 OUT_ROOT = os.path.join(r.OUT, "anim_sunrise")
 
-W, H = 800, 450
-STEPS = 256
+W, H = 1280, 720
+STEPS = 128
 YAW, PITCH, FOV = 20.0, 28.0, 100.0
 EL_START, EL_END = 0.6, 55.0
 

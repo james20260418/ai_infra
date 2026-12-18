@@ -33,7 +33,7 @@ OUT = os.path.join(ROOT, "output/cloud_slice_exp")
 V4 = os.path.join(OUT, "textures_v4")
 
 N2D = 2048
-NV = 128  # 3D volume voxels per axis
+NV = int(os.environ.get("CLOUD_NV", "256"))  # 3D volume voxels per axis（128³ 时体素 47m，256³ 23m）
 
 
 def smoothstep(e0, e1, x):
@@ -187,7 +187,7 @@ def pack_atlas(vol):
     """128³×4 → 2048×1024 RGBA atlas（16×8 个 128² tile，y 切片）。"""
     n = vol.shape[0]
     cols = 16
-    rows = 8
+    rows = (n + cols - 1) // cols
     atlas = np.zeros((rows * n, cols * n, 4), np.float32)
     for k in range(n):
         r, c = divmod(k, cols)

@@ -46,15 +46,16 @@ Y_MAX = 5200.0
 # --- 密度参数 ---
 NOISE_SCALE_1 = 12000.0
 NOISE_SCALE_2 = 3000.0
-COVER_TH = 0.02
+COVER_TH = 0.06
 DENSITY_SHARP = 3.0
-DETAIL_ERODE = 0.5
+DETAIL_ERODE = 0.40
 WIND_X = base.WIND_MAIN[0]
 WIND_Z = base.WIND_MAIN[1]
 
 SIGMA_EXT = 0.018
-MARCH_DETAIL_AMP_1 = 3.2
-MARCH_DETAIL_AMP_2 = 1.4
+MARCH_DETAIL_AMP_1 = 2.8
+MARCH_DETAIL_AMP_2 = 1.2
+MARCH_DETAIL_AMP_3 = 1.4
 
 # 云体三维形状（2026-12-18 修远云「切糕」）：
 # 原版云顶高度只由 type 决定、且顶/底过渡只有 ~0.1 层厚，云被「2D cover 轮廓竖直挤出」
@@ -68,11 +69,11 @@ TOP_RAMP = 0.22
 BASE_NOISE_AMP = 0.30
 CLOUD_WARP_M = 1000.0
 CLOUD_WARP_SCALE_M = 9000.0
-CLOUD_WARP_DETAIL_M = 900.0    # 域扭曲细分量（HF Worley，12km 周期 → 边缘 200-400m 起伏）
+CLOUD_WARP_DETAIL_M = 400.0    # 域扭曲细分量（HF Worley，12km 周期 → 边缘 200-400m 起伏）
 CLOUD_WARP_DETAIL_SCALE_M = 12000.0
-SHAPE_DETAIL_AMP = 1.0         # 3D 细碎形状（3D 而不是 2D 高度场：不会形成竖直柱/竖纹）
+SHAPE_DETAIL_AMP = 0.15         # 3D 细碎形状（3D 而不是 2D 高度场：不会形成竖直柱/竖纹）
 SHAPE_DETAIL_SCALE_M = 6000.0
-DENSITY_DETAIL_AMP = 0.6       # 3D 密度细调制（提供云内部明暗细节）
+DENSITY_DETAIL_AMP = 0.15       # 3D 密度细调制（提供云内部明暗细节）
 
 
 def smoothstep(e0, e1, x):
@@ -581,10 +582,12 @@ def render_view(w, h, yaw, pitch, hfov, dens_grid, trans_grid, grids, ss=1, step
             D = sample_grid3(dens_grid, x, y, z)
             det1 = sample_vol(vol[..., 1], (x / 2200.0) % 1.0, (z / 2200.0) % 1.0, (y / 2200.0) % 1.0)
             det2 = sample_vol(vol[..., 3], (x / 1100.0) % 1.0, (z / 1100.0) % 1.0, (y / 1100.0) % 1.0)
+            det3 = sample_vol(vol[..., 1], (x / 550.0) % 1.0, (z / 550.0) % 1.0, (y / 550.0) % 1.0)
             # 细侵蚀噪声的波长在远处已小于像素，逐像素采样会闪成颗粒；按距离收掉
             dfade = np.clip((28000.0 - t) / 8000.0, 0.0, 1.0)
             D = np.clip(D + dfade * (MARCH_DETAIL_AMP_1 * (det1 - 0.35) * 4.0 * D * (1.0 - D)
-                        + MARCH_DETAIL_AMP_2 * (det2 - 0.40) * 4.0 * D * (1.0 - D)), 0.0, 1.0)
+                        + MARCH_DETAIL_AMP_2 * (det2 - 0.40) * 4.0 * D * (1.0 - D)
+                        + MARCH_DETAIL_AMP_3 * (det3 - 0.40) * 4.0 * D * (1.0 - D)), 0.0, 1.0)
 
             Tsun = sample_grid3(trans_grid, x, y, z)
             cos_sun = -(ax * SUN_DIR[0] + ay * SUN_DIR[1] + az * SUN_DIR[2])
