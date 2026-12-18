@@ -135,7 +135,14 @@ void main() {
 
     float focalPx = 0.5 * uRes.y / uTanHalf;
     float radiusPx = uRadius * focalPx / max(-P.z, 1.0e-3);
-    if (radiusPx < 1.0) {
+    // 远距离早退（发版前遮丑）：radiusPx < 4 时 1 m 半径在屏幕上不足 4 px，
+    // 邻居采样只有 ±1~4 px，而 MRT#1 的 gl_FragCoord.z（float32、near=0.05/far=12000）
+    // 在视深 ~150–700 m 处量化步长与驱动间 3–6 ulp 插值差（合计 0.1–1 m）和 1 m AO
+    // 半径同量级 ⇒ 采样命中/法线重建会随 GPU 翻转，出现噪声/暗斑
+    //（2026-12-18 csm viewer 实测：Windows/Linux 深度场红框差 0.25–1.13 m）。
+    // 屏幕半径 < 4 px 时 AO 已是亚像素级、无视觉贡献，直接返回 1（无遮蔽）。
+    // 根治方案见 docs/jpov_depth_precision_design.md（reversed-Z + D32F）；落地后本阈值可删。
+    if (radiusPx < 4.0) {
         FragColor = vec4(1.0, 0.0, 0.0, 1.0);
         return;
     }
