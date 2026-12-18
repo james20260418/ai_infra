@@ -49,8 +49,10 @@ vec3 EnvSpecularTermF0(vec3 N, vec3 V, float roughness, vec3 F0) {
     if (uEnvEnabled == 0) {
         return vec3(0.0);
     }
-    // 粗糙度下限 0.02：完全镜面（0）时 mip 级恒为 0，得到逐纹素硬反射；
-    // 128² 的天空 cubemap 在这个精度下会露出可见的立方体接缝。
+    // 粗糙度下限 0.02：完全镜面（0）时 mip 级恒为 0，得到逐纹素硬反射
+    // （128² 的天空 cubemap 下这个精度已够）。
+    // ⚠️ 立方体面接缝：必须由 Renderer::Init 里的 GL_TEXTURE_CUBE_MAP_SEAMLESS
+    //    保证跨面过滤；否则无论 mip 级高低，R 落在面边界处的像素都会出一条硬缝。
     float r = clamp(roughness, 0.02, 1.0);
     float NoV = clamp(dot(N, V), 1.0e-4, 1.0);
     vec3 R = reflect(-V, N);

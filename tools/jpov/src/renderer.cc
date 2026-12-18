@@ -796,6 +796,8 @@ void Renderer::EnsureSkyEnvCube(int size) {
                      size, size, 0, GL_RGBA, GL_FLOAT, nullptr);
     }
     // mip 链：粗糙度→mip 级的「廉价预滤波」（见 src/env_specular.h）。
+    // ⚠️ 采样依赖 GL_TEXTURE_CUBE_MAP_SEAMLESS（在 Renderer::Init 里启用）——
+    // 不开会有立方体面接缝。
     glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
     glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
@@ -1569,6 +1571,12 @@ void Renderer::Init(
 #endif
     ValidateShadowConfig(shadow_cfg);
     shadow_cfg_ = shadow_cfg;
+    // 立方体环境探针（sky_env_tex_）的采样必须启用**跨面无缝过滤**。
+    // 不开的话，cube map 面与面之间的双线性/mip 过滤只看本面，不跨到相邻面 ⇒
+    // 反射方向 R 恰好落在面边界上时出现一条硬接缝（2026-12-18 实测：地面
+    // roughness 0.9 的 env specular 在 R = (x,y,z) 满足 |y|≈|z| 的像素上出现
+    // 1px 3~4 灰阶的斜线；与 CSM 无关，曾被 known_issue §1.6 误记为 CSM acne）。
+    glEnable(GL_TEXTURE_CUBE_MAP_SEAMLESS);
     CompileShaders();
     fog_renderer_.Init(&shader_mgr_);
     fog_composite_.Init(&shader_mgr_, water::kWaterMediumGlsl);
