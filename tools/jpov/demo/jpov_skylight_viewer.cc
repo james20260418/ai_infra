@@ -1371,7 +1371,7 @@ int RunCaptureOceanLab(const std::string& out_dir, bool show_ui, float wave_time
     app.SetOceanLab(true);
     // 冻结时刻：同一时刻下差异只来自配置（报障复现用 --ocean-time 对齐）。
     app.SetWaterWaveTime(wave_time_s);
-    app.SetWaterWaveDebug(water_debug);   // 1=法线 2=像素内法线方差 11=探针 LOD
+    app.SetWaterWaveDebug(water_debug);   // 1=法线 2=像素内法线方差
 
     jpov::WindowInfo winfo;
     winfo.width  = jpov_skylight::kViewerWidth;
@@ -2786,7 +2786,6 @@ int main(int argc, char** argv) {
     bool start_water_waves = false;   // --water-waves：直接进水场景并打开波浪
     float wave_time_s = -1.0f;        // --wave-time：冻结到这个秒数（<0 = 不冻结）
     int water_samples = -1;           // --water-samples N：V2 每像素采样数（<0 = 用默认 4）
-    int water_env_lod = -1;               // --water-env-lod 0|1：V2 探针模糊（σ²⇒env LOD）
     int water_m1 = -1;                    // --water-m1 0|1：V2 lobe 拉宽
     int water_m2 = -1;                    // --water-m2 0|1：V2 多散射能量对账
     int water_m3 = -1;                    // --water-m3 0|1：V2 glints（各向异性+颗粒）
@@ -2817,7 +2816,7 @@ int main(int argc, char** argv) {
     std::string ocean_report_out_dir;
     std::string ocean_config_path;
     float ocean_time_s = 7.0f;   // 海面选型场拍摄用哪个时刻（秒；冻结）
-    int water_debug = 0;         // 水皮 debug 档（1=法线 2=法线方差 11=探针 LOD）
+    int water_debug = 0;         // 水皮 debug 档（1=法线 2=法线方差）
     float smaa_threshold = 0.1f;
     std::string outlier_out_dir;
     std::string outlier_photo_out_dir;
@@ -2855,8 +2854,6 @@ int main(int argc, char** argv) {
             wave_time_s = std::strtof(argv[i + 1], nullptr);
         } else if (std::strcmp(argv[i], "--water-samples") == 0 && i + 1 < argc) {
             water_samples = std::atoi(argv[i + 1]);
-        } else if (std::strcmp(argv[i], "--water-env-lod") == 0 && i + 1 < argc) {
-            water_env_lod = std::atoi(argv[i + 1]);
         } else if (std::strcmp(argv[i], "--water-m1") == 0 && i + 1 < argc) {
             water_m1 = std::atoi(argv[i + 1]);
         } else if (std::strcmp(argv[i], "--water-m2") == 0 && i + 1 < argc) {
@@ -3096,9 +3093,6 @@ int main(int argc, char** argv) {
         app.SetWaterSkinV2Samples(water_samples);
     }
     // V2 的两个验收旋钮（谱截断：主波 T / 细节波 T）。
-    if (water_env_lod >= 0) {
-        app.SetWaterSkinV2EnvLod(water_env_lod != 0);
-    }
     if (water_m1 >= 0) {
         app.SetWaterSkinV2M1(water_m1 != 0);
     }

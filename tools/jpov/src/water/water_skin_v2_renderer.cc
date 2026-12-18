@@ -210,14 +210,12 @@ void WaterSkinV2Renderer::UploadCommonUniforms(unsigned int prog, const Inputs& 
     glUniform1f(shader_mgr_->GetUniform(prog, "uDepthBiasM"), water::kDepthBiasM);
     // V2 唯一的门控量：每像素采样数（GLSL 侧还有 clamp 兜底，这里负责拦住 API 误用）。
     glUniform1i(shader_mgr_->GetUniform(prog, "uSampleCount"), sample_count);
-    // 方差系两个消费点的开关（水面以上着色才消费；水下 program 没有这两个 uniform ⇒ no-op）。
+    // 未解析斜率三通道开关（水面以上着色才消费；水下 program 没有这些 uniform ⇒ no-op）。
     if (in.waves == nullptr) {
-        glUniform1i(shader_mgr_->GetUniform(prog, "uEnvLodOn"), 1);
         glUniform1i(shader_mgr_->GetUniform(prog, "uM1On"), 1);
         glUniform1i(shader_mgr_->GetUniform(prog, "uM2On"), 1);
         glUniform1i(shader_mgr_->GetUniform(prog, "uM3On"), 0);
     } else {
-        glUniform1i(shader_mgr_->GetUniform(prog, "uEnvLodOn"), in.waves->v2_env_lod ? 1 : 0);
         glUniform1i(shader_mgr_->GetUniform(prog, "uM1On"), in.waves->v2_m1 ? 1 : 0);
         glUniform1i(shader_mgr_->GetUniform(prog, "uM2On"), in.waves->v2_m2 ? 1 : 0);
         glUniform1i(shader_mgr_->GetUniform(prog, "uM3On"), in.waves->v2_m3 ? 1 : 0);

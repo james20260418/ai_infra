@@ -379,7 +379,7 @@ void SsrComposite::Run(const SsrCompositeInputs& in) {
     glUniformMatrix3fv(shader_mgr_->GetUniform(prog_, "uWorldToView"), 1, GL_FALSE,
                        in.world_to_view.data());
     // 环境镜面：**每帧必须重传**（uniform 是 program 状态，上一帧开着本帧不传就还用旧的）。
-    UploadEnvSpecular(*shader_mgr_, prog_, in.env_cube_tex, in.env_max_lod, in.env_sky_scale,
+    UploadEnvSpecular(*shader_mgr_, prog_, in.env_cube_tex, in.env_sky_scale,
                       in.env_enabled);
 
     glDrawArrays(GL_TRIANGLES, 0, 3);

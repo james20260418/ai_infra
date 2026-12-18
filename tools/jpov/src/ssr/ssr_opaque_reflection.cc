@@ -140,7 +140,6 @@ void SsrOpaqueReflection::Render(const SsrPassInputs& in, unsigned int dst_fbo) 
     ci.aspect = in.aspect;
     ci.world_to_view = in.world_to_view;
     ci.env_cube_tex = in.env_cube_tex;
-    ci.env_max_lod = in.env_max_lod;
     ci.env_sky_scale = in.env_sky_scale;
     ci.env_enabled = in.env_enabled;
     ci.ao = in.cfg.ao;

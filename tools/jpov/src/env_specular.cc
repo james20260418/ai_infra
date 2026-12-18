@@ -25,8 +25,7 @@
 namespace jpov {
 
 void UploadEnvSpecular(ShaderManager& shader_mgr, unsigned int prog,
-                       unsigned int env_cube_tex, float max_lod, float sky_scale,
-                       bool enabled) {
+                       unsigned int env_cube_tex, float sky_scale, bool enabled) {
     CHECK_GE(prog, 1u);
     // enabled=false 时允许 env_cube_tex==0（本帧根本没有 cubemap），只是关掉开关。
     CHECK(!enabled || env_cube_tex != 0u)
@@ -40,7 +39,6 @@ void UploadEnvSpecular(ShaderManager& shader_mgr, unsigned int prog,
     glUseProgram(prog);
     glUniform1i(shader_mgr.GetUniform(prog, "uEnvEnabled"), enabled ? 1 : 0);
     glUniform1f(shader_mgr.GetUniform(prog, "uEnvSkyScale"), sky_scale);
-    glUniform1f(shader_mgr.GetUniform(prog, "uEnvMaxLod"), max_lod);
     // sampler uniform = 纹理单元号（location 为 -1 时 glUniform 是 no-op，安全）
     glUniform1i(shader_mgr.GetUniform(prog, "uEnvCube"), kTexUnitEnvCube);
 

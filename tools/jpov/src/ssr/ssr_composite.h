@@ -60,7 +60,6 @@ struct SsrCompositeInputs {
 
     // ---- 环境镜面（被替换的那一项）----
     unsigned int env_cube_tex = 0;
-    float env_max_lod = 0.0f;
     float env_sky_scale = 1.0f;
     bool env_enabled = false;
 

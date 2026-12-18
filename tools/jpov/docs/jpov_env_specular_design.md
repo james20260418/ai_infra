@@ -40,7 +40,7 @@ result = ambient * base_color * ao / PI + total_diffuse + total_specular + emiss
 | **手填一个“镜面颜色常数”** | ❌ 镜面项**是方向函数**，常数给不了方向感；光滑球会是一条死板均匀色，比现在还假 |
 | **屏幕空间反射（SSR）** | ❌ 需要每像素法线/粗糙度/掩码（G-buffer），且只能反射屏幕内已渲染的东西；本阶段不做 |
 | **平面镜像（planar reflection）** | ❌ 每个反射面一趟场景重绘，且只对平面成立；这是海面该用的，不是“全模型”该用的 |
-| **天空 cubemap（本 PR）** | ✅ 无 G-buffer、无额外几何 pass、方向正确、天然带粗糙度模糊（mip 链） |
+| **天空 cubemap（本 PR）** | ✅ 无 G-buffer、无额外几何 pass、方向正确；单级 128²（无 mip），按原始方向采样 |
 
 天空是解析 Preetham，与背景**同源同参数**（浊度/昼夜/季节/强度），
 所以“看到的天空”和“被反射的天空”不可能不一致 —— 不会出现两条色温曲线分叉。
@@ -71,8 +71,9 @@ if (cmds.sky && cmds.env_specular) {
 }
 ```
 
-`DrawSkyEnvCube` 逐面构造 90° 透视相机，复用同一份 sky shader 画进 cube face，最后
-`glGenerateMipmap`。面朝向按 GL cubemap 的 s/t 约定定（±X/±Z 面的“上”是 **-Y**，
+`DrawSkyEnvCube` 逐面构造 90° 透视相机，复用同一份 sky shader 画进 cube face（**单级，
+不生成 mip**；2026-12-18 起探针只有一个原始天球，避免 mip 把下半球地色卷到上半球）。
+面朝向按 GL cubemap 的 s/t 约定定（±X/±Z 面的“上”是 **-Y**，
 +Y 是 +Z、-Y 是 -Z）；弄错会得到旋转/镜像的天空，而“错在哪”很难用语言描述。
 
 成本：6 × 128² ≈ 10 万片元，相对一个全屏天空 pass（~200 万）不到 5%。
@@ -82,7 +83,7 @@ if (cmds.sky && cmds.env_specular) {
 
 ```glsl
 vec3 R  = reflect(-V, N);
-vec3 pre = textureLod(uEnvCube, R, roughness * uEnvMaxLod).rgb;   // 粗糙度 → mip 级
+vec3 pre = texture(uEnvCube, R).rgb;                               // 原始天球（单级）
 vec2 AB  = EnvBrdfApprox(roughness, NoV);                          // Karis 解析拟合，免 LUT
 vec3 F0  = mix(vec3(0.04), base_color, metallic);
 result  += pre * (F0 * AB.x + AB.y) * uEnvSkyScale * ao;
@@ -115,12 +116,13 @@ std::optional<EnvSpecular> env_specular;   // 未设置 = 关闭，零开销零�
 
 1. **没有遮挡**：这是全局乘子，不考虑“这个角落看不见天空”。渲染上是“所有镜面拿同一份天空”。
    ⇒ 体素光场 / per-object 可见性是后续工作。
-2. **粗糙度→mip 是近似**：真实做法要按 GGX 做重要性采样的预滤波（PMREM）。
-   天空是极低频渐变，两级 mip 的差别肉眼不可见，故不做。
+2. **不做粗糙度预滤波**（2026-12-18 定）：原先按 roughness 选 mip 的做法会把下半球地色
+   混进上半球、且面边界不连续；改为所有消费者统一按反射方向采**原始天球（LOD0）**，
+   环境项只保留 `EnvBrdfApprox` 的 rough 权重。真要 rough 模糊应做 GGX 球面预滤波（PMREM）。
 3. **探针只含天空与地色**，不含任何几何（没有树/山的倒影）。那是平面反射/SSR 的事。
 4. **金属仍吃到漫反射 ambient**（§1 的 cheat 未动）。
-5. 128² 面边长的立方体在 `roughness→0` 时可能出现极轻微的立方体接缝
-   （故 shader 里粗糙度下限取 0.02）。
+5. 128² 立方体的面接缝由 `GL_TEXTURE_CUBE_MAP_SEAMLESS` 消除（Renderer::Init 启用）；
+   单级采样不再有 mip 级之间的面不一致。
 
 ## 6. 验收
 

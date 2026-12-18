@@ -30,7 +30,6 @@ inline constexpr const char* kEnvSpecularGlsl = R"glsl(
 uniform samplerCube uEnvCube;    // 128² 天空 cubemap（Renderer 每帧由 SkyCommand 渲）
 uniform int   uEnvEnabled;       // 0 = 关闭（无 env_specular）：直接返回 0
 uniform float uEnvSkyScale;      // 天光消费量 [0,1]
-uniform float uEnvMaxLod;        // cubemap 最大 mip 级（= log2(边长)）
 
 // 分裂求和（split-sum）第二项的解析拟合（Karis，"Physically Based Shading on
 // Mobile"）：免掉一张预积分的环境 BRDF LUT 纹理。
@@ -49,14 +48,16 @@ vec3 EnvSpecularTermF0(vec3 N, vec3 V, float roughness, vec3 F0) {
     if (uEnvEnabled == 0) {
         return vec3(0.0);
     }
-    // 粗糙度下限 0.02：完全镜面（0）时 mip 级恒为 0，得到逐纹素硬反射；
-    // 128² 的天空 cubemap 在这个精度下会露出可见的立方体接缝。
+    // 粗糙度下限 0.02（EnvBrdfApprox 的数值范围）。
+    // ⚠️ 立方体面接缝：必须由 Renderer::Init 里的 GL_TEXTURE_CUBE_MAP_SEAMLESS
+    //    保证跨面过滤；否则 R 落在面边界处的像素会出一条硬缝（2026-12-18 §1.6 根因）。
     float r = clamp(roughness, 0.02, 1.0);
     float NoV = clamp(dot(N, V), 1.0e-4, 1.0);
     vec3 R = reflect(-V, N);
-    // 粗糙度 → mip 级的映射是**近似**（真实做法要按 GGX 做重要性采样的预滤波）。
-    // 天空是极低频的渐变，两级 mip 的差别肉眼不可见，故不做 PMREM。
-    vec3 prefiltered = textureLod(uEnvCube, R, r * uEnvMaxLod).rgb;
+    // 2026-12-18：探针只有**一个原始天球**（单级 128²，无 mip）。
+    // 不做 roughness→mip 的假预滤波（mip 会把下半球地色混进上半球、且在面边界不连续）——
+    // 环境项只保留 EnvBrdfApprox 的 rough 权重，辐亮度按 R 的原始方向精确采样。
+    vec3 prefiltered = texture(uEnvCube, R).rgb;
     vec2 AB = EnvBrdfApprox(r, NoV);
     return prefiltered * (F0 * AB.x + AB.y) * uEnvSkyScale;
 }
@@ -73,15 +74,13 @@ vec3 EnvSpecularTerm(vec3 N, vec3 V, float roughness, float metallic, vec3 base_
 //   shader_mgr    : 共享 shader 缓存（取 uniform location）。
 //   prog          : 目标 PBR program（三份 FS 任一份）。
 //   env_cube_tex  : 天空 cubemap 纹理；enabled=false 时可为 0（仍会关掉开关）。
-//   max_lod       : cubemap 最大 mip 级（= log2(边长)），粗糙度→mip 映射用。
 //   sky_scale     : 天光消费量 [0,1]。
 //   enabled       : 本帧是否启用。**每帧都必须调用一次**：uniform 是 program 状态，
 //                   上一帧开着而本帧没上传，就会继续用旧的（甚至已销毁的）cubemap。
 //
 // Pre-condition: enabled=true 时 env_cube_tex ≠ 0，且 sky_scale ∈ [0,1]。
 void UploadEnvSpecular(ShaderManager& shader_mgr, unsigned int prog,
-                       unsigned int env_cube_tex, float max_lod, float sky_scale,
-                       bool enabled);
+                       unsigned int env_cube_tex, float sky_scale, bool enabled);
 
 }  // namespace jpov
 
