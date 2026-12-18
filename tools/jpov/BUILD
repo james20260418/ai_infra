@@ -826,3 +826,63 @@ cc_library(
     visibility = ["//tools/jpov:__subpackages__"],
     deps = ["//tools/jpov/include/jpov:jpov"],
 )
+
+# ============================================================================
+# CSM viewer（2026-12-18）：CSM 阴影专用场景集合查看器
+# 联合场景 = 标定场三方块/蓝人 + 立柱方阵(10..2800 m) + 叶卡柳树 + 纯水皮开关。
+# 面板：预设 / 太阳仰角 / 方位角 / 浊度 / 立柱薄厚 / 纯水皮。
+# 详见 demo/csm_viewer_app.h 顶部注释。
+# ============================================================================
+cc_library(
+    name = "csm_viewer_app",
+    hdrs = ["demo/csm_viewer_app.h"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "//tools/jpov:skylight_scene",
+        "//tools/jpov:view_config",
+        "//tools/jpov:viewer_app",
+        "//tools/jpov/interface:ui",
+        "//tools/jpov/interface:water_config",
+        "//tools/jpov/include/jpov:jpov",
+    ],
+    copts = ["-std=c++20"],
+)
+
+cc_binary(
+    name = "jpov_csm_viewer",
+    srcs = ["demo/jpov_csm_viewer.cc"],
+    deps = [
+        "//tools/jpov:viewer_render_preference",
+        "//tools/jpov:csm_viewer_app",
+        "//tools/jpov:skylight_scene",
+        "//tools/jpov:view_config",
+        "//tools/jpov/include/jpov:jpov",
+        "//tools/jpov/interface:skeleton_types",
+        "//tools/jpov/src:gltf_loader",
+        "//tools/common:utils",
+    ],
+    target_compatible_with = [
+        "@platforms//os:linux",
+        "@platforms//cpu:x86_64",
+    ],
+)
+
+cc_binary(
+    name = "jpov_csm_viewer.exe",
+    srcs = ["demo/jpov_csm_viewer.cc"],
+    deps = [
+        "//tools/jpov:viewer_render_preference",
+        "//tools/jpov:csm_viewer_app",
+        "//tools/jpov:skylight_scene",
+        "//tools/jpov:view_config",
+        "//tools/jpov/include/jpov:jpov",
+        "//tools/jpov/interface:skeleton_types",
+        "//tools/jpov/src:gltf_loader",
+        "//tools/common:utils",
+    ],
+    linkopts = ["-mwindows"],
+    target_compatible_with = [
+        "@platforms//os:windows",
+        "@platforms//cpu:x86_64",
+    ],
+)
