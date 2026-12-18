@@ -2921,6 +2921,13 @@ struct RenderCommandList {
     // 设计时的 sRGB 人眼值，不应被二次变换）。
     bool srgb_encode = true;
 
+    // 输出 dither（2026-12-18）：最终 8-bit 量化前按标准蓝噪声（128×128 CC0 纹理，
+    // Ulichney void-and-cluster）做 `ceil(v*255 - noise)/255` 量化，把大片平滑渐变的
+    // 1 灰阶等色带打散成均匀细颗粒。只作用于 tone_mapping=true 的最终 tonemap pass；
+    // UI/2D 叠加在之后，不受影响。
+    // 默认 **false**（功能待验收；开启后与旧路径逐字节不同）；true = 开启。
+    bool dither = false;
+
     // 最终亮度/对比度微调（作用于 tone map + sRGB 编码之后的最终 LDR 值）。
     // 这是 post-tonemap 的观感调整，输入/输出均为 [0,1] sRGB 值：
     //   adjusted = (v - 0.5) * contrast + 0.5 + brightness

@@ -368,7 +368,7 @@ cc_library(
 cc_library(
     name = "renderer",
     srcs = ["renderer.cc"],
-    hdrs = ["renderer.h"],
+    hdrs = ["renderer.h", "blue_noise.h"],
     data = ["//tools/jpov/fonts:all_fonts"],
     visibility = ["//visibility:public"],
     deps = [
