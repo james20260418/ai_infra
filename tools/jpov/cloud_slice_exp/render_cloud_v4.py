@@ -76,12 +76,13 @@ SHAPE_DETAIL_SCALE_M = 6000.0
 DENSITY_DETAIL_AMP = 0.15       # 3D 密度细调制（提供云内部明暗细节）
 
 # 远景云雾（无限远云海）：填满地平线，消除 48km 周期/60km cutoff 造成的云海硬边
-FAR_SEA_START_M = 30000.0
+FAR_SEA_START_M = 45000.0
 FAR_SEA_MAX_DIST_M = 1200000.0
 FAR_SEA_STEPS = 24
 FAR_SEA_COVER = 0.55
 FAR_SEA_SIGMA = 0.32
 FAR_SEA_SUN_SCALE = 0.55
+FAR_SEA_FILL = 0.60
 
 
 def smoothstep(e0, e1, x):
@@ -531,7 +532,7 @@ def sky_color(dx, dy, dz):
     return sky
 
 
-def apply_far_cloud_sea(bg, dx, dy, dz, vol, trans_grid, tup_grid, k):
+def apply_far_cloud_sea(bg, dx, dy, dz, vol, trans_grid, tup_grid, k, cover=None, typ=None):
     """把「远景云雾」合成到 bg（天空+地面）上：对地平线附近 dy>0 的像素做粗步长积分，
     t 从 FAR_SEA_START 到 FAR_SEA_MAX_DIST（无限远），密度由大周期 3D noise + 软垂直剖面
     给出，不依赖 48km 周期气象图 → 均匀糊成一片的云海，与近云自然衔接。"""
@@ -562,14 +563,32 @@ def apply_far_cloud_sea(bg, dx, dy, dz, vol, trans_grid, tup_grid, k):
             t = t0c + (i + 0.5) * dsc
             x = t * ax; y = 1.7 + t * ay; z = t * az
             h = np.clip((y - MAIN_BASE_M) / (MAIN_TOP_M - MAIN_BASE_M), 0.0, 1.0)
-            P = smoothstep(0.0, 0.10, h) * (1.0 - smoothstep(0.50, 0.92, h))
-            nf1 = sample_vol(vol[..., 2], (x / 90000.0) % 1.0, (z / 90000.0) % 1.0, (y / 90000.0) % 1.0)
+            # 大周期 3D noise（填缝用的均匀云海底噪）
             nf2 = sample_vol(vol[..., 3], (x / 30000.0) % 1.0, (z / 30000.0) % 1.0, (y / 30000.0) % 1.0)
-            nf = 0.65 * nf1 + 0.35 * nf2
-            cov = smoothstep(0.18, 0.82, nf)
-            Df = FAR_SEA_COVER * P * (0.25 + 0.75 * cov)
+            if cover is not None and typ is not None:
+                # 从同一组 2D 气象图取 cover/type → 浓度/云顶高度与近云同源，过渡自然
+                Cw = bilinear_wrap(cover, (x / PERIOD_M) % 1.0, (z / PERIOD_M) % 1.0)
+                Tw = bilinear_wrap(typ, (x / PERIOD_M) % 1.0, (z / PERIOD_M) % 1.0)
+                top_w = 0.24 + 0.66 * Tw
+                Pw = (smoothstep(0.0, 0.11 + 0.05 * (1.0 - Tw), h)
+                      * (1.0 - smoothstep(np.maximum(top_w - 0.22, 0.14), top_w + 0.02, h)))
+                n_sh = sample_vol(vol[..., 2], (x / 12000.0) % 1.0, (z / 12000.0) % 1.0, (y / 12000.0) % 1.0)
+                Dmap = Cw * Pw * np.clip(0.35 + 1.3 * n_sh, 0.0, 1.0)
+                # 越远越补一层均匀云海填缝（避免地平线只剩零星云和天）
+                nf1 = sample_vol(vol[..., 2], (x / 90000.0) % 1.0, (z / 90000.0) % 1.0, (y / 90000.0) % 1.0)
+                nsea = 0.65 * nf1 + 0.35 * nf2
+                Psea = smoothstep(0.0, 0.10, h) * (1.0 - smoothstep(0.50, 0.92, h))
+                Dsea = FAR_SEA_COVER * Psea * (0.25 + 0.75 * smoothstep(0.18, 0.82, nsea))
+                fillw = smoothstep(60000.0, 160000.0, t) * FAR_SEA_FILL
+                Df = np.clip(Dmap + fillw * Dsea, 0.0, 1.0)
+            else:
+                P = smoothstep(0.0, 0.10, h) * (1.0 - smoothstep(0.50, 0.92, h))
+                nf1 = sample_vol(vol[..., 2], (x / 90000.0) % 1.0, (z / 90000.0) % 1.0, (y / 90000.0) % 1.0)
+                nf = 0.65 * nf1 + 0.35 * nf2
+                cov = smoothstep(0.18, 0.82, nf)
+                Df = FAR_SEA_COVER * P * (0.25 + 0.75 * cov)
             a = (1.0 - np.exp(-SIGMA_EXT * FAR_SEA_SIGMA * k * Df * dsc)) * np.clip(
-                (t - FAR_SEA_START_M) / 20000.0, 0.0, 1.0)
+                (t - FAR_SEA_START_M) / 15000.0, 0.0, 1.0)
             if not np.any(a > 1e-6):
                 continue
             Tsun = sample_grid3(trans_grid, x, y, z)
@@ -599,7 +618,7 @@ def apply_far_cloud_sea(bg, dx, dy, dz, vol, trans_grid, tup_grid, k):
 
 
 def render_view(w, h, yaw, pitch, hfov, dens_grid, trans_grid, grids, ss=1, steps=128,
-                time_s=0.0, vol=None, tup_grid=None, factors=None):
+                time_s=0.0, vol=None, tup_grid=None, factors=None, cover=None, typ=None):
     """factors: 密度缩放列表（每个等价于把 SIGMA_EXT 乘 k）。默认 (1.0,)。多个时一次采样多路合成。"""
     if factors is None:
         factors = (1.0,)
@@ -630,7 +649,7 @@ def render_view(w, h, yaw, pitch, hfov, dens_grid, trans_grid, grids, ss=1, step
     bg_list = [out.copy() for _ in range(NF)]
     if vol is not None:
         for f, k in enumerate(factors):
-            bg_list[f] = apply_far_cloud_sea(bg_list[f], dx, dy, dz, vol, trans_grid, tup_grid, k)
+            bg_list[f] = apply_far_cloud_sea(bg_list[f], dx, dy, dz, vol, trans_grid, tup_grid, k, cover, typ)
 
     t0 = np.where(above, (MAIN_BASE_M - cam[1]) / np.maximum(dy, 1e-6), 0.0)
     t1 = np.where(above, (MAIN_TOP_M - cam[1]) / np.maximum(dy, 1e-6), 0.0)

@@ -92,11 +92,11 @@ def make_scene(el_deg):
     return sc
 
 
-def render_frame(dens, tup, vol, el_deg, w=W, h=H, steps=STEPS, factors=None):
+def render_frame(dens, tup, vol, el_deg, w=W, h=H, steps=STEPS, factors=None, cover=None, typ=None):
     r.set_scene_dict(make_scene(el_deg))
     trans = r.build_sun_grid(dens, None, None, None, r.SUN_DIR, res_div=2, nsteps=40, step_m=160.0)
     return r.render_view(w, h, YAW, PITCH, FOV, dens, trans, None,
-                         ss=1, steps=steps, vol=vol, tup_grid=tup, factors=factors)
+                         ss=1, steps=steps, vol=vol, tup_grid=tup, factors=factors, cover=cover, typ=typ)
 
 
 def main():
@@ -162,7 +162,7 @@ def main():
             continue
         el = elev(i)
         t0 = time.time()
-        arrs = render_frame(dens, tup, vol, el, factors=factors)
+        arrs = render_frame(dens, tup, vol, el, factors=factors, cover=cover, typ=typ)
         if not multi:
             arrs = [arrs]
         for f, p, arr in zip(factors, ps, arrs):
