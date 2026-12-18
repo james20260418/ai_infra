@@ -175,10 +175,8 @@ void WaterSkinRenderer::UploadCommonUniforms(unsigned int prog, const Inputs& in
     glUniform1f(shader_mgr_->GetUniform(prog, "uEnvScale"), in.env_scale);
     glUniform1f(shader_mgr_->GetUniform(prog, "uHorizonClampSin"), water::kHorizonClampSin);
     glUniform1f(shader_mgr_->GetUniform(prog, "uDepthBiasM"), water::kDepthBiasM);
-    // 方差系两个消费点的开关：**与 V2 共用同一份 WaterWaves 字段**（面板上 A/B 才是同一件事）。
-    // waves == nullptr（没开波浪）时按默认 1/1 上传 ⇒ 与历史行为逐字节相同。
-    glUniform1i(shader_mgr_->GetUniform(prog, "uEnvLodOn"),
-                ((in.waves == nullptr) || in.waves->v2_env_lod) ? 1 : 0);
+    // 太阳 lobe 开关：**与 V2 共用同一份 WaterWaves 字段**（面板上 A/B 才是同一件事）。
+    // waves == nullptr（没开波浪）时按默认开上传 ⇒ 与历史行为逐字节相同。
     // V1 的 lobe 只有两个来源（盘角 + dFdx 项），没有 M1/M2/M3；这里让 M1 开关同时管它，
     // 这样"关掉 lobe"在 V1/V2 上是同一件事（对照用）。
     glUniform1i(shader_mgr_->GetUniform(prog, "uSunLobeOn"),

@@ -64,7 +64,7 @@ public:
         unsigned int wave_flow_tex = 0;
         // 调试档：0 = 走生产 program（正常出图）；非 0 ⇒ 走对应的调试 program。
         //   1 = 交点法线编码成颜色；2 = 像素内法线方差；3 = 跳过深度拒绝（A/B 对照）；
-        //   6 = 覆盖纯红；7 = α；8 = 求交成功；9 = cos_i；11 = 探针 LOD；
+        //   6 = 覆盖纯红；7 = α；8 = 求交成功；9 = cos_i；
         //   12 = 探针反射色；13 = 反射率 F。全部见 kWaterSkinDebugGlsl::EmitDebug。
         int wave_debug = 0;
 

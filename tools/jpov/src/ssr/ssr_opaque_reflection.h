@@ -53,7 +53,6 @@ struct SsrPassInputs {
 
     // 环境镜面（合成用它算"要被替换掉的那一份"）。与 3D pass 同一份 cubemap。
     unsigned int env_cube_tex = 0;
-    float env_max_lod = 0.0f;
     float env_sky_scale = 1.0f;
     bool env_enabled = false;
 

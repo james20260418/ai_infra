@@ -642,8 +642,7 @@ public:
     // 两个截断乘数：主波 / 细节波分开（0 = 该族不截断，1 = 与 V1 同线）。
     float water_v2_truncate_main_ = 0.0f;     // 验收样貌：主波不截断
     float water_v2_truncate_detail_ = 1.0f;   // 细节波走 V1 那条 3~8 px 线
-    // 亚像素补偿三条通道 + 探针模糊（调优用；F_eff 没有开关）。
-    bool water_v2_env_lod_ = true;
+    // 亚像素补偿三条通道（调优用；F_eff 没有开关）。
     bool water_v2_m1_ = true;    // lobe 拉宽
     bool water_v2_m2_ = true;    // 多散射能量对账
     bool water_v2_m3_ = false;   // glints（各向异性 + 颗粒）
@@ -652,7 +651,6 @@ public:
     }
     void SetWaterSkinV2TruncateMain(float t) { water_v2_truncate_main_ = t; }
     void SetWaterSkinV2TruncateDetail(float t) { water_v2_truncate_detail_ = t; }
-    void SetWaterSkinV2EnvLod(bool on) { water_v2_env_lod_ = on; }
     void SetWaterSkinV2M1(bool on) { water_v2_m1_ = on; }
     void SetWaterSkinV2M2(bool on) { water_v2_m2_ = on; }
     void SetWaterSkinV2M3(bool on) { water_v2_m3_ = on; }
@@ -1459,7 +1457,6 @@ public:
             w.waves.v2_sample_count = static_cast<int>(std::lround(water_v2_samples_f_));
             w.waves.v2_truncate_px_main = water_v2_truncate_main_;
             w.waves.v2_truncate_px_detail = water_v2_truncate_detail_;
-            w.waves.v2_env_lod = water_v2_env_lod_;
             w.waves.v2_m1 = water_v2_m1_;
             w.waves.v2_m2 = water_v2_m2_;
             w.waves.v2_m3 = water_v2_m3_;
@@ -1729,9 +1726,9 @@ private:
                     // 不额外做事：time_s 的取值在渲染体里按开关分叉
                 }
                 // 亚像素补偿三条通道（σ² 本身按谱截断自动推导，没有开关）
-                // 2026-11-27 Danis：V2 探针模糊 / M1 / M2 **默认常开**，UI 撤掉
+                // 2026-11-27 Danis：M1 / M2 **默认常开**，UI 撤掉
                 //（它们是正确性的一部分，不是调参手感；关掉只会看到假象）。
-                // 代码里仍可经 WaterWaves::v2_env_lod / v2_m1 / v2_m2 关掉（A/B 用 CLI 场景）。
+                // 代码里仍可经 WaterWaves::v2_m1 / v2_m2 关掉（A/B 用 CLI 场景）。
                 ui_.Checkbox("V2 M3 glints (各向异性+颗粒)", &water_v2_m3_, row(1, 19));
                 ui_.Checkbox("SMAA 抗锯齿", &smaa_on_, row(1, 20));
                 // 遮丑三件套里的小波（à-trous）：补洞/离群默认开，这一根留成开关。

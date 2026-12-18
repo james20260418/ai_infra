@@ -19,14 +19,12 @@
 // │ v2_sample_count          S ∈ [1,16]，默认 4（实测 S≥4 已收敛）              │
 // │ v2_truncate_px_main      主波截断乘数，默认 **0 = 不截断**                   │
 // │ v2_truncate_px_detail    细节波截断乘数，默认 **1 = 走 V1 那条 3~8 px 线**    │
-// │ v2_env_lod               探针模糊（env LOD ← 方差）；false = LOD 恒 0            │
 // │ v2_m1 / v2_m2 / v2_m3    未解析斜率的三条通道（默认 开/开/关，见下）             │
 // │ 语义：`3T ~ 8T px`；T=1 与 V1 同一条线（乘 1.0 精确 ⇒ 可与 V1 逐字节对比）。   │
 // │ 为什么分开：主波管几何/剪影，细节波只进法线 —— 实测**噪点元凶是细节波**。      │
 // │ 为什么主波默认不截断：截掉主波会把远处的"骨架"拿掉（变平），而它并不产生噪点。  │
 // │ 方差份额（与 V1 的分工一致，别合并）：                                          │
 // │   σ²（各向同性迹/2）  → F_eff（⇒ α / 透射率）                                  │
-// │   var_p（视线投影）   → env_lod（反射方向在该方位内摆动；各向同性会低估 2~4×）  │
 // │   M1 的 a2            → 盘角² + uSunFootprint·footprint_a2 + 2·normal_var_px    │
 // │                          （V1 同式，cap 0.25）                                  │
 // │ 太阳 a2 **不能**吃 MSS：MSS 是与距离无关的常数（8 m/s 时 σ²≈0.03），加进 lobe   │
@@ -39,8 +37,8 @@
 //    相对 V1 的净变化：
 //      · 不再有：`far` 二分流、`var_p_mean` 与 `var_p` 两份投影的冗余（V2 各留一个）、
 //        `dFdx` 项直接进 a2 的写法（改由 M1 统一管）；
-//      · 仍然有（而且必须）：`footprint_a2` / `normal_var_px`（M1）、`env_lod` 及其仰角上限、
-//        `a2` 的 0.25 兜底 —— 这些在 V1 里就被证明是对的，照抄；
+//      · 仍然有（而且必须）：`footprint_a2` / `normal_var_px`（M1）、`a2` 的 0.25 兜底
+//        —— 这些在 V1 里就被证明是对的，照抄；（env_lod 已随单级探针移除，2026-12-18）
 //      · 新增：M2 多散射对账（含环境反射）、M3 glints、CSM 阴影、两个截断旋钮、S 个样本。
 //
 // ⭐ 导数纪律（2026-11-26 修正）：V2 **有** dFdx（M1 的 footprint_a2 / normal_var_px），
@@ -50,7 +48,7 @@
 //    （唯一残留的隐式导数是 `texture(uSceneDepth, …)` 的 LOD 选择，深度图 NEAREST 无 mip。）
 //
 // ⭐ MSS（Cox–Munk 短波）**不在波表里** ⇒ 永远不可采样，作为 σ 偏置保留，
-//    参与反射率 F、太阳 lobe 宽度、探针 LOD 三处（见 docs §7）。
+//    参与反射率 F、太阳 lobe 宽度两处（见 docs §7）。
 //
 // ⭐ 三条必须写死的纪律（docs §6.1）：
 //    ① 不能平均法向再着色一次：mean(Shade(N_i)) ≠ Shade(mean(N_i))；
@@ -108,7 +106,6 @@ uniform float uSunFootprint;
 // 每像素法线采样数 S ∈ [1, 16]（renderer 已 CHECK）。S = 1 ⇒ 只取中心法线。
 uniform int uSampleCount;
 // 亚像素补偿三条通道的开关（known_issue §10.16 的 M1/M2/M3；F_eff 没有开关）。
-uniform int uEnvLodOn;    // 0 ⇒ 探针 LOD 恒 0
 uniform int uM1On;        // lobe 拉宽：a2 = min(盘角² + 2σ², 0.25)
 uniform int uM2On;        // 多散射能量对账（M1 的必要配件）
 uniform int uM3On;        // glints：各向异性 lobe + 静态颗粒
@@ -229,12 +226,11 @@ struct WaterSurfaceV2 {
     bool  horizon_clamped; // |rd.y| 被钳到水面一侧（天际线那一行；见 ResolveSurfaceV2）
 };
 
-// 着色输出（生产只用 C/α；调试读中心样本的 F / 探针反射色 / 探针 LOD）。
+// 着色输出（生产只用 C/α；调试读中心样本的 F / 探针反射色）。
 struct WaterShadeV2 {
     vec3  C;               // 层色（P 点辐射度，**S 个样本的平均**，未乘相机段衰减）
     float alpha;           // 层遮挡率（S 个样本的平均）
     float fresnel_debug;   // 调试（13）：**第一个样本**（i=0；S=1 时就是中心）的 F
-    float env_lod_debug;   // 调试（11）：探针 LOD（全像素常量，由 σ² 决定）
     float a2_debug;        // 调试（14）：太阳 lobe 的 a2（第一个样本；0.25 为满量程）
     vec3  refl_debug;      // 调试（12）：第一个抖动样本的探针反射色（未乘 F）
     // ⚠️ 调试 9（cos_i）/ 默认（法线色）用的是**中心法线** s.N，与 12/13 不是同一个采样点；
@@ -869,31 +865,11 @@ vec3 SkinV2SunSpecular(vec3 N, vec3 rd, vec3 H, float F, float a2, float sparkle
 }
 
 void ShadeAboveV2(WaterSurfaceV2 s, out WaterShadeV2 o) {
-    // 一次张量，两个消费者（与 V1 的分工逐条对齐）：
-    //   sigma2（各向同性迹/2）→ F_eff（⇒ α / 透射率）
-    //   var_p （**按视线方位投影**）→ env_lod —— 反射方向在该方位内摆动，各向同性平均会低估
-    //   （2026-11-26 补：V1 一直这么做，V2 之前用了各向同性，侧风时差 2~4×）
+    // 一次张量，一个消费者：sigma2（各向同性迹/2）→ F_eff（⇒ α / 透射率）。
+    // （env_lod 随单级探针移除，2026-12-18。）
     float sxx, sxz, szz;
     WaveSlopeTensor(s.footprint, sxx, sxz, szz);
     float sigma2 = 0.5 * max(sxx + szz, 0.0);
-    // ── 探针 LOD（V1 口径）──
-    // 模糊角 ≈ 2σ（镜面反射把斜率放大 2×）；σ 取「视线投影方差 + 像素内法线方差」，
-    // 128² 探针的 texel 角 = (π/2)/128 · 2^lod。
-    // 上限**随反射方向仰角放开**（1.5 → 3.0）：越接近天顶，探针越不可能卷进下半球的地色。
-    vec2 td = s.rd.xz;
-    float tdl = length(td);
-    td = (tdl > 1.0e-6) ? (td / tdl) : vec2(1.0, 0.0);
-    float var_p = td.x * td.x * sxx + 2.0 * td.x * td.y * sxz + td.y * td.y * szz;
-    const float kEnvTexelAngle = 1.5707963268 / 128.0;
-    float refl_sigma = sqrt(max(var_p, 0.0) + max(s.normal_var_px, 0.0));
-    float env_lod_need = log2(max(2.0 * refl_sigma, 1.0e-6) / kEnvTexelAngle);
-    float env_rdir_y = reflect(s.rd, s.N).y;
-    float env_lod_cap = mix(1.5, 3.0, smoothstep(0.05, 0.35, env_rdir_y));
-    float env_lod = clamp(env_lod_need, 0.0, env_lod_cap);
-    if (uEnvLodOn == 0) {
-        env_lod = 0.0;   // 调优开关：关掉 = 探针不模糊（纯采样靠自己平均）
-    }
-
     // lobe 宽度 / CSM / M3 颗粒都是**逐像素**量（与样本无关）⇒ 循环外算一次：
     //   · CSM：4 个样本的水面点相差亚像素级，级联/纹素都不会变 ⇒ 1 次 trace 而不是 S 次；
     //   · M3 颗粒：hash(gl_FragCoord) 对所有样本相同 ⇒ 1 次。
@@ -942,8 +918,8 @@ void ShadeAboveV2(WaterSurfaceV2 s, out WaterShadeV2 o) {
         float cos_i = abs(dot(g.rd, g.N));
         // 反射率：**逐样本** F（掠射时跨度极大，不能平均后再乘）。
         float F = RoughFresnelAlbedo(cos_i, sigma2, uWaterIor);
-        vec3 refl = textureLod(uEnvCube, ClampReflectionAboveHorizon(reflect(g.rd, g.N)),
-                              env_lod).rgb * uEnvScale;
+        vec3 refl = texture(uEnvCube,
+                            ClampReflectionAboveHorizon(reflect(g.rd, g.N))).rgb * uEnvScale;
         // SSR 替换（不叠加）：A 是装置给的覆盖率，A = 0 的行**逐字节**退回探针。
         // 这个样本用自己的残差位移取 (L, A) —— 位移为 0 时退化成单 texel（逐字节等于旧版）。
         // clamp 是防御：装置理论上给 [0,1]，但升采样权重和可能带一点浮点越界；
@@ -976,7 +952,6 @@ void ShadeAboveV2(WaterSurfaceV2 s, out WaterShadeV2 o) {
     o.C = sum_c / float(S);
     // 透射率对样本是线性的 ⇒ alpha 平均是**正确的**（1 − mean(T_i) = mean(α_i)）。
     o.alpha = sum_a / float(S);
-    o.env_lod_debug = env_lod;
 }
 )glsl";
 
@@ -1128,14 +1103,13 @@ void ShadeBelowV2(WaterSurfaceV2 s, out WaterShadeV2 o) {
     o.alpha = sum_a / float(S);
     o.refl_debug = vec3(0.0);   // 水下 V1 也不采集探针反射（调试模式不复用）
     o.fresnel_debug = 0.0;      // 水下 V1 也是 0（F 已折进 C/α）
-    o.env_lod_debug = 0.0;
     o.a2_debug = 0.0;
 }
 )glsl";
 
 // ───────────────────────── 调试 ─────────────────────────
 // 只有调试 program 拼这个片段。V2 **没有** normal_var_px / var_p / footprint_a2，
-// 所以 V1 的 2（像素内法线方差）退化成默认（法线色）；11/12/13 用中心样本 + MSS 口径。
+// 所以 V1 的 2（像素内法线方差）退化成默认（法线色）；12/13 用中心样本 + MSS 口径。
 inline constexpr const char* kWaterSkinV2DebugGlsl = R"glsl(
 uniform int uWaveDebug;
 
@@ -1185,14 +1159,6 @@ void EmitDebugV2(WaterSurfaceV2 s, WaterShadeV2 o, int mode) {
     if (mode == 14) {
         // 太阳 lobe 的 a2（满量程 0.25 ⇒ α ≤ 0.5）。用来盯「lobe 该不该在这个距离张开」。
         float v = clamp(o.a2_debug / 0.25, 0.0, 1.0);
-        oAccum  = vec4(v, v, v, 1.0);
-        oReveal = 1.0;
-        oDepth  = 1.0;
-        return;
-    }
-    if (mode == 11) {
-        // 探针 LOD（全像素常量；上限随仰角 1.5→3.0）：0 = 不模糊，1 = LOD1.5，2 = LOD3.0
-        float v = o.env_lod_debug / 1.5;
         oAccum  = vec4(v, v, v, 1.0);
         oReveal = 1.0;
         oDepth  = 1.0;

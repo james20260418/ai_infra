@@ -115,12 +115,10 @@ uniform vec3  uSunToward;         // 指向太阳（气侧，单位）
 uniform vec3  uSunIrradiance;     // color × intensity（辐照度语义）
 uniform float uSunAngularRadius;  // 盘角半径（弧度，> 0）
 uniform float uSunFootprint;      // 像素足迹带宽开关（1 = 开；GPU 对拍测试置 0）
-// 方差系两个消费点的开关（**V1 / V2 共用**，Danis 2026-11-26 交互 A/B 用）：
+// 太阳 lobe 开关（**V1 / V2 共用**，Danis 2026-11-26 交互 A/B 用）：
 //   uSunLobeOn = 0 ⇒ 太阳 lobe 只剩盘角带宽（不叠加足迹 / 像素内法线方差）
-//   uEnvLodOn  = 0 ⇒ 探针 LOD 恒 0（不模糊）
-// 默认 1/1 ⇒ 与历史行为**逐字节相同**（V1 gold 门禁）。
+// 默认开 ⇒ 与历史行为**逐字节相同**（V1 gold 门禁）。
 uniform int   uSunLobeOn;
-uniform int   uEnvLodOn;
 
 const float kBackgroundDepth = 0.999999;
 
@@ -156,17 +154,15 @@ struct WaterSurface {
     float cos_i;          // |dot(rd, N)|
     float footprint_a2;   // 太阳像足迹带宽（① dFdx/dFdy）
     float normal_var_px;  // 像素内法线方差（③b，specular AA）
-    float var_p;          // 入射面投影的斜率方差（探针 LOD）
     float var_p_mean;     // 各向同性平均（F_eff 用）
 };
 
-// 着色输出（生产只用 C/α；调试读 fresnel_debug/env_lod_debug/refl_debug，水下恒 0）。
+// 着色输出（生产只用 C/α；调试读 fresnel_debug/refl_debug，水下恒 0）。
 // ⚠️ 放公共里：ShadeAbove / ShadeBelow 都产出它，EmitDebug 读它。
 struct WaterShade {
     vec3  C;               // 层色（P 点辐射度，未经相机段衰减）
     float alpha;           // 层遮挡率
     float fresnel_debug;   // 调试用（uWaveDebug=13）：水上=F，水下=0
-    float env_lod_debug;   // 调试用（uWaveDebug=11）：水上=env_lod，水下=0
     float a2_debug;        // 调试用（uWaveDebug=14）：水上=太阳 lobe 的 a2，水下=0
     vec3  refl_debug;      // 调试用（uWaveDebug=12）：水上=refl，水下=0
 };
@@ -219,13 +215,7 @@ void ResolveSurface(out WaterSurface s) {
     // ── ③d 法线场过滤：把「看不见的波」折算成粗糙度 ─────────────────────────
     float sxx, sxz, szz;
     WaveSlopeTensor(footprint, sxx, sxz, szz);
-    // 两个投影，各有各的消费者（2026-11-24 修：以前只有一个"视线投影"被三个消费者共用）：
-    //   · var_p_slope：入射面方向 —— 反射方向在该平面内摆动，所以探针模糊（env_lod）用它；
-    //   · var_p_mean：张量各向同性的平均 —— 反射率 R_eff 是对半球积分，不能用某一个方向的投影。
-    vec2 td = s.rd.xz;
-    float tdl = length(td);
-    td = (tdl > 1.0e-6) ? (td / tdl) : vec2(1.0, 0.0);
-    s.var_p = td.x * td.x * sxx + 2.0 * td.x * td.y * sxz + td.y * td.y * szz;
+    // 张量各向同性的平均 —— 反射率 R_eff 是对半球积分，不能用某一个方向的投影。
     s.var_p_mean = 0.5 * (sxx + szz);
 
     s.cos_i = abs(dot(s.rd, s.N));
@@ -330,16 +320,8 @@ void ShadeAbove(WaterSurface s, out WaterShade o) {
     } else {
         rdir = normalize(rdir);
     }
-    // ── 探针 LOD（拉糊）：把「像素足迹内**未解析**的斜率方差」折成模糊角 ──
-    // 两个来源相加（方差可加）：var_p（谱侧被截断的波 + 短波 MSS）+ normal_var_px（屏幕侧）。
-    // 镜面反射把斜率放大 2× ⇒ 需要的模糊角 ≈ 2σ；128² 探针的 texel 角 = (π/2)/128 · 2^lod。
-    // 上限随反射方向仰角放开：探针下半球是地色，地平线附近糊大了会把地色卷进来。
-    const float kEnvTexelAngle = 1.5707963268 / 128.0;   // 常量表达式（GLSL const 限制）
-    float refl_sigma = sqrt(max(s.var_p, 0.0) + max(s.normal_var_px, 0.0));
-    float env_lod_need = log2(max(2.0 * refl_sigma, 1.0e-6) / kEnvTexelAngle);
-    float env_lod_cap = mix(1.5, 3.0, smoothstep(0.05, 0.35, rdir.y));
-    float env_lod = (uEnvLodOn != 0) ? clamp(env_lod_need, 0.0, env_lod_cap) : 0.0;
-    vec3 refl = textureLod(uEnvCube, rdir, env_lod).rgb * uEnvScale;
+    // 单级探针（无 mip，2026-12-18）：只按反射方向采原始天球，不做方差→LOD 模糊。
+    vec3 refl = texture(uEnvCube, rdir).rgb * uEnvScale;
 
     // 环境反射 + 太阳的像。
     // ⚠️ 太阳项是**加法**：探针不含日月盘（kEnvProbe），SSR 也不负责它。
@@ -347,7 +329,6 @@ void ShadeAbove(WaterSurface s, out WaterShade o) {
     // 透射率 = (1−F)/n²（辐射度跨介质守恒）；WBO 的 α 是“背景衰减率”= 1 − T。
     o.alpha = 1.0 - (1.0 - F) / (uWaterIor * uWaterIor);
     o.fresnel_debug = F;
-    o.env_lod_debug = env_lod;
     o.refl_debug = refl;
 }
 )glsl";
@@ -391,7 +372,6 @@ void ShadeBelow(WaterSurface s, out WaterShade o) {
         o.alpha = 0.0;
     }
     o.fresnel_debug = 0.0;
-    o.env_lod_debug = 0.0;
     o.refl_debug = vec3(0.0);
 }
 )glsl";
@@ -446,14 +426,6 @@ void EmitDebug(WaterSurface s, WaterShade o, int mode) {
     }
     if (mode == 14) {
         float v = clamp(o.a2_debug / 0.25, 0.0, 1.0);
-        oAccum  = vec4(v, v, v, 1.0);
-        oReveal = 1.0;
-        oDepth  = 1.0;
-        return;
-    }
-    if (mode == 11) {
-        // 探针 LOD（调试）：0 = 原图，1 = LOD3。看"拉糊"到底有没有生效/生效在哪。
-        float v = o.env_lod_debug / 3.0;
         oAccum  = vec4(v, v, v, 1.0);
         oReveal = 1.0;
         oDepth  = 1.0;

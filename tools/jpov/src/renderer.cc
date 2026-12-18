@@ -795,8 +795,9 @@ void Renderer::EnsureSkyEnvCube(int size) {
         glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + face, 0, GL_RGBA16F,
                      size, size, 0, GL_RGBA, GL_FLOAT, nullptr);
     }
-    // mip 链：粗糙度→mip 级的「廉价预滤波」（见 src/env_specular.h）。
-    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    // 单级 cubemap（无 mip 链，2026-12-18）：所有消费者按原始方向精确采样。
+    // ⚠️ 采样依赖 GL_TEXTURE_CUBE_MAP_SEAMLESS（Renderer::Init 启用），否则面接缝可见。
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
@@ -1569,6 +1570,12 @@ void Renderer::Init(
 #endif
     ValidateShadowConfig(shadow_cfg);
     shadow_cfg_ = shadow_cfg;
+    // 立方体环境探针（sky_env_tex_）的采样必须启用**跨面无缝过滤**。
+    // 不开的话，cube map 面与面之间的双线性/mip 过滤只看本面，不跨到相邻面 ⇒
+    // 反射方向 R 恰好落在面边界上时出现一条硬接缝（2026-12-18 实测：地面
+    // roughness 0.9 的 env specular 在 R = (x,y,z) 满足 |y|≈|z| 的像素上出现
+    // 1px 3~4 灰阶的斜线；与 CSM 无关，曾被 known_issue §1.6 误记为 CSM acne）。
+    glEnable(GL_TEXTURE_CUBE_MAP_SEAMLESS);
     CompileShaders();
     fog_renderer_.Init(&shader_mgr_);
     fog_composite_.Init(&shader_mgr_, water::kWaterMediumGlsl);
@@ -2029,13 +2036,6 @@ void Renderer::Render(const RenderCommandList& cmds,
                     // 探针必须与主天空用**同一份**命令：下半球的水面语义在这里生效。
                     SkyRenderer::DrawSkyEnvCube(sky_cmd_for_draw, kSkyEnvCubeSize,
                                                 sky_env_tex_, sky_env_fbo_, shader_mgr_);
-                    // mip 链：MIN_FILTER 一直是 LINEAR_MIPMAP_LINEAR（注释也写着
-                    // 「粗糙度→mip 级的廉价预滤波」），但**从来没生成过 mip**
-                    // ⇒ 所有 LOD>0 的采样都在读未定义的层。
-                    // 水面波浪现在按「像素内法线方差」选 LOD（specular AA），必须真的有链。
-                    glBindTexture(GL_TEXTURE_CUBE_MAP, sky_env_tex_);
-                    glGenerateMipmap(GL_TEXTURE_CUBE_MAP);
-                    glBindTexture(GL_TEXTURE_CUBE_MAP, 0);
                 }
             }
 
@@ -2188,8 +2188,6 @@ void Renderer::Render(const RenderCommandList& cmds,
         // env_on 为真意味着本帧已在上面建过探针（同一份 sky_scale 条件）⇒ cube 非 0。
         CHECK(!env_on || sky_env_tex_ != 0u)
             << "env specular 已开启但没有天空 cubemap（建探针的条件与这里必须一致）";
-        const float env_max_lod = static_cast<float>(
-            std::log2(static_cast<double>(kSkyEnvCubeSize)));
         const unsigned int env_cube = env_on ? sky_env_tex_ : 0u;
         if (!cmds.object3d.empty() || !cmds.instanced_object.empty()) {
             const unsigned int progs[] = {
@@ -2199,14 +2197,14 @@ void Renderer::Render(const RenderCommandList& cmds,
                 DrawInstancedObjectProgCutout(), DrawInstancedObjectProgFullCutout(),
             };
             for (unsigned int prog : progs) {
-                UploadEnvSpecular(shader_mgr_, prog, env_cube, env_max_lod, env_scale, env_on);
+                UploadEnvSpecular(shader_mgr_, prog, env_cube, env_scale, env_on);
             }
         }
         if (!cmds.skinned_mesh.empty()) {
             UploadEnvSpecular(shader_mgr_, SkinnedMeshProg(),
-                              env_cube, env_max_lod, env_scale, env_on);
+                              env_cube, env_scale, env_on);
             UploadEnvSpecular(shader_mgr_, SkinnedMeshProgCutout(),
-                              env_cube, env_max_lod, env_scale, env_on);
+                              env_cube, env_scale, env_on);
         }
 
         // 拾取（color-ID）pass：仅在用户发起了 pick 查询时才跑。
@@ -2321,7 +2319,6 @@ void Renderer::Render(const RenderCommandList& cmds,
                 ssi.tan_half_fov_y = std::tan(0.5f * cmds.camera.fov * 3.14159265358979323846f / 180.0f);
                 ssi.aspect = static_cast<float>(fbo_3d_w) / static_cast<float>(fbo_3d_h);
                 ssi.env_cube_tex = env_cube;
-                ssi.env_max_lod = env_max_lod;
                 ssi.env_sky_scale = env_scale;
                 ssi.env_enabled = env_on;
                 ssi.cfg = *cmds.ssr;
