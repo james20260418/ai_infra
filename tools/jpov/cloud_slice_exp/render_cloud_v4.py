@@ -75,6 +75,14 @@ SHAPE_DETAIL_AMP = 0.15         # 3D 细碎形状（3D 而不是 2D 高度场：
 SHAPE_DETAIL_SCALE_M = 6000.0
 DENSITY_DETAIL_AMP = 0.15       # 3D 密度细调制（提供云内部明暗细节）
 
+# 远景云雾（无限远云海）：填满地平线，消除 48km 周期/60km cutoff 造成的云海硬边
+FAR_SEA_START_M = 30000.0
+FAR_SEA_MAX_DIST_M = 1200000.0
+FAR_SEA_STEPS = 24
+FAR_SEA_COVER = 0.55
+FAR_SEA_SIGMA = 0.32
+FAR_SEA_SUN_SCALE = 0.55
+
 
 def smoothstep(e0, e1, x):
     t = np.clip((x - e0) / (e1 - e0), 0.0, 1.0)
@@ -523,6 +531,73 @@ def sky_color(dx, dy, dz):
     return sky
 
 
+def apply_far_cloud_sea(bg, dx, dy, dz, vol, trans_grid, tup_grid, k):
+    """把「远景云雾」合成到 bg（天空+地面）上：对地平线附近 dy>0 的像素做粗步长积分，
+    t 从 FAR_SEA_START 到 FAR_SEA_MAX_DIST（无限远），密度由大周期 3D noise + 软垂直剖面
+    给出，不依赖 48km 周期气象图 → 均匀糊成一片的云海，与近云自然衔接。"""
+    above = dy > 1e-4
+    if not np.any(above):
+        return bg
+    t0 = np.where(above, (MAIN_BASE_M - 1.7) / np.maximum(dy, 1e-6), 0.0)
+    t1 = np.where(above, (MAIN_TOP_M - 1.7) / np.maximum(dy, 1e-6), 0.0)
+    t0f = np.maximum(t0, FAR_SEA_START_M)
+    t1f = np.minimum(t1, FAR_SEA_MAX_DIST_M)
+    ok = above & (t1f > t0f + 100.0)
+    idxs = np.nonzero(ok.ravel())[0]
+    if idxs.size == 0:
+        return bg
+    dxF = dx.ravel()[idxs]; dyF = dy.ravel()[idxs]; dzF = dz.ravel()[idxs]
+    t0F = t0f.ravel()[idxs].astype(np.float32); t1F = t1f.ravel()[idxs].astype(np.float32)
+    bg_flat = bg.reshape(-1, 3)
+    out_vals = np.empty((idxs.size, 3), np.float32)
+    chunk = 150000
+    for ci in range(0, idxs.size, chunk):
+        cj = min(ci + chunk, idxs.size)
+        t0c = t0F[ci:cj]; t1c = t1F[ci:cj]
+        dsc = (t1c - t0c) / FAR_SEA_STEPS
+        ax = dxF[ci:cj]; ay = dyF[ci:cj]; az = dzF[ci:cj]
+        acc = np.zeros((cj - ci, 3), np.float32)
+        T = np.ones(cj - ci, np.float32)
+        for i in range(FAR_SEA_STEPS):
+            t = t0c + (i + 0.5) * dsc
+            x = t * ax; y = 1.7 + t * ay; z = t * az
+            h = np.clip((y - MAIN_BASE_M) / (MAIN_TOP_M - MAIN_BASE_M), 0.0, 1.0)
+            P = smoothstep(0.0, 0.10, h) * (1.0 - smoothstep(0.50, 0.92, h))
+            nf1 = sample_vol(vol[..., 2], (x / 90000.0) % 1.0, (z / 90000.0) % 1.0, (y / 90000.0) % 1.0)
+            nf2 = sample_vol(vol[..., 3], (x / 30000.0) % 1.0, (z / 30000.0) % 1.0, (y / 30000.0) % 1.0)
+            nf = 0.65 * nf1 + 0.35 * nf2
+            cov = smoothstep(0.18, 0.82, nf)
+            Df = FAR_SEA_COVER * P * (0.25 + 0.75 * cov)
+            a = (1.0 - np.exp(-SIGMA_EXT * FAR_SEA_SIGMA * k * Df * dsc)) * np.clip(
+                (t - FAR_SEA_START_M) / 20000.0, 0.0, 1.0)
+            if not np.any(a > 1e-6):
+                continue
+            Tsun = sample_grid3(trans_grid, x, y, z)
+            if tup_grid is not None:
+                tupv = sample_grid3(tup_grid, x, y, z)
+            else:
+                tupv = np.ones_like(Tsun)
+            if k != 1.0:
+                Tsun = Tsun ** k; tupv = tupv ** k
+            cos_sun = np.clip(ax * SUN_DIR[0] + ay * SUN_DIR[1] + az * SUN_DIR[2], -1.0, 1.0)
+            ph0 = 0.7 * hg_phase(cos_sun, 0.70) + 0.3 * hg_phase(cos_sun, -0.25)
+            ph1 = 0.7 * hg_phase(cos_sun * 0.5, 0.70) + 0.3 * hg_phase(cos_sun * 0.5, -0.25)
+            ph2 = 0.7 * hg_phase(cos_sun * 0.25, 0.70) + 0.3 * hg_phase(cos_sun * 0.25, -0.25)
+            sun_L = SUN_COLOR[None, :] * (ph0 * Tsun + 0.35 * ph1 * np.sqrt(Tsun)
+                                          + 0.15 * ph2 * Tsun ** 0.25)[:, None]
+            ambc = SKY_AMB_HOR[None, :] * (1.0 - h)[:, None] + SKY_AMB_TOP[None, :] * h[:, None]
+            skyamb = ambc * (0.30 + 0.70 * tupv)[:, None] * SCENE["amb_gain"]
+            bounce = SCENE["bounce_color"][None, :] * ((1.0 - 0.6 * tupv) * SCENE["bounce_gain"])[:, None]
+            L = FAR_SEA_SUN_SCALE * sun_L + skyamb + bounce
+            haze = 1.0 - np.exp(-t / SCENE["haze_scale"])
+            L = L * (1.0 - haze[:, None]) + SKY_HORIZON[None, :] * haze[:, None]
+            acc += (T * a)[:, None] * L
+            T *= (1.0 - a)
+        out_vals[ci:cj] = acc + T[:, None] * bg_flat[idxs[ci:cj]]
+    bg_flat[idxs] = out_vals
+    return bg
+
+
 def render_view(w, h, yaw, pitch, hfov, dens_grid, trans_grid, grids, ss=1, steps=128,
                 time_s=0.0, vol=None, tup_grid=None, factors=None):
     """factors: 密度缩放列表（每个等价于把 SIGMA_EXT 乘 k）。默认 (1.0,)。多个时一次采样多路合成。"""
@@ -551,6 +626,11 @@ def render_view(w, h, yaw, pitch, hfov, dens_grid, trans_grid, grids, ss=1, step
     if not np.any(above):
         res = finish(out, w, h, ss)
         return res if NF == 1 else [res] * NF
+
+    bg_list = [out.copy() for _ in range(NF)]
+    if vol is not None:
+        for f, k in enumerate(factors):
+            bg_list[f] = apply_far_cloud_sea(bg_list[f], dx, dy, dz, vol, trans_grid, tup_grid, k)
 
     t0 = np.where(above, (MAIN_BASE_M - cam[1]) / np.maximum(dy, 1e-6), 0.0)
     t1 = np.where(above, (MAIN_TOP_M - cam[1]) / np.maximum(dy, 1e-6), 0.0)
@@ -590,7 +670,7 @@ def render_view(w, h, yaw, pitch, hfov, dens_grid, trans_grid, grids, ss=1, step
                         + MARCH_DETAIL_AMP_3 * (det3 - 0.40) * 4.0 * D * (1.0 - D)), 0.0, 1.0)
 
             Tsun = sample_grid3(trans_grid, x, y, z)
-            cos_sun = -(ax * SUN_DIR[0] + ay * SUN_DIR[1] + az * SUN_DIR[2])
+            cos_sun = (ax * SUN_DIR[0] + ay * SUN_DIR[1] + az * SUN_DIR[2])
             ph0 = 0.7 * hg_phase(cos_sun, 0.70) + 0.3 * hg_phase(cos_sun, -0.25)
             ph1 = 0.7 * hg_phase(cos_sun * 0.5, 0.70) + 0.3 * hg_phase(cos_sun * 0.5, -0.25)
             ph2 = 0.7 * hg_phase(cos_sun * 0.25, 0.70) + 0.3 * hg_phase(cos_sun * 0.25, -0.25)
@@ -625,14 +705,14 @@ def render_view(w, h, yaw, pitch, hfov, dens_grid, trans_grid, grids, ss=1, step
             accF[f][ci:cj] = acs[f]
             TF[f][ci:cj] = Tcs[f]
 
-    out_flat = out.reshape(-1, 3)
     results = []
     for f in range(NF):
         acc_flat = np.zeros((H * W, 3), np.float32)
         acc_flat[idxs] = accF[f]
         T_flat = np.ones(H * W, np.float32)
         T_flat[idxs] = TF[f]
-        o = acc_flat + T_flat[:, None] * out_flat
+        out_f_flat = bg_list[f].reshape(-1, 3)
+        o = acc_flat + T_flat[:, None] * out_f_flat
         results.append(finish(o.reshape(H, W, 3), w, h, ss))
     return results[0] if NF == 1 else results
 
