@@ -206,7 +206,7 @@ struct SsrParams {
 //   · Finalize() / 析构后失效（不要把纹理 id 存到下一帧去比）。
 struct SsrChainResult {
     // 全分辨率 RGBA32F。rgb = 命中辐亮度（纯辐亮度，未乘 Fresnel/AO），a = 覆盖率 A。
-    // A 已经包含：命中覆盖率（mip 链）+ 掠射/预算/贴边三种淡出 + 升采样的软权。
+    // A 已经包含：命中覆盖率（mip 链）+ 掠射/预算/贴边三种淡出（V1 还有升采样的软权；V3 全分辨率无升采样）。
     unsigned int reflection_tex = 0;
     // 全分辨率 R8UI：bit0 = 这个像素的答案来自**背面命中**（几何对、颜色借用正面色）。
     // 装置只报事实：用不用、压暗多少，由消费端决定。

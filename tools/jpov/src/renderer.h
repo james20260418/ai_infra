@@ -193,6 +193,7 @@ private:
     //   · 复用同一个实例能跑（结果在用完就消费），但那等于引入"必须先合成实心、再跑水皮"
     //     的隐式调用顺序 —— 谁把两段调换一下就会静默拿到别人的反射图。
     SsrChain water_ssr_chain_;
+    SsrV3Renderer water_ssr_v3_;   // 水皮 SSR 的 V3（纯 DDA）装置
 
     unsigned int fbo_hdr_ = 0, color_tex_hdr_ = 0, depth_tex_hdr_ = 0;
     unsigned int scene_depth_tex_hdr_ = 0;   // MRT #1（普通单采样 R32F 纹理）

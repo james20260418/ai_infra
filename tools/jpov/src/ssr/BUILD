@@ -211,6 +211,7 @@ cc_library(
         ":ssr_shader",
         "//tools/jpov/interface:render_command",
         "//tools/jpov/src:shader_manager",
+        "//tools/jpov/src/ssr_v3:ssr_v3_renderer",
         # 蒙皮属性 pass 复用主 pass 的 kSkinnedVs（不抄蒙皮代码）
         "//tools/jpov/src/skeleton:skeleton",
         "@glog_static//:glog",

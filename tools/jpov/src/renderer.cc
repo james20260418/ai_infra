@@ -671,6 +671,7 @@ Renderer::~Renderer() {
     water_skin_renderer_.Finalize();
     water_skin_v2_renderer_.Finalize();
     water_ssr_chain_.Finalize();
+    water_ssr_v3_.Finalize();
     particle_renderer_.Finalize();
     strip_renderer_.Finalize();
     smaa_renderer_.Finalize();
@@ -1582,6 +1583,7 @@ void Renderer::Init(
     ao_renderer_.Init(&shader_mgr_);
     ssr_opaque_reflection_.Init(&shader_mgr_);
     water_ssr_chain_.Init(&shader_mgr_);
+    water_ssr_v3_.Init(&shader_mgr_);
     CreateStreamVBO();
     font_renderer_.Init(font_entries, default_fonts);
     debug_overlay_renderer_.Init();
@@ -2556,6 +2558,10 @@ void Renderer::Render(const RenderCommandList& cmds,
                     // 水下镜面项 = mix(深海积分, SSR)。query 的法线钳位方向由
                     // query_tuning.underwater 区分（水上抬到地平线以上 / 水下压到水面以下）。
                     if (cmds.water->ssr.enabled) {
+                        CHECK(cmds.water->ssr.ssr_version == 1 ||
+                              cmds.water->ssr.ssr_version == 3)
+                            << "WaterCommand::ssr.ssr_version 只支持 1（V1 链）或 3（V3 纯 DDA），得到 "
+                            << cmds.water->ssr.ssr_version;
                         // 源法线：属性 pass 可能还没跑（实心 SSR 关，或本帧一个反射体都没有）。
                         if (!ssr_attr_ready) {
                             ssr_attr_ready = DrawSsrAttrPass(cmds, fbo_3d_w, fbo_3d_h,
@@ -2597,8 +2603,11 @@ void Renderer::Render(const RenderCommandList& cmds,
                             wqry.normal_tex = q.normal_tex;
                             wqry.rough_tex = q.rough_tex;
 
-                            const SsrChainResult& ref = water_ssr_chain_.Render(
-                                wsrc, wqry, BuildSsrParams(cmds.water->ssr, ssr_cam));
+                            const SsrParams wp = BuildSsrParams(cmds.water->ssr, ssr_cam);
+                            const SsrChainResult& ref =
+                                (cmds.water->ssr.ssr_version == 3)
+                                    ? water_ssr_v3_.Render(wsrc, wqry, wp)
+                                    : water_ssr_chain_.Render(wsrc, wqry, wp);
                             wsi.ssr_reflection_tex = ref.reflection_tex;
                             wsi.ssr_hit_dist_tex = ref.hit_dist_tex;
                             // 横向拉丝的依据 = query 的**法线**纹理（着色趟按样本算残差）。
