@@ -21,6 +21,7 @@
 // 3D 文本的像素/米 换算（PixelsPerMeterAt）：纯函数，选字形光栅化精度用。
 #include "tools/jpov/interface/text3d_util.h"
 #include "tools/jpov/src/gltf_loader.h"
+#include "tools/jpov/src/blue_noise.h"
 #include "tools/jpov/src/env_specular.h"
 #include "tools/jpov/src/lights_texture.h"
 #include "tools/jpov/src/fog/fog_renderer.h"
@@ -76,6 +77,9 @@ using jpov::Vec3f;
 // 为什么不再大：天空是极低频渐变，128² 已足够；再大只会多花 Preetham 的逐像素计算。
 // 为什么不再小：mip 链要能表达粗糙度上的模糊（128 → 8 级 mip）。
 constexpr int kSkyEnvCubeSize = 128;
+constexpr int kBlueNoiseSize = 128;   // 与 blue_noise.h 的 kBlueNoise128 一致
+static_assert(sizeof(jpov::kBlueNoise128) == kBlueNoiseSize * kBlueNoiseSize * sizeof(uint8_t),
+              "kBlueNoiseSize 必须与 kBlueNoise128 的边长一致");
 
 // 窗口坐标 → NDC 标准化设备坐标
 // 原点在窗口左上角，x→右，y→下
@@ -204,6 +208,11 @@ uniform int uVisualizeSceneDepth;
 // 这是调试色板的最终显示色，不能被曝光/ACES 改变色相。
 uniform sampler2D uOverlayTexture;
 uniform bool uOverlayEnabled;
+// 输出 dither（2026-12-18）：最终 8-bit 量化前按标准蓝噪声阈值量化（128×128 平铺，R8
+// texelFetch），消除平滑渐变的等色带。由 RenderCommandList::dither 控制（默认关）；
+// uDitherEnabled=0 时逐字节等于旧行为。
+uniform bool uDitherEnabled;
+uniform sampler2D uBlueNoise;
 uniform float uCameraNear;   // 深度可视化用：相机近平面（米）
 uniform float uCameraFar;    // 深度可视化用：相机远平面（米）
 
@@ -278,6 +287,13 @@ void main() {
     if (uOverlayEnabled) {
         vec4 ov = texture(uOverlayTexture, vTexCoord);
         tuned = mix(tuned, ov.rgb, ov.a);
+    }
+    if (uDitherEnabled) {
+        ivec2 tsz = textureSize(uBlueNoise, 0);
+        ivec2 bp = ivec2(int(gl_FragCoord.x) % tsz.x, int(gl_FragCoord.y) % tsz.y);
+        float bn = texelFetch(uBlueNoise, bp, 0).r;
+        // 标准蓝噪声量化：ceil(v*255 - noise)/255（Ulichney / Moments in Graphics）。
+        tuned = ceil(tuned * 255.0 - bn) / 255.0;
     }
     FragColor = vec4(clamp(tuned, 0.0, 1.0), 1.0);
 }
@@ -664,6 +680,7 @@ Renderer::~Renderer() {
     DestroyHighlightFBO();
     DestroyBloomChain();
     DestroySkyEnvCube();
+    if (blue_noise_tex_) { glDeleteTextures(1, &blue_noise_tex_); blue_noise_tex_ = 0; }
     fog_renderer_.Finalize();
     fog_composite_.Finalize();
     water_refraction_warp_mask_.Finalize();
@@ -1576,6 +1593,18 @@ void Renderer::Init(
     // roughness 0.9 的 env specular 在 R = (x,y,z) 满足 |y|≈|z| 的像素上出现
     // 1px 3~4 灰阶的斜线；与 CSM 无关，曾被 known_issue §1.6 误记为 CSM acne）。
     glEnable(GL_TEXTURE_CUBE_MAP_SEAMLESS);
+    // 输出 dither 蓝噪声纹理（128×128 R8；固定数据，不随帧更新）。
+    if (blue_noise_tex_ == 0) {
+        glGenTextures(1, &blue_noise_tex_);
+        glBindTexture(GL_TEXTURE_2D, blue_noise_tex_);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, kBlueNoiseSize, kBlueNoiseSize, 0,
+                     GL_RED, GL_UNSIGNED_BYTE, &kBlueNoise128[0][0]);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+        glBindTexture(GL_TEXTURE_2D, 0);
+    }
     CompileShaders();
     fog_renderer_.Init(&shader_mgr_);
     fog_composite_.Init(&shader_mgr_, water::kWaterMediumGlsl);
@@ -2815,6 +2844,10 @@ void Renderer::Render(const RenderCommandList& cmds,
             glUniform1i(shader_mgr_.GetUniform(prog, "uOverlayTexture"), 2);
             glUniform1i(shader_mgr_.GetUniform(prog, "uOverlayEnabled"),
                         ssr_hint_debug_tex != 0u ? 1 : 0);
+            // 蓝噪声 dither 纹理（128×128 R8，unit 3；按像素 texelFetch）。
+            glActiveTexture(GL_TEXTURE3);
+            glBindTexture(GL_TEXTURE_2D, blue_noise_tex_);
+            glUniform1i(shader_mgr_.GetUniform(prog, "uBlueNoise"), 3);
             glActiveTexture(GL_TEXTURE0);
             // 输出 sRGB 编码开关：默认开（true），false 时直写线性值供对比。
             glUniform1i(shader_mgr_.GetUniform(prog, "uSrgbEncode"),
@@ -2824,6 +2857,8 @@ void Renderer::Render(const RenderCommandList& cmds,
                         cmds.final_contrast);
             glUniform1f(shader_mgr_.GetUniform(prog, "uFinalBrightness"),
                         cmds.final_brightness);
+            glUniform1i(shader_mgr_.GetUniform(prog, "uDitherEnabled"),
+                        cmds.dither ? 1 : 0);
             // 曝光：默认 1.0（EV=0，无曝光，零回归）。
             glUniform1f(shader_mgr_.GetUniform(prog, "uExposure"),
                         cmds.exposure);
@@ -2852,6 +2887,8 @@ void Renderer::Render(const RenderCommandList& cmds,
             // 全屏三角形（无 VAO/VBO，用 gl_VertexID）
             glDrawArrays(GL_TRIANGLES, 0, 3);
             glUseProgram(0);
+            glActiveTexture(GL_TEXTURE3);
+            glBindTexture(GL_TEXTURE_2D, 0);
             glActiveTexture(GL_TEXTURE1);
             glBindTexture(GL_TEXTURE_2D, 0);
             glActiveTexture(GL_TEXTURE0);

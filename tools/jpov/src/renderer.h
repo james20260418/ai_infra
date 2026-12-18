@@ -358,6 +358,7 @@ private:
 
     // 环境镜面的天空 cubemap（RGBA16F + mip 链）+ 只挂一个颜色附件的逐面 FBO。
     // 生命周期：首次用到时建（EnsureSkyEnvCube），Finalize 时销毁；不随窗口尺寸重建。
+    unsigned int blue_noise_tex_ = 0;   // 128×128 R8 蓝噪声（tonemap dither）
     unsigned int sky_env_tex_ = 0, sky_env_fbo_ = 0;
     int sky_env_size_ = 0;
     // 上采样累加后，最终辉光所在的 acc 纹理（L0 分辨率），供 composite 采样。
