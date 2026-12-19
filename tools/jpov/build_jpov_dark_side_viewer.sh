@@ -85,3 +85,6 @@ echo "       $OUTPUT_DIR/jpov_dark_side_viewer --bench-ao <out_dir>"
 echo ""
 echo "   面板：AO 开/关 + 同面双边降噪开关 + 半分辨率开关。"
 echo "   视角：右键 drag 转动、滚轮 zoom、方向键 5° 步进。"
+
+# ---- JPOV 签名（身份参数：JPOV_SIGNING_IDENTITY / --identity，默认 jpov）----
+"$PROJECT_DIR/tools/jpov/signing/sign_jpov.py" --identity "${JPOV_SIGNING_IDENTITY:-jpov}" "$OUTPUT_DIR"

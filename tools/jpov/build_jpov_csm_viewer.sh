@@ -84,3 +84,6 @@ echo "   交互窗口（需 DISPLAY/WSLg）："
 echo "       $OUTPUT_DIR/jpov_csm_viewer"
 echo "   headless 拍摄："
 echo "       $OUTPUT_DIR/jpov_csm_viewer --capture <out_dir>"
+
+# ---- JPOV 签名（身份参数：JPOV_SIGNING_IDENTITY / --identity，默认 jpov）----
+"$PROJECT_DIR/tools/jpov/signing/sign_jpov.py" --identity "${JPOV_SIGNING_IDENTITY:-jpov}" "$OUTPUT_DIR"
