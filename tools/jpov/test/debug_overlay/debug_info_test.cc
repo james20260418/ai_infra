@@ -227,6 +227,7 @@ TEST(DebugInfo, EveryLineFitsWidthContractEvenInWorstCase) {
     info.height = 4294967295.0f;
     info.frame_count = 9223372036854775807LL;
     info.fps = 9999.9f;
+    info.log_warning = std::string(500, 'W');
 
     const std::string s = info.DebugString();
     std::size_t line_len = 0;
@@ -242,6 +243,21 @@ TEST(DebugInfo, EveryLineFitsWidthContractEvenInWorstCase) {
             << "第 " << line_no << " 行超过 kMaxLineChars（= 500px 预算）：\n" << s;
     }
     EXPECT_TRUE(IsRenderableAscii(s)) << s;
+}
+
+// 日志写不了时（exe 目录不可写 / 只能走 stderr），F3 HUD 必须直接报警。
+// 告警文本可能带中文路径（Windows 用户名）：必须清洗成 ASCII，否则点阵字体
+// 画不出来、还可能撑破 500px 版面契约。
+TEST(DebugInfo, LogWarningAppearsAndStaysAscii) {
+    jpov::DebugInfo info;
+    EXPECT_EQ(info.DebugString().find("LOG!"), std::string::npos)
+        << "正常（无告警）时不该出现 LOG! 行";
+
+    info.log_warning = "log path not writable: C:\\Users\\中文\\jpov_debug.log; using C:\\Temp\\jpov_debug.log";
+    const std::string s = info.DebugString();
+    EXPECT_NE(s.find("LOG! log path not writable"), std::string::npos) << s;
+    EXPECT_TRUE(IsRenderableAscii(s)) << "告警行必须清洗成可打印 ASCII：\n" << s;
+    EXPECT_EQ(s.find("中文"), std::string::npos) << "非 ASCII 应被替换：\n" << s;
 }
 
 TEST(DebugInfo, EmptyGlStringsUsePlaceholder) {

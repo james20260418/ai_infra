@@ -6,6 +6,7 @@
 #include "tools/jpov/src/font_manager.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -72,6 +73,8 @@ FontManager& FontManager::operator=(FontManager&& other) noexcept {
 // ==================== 工厂方法 ====================
 
 std::optional<FontManager> FontManager::Create(const FontManagerConfig& config) {
+    const std::chrono::steady_clock::time_point create_t0 =
+        std::chrono::steady_clock::now();
     FontManager mgr;
     mgr.font_name_ = config.font_name;
     mgr.font_path_ = config.font_path;
@@ -85,7 +88,12 @@ std::optional<FontManager> FontManager::Create(const FontManagerConfig& config) 
     mgr.PrerasterCharset();
 
     LOG(INFO) << "FontManager[" << mgr.font_name_
-              << "]: loaded, 3-level atlas " << kAtlasDim << "x" << kAtlasDim;
+              << "]: loaded, 3-level atlas " << kAtlasDim << "x" << kAtlasDim
+              << " ("
+              << std::chrono::duration<double, std::milli>(
+                     std::chrono::steady_clock::now() - create_t0)
+                     .count()
+              << " ms)";
     return mgr;
 }
 

@@ -7,6 +7,7 @@
 #include "tools/jpov/src/ssr/ssr_params.h"   // SsrConfig → SsrParams（唯一一份映射）
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -1587,6 +1588,21 @@ void Renderer::Init(
 #endif
     ValidateShadowConfig(shadow_cfg);
     shadow_cfg_ = shadow_cfg;
+
+    // 启动耗时打点（与 JPOV::Init 的 [init] 同一格式）：编译 shader 与字体
+    // 图集是启动大头，出问题时日志会直接指出具体卡在哪一步。
+    const std::chrono::steady_clock::time_point init_t0 =
+        std::chrono::steady_clock::now();
+    std::chrono::steady_clock::time_point step_start = init_t0;
+    auto log_init_step = [&](const char* name) {
+        const std::chrono::steady_clock::time_point now =
+            std::chrono::steady_clock::now();
+        LOG(INFO) << "[init] Renderer::" << name << ": "
+                  << std::chrono::duration<double, std::milli>(now - step_start).count()
+                  << " ms";
+        step_start = now;
+    };
+
     // 立方体环境探针（sky_env_tex_）的采样必须启用**跨面无缝过滤**。
     // 不开的话，cube map 面与面之间的双线性/mip 过滤只看本面，不跨到相邻面 ⇒
     // 反射方向 R 恰好落在面边界上时出现一条硬接缝（2026-12-18 实测：地面
@@ -1606,27 +1622,51 @@ void Renderer::Init(
         glBindTexture(GL_TEXTURE_2D, 0);
     }
     CompileShaders();
+    log_init_step("CompileShaders");
     fog_renderer_.Init(&shader_mgr_);
+    log_init_step("fog_renderer");
     fog_composite_.Init(&shader_mgr_, water::kWaterMediumGlsl);
+    log_init_step("fog_composite");
     water_refraction_warp_mask_.Init(&shader_mgr_);
+    log_init_step("water_refraction_warp_mask");
     water_refraction_warp_.Init(&shader_mgr_);
+    log_init_step("water_refraction_warp");
     water_skin_renderer_.Init(&shader_mgr_);
+    log_init_step("water_skin_renderer");
     water_skin_v2_renderer_.Init(&shader_mgr_);
+    log_init_step("water_skin_v2_renderer");
     particle_renderer_.Init(&shader_mgr_);
+    log_init_step("particle_renderer");
     strip_renderer_.Init(&shader_mgr_);
+    log_init_step("strip_renderer");
     smaa_renderer_.Init(&shader_mgr_);
+    log_init_step("smaa_renderer");
     outlier_lut_renderer_.Init(&shader_mgr_);
+    log_init_step("outlier_lut_renderer");
     ao_renderer_.Init(&shader_mgr_);
+    log_init_step("ao_renderer");
     ssr_opaque_reflection_.Init(&shader_mgr_);
+    log_init_step("ssr_opaque_reflection");
     water_ssr_chain_.Init(&shader_mgr_);
+    log_init_step("water_ssr_chain");
     water_ssr_v3_.Init(&shader_mgr_);
+    log_init_step("water_ssr_v3");
     CreateStreamVBO();
+    log_init_step("CreateStreamVBO");
     font_renderer_.Init(font_entries, default_fonts);
+    log_init_step("font_renderer");
     debug_overlay_renderer_.Init();
+    log_init_step("debug_overlay_renderer");
     // per-pass 耗时统计的 GPU query 池（每 pass 3 槽，读回落后写 2 帧）
     for (GpuTimerPool& pool : gpu_timer_) {
         glGenQueries(3, pool.query);
     }
+    log_init_step("gpu_timer_pool");
+    LOG(INFO) << "[init] Renderer::total: "
+              << std::chrono::duration<double, std::milli>(
+                     std::chrono::steady_clock::now() - init_t0)
+                     .count()
+              << " ms";
 }
 
 void Renderer::DrawDebugOverlay(std::string_view text, int glyph_scale) {
@@ -4476,6 +4516,8 @@ uint32_t LoadGltfOcclusion(TextureManager& tex_mgr, const GltfTextureRef& ref,
 
 GltfObject Renderer::LoadGltf(const std::string& path,
                               const GltfLoadOptions& options) {
+    const std::chrono::steady_clock::time_point load_t0 =
+        std::chrono::steady_clock::now();
     GltfObject obj;
 
     // 路径解析：允许相对路径（分发态 = exe 旁 resources）。查找顺序 exe 旁 → cwd
@@ -4621,7 +4663,11 @@ GltfObject Renderer::LoadGltf(const std::string& path,
     }
 
     LOG(INFO) << "Renderer::LoadGltf: " << resolved_path << " → "
-              << obj.primitives.size() << " primitives";
+              << obj.primitives.size() << " primitives ("
+              << std::chrono::duration<double, std::milli>(
+                     std::chrono::steady_clock::now() - load_t0)
+                     .count()
+              << " ms)";
     return obj;
 }
 

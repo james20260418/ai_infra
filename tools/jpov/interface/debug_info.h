@@ -60,6 +60,12 @@ struct DebugInfo {
     // 只在 debug_overlay 打开时才有意义，但数据每帧都更新（成本可忽略）。
     FrameTiming timing;
 
+    // 日志落盘的异常告警（空 = 正常）。JPOV::Init() 填：
+    //   exe 目录不可写 → 日志落到临时目录（写明实际路径）
+    //   完全写不了     → 只能是 stderr（Windows 双击场景等于没有日志）
+    // 非空时 DebugString() 会在第一行后画一条 "LOG! ..." —— F3 界面上直接可见。
+    std::string log_warning;
+
     // 转成可直接绘制/打印的多行 ASCII 文本（行间用 '\n'，结尾不带换行）。
     //
     // 格式（示例）：

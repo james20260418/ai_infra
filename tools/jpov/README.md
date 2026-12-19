@@ -102,6 +102,10 @@ GL: hardware | renderer=NVIDIA GeForce RTX … | vendor=NVIDIA Corporation | …
 - 截断写 + `stderr` 无缓冲：`LOG(FATAL)` / 崩溃前的最后一行也一定在盘上。
 - 写不了（例如跑在 `\\wsl$` 共享上）→ Windows 退 `%TEMP%\jpov_debug.log`，
   Linux 退 `/tmp/jpov_debug.<uid>.log`；日志第一行会打印真实路径。
+  同时 **F3 调试 HUD 顶部会出现 `LOG! ...` 告警**（纯 ASCII，写明原路径/实际路径；
+  完全写不了时写 `cannot open log file`）——Windows 双击没有控制台，不能只靠 stderr。
+- 启动耗时：`JPOV::Init` / `Renderer::Init` 各阶段以及每个 shader 编译、字体加载、
+  `LoadGltf` 都在日志里打 `[init] ...: N ms`（grep `[init]` 一眼看出启动大头）。
 - Windows 另外装了 `SetUnhandledExceptionFilter`：访问违例这类崩溃会写异常码 / RIP /
   exe 内 rva / 栈扫描结果（没有符号表时定位调用点的唯一办法）。
 
