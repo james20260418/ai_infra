@@ -79,6 +79,19 @@ std::vector<std::string> WrapLine(const std::string& line, int max_chars) {
     return out;
 }
 
+// HUD 只能用内置 8x8 点阵字体（可打印 ASCII）。日志告警里可能带中文路径
+// （Windows 用户名）或控制字符：一律替换成 '?'，不能让它把版面/契约撑坏。
+std::string AsciiSafe(const std::string& text) {
+    std::string out = text;
+    for (char& ch : out) {
+        const unsigned char c = static_cast<unsigned char>(ch);
+        if (c < 32 || c > 126) {
+            ch = '?';
+        }
+    }
+    return out;
+}
+
 }  // namespace
 std::string DebugInfo::DebugString() const {
     char buf[512];
@@ -89,6 +102,11 @@ std::string DebugInfo::DebugString() const {
     std::snprintf(buf, sizeof(buf), "[JPOV] %.0fx%.0f frame %lld fps %.1f", width,
                   height, static_cast<long long>(frame_count), fps);
     lines.emplace_back(buf);
+
+    // ---- 日志落盘告警（只在写不了日志时出现，放最前面以免被后面的表淹没）----
+    if (!log_warning.empty()) {
+        lines.emplace_back("LOG! " + AsciiSafe(log_warning));
+    }
 
     // ---- 硬件（GpuInfo）：一个字段一行 ----
     // 一个字段一行（而不是 "vendor X | GL Y" 这种合并行）：字段之间不再互相挤占

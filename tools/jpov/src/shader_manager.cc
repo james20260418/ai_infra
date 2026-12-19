@@ -8,6 +8,8 @@
 
 #include "tools/jpov/src/shader_manager.h"
 
+#include <chrono>
+
 // GL 头文件必须最先 include（在 MinGW #define 宏替换之前），
 // 否则 GL 常量（GL_VERTEX_SHADER 等）在 MinGW 路径下不可见。
 // 顺序：GL 常量声明 → 再 #define 函数名映射
@@ -161,6 +163,8 @@ unsigned int ShaderManager::GetOrCreate(const std::string& name,
     CHECK(source.vertex != nullptr) << "ShaderManager: null vertex source, name=" << name;
     CHECK(source.fragment != nullptr) << "ShaderManager: null fragment source, name=" << name;
 
+    const std::chrono::steady_clock::time_point compile_t0 =
+        std::chrono::steady_clock::now();
     const std::string vs_src = InjectDefines(source.vertex, source.defines);
     const std::string fs_src = InjectDefines(source.fragment, source.defines);
     // 编译前先打一行：「最后一条日志停在哪个 program」是崩溃定位最快的线索
@@ -177,7 +181,11 @@ unsigned int ShaderManager::GetOrCreate(const std::string& name,
     programs_[name] = entry;
 
     LOG(INFO) << "ShaderManager: compiled program " << name
-              << " → " << prog;
+              << " → " << prog << " ("
+              << std::chrono::duration<double, std::milli>(
+                     std::chrono::steady_clock::now() - compile_t0)
+                     .count()
+              << " ms)";
     return prog;
 }
 

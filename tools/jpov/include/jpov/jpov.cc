@@ -442,14 +442,22 @@ void ArchivePreviousLogIfCrashed(const std::string& path) {
     PruneCrashArchives(path);
 }
 
-// 打开日志并接管 stderr。返回实际路径（失败返回空串）。
-std::string OpenDebugLog(const char* requested, size_t max_bytes) {
+// OpenDebugLog 的结果：实际路径（空 = 没落盘）+ 给 HUD 看的告警（空 = 正常）。
+// 告警必须是纯 ASCII：DebugInfo 用内置 8x8 点阵字体绘制，非 ASCII 会被清洗成 '?'。
+struct DebugLogOpenResult {
+    std::string path;
+    std::string warning;
+};
+
+// 打开日志并接管 stderr。
+DebugLogOpenResult OpenDebugLog(const char* requested, size_t max_bytes) {
     // 一个进程只支持一份日志；重复 Init 时先把上一份收掉（避免 fd/偏移错乱）。
     if (g_log_stream != nullptr) {
         RestoreStderrAndClose();
     }
     std::string path = (requested != nullptr) ? ResolveLogPath(requested)
                                               : DefaultDebugLogPath();
+    const std::string requested_path = path;
     ArchivePreviousLogIfCrashed(path);
     FILE* file = OpenSecureLogFile(path);
     bool fell_back = false;
@@ -476,7 +484,9 @@ std::string OpenDebugLog(const char* requested, size_t max_bytes) {
     }
     if (file == nullptr) {
         LOG(WARNING) << "debug 日志文件打开失败（保持只写 stderr）";
-        return std::string();
+        DebugLogOpenResult result;
+        result.warning = "cannot open log file (stderr only); tried " + requested_path;
+        return result;
     }
     // 「崩溃了但找不到 log」最常见的原因就是这里悄悄换了路径：exe 所在目录
     // 不可写（CI 产物解包、只读挂载、网络盘）⇒ 日志落到了临时目录。把实际
@@ -491,7 +501,9 @@ std::string OpenDebugLog(const char* requested, size_t max_bytes) {
     if (g_saved_stderr_fd < 0) {
         std::fclose(file);
         LOG(WARNING) << "debug 日志：保存 stderr 失败（保持只写 stderr）";
-        return std::string();
+        DebugLogOpenResult result;
+        result.warning = "cannot redirect stderr to log file (stderr only); tried " + path;
+        return result;
     }
     _dup2(_fileno(file), _fileno(stderr));
 #else
@@ -499,7 +511,9 @@ std::string OpenDebugLog(const char* requested, size_t max_bytes) {
     if (g_saved_stderr_fd < 0) {
         std::fclose(file);
         LOG(WARNING) << "debug 日志：保存 stderr 失败（保持只写 stderr）";
-        return std::string();
+        DebugLogOpenResult result;
+        result.warning = "cannot redirect stderr to log file (stderr only); tried " + path;
+        return result;
     }
     dup2(fileno(file), fileno(stderr));
 #endif
@@ -512,7 +526,12 @@ std::string OpenDebugLog(const char* requested, size_t max_bytes) {
     LOG(INFO) << "debug 日志: " << path;
     LOG(INFO) << "debug log: " << path
               << (max_bytes == 0 ? "（不限制大小）" : "（超限自动截断）");
-    return path;
+    DebugLogOpenResult result;
+    result.path = path;
+    if (fell_back) {
+        result.warning = "log path not writable: " + requested_path + "; using " + path;
+    }
+    return result;
 }
 
 // 每帧检查一次：超过上限就截断并写一行 marker。
@@ -683,6 +702,20 @@ void JPOV::Init() {
     jpov::internal::InitLogging();
     CHECK(!initialized_) << "JPOV already initialized. Call Finalize() first.";
 
+    // 启动耗时打点：启动慢时日志会直接指出是哪个 Init 阶段（以及哪个 shader /
+    // 字体 / 模型）在等，不需要靠猜或外部 profiler。异常退出也不会丢（stderr 无缓冲）。
+    const std::chrono::steady_clock::time_point init_t0 =
+        std::chrono::steady_clock::now();
+    std::chrono::steady_clock::time_point step_t0 = init_t0;
+    auto log_init_step = [&](const char* name) {
+        const std::chrono::steady_clock::time_point now =
+            std::chrono::steady_clock::now();
+        LOG(INFO) << "[init] " << name << ": "
+                  << std::chrono::duration<double, std::milli>(now - step_t0).count()
+                  << " ms";
+        step_t0 = now;
+    };
+
     // 日志落盘必须排在所有 LOG 之前：Windows 双击运行时没有可看的控制台，
     // 崩溃（LOG(FATAL)/CHECK）时控制台窗口会立刻关闭，后面这些行就是唯一线索。
     //
@@ -694,6 +727,8 @@ void JPOV::Init() {
             ? (config_.log_file[0] != '\0')
             : (config_.debug_log &&
                (!config_.headless || config_.debug_log_in_headless));
+    // 每次 Init 重置：上一次运行的告警不能残留到新的窗口。
+    debug_.log_warning.clear();
     if (want_file_log) {
         size_t max_bytes = config_.debug_log_max_bytes;
         // 调试/测试用：临时压小上限，验证"超限截断"这条通路。
@@ -704,8 +739,11 @@ void JPOV::Init() {
                 max_bytes = static_cast<size_t>(v);
             }
         }
-        debug_log_path_ = OpenDebugLog(config_.log_file, max_bytes);
+        const DebugLogOpenResult log_result = OpenDebugLog(config_.log_file, max_bytes);
+        debug_log_path_ = log_result.path;
+        debug_.log_warning = log_result.warning;
     }
+    log_init_step("debug_log");
 #if defined(_WIN32)
     // 紧挨着装：Init 内部也可能崩（GL context / 着色器 / 字体）。
     SetUnhandledExceptionFilter(JpovUnhandledExceptionFilter);
@@ -761,6 +799,7 @@ void JPOV::Init() {
         LOG(FATAL) << "glfwInit() failed — headless mode not supported on Windows without DISPLAY";
 #endif
     }
+    log_init_step("glfwInit");
 
     int win_w = config_.width;
     int win_h = config_.height;
@@ -786,6 +825,7 @@ void JPOV::Init() {
             config_.min_height > 0 ? config_.min_height : GLFW_DONT_CARE,
             GLFW_DONT_CARE, GLFW_DONT_CARE);
     }
+    log_init_step("glfwCreateWindow");
 
     glfwMakeContextCurrent(window_);
 
@@ -841,6 +881,7 @@ void JPOV::Init() {
         rounded = std::min(rounded, jpov::DebugOverlayRenderer::kGlyphScaleMax);
         debug_overlay_scale_ = rounded;
     }
+    log_init_step("context+setup");
 
     // 先采一次 GPU/驱动信息（**必须在 Renderer::Init 之前**）：
     // Renderer::Init 里的 CHECK（例如雾合成趟要求 ≥18 个片元纹理单元）一旦失败，
@@ -853,9 +894,11 @@ void JPOV::Init() {
               << " | version=" << debug_.gpu.version
               << " | max_fs_tex_units=" << debug_.gpu.max_texture_image_units
               << " (雾合成趟需要 18)";
+    log_init_step("QueryGpuInfo");
 
     renderer_ = std::make_unique<jpov::Renderer>();
     renderer_->Init(font_tuples, kDefaultFonts, config_.shadow);
+    log_init_step("Renderer::Init");
 
     // 偏好核对：用 glGetString 的真话判定；不满足只告警（“偏好”不是“要求”）。
     ReportRenderPreference(config_.render_preference, debug_.gpu);
@@ -864,6 +907,7 @@ void JPOV::Init() {
     if (!config_.headless) {
         DrawSplashFrame(win_w, win_h);
     }
+    log_init_step("DrawSplashFrame");
 
     // 授时从零开始：重新 Init 后 GetJPOVTime() 不应残留上一次运行的 elapsed。
     frame_clock_.Reset();
@@ -878,6 +922,11 @@ void JPOV::Init() {
               << " | version=" << (debug_.gpu.version.empty() ? "?" : debug_.gpu.version)
               << " | max_vertex_attribs=" << debug_.gpu.max_vertex_attribs
               << " | preference=" << jpov::RenderPreferenceName(config_.render_preference);
+    const std::chrono::steady_clock::time_point init_end =
+        std::chrono::steady_clock::now();
+    LOG(INFO) << "[init] total: "
+              << std::chrono::duration<double, std::milli>(init_end - init_t0).count()
+              << " ms";
 }
 
 void JPOV::Finalize() {
