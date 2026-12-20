@@ -110,3 +110,21 @@ certutil -delstore TrustedPublisher <证书 SHA1 指纹>
 
 会换掉证书和密钥：所有装过 setup 的机器都要重跑新 `setup_jpov.exe`，
 否则新签的 exe 在那些机器上又会变回未知发布者。
+
+## 发行分发与 SmartScreen / EV 调查结论（2026-12-20）
+
+- **两种拦截不是一回事**：
+  - `打开文件 - 安全警告`（"我们无法确认是谁创建了此文件"）：因为 exe 所在**路径本身是网络共享**
+    （如 `\\wsl.localhost\...`），Windows 按不受信任网络位置提示；与签名、MOTW 都无关。
+    把文件复制到本机磁盘再运行即可消失（签名只会让弹窗里多显示发布者，不会消除它）。
+  - SmartScreen 蓝框（"Windows 已保护你的电脑"）：由 **MOTW（Zone.Identifier）** 触发。
+    浏览器下载、从网络共享复制会给文件打 MOTW；没有 MOTW 的 exe 通常不触发 SmartScreen。
+- 自签名 + `setup_jpov.exe` 只解决「未知发布者」，**不能**消除 SmartScreen 蓝框（自签名证书没有公共 CA 信誉）。
+- **免 MOTW 的分发路径**：
+  - Steam 客户端下载/启动：Steam 不写 MOTW，运行 exe 一般不会触发 SmartScreen。
+  - 官网发安装包：installer 自身带 MOTW，首次运行可能弹一次 SmartScreen（可接受）；
+    由 installer 正常写出的游戏 exe 不带 MOTW，安装完成后双击启动不再有这个弹窗。
+    注意用正常安装器写新文件（NSIS/Inno/MSI），不要原样解压带标记的 zip 拷贝。
+- **EV 证书**：公共 CA 的 EV 代码签名证书可免首版 SmartScreen 拦截，但需企业主体验证、
+  USB token / 云 HSM，约 ¥2000–6000/年，对 JPOV 当前阶段**贵，不合适**，不采用。
+- **结论**：不买 EV；Steam 直接分发，官网用 installer 包装；保留自签名用于防篡改与发布者显示。
