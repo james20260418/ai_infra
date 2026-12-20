@@ -745,7 +745,7 @@ struct EnvSpecular {
 //   ① 属性 pass：把**所有**不透明物体再画一遍（不写深度），输出
 //        rgb = 视空间法线、a = 掩码（1 反射体 / 0.5 有法线非反射体 / 0 无数据）。
 //        遮挡物的法线也要，因为射线会撞到它们；镂空材质走带 discard 的变体。
-//   ② 降采样（SsrDownsample）：N×N 组里取**窗口深度最小**的 texel，color/depth/normal
+//   ② 降采样（SsrDownsample）：N×N 组里取**窗口深度最大**（reversed-Z：最大 = 最近）的 texel，color/depth/normal
 //        三张图必须同源 ⇒ SSR 分辨率的三张输入。
 //   ③ 反射求交（SsrRenderer）：每个镜面像素沿反射方向在**屏幕空间**逐格 DDA 前进，
 //        命中判据 = 射线段的深度区间与该格柱体 [z, z+T] 相交（T = 厚度，补偿"深度缓冲

@@ -5,11 +5,11 @@
 // 2026-11-27：同一套选点规则要服务**两种**输入（见 ssr_chain.h 的 Source/Query 之分）：
 //   kSource —— 被反射的世界：color + depth(window) + normal  →  color + w + normal
 //   kQuery  —— 谁在问（反射面自己）：depth(window) + normal + rough →  w + normal + rough
-// 两者的**选点规则完全一样**（同一个 N×N 方块里挑窗口深度最小的 texel，各图同源），
+// 两者的**选点规则完全一样**（同一个 N×N 方块里挑窗口深度最大的 texel，各图同源），
 // 所以只写一份着色器、用 `SSR_DOWNSAMPLE_QUERY` 宏切输出布局。
 //
 // 选点规则（**同一 kind 内的几张图必须取自同一个 texel**）：
-//   在 scale×scale 的方块里挑**窗口深度最小**（= 离相机最近）的那一个全分辨率 texel，
+//   在 scale×scale 的方块里挑**窗口深度最大**（reversed-Z：最大 = 离相机最近）的那一个全分辨率 texel，
 //   颜色 / 深度 / 法线 / 粗糙度全部取它。
 //   为什么不能各自取（颜色平均 + 深度取最小）：两者会分属**不同表面**，出错极隐蔽
 //   （倒影里出现"别的物体的颜色"）。为什么取最近：深度缓冲只记最前表面，镜子里能看见的

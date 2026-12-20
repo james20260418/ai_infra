@@ -739,11 +739,11 @@ TEST(SsrMath, DegenerateInputs) {
 //
 // 背景：低分 A 升到全分辨率时要拒绝"跨表面"的邻格。旧判据 =「本像素 w 与低分格子的 w
 // 比固定百分比 5%」。**掠射平面上这条必然误判**：地平线附近同一平面相邻两行的深度比
-// 就有 1.2 倍以上 ⇒ 每 scale 行里只有"贡献了最小深度"的那一行活着
+// 就有 1.2 倍以上 ⇒ 每 scale 行里只有"贡献了最近深度"的那一行活着
 // ⇒ 实拍得到 period = 降采样倍率的横向条纹（1:2 → 2、1:4 → 4、1:1 无）。
 
 // 修法：1/z 在任何平面上对屏幕坐标**仿射** ⇒ 用「本像素 w + 屏幕梯度·偏移」预测格子
-// 应有的 w（且要取格内**最大** w，因为降采样取 min 深度），再比残差。
+// 应有的 w（且要取格内**最大** w，因为降采样取最近表面 = 最大窗口深度），再比残差。
 TEST(SsrMath, UpsampleGrazingPlaneAcceptedAtEveryRow) {
     // 掠射平面：w 对屏幕行仿射（射影几何恒等式）。相邻行相对变化 ≈24% ≫ 5% 容差。
     const float w0 = 0.1389f;   // 行 0 的 1/z
@@ -752,7 +752,7 @@ TEST(SsrMath, UpsampleGrazingPlaneAcceptedAtEveryRow) {
 
     for (int scale : {2, 4}) {
         for (int r0 = 0; r0 < 8; ++r0) {
-            // 低分格子的值 = 格内**最近**（min 深度 = max w）
+            // 低分格子的值 = 格内**最近**（reversed-Z：max 窗口深度 = max w）
             float w_lo = 0.0f;
             for (int i = 0; i < scale; ++i) {
                 w_lo = std::max(w_lo, w_of(r0 + i));
@@ -765,7 +765,7 @@ TEST(SsrMath, UpsampleGrazingPlaneAcceptedAtEveryRow) {
                 EXPECT_TRUE(UpsampleDepthAccept(w_hi, /*gw_x=*/0.0f, /*gw_y=*/b, /*dpx=*/0.0f,
                                                 dp, w_lo, scale, 0.05f))
                     << "掠射平面 scale=" << scale << " r0=" << r0 << " r=" << r << " 被误拒";
-                // 负向对照：**除了贡献最小深度的那一行**，旧判据（不比梯度）在这里必须拒 ——
+                // 负向对照：**除了贡献最近深度的那一行**，旧判据（不比梯度）在这里必须拒 ——
                 // 这正是「每 scale 行只活一行」的来源。最近那一行 w_lo == w_hi，旧判据本来就过，
                 // 所以只对 w_hi < w_lo 的行断言。
                 if (w_hi < w_lo) {
