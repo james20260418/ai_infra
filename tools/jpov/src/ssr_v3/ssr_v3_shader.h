@@ -37,8 +37,8 @@ namespace jpov {
 // 一趟 MRT 同时写源与查询的 w（实心→实心时两张输入是同一张，输出逐字节相同）。
 // 这一步取代 V1 降采样里的"窗口深度 → R32F w"换算：不降采样，只做换算 + 量化。
 inline constexpr const char* kSsrV3WPrepFs = R"glsl(
-uniform sampler2D uSrcDepth;    // 源窗口深度（R32F，1 = 天空/无几何）
-uniform sampler2D uQueryDepth;  // 查询窗口深度（同上）
+uniform sampler2D uSrcDepth;    // 源窗口深度（R32F，reversed-Z：0 = 天空/无几何）
+uniform sampler2D uQueryDepth;  // 查询窗口深度（同上，reversed-Z）
 uniform float uNear;
 uniform float uFar;
 

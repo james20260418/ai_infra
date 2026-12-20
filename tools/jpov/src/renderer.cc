@@ -1785,6 +1785,11 @@ void Renderer::Render(const RenderCommandList& cmds,
     // ---- 补全 viewport 和 3D FBO 尺寸 ----
     // 如果 viewport 全 0，用窗口尺寸补全为全屏
     Camera cam = cmds.camera;
+    // 相机前置条件（interface/camera.h）：near > 0 且 far > near。
+    // reversed-Z 的深度线性化公式（z = n·f/(d·(f−n)+n)）分母恒 ≥ n，前提就是 near > 0；
+    // 各 shader 已不再放 NaN 守卫，这里用 CHECK 把契约钉住（不静默出 NaN 污染整帧）。
+    CHECK_GT(cam.near, 0.0f) << "Camera::near 必须 > 0（reversed-Z 深度口径依赖）";
+    CHECK_GT(cam.far, cam.near) << "Camera::far 必须 > near";
     if (cam.viewport_width == 0.0f && cam.viewport_height == 0.0f) {
         cam.viewport_x = 0.0f;
         cam.viewport_y = 0.0f;

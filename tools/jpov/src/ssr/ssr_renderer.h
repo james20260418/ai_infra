@@ -418,13 +418,13 @@ private:
 // ① 反构射线（全部在视空间，不用矩阵）
 //      n       = 2·(gl_FragCoord.xy / vec2(W,H)) − 1                  // 真 NDC.xy ∈ (−1,1)
 //      dir     = vec3(n.x·aspect·tan_half_fov_y, n.y·tan_half_fov_y, −1)   // 视空间方向，未归一化
-//      ndc.z   = 2·depth − 1
-//      d_surf  = 2·near·far / ((far + near) − ndc.z·(far − near))     // 与 ZView() 同一份公式
+//      ndc.z   = 2·depth − 1                                          // 窗口↔NDC 换算式与投影约定无关
+//      d_surf  = near·far / (depth·(far − near) + near)                // reversed-Z，与 ZView() 同一份公式
 //      P       = dir · d_surf                                         // 视空间起点（P.z = −d_surf）
 //      N       = vec3(normal_tex.xy, sqrt(max(0, 1 − x² − y²)))       // 朝相机
 //      R       = reflect(normalize(P), N)                             // 入射方向 = 相机→表面
-//    退化守卫：d_surf 的分母趋 0（near≈0 且 ndc.z→1）会得到 NaN，NaN 会顺着后处理
-//    污染整帧；用 !(abs(denom) > 1e-6) 拦（同时拦 NaN），退化成 max(near, 1e-4)。
+//    退化：reversed-Z 下 d_surf 的分母 depth·(far−near)+near 恒 ≥ near > 0
+//    （相机前置 near>0 由 Renderer::Render 的 CHECK 保证），不再需要 NaN 守卫。
 //
 // ② 起点卫生 + 射线裁剪
 //      P += N · (d_surf · 1e-3)         // 相对量，不是世界常量；与厚度 T 是两件事（§5.3）

@@ -52,7 +52,9 @@ void Mat4Mul(const float a[16], const float b[16], float out[16]) {
     }
 }
 
-// 透视投影（列主序），与 Primitives3DRenderer::BuildPerspProj 一致。
+// 透视投影（列主序）。只用于 uInvVP 的射线方向反投影（不是渲染深度）：沿用标准映射
+// （ndc z=+1 = 远点，方向精度最好）。⚠️ 与 Primitives3DRenderer::BuildPerspProj
+// （渲染用，reversed-Z）不同，别混用。
 void BuildPersp(float fov_y, float aspect, float near_, float far_, float out[16]) {
     const float f = 1.0f / std::tan(fov_y * 0.5f);
     const float range_inv = 1.0f / (near_ - far_);
