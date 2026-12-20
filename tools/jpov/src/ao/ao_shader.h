@@ -2,7 +2,7 @@
 //
 // 算法固定为 GTAO（Ground-Truth AO，Jimenez et al. 2016）：余弦加权切片的闭式
 // 积分（每切片两个地平线 h1/h2），8 slices × 12 steps/侧（= 192 次深度 fetch/px）。
-// 输入只有全分辨率场景深度（3D pass 的 MRT#1，R32F，值 = gl_FragCoord.z，1 = 远平面）。
+// 输入只有全分辨率场景深度（3D pass 的 MRT#1，R32F，值 = gl_FragCoord.z，reversed-Z：0 = 远平面）。
 // 法线不读 G-buffer —— 直接从深度重建（ReconstructNormal：邻域上取深度差更小的
 // 那一侧 + 叉乘），不侵入主 pass，也不依赖 SSR 的逐物体属性纹理。
 //
@@ -62,15 +62,11 @@ out vec4 FragColor;
 
 const int kSlices = 8;      // 切片数（XeGTAO 默认 3、Filament 4；这里取高精度）
 const int kSteps  = 12;     // 每侧步数（全分辨率 8×12×2 = 192 fetch/px；半分辨率 ÷4）
-const float kBgDepth = 0.99999;  // 深度值 ≥ 它 = 远平面/背景（MRT#1 约定）
+const float kBgDepth = 1e-6;  // 深度值 ≤ 它 = 远平面/背景（MRT#1 约定，reversed-Z）
 
 float LinearDepth(float d) {
-    float ndc = 2.0 * d - 1.0;
-    float denom = (uFar + uNear) - ndc * (uFar - uNear);
-    if (!(abs(denom) > 1.0e-6)) {
-        return max(uNear, 1.0e-4);
-    }
-    return (2.0 * uNear * uFar) / denom;
+    // reversed-Z：d=1→near、d=0→far。z = n*f/(d*(f-n)+n)；分母恒 >= n > 0，无 NaN 风险。
+    return (uNear * uFar) / (d * (uFar - uNear) + uNear);
 }
 vec3 ViewPosFromDepth(vec2 uv, float d) {
     float dist = LinearDepth(d);
@@ -125,7 +121,7 @@ void main() {
         ip *= 2;   // 半分辨率：每个片元算 2×2 方块左上角像素（深度/法线/采样都用全分辨率）
     }
     float d = texelFetch(uDepth, ip, 0).r;
-    if (d >= kBgDepth) {
+    if (d <= kBgDepth) {
         FragColor = vec4(1.0, 0.0, 0.0, 1.0);
         return;
     }
@@ -135,14 +131,10 @@ void main() {
 
     float focalPx = 0.5 * uRes.y / uTanHalf;
     float radiusPx = uRadius * focalPx / max(-P.z, 1.0e-3);
-    // 远距离早退（发版前遮丑）：radiusPx < 4 时 1 m 半径在屏幕上不足 4 px，
-    // 邻居采样只有 ±1~4 px，而 MRT#1 的 gl_FragCoord.z（float32、near=0.05/far=12000）
-    // 在视深 ~150–700 m 处量化步长与驱动间 3–6 ulp 插值差（合计 0.1–1 m）和 1 m AO
-    // 半径同量级 ⇒ 采样命中/法线重建会随 GPU 翻转，出现噪声/暗斑
-    //（2026-12-18 csm viewer 实测：Windows/Linux 深度场红框差 0.25–1.13 m）。
-    // 屏幕半径 < 4 px 时 AO 已是亚像素级、无视觉贡献，直接返回 1（无遮蔽）。
-    // 根治方案见 docs/jpov_depth_precision_design.md（reversed-Z + D32F）；落地后本阈值可删。
-    if (radiusPx < 4.0) {
+    // 屏幕半径不足 1 px 时 AO 已是亚像素级、无视觉贡献，直接返回 1（无遮蔽）。
+    //（reversed-Z + D32F 已落地，见 docs/jpov_depth_precision_design.md；原 radiusPx<4
+    //  的发版前遮丑阈值已删除。）
+    if (radiusPx < 1.0) {
         FragColor = vec4(1.0, 0.0, 0.0, 1.0);
         return;
     }
@@ -175,7 +167,7 @@ void main() {
             ivec2 sp2 = ivec2(floor(vec2(ip) + 0.5 + off));
             if (sp2.x >= 0 && sp2.y >= 0 && sp2.x < ts.x && sp2.y < ts.y) {
                 float sd = texelFetch(uDepth, sp2, 0).r;
-                if (sd < kBgDepth) {
+                if (sd > kBgDepth) {
                     vec3 S = ViewPosFromDepth((vec2(sp2) + 0.5) / uRes, sd);
                     vec3 delta = S - P;
                     float dist = length(delta);
@@ -188,7 +180,7 @@ void main() {
             ivec2 sp1 = ivec2(floor(vec2(ip) + 0.5 - off));
             if (sp1.x >= 0 && sp1.y >= 0 && sp1.x < ts.x && sp1.y < ts.y) {
                 float sd = texelFetch(uDepth, sp1, 0).r;
-                if (sd < kBgDepth) {
+                if (sd > kBgDepth) {
                     vec3 S = ViewPosFromDepth((vec2(sp1) + 0.5) / uRes, sd);
                     vec3 delta = S - P;
                     float dist = length(delta);
@@ -239,22 +231,18 @@ uniform float uAspect;    // width/height
 uniform vec2  uDir;       // (1,0) 水平遍 / (0,1) 垂直遍
 out vec4 FragColor;
 
-const float kBgDepth = 0.99999;
+const float kBgDepth = 1e-6;
 const float kRelTol = 0.002;      // 软权尺度：rel 等于它时权重约减半
 const float kRelHardCut = 0.02;   // rel 超过它：跨深度壁垒，硬拒
 
 float LinearDepth(float d) {
-    float ndc = 2.0 * d - 1.0;
-    float denom = (uFar + uNear) - ndc * (uFar - uNear);
-    if (!(abs(denom) > 1.0e-6)) {
-        return max(uNear, 1.0e-4);
-    }
-    return (2.0 * uNear * uFar) / denom;
+    // reversed-Z：d=1→near、d=0→far。z = n*f/(d*(f-n)+n)；分母恒 >= n > 0，无 NaN 风险。
+    return (uNear * uFar) / (d * (uFar - uNear) + uNear);
 }
 
 vec3 ViewPosAt(ivec2 p, ivec2 ts, out bool ok) {
     ivec2 c = clamp(p, ivec2(0), ts - ivec2(1));
-    ok = (texelFetch(uDepth, c, 0).r < kBgDepth);
+    ok = (texelFetch(uDepth, c, 0).r > kBgDepth);
     float dist = LinearDepth(texelFetch(uDepth, c, 0).r);
     vec2 ndc = (vec2(c) + 0.5) / vec2(ts) * 2.0 - 1.0;
     return vec3(ndc.x * uAspect * uTanHalf * dist,
@@ -293,7 +281,7 @@ vec3 NormalAt(ivec2 p, ivec2 ts) {
 float WAt(ivec2 p, ivec2 ts, out bool ok) {
     ivec2 c = clamp(p, ivec2(0), ts - ivec2(1));
     float d = texelFetch(uDepth, c, 0).r;
-    ok = d < kBgDepth;
+    ok = d > kBgDepth;
     return ok ? 1.0 / max(LinearDepth(d), 1.0e-4) : 0.0;
 }
 
@@ -302,7 +290,7 @@ void main() {
     ivec2 ts = textureSize(uAo, 0);
     float aoC = texelFetch(uAo, ip, 0).r;
     float dC = texelFetch(uDepth, ip, 0).r;
-    if (dC >= kBgDepth) {
+    if (dC <= kBgDepth) {
         FragColor = vec4(aoC, 0.0, 0.0, 1.0);   // 背景不参与模糊
         return;
     }
@@ -379,21 +367,17 @@ uniform float uTanHalf;
 uniform float uAspect;
 out vec4 FragColor;
 
-const float kBgDepth = 0.99999;
+const float kBgDepth = 1e-6;
 const float kRelTol = 0.002;
 const float kRelHardCut = 0.02;
 
 float LinearDepth(float d) {
-    float ndc = 2.0 * d - 1.0;
-    float denom = (uFar + uNear) - ndc * (uFar - uNear);
-    if (!(abs(denom) > 1.0e-6)) {
-        return max(uNear, 1.0e-4);
-    }
-    return (2.0 * uNear * uFar) / denom;
+    // reversed-Z：d=1→near、d=0→far。z = n*f/(d*(f-n)+n)；分母恒 >= n > 0，无 NaN 风险。
+    return (uNear * uFar) / (d * (uFar - uNear) + uNear);
 }
 vec3 ViewPosAt(ivec2 p, ivec2 ts, out bool ok) {
     ivec2 c = clamp(p, ivec2(0), ts - ivec2(1));
-    ok = (texelFetch(uDepth, c, 0).r < kBgDepth);
+    ok = (texelFetch(uDepth, c, 0).r > kBgDepth);
     float dist = LinearDepth(texelFetch(uDepth, c, 0).r);
     vec2 ndc = (vec2(c) + 0.5) / vec2(ts) * 2.0 - 1.0;
     return vec3(ndc.x * uAspect * uTanHalf * dist,
@@ -428,7 +412,7 @@ vec3 NormalAt(ivec2 p, ivec2 ts) {
 float WAt(ivec2 p, ivec2 ts, out bool ok) {
     ivec2 c = clamp(p, ivec2(0), ts - ivec2(1));
     float d = texelFetch(uDepth, c, 0).r;
-    ok = d < kBgDepth;
+    ok = d > kBgDepth;
     return ok ? 1.0 / max(LinearDepth(d), 1.0e-4) : 0.0;
 }
 void main() {
@@ -436,7 +420,7 @@ void main() {
     ivec2 ts = textureSize(uDepth, 0);
     ivec2 hts = textureSize(uAo, 0);
     float dC = texelFetch(uDepth, ip, 0).r;
-    if (dC >= kBgDepth) {
+    if (dC <= kBgDepth) {
         FragColor = vec4(1.0, 0.0, 0.0, 1.0);
         return;
     }

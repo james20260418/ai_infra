@@ -106,8 +106,8 @@ unsigned int MakeEnvCube() {
 }
 
 unsigned int MakeDepthTexture() {
-    // 全 1.0 = 背景（没有不透明几何挡住水面）。
-    const std::vector<float> values(static_cast<size_t>(kWidth) * kHeight, 1.0f);
+    // 全 0.0 = reversed-Z 背景（没有不透明几何挡住水面）。
+    const std::vector<float> values(static_cast<size_t>(kWidth) * kHeight, 0.0f);
     unsigned int tex = 0;
     glGenTextures(1, &tex);
     glBindTexture(GL_TEXTURE_2D, tex);

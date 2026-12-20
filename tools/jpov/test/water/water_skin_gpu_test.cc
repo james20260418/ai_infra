@@ -361,7 +361,7 @@ TEST(WaterSkinGpu, UnderwaterRingIsOpaqueDeepSea) {
     const float ior = 1.333f;
     const jpov::water::WaterMediumSample medium = MakeMedium(level, ior);
 
-    const std::vector<float> depth(static_cast<size_t>(kWidth) * kHeight, 1.0f);
+    const std::vector<float> depth(static_cast<size_t>(kWidth) * kHeight, 0.0f);
     const unsigned int depth_tex = MakeDepthTexture(depth);
     f.Render(cam, depth_tex, level, ior, &medium);
 
@@ -408,7 +408,7 @@ TEST(WaterSkinGpu, UnderwaterWindowIsFresnelFilmAndDepthIsRayDistance) {
     const float ior = 1.333f;
     const jpov::water::WaterMediumSample medium = MakeMedium(level, ior);
 
-    const std::vector<float> depth(static_cast<size_t>(kWidth) * kHeight, 1.0f);
+    const std::vector<float> depth(static_cast<size_t>(kWidth) * kHeight, 0.0f);
     const unsigned int depth_tex = MakeDepthTexture(depth);
     f.Render(cam, depth_tex, level, ior, &medium);
 
@@ -454,7 +454,7 @@ TEST(WaterSkinGpu, AboveWaterTransmissionCarriesDivNSquared) {
     const float ior = 1.333f;
     const jpov::water::WaterMediumSample medium = MakeMedium(level, ior);
 
-    const std::vector<float> depth(static_cast<size_t>(kWidth) * kHeight, 1.0f);
+    const std::vector<float> depth(static_cast<size_t>(kWidth) * kHeight, 0.0f);
     const unsigned int depth_tex = MakeDepthTexture(depth);
     f.Render(cam, depth_tex, level, ior, &medium);
 
@@ -495,8 +495,8 @@ TEST(WaterSkinGpu, DepthRejectionLeavesLayerEmpty) {
     cam.far = kFar;
     const float level = 0.0f;
 
-    // 深度图写 0.0 ⇒ 场景就贴在近裁剪面上（任何水面交点都比它远）。
-    const std::vector<float> depth(static_cast<size_t>(kWidth) * kHeight, 0.0f);
+    // 深度图写 1.0（reversed-Z 近平面）⇒ 场景就贴在近裁剪面上（任何水面交点都比它远）。
+    const std::vector<float> depth(static_cast<size_t>(kWidth) * kHeight, 1.0f);
     const unsigned int depth_tex = MakeDepthTexture(depth);
     const jpov::water::WaterMediumSample medium = MakeMedium(level, 1.333f);
     f.Render(cam, depth_tex, level, 1.333f, &medium);
@@ -540,7 +540,7 @@ TEST(WaterSkinGpu, AboveWaterSunDiskMatchesCpu) {
                                         Vec3f{0.0f, 1.0f, 0.0f});
     ASSERT_GT(sun_toward.y(), 0.0f) << "太阳必须在水平面以上，否则这一 frame 没有日盘像";
 
-    const std::vector<float> depth(static_cast<size_t>(kWidth) * kHeight, 1.0f);
+    const std::vector<float> depth(static_cast<size_t>(kWidth) * kHeight, 0.0f);
     const unsigned int depth_tex = MakeDepthTexture(depth);
     f.Render(cam, depth_tex, level, ior, /*medium=*/nullptr,
              /*has_sun=*/true, sun_toward, sun_e, theta, /*sun_footprint=*/0.0f);
@@ -557,7 +557,7 @@ TEST(WaterSkinGpu, AboveWaterSunDiskMatchesCpu) {
             const Vec3f rd = RayAt(ref, x, y);
             WaterPixel px;
             // 无介质：水上支路的层色只取决于 F 与探针（+ 太阳项）。
-            if (!EvaluateWaterPixel(cam.position, ref.fwd, rd, level, ior, 1.0f,
+            if (!EvaluateWaterPixel(cam.position, ref.fwd, rd, level, ior, 0.0f,
                                     cam.near, cam.far, &px)) {
                 continue;
             }
@@ -607,7 +607,7 @@ TEST(WaterSkinGpu, SunFootprintWidensTheLobe) {
     const Vec3f sun_toward = NormalizeOr(Vec3f{rd_center.x(), -rd_center.y(), rd_center.z()},
                                         Vec3f{0.0f, 1.0f, 0.0f});
 
-    const std::vector<float> depth(static_cast<size_t>(kWidth) * kHeight, 1.0f);
+    const std::vector<float> depth(static_cast<size_t>(kWidth) * kHeight, 0.0f);
     const unsigned int depth_tex = MakeDepthTexture(depth);
 
     struct Stats {
@@ -667,7 +667,7 @@ TEST(WaterSkinGpu, WavesMatchCpuReference) {
     const float ior = 1.333f;
     const jpov::WaterWaves waves = MakeTestWaves();
 
-    const std::vector<float> depth(static_cast<size_t>(kWidth) * kHeight, 1.0f);
+    const std::vector<float> depth(static_cast<size_t>(kWidth) * kHeight, 0.0f);
     const unsigned int depth_tex = MakeDepthTexture(depth);
     f.Render(cam, depth_tex, level, ior, /*medium=*/nullptr, /*has_sun=*/false,
              jpov::Vec3f{0.0f, 1.0f, 0.0f}, jpov::Vec3f{0.0f, 0.0f, 0.0f},
@@ -748,7 +748,7 @@ TEST(WaterSkinGpu, DetailWavesAndShallowDepthMatchCpu) {
         waves.detail_waves[i] = d;
     }
 
-    const std::vector<float> depth(static_cast<size_t>(kWidth) * kHeight, 1.0f);
+    const std::vector<float> depth(static_cast<size_t>(kWidth) * kHeight, 0.0f);
     const unsigned int depth_tex = MakeDepthTexture(depth);
     f.Render(cam, depth_tex, level, ior, /*medium=*/nullptr, /*has_sun=*/false,
              jpov::Vec3f{0.0f, 1.0f, 0.0f}, jpov::Vec3f{0.0f, 0.0f, 0.0f},
@@ -830,7 +830,7 @@ TEST(WaterSkinGpu, WavesWithFlowMapMatchReference) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     glBindTexture(GL_TEXTURE_2D, 0);
 
-    const std::vector<float> depth(static_cast<size_t>(kWidth) * kHeight, 1.0f);
+    const std::vector<float> depth(static_cast<size_t>(kWidth) * kHeight, 0.0f);
     const unsigned int depth_tex = MakeDepthTexture(depth);
     f.Render(cam, depth_tex, level, ior, /*medium=*/nullptr, /*has_sun=*/false,
              jpov::Vec3f{0.0f, 1.0f, 0.0f}, jpov::Vec3f{0.0f, 0.0f, 0.0f},
@@ -899,7 +899,7 @@ TEST(WaterSkinGpu, FarFieldKeepsDetailNormals) {
     waves.detail_waves[0] = jpov::WaterWave{1.0f, 0.0f, 6.0f, 0.05f, 0.0f};
     waves.detail_waves[1] = jpov::WaterWave{0.3f, 0.95f, 4.0f, 0.03f, 1.7f};
 
-    const std::vector<float> depth(static_cast<size_t>(kWidth) * kHeight, 1.0f);
+    const std::vector<float> depth(static_cast<size_t>(kWidth) * kHeight, 0.0f);
     const unsigned int depth_tex = MakeDepthTexture(depth);
     f.Render(cam, depth_tex, level, ior, /*medium=*/nullptr, /*has_sun=*/false,
              jpov::Vec3f{0.0f, 1.0f, 0.0f}, jpov::Vec3f{0.0f, 0.0f, 0.0f},
@@ -972,7 +972,7 @@ TEST(WaterSkinGpu, UnderwaterDebugProgramOutputsAlpha) {
     const float ior = 1.333f;
     const jpov::water::WaterMediumSample medium = MakeMedium(level, ior);
 
-    const std::vector<float> depth(static_cast<size_t>(kWidth) * kHeight, 1.0f);
+    const std::vector<float> depth(static_cast<size_t>(kWidth) * kHeight, 0.0f);
     const unsigned int depth_tex = MakeDepthTexture(depth);
     f.Render(cam, depth_tex, level, ior, &medium, /*has_sun=*/false,
              jpov::Vec3f{0.0f, 1.0f, 0.0f}, jpov::Vec3f{0.0f, 0.0f, 0.0f},

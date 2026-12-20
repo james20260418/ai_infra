@@ -745,7 +745,7 @@ struct EnvSpecular {
 //   ① 属性 pass：把**所有**不透明物体再画一遍（不写深度），输出
 //        rgb = 视空间法线、a = 掩码（1 反射体 / 0.5 有法线非反射体 / 0 无数据）。
 //        遮挡物的法线也要，因为射线会撞到它们；镂空材质走带 discard 的变体。
-//   ② 降采样（SsrDownsample）：N×N 组里取**窗口深度最小**的 texel，color/depth/normal
+//   ② 降采样（SsrDownsample）：N×N 组里取**窗口深度最大**（reversed-Z：最大 = 最近）的 texel，color/depth/normal
 //        三张图必须同源 ⇒ SSR 分辨率的三张输入。
 //   ③ 反射求交（SsrRenderer）：每个镜面像素沿反射方向在**屏幕空间**逐格 DDA 前进，
 //        命中判据 = 射线段的深度区间与该格柱体 [z, z+T] 相交（T = 厚度，补偿"深度缓冲
@@ -2903,7 +2903,7 @@ struct RenderCommandList {
 
     // 场景深度可视化开关（调试，默认 false）。
     //   HDR 3D pass 用 MRT 把「场景深度」写进第二颜色附件（R32F，值 = gl_FragCoord.z
-    //   ∈ [0,1]，1.0=远平面/背景）。本开关为 true 时，统一 tone map pass 把该深度图
+    //   ∈ [0,1]，reversed-Z：0=远平面/背景）。本开关为 true 时，统一 tone map pass 把该深度图
     //   反算线性深度后对数归一化输出灰度（近暗远亮），跳过色彩处理，用于目视验收
     //   MRT 深度写入是否正确。默认 false（正常 tone map）。
     //   仅在 tone_mapping=true 的 HDR 路径有意义。

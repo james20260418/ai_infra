@@ -25,7 +25,7 @@
 namespace jpov {
 namespace {
 
-// 全分辨率 → SSR 分辨率。N×N 里挑**窗口深度最小**的 texel 代表整组 —— 本研究用到的
+// 全分辨率 → SSR 分辨率。N×N 里挑**窗口深度最大**（reversed-Z：最大 = 最近）的 texel 代表整组 —— 本研究用到的
 // 几张图必须取自同一个 texel。
 //
 // 两个变体只差"输出什么"：
@@ -54,27 +54,23 @@ layout(location = 1) out float FragW;        // **w = 1/z_view**（0 = 没有几
 layout(location = 2) out vec4  FragNormal;   // rgb = 三维视空间法线；a = 掩码编码
 #endif
 
-// 窗口深度 → 视距（米）。与 ssr_math.h::DepthFromWindowDepth 逐字同式（含 NaN 守卫）。
+// 窗口深度 → 视距（米）。与 ssr_math.h::DepthFromWindowDepth 逐字同式（reversed-Z）。
 float SsrZViewFromWindow(float depth, float zn, float zf) {
-    float ndc = 2.0 * depth - 1.0;
-    float denom = (zf + zn) - ndc * (zf - zn);
-    if (!(abs(denom) > 1.0e-6)) {
-        return max(zn, 1.0e-4);
-    }
-    return (2.0 * zn * zf) / denom;
+    return (zn * zf) / (depth * (zf - zn) + zn);
 }
 
 void main() {
     ivec2 q = ivec2(gl_FragCoord.xy);
     ivec2 base = q * uScale;
 
-    float best_z = 2.0;
+    // reversed-Z：近 = 大值（→1）、远 = 小值（→0）⇒ 块内**最近**表面 = 最大 z。
+    float best_z = -1.0;
     ivec2 best = clamp(base, ivec2(0), uFullRes - 1);
     for (int j = 0; j < uScale; ++j) {
         for (int i = 0; i < uScale; ++i) {
             ivec2 p = clamp(base + ivec2(i, j), ivec2(0), uFullRes - 1);
             float z = texelFetch(uDepth, p, 0).r;
-            if (z < best_z) {
+            if (z > best_z) {
                 best_z = z;
                 best = p;
             }
@@ -85,7 +81,7 @@ void main() {
     // 窗口深度 → w = 1/z_view（0 = 天空/远平面）。整条 SSR 链路内部只用 w：
     // 判据是"1/d 落在哪个区间"，而 1/d 对屏幕坐标仿射 ⇒ 每格判据零除法。
     // 每 SSR 像素只付一次除法（以前是每个被访问的格各付 3 次）。
-    FragW = (best_z < 1.0) ? (1.0 / SsrZViewFromWindow(best_z, uNear, uFar)) : 0.0;
+    FragW = (best_z > 1.0e-6) ? (1.0 / SsrZViewFromWindow(best_z, uNear, uFar)) : 0.0;
 #ifdef SSR_DOWNSAMPLE_QUERY
     // 粗糙度必须与前三张**同源**（同一个 best texel）：跨表面的材质混进这条求交链，
     // 后果是"某块本该跳过的像素发了射线"，比颜色取错更难查。

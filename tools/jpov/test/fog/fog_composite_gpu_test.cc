@@ -351,7 +351,8 @@ TEST(FogCompositeRendererTest, EachLayerIsAttenuatedAtItsOwnDepth) {
 // 负向验证（开发时实跑）：把 ResolveLayer 的 cov 改成常数 1.0 ⇒ 本用例红。
 constexpr float kBgDepthM = 10.0f;
 
-// 标准 GL 透视（fov 很小 ⇒ 整个 32×16 视口的视线都≈平行于 −z，z_op ≈ 常数）。
+// 窄视角 GL 透视（fov 很小 ⇒ 整个 32×16 视口的视线都≈平行于 −z，z_op ≈ 常数）。
+// reversed-Z：near→NDC +1、far→NDC −1（与渲染管线的 BuildPerspProj 同方向）。
 void MakeNarrowPerspective(float fov_deg, float aspect, float znear, float zfar,
                            float out[16]) {
     const float f = 1.0f / std::tan(fov_deg * 0.5f * 3.14159265358979323846f / 180.0f);
@@ -360,15 +361,14 @@ void MakeNarrowPerspective(float fov_deg, float aspect, float znear, float zfar,
     }
     out[0] = f / aspect;
     out[5] = f;
-    out[10] = (zfar + znear) / (znear - zfar);
+    out[10] = (zfar + znear) / (zfar - znear);
     out[11] = -1.0f;
-    out[14] = 2.0f * zfar * znear / (znear - zfar);
+    out[14] = 2.0f * zfar * znear / (zfar - znear);
 }
 
-// 与 fog_composite 的 ZView 同一口径：视空间 z（米）→ 窗口深度 [0,1]。
+// 与 fog_composite 同一口径：视空间 z（米）→ reversed-Z 窗口深度（near→1、far→0）。
 float WindowDepthFor(float z_m, float znear, float zfar) {
-    const float ndc = ((zfar + znear) - 2.0f * znear * zfar / z_m) / (zfar - znear);
-    return ndc * 0.5f + 0.5f;
+    return znear * (zfar - z_m) / (z_m * (zfar - znear));
 }
 
 TEST(FogCompositeRendererTest, CoverageShapesBothLayerAndBackgroundTerms) {

@@ -81,7 +81,7 @@ uniform float uMipMaxLod;       // 最大可用 LOD（= 级数 − 1）
 uniform float uRoughToLod;      // roughness → LOD 的斜率（面板可调）
 uniform sampler2D uDownW;       // **查询**的 SSR 分辨率 R32F：w = 1/z（0 = 空）
 uniform sampler2D uDownNormal;  // 查询的 SSR 分辨率 RGBA16F
-uniform sampler2D uQueryDepth;  // 全分辨率 R32F 窗口深度（1 = 无数据）
+uniform sampler2D uQueryDepth;  // 全分辨率 R32F 窗口深度（reversed-Z：0 = 无数据）
 uniform sampler2D uQueryNormal; // 全分辨率 RGBA16F（rgb = 三维视空间法线）
 uniform sampler2D uQueryRough;  // 全分辨率 RGBA16F，**只读 .a** = roughness
 uniform usampler2D uBackface;   // SSR 分辨率 R8UI：bit0 = 背面命中
@@ -94,14 +94,9 @@ uniform float uRangeDepthRatio;    // **软权尺度**：rel 等于它时权重�
 uniform float uHardCut;            // rel 超过它 ⇒ 硬拒（数量级不同 = 真跨表面/剪影）
 uniform float uWeightFloor;        // 权重下限（相对空间权）⇒ Σw 永不为 0，不出孔洞
 
-// 窗口深度 → 视距（米）。与 ssr_math.h::DepthFromWindowDepth 同一份公式（含 NaN 守卫）。
+// 窗口深度 → 视距（米）。与 ssr_math.h::DepthFromWindowDepth 同一份公式（reversed-Z）。
 float ZView(float depth) {
-    float ndc = 2.0 * depth - 1.0;
-    float denom = (uFar + uNear) - ndc * (uFar - uNear);
-    if (!(abs(denom) > 1.0e-6)) {
-        return max(uNear, 1.0e-4);
-    }
-    return (2.0 * uNear * uFar) / denom;
+    return (uNear * uFar) / (depth * (uFar - uNear) + uNear);
 }
 
 // 属性纹理语义（2026-10-31 起）：rgb = **完整三维视空间法线**，a = 掩码编码。
@@ -121,7 +116,7 @@ vec3 NormalOf(vec4 attr) {
 // 两条都是纯函数、同一个 texel，合并后结果逐位相同。
 float WOf(ivec2 p, out bool has) {
     float depth = texelFetch(uQueryDepth, p, 0).r;
-    has = depth < 1.0;
+    has = depth > 1.0e-6;   // reversed-Z：0 = 天空/无数据
     return 1.0 / max(ZView(depth), 1.0e-4);
 }
 
@@ -132,10 +127,10 @@ float WOf(ivec2 p, out bool has) {
 // 可以**精确预测**低分辨率格子里应有的 w，残差在平面上恒 ≈ 0。
 // 而直接拿"低分格子的 w"与"本像素的 w"比固定百分比（uRangeDepthRatio）在**掠射**下必然误判：
 // 地平线附近同一平面相邻两行的深度比可以有 1.2～2 倍（远大于 5%），于是 2×2 里除了
-// "贡献了最小深度"的那一行，其余行全部被判成"不同表面" ⇒ **周期 = 降采样倍率的横向条纹**
+// "贡献了最近深度"的那一行，其余行全部被判成"不同表面" ⇒ **周期 = 降采样倍率的横向条纹**
 // （实测 1:2 → period 2、1:4 → period 4、1:1 无条纹；条纹带下边界正好落在深度比跌破 5% 的行）。
 //
-// ⚠️ 单侧差分必须有**回退**：紧贴地平线的那几行，上邻居是天空（窗口深度 1.0），
+// ⚠️ 单侧差分必须有**回退**：紧贴地平线的那几行，上邻居是天空（reversed-Z 窗口深度 0），
 //    直接用它会算出 w_sky − w_hi ≈ −w_hi（远平面），预测值被拉到 0 ⇒ 整条带全拒
 //    （实测 1:2 黑 8 行、1:4 黑 27 行，宽度 ∝ 偏移像素数）。平面仿射 ⇒ 换另一侧差分
 //    得到的是**同一个斜率**，所以回退是无损的。两侧都没有数据才归零（退回旧的固定阈值）。

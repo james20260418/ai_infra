@@ -25,7 +25,7 @@ uniform int   uHintEnabled;      // 0 = 整块跳过（uniform 分支）
 const float kHintRadiusTexels = 2.0;
 uniform sampler2D uHitUv;        // SSR 分辨率 RG32F：xy = Q 的 uv；x < 0 = 无命中
 uniform sampler2D uSrcColor;     // 全分辨率 RGBA16F（纯辐亮度）
-uniform sampler2D uSrcDepth;     // 全分辨率 R32F 窗口深度（1 = 无数据）
+uniform sampler2D uSrcDepth;     // 全分辨率 R32F 窗口深度（reversed-Z：0 = 无数据）
 uniform sampler2D uSrcNormal;    // 全分辨率 RGBA16F（rgb = 视空间法线，a = 掩码）
 uniform sampler2D uSlabBack;     // SSR 分辨率 R32F：同面并集柱体的 back（w 阈值）
 uniform float uGrazingStart;     // 替换率的掠射项（与主 pass 的 A 同一套 kappa）
@@ -153,7 +153,7 @@ bool SsrHintFacing(vec3 ray_dir, ivec2 cell) {
 bool SsrHintBuildRay(vec2 frag, out SsrHintRay ray) {
     ray.ip = ivec2(frag);
     float depth = texelFetch(uQueryDepth, ray.ip, 0).r;
-    if (!(depth < 1.0)) {
+    if (!(depth > 1.0e-6)) {
         return false;
     }
     vec2 ndc = frag / vec2(uFullRes) * 2.0 - 1.0;
@@ -253,12 +253,12 @@ bool SsrHintDdaSegment(SsrHintRay ray, bool want_backface, vec2 seg,
         float w_out = ray.w0 + (ray.w1 - ray.w0) * (s_out * ray.inv_span);
         // 空格子（天空 / 无深度数据）没有柱子：穿过去，**不要**当成 far 处的墙。
         // 与主 march 的 SsrHasDepth 守卫同一语义（那里 w = 0 表示空；这里是窗口深度
-        // 1 = 空）。缺这一条时，指向天空的长射线会在大约 far 处"命中"天空格：
+        // 0 = 空，reversed-Z）。缺这一条时，指向天空的长射线会在大约 far 处"命中"天空格：
         //   w_min ≈ 1/far = w_cell ⇒ 第一条判据不成立，而厚度判据
         //   w_max·(1+c) ≥ w_cell 用的是近端的 w（很大）⇒ 假命中。
         // 症状：状态 5 的"实际命中点"飞到屏幕边缘/天上（2026-12-03 Danis 实机发现）。
         float depth_cell = texelFetch(uSrcDepth, cell, 0).r;
-        if (!(depth_cell < 1.0)) {
+        if (!(depth_cell > 1.0e-6)) {
             s = s_out;
             continue;
         }

@@ -46,7 +46,7 @@ struct WaterCsmShadow {
 // 三个字段的语义与 `SsrQuery` 逐条对应（见 ssr_chain.h），但**本类不认识 SSR**
 // （不 include 装置的接口）：水皮只负责"自己的表面长什么样"。
 struct WaterSsrQueryTextures {
-    unsigned int depth_tex = 0;   // R32F：水面窗口深度（1.0 = 这一像素不查询）
+    unsigned int depth_tex = 0;   // R32F：水面窗口深度（reversed-Z；0.0 = 这一像素不查询）
     unsigned int normal_tex = 0;  // RGBA16F：**视空间**中心法线，a ≥ 0.25 = 有水面
     unsigned int rough_tex = 0;   // RGBA16F：只读 .a = roughness
     int width = 0;

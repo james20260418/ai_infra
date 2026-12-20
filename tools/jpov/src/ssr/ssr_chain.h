@@ -35,12 +35,12 @@
 // ───────────────────────────────────────────────────────────────────────────
 // Source —— "屏幕上有哪些东西可以被反射" + "它们长什么样"：
 //   color  : 命中时取的颜色（**纯辐亮度**：未加雾、未 tonemap、未乘任何材质项）
-//   depth  : **窗口深度**（gl_FragCoord.z，1 = 天空/无几何）—— 装置自己换算成 1/z
+//   depth  : **窗口深度**（gl_FragCoord.z，reversed-Z：0 = 天空/无几何）—— 装置自己换算成 1/z
 //   normal : 命中面的视空间法线（只用于"射线是不是扎进这张面"的朝向判据）
 //            .a ≥ 0.25 = 这一格有法线数据（没有就不判朝向，维持旧行为）
 //
 // Query —— "哪些像素要反射、它们的表面长什么样"：
-//   depth  : **窗口深度**（反射面自己的深度，1 = 这一像素不查询）
+//   depth  : **窗口深度**（反射面自己的深度，reversed-Z：0 = 这一像素不查询）
 //   normal : 反射面的视空间法线（rgb 三分量）。.a ≥ 0.25 = 这一像素参与查询
 //   rough  : 逐像素 roughness，**只读 .a**（与属性纹理附件 1 同构，可以直接传它）
 //
@@ -115,7 +115,7 @@ class ShaderManager;
 // 全分辨率，与 Query 同相机、同屏幕网格。所有字段 0 = 未设置 ⇒ Render 直接 FATAL。
 struct SsrSource {
     unsigned int color_tex = 0;   // RGBA16F：纯辐亮度（未加雾/未 tonemap/未乘材质）
-    unsigned int depth_tex = 0;   // R32F：窗口深度 [0,1]，1 = 天空/无几何
+    unsigned int depth_tex = 0;   // R32F：窗口深度 [0,1]，reversed-Z：0 = 天空/无几何
     unsigned int normal_tex = 0;  // RGBA16F：rgb = 视空间法线，a ≥ 0.25 = 有法线数据
     int width = 0;                // > 0
     int height = 0;               // > 0
@@ -124,7 +124,7 @@ struct SsrSource {
 // ==================== Query：谁在问 ====================
 // 尺寸必须与 Source 相同（Render 会校验）。
 struct SsrQuery {
-    unsigned int depth_tex = 0;   // R32F：反射面自己的窗口深度，1 = 这一像素不查询
+    unsigned int depth_tex = 0;   // R32F：反射面自己的窗口深度，reversed-Z：0 = 这一像素不查询
     unsigned int normal_tex = 0;  // RGBA16F：rgb = 视空间法线，a ≥ 0.25 = 参与查询
     unsigned int rough_tex = 0;   // RGBA16F：**只读 .a** = roughness（[0,1]）
 };

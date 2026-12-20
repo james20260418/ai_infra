@@ -91,7 +91,7 @@ uniform float uAspect;       // 宽/高
 uniform float uNear;
 uniform float uFar;
 uniform float uDepthBiasM;       // 水面与场景深度的比较容差（米）
-uniform sampler2D   uSceneDepth; // MRT#1 场景深度（gl_FragCoord.z，1.0 = 背景/远平面）
+uniform sampler2D   uSceneDepth; // MRT#1 场景深度（gl_FragCoord.z，0 = 背景/远平面）
 
 // ── 太阳（解析 GGX，盘状光源）──
 // 与介质那份 uWaterSun* 分开：介质可以关，水面依然有日盘像。
@@ -114,7 +114,7 @@ uniform int uM3On;        // glints：各向异性 lobe + 静态颗粒
 uniform int uHasCsm;
 
 const int   kMaxSkinSamples = 16;
-const float kBackgroundDepth = 0.999999;
+const float kBackgroundDepth = 1e-6;   // reversed-Z：0 = 背景/远平面
 
 // 无偏振电介质菲涅尔（含全内反射）。与 water_optics.h 的 FresnelDielectric 同源。
 float FresnelDielectric(float cos_i, float n1, float n2) {
@@ -131,8 +131,8 @@ float FresnelDielectric(float cos_i, float n1, float n2) {
 
 // NDC 深度 → 视轴深度（米）。与 water_skin_math.h 的 LinearizeDepthNdc 同源。
 float LinearizeDepthNdc(float ndc_z, float near_plane, float far_plane) {
-    float ndc = ndc_z * 2.0 - 1.0;
-    return 2.0 * near_plane * far_plane / (far_plane + near_plane - ndc * (far_plane - near_plane));
+    // reversed-Z：z = n*f/(ndc_z*(f-n)+n)。
+    return near_plane * far_plane / (ndc_z * (far_plane - near_plane) + near_plane);
 }
 
 // 反射方向夹到地平线以上的最小 y（= sin 1°）。由 renderer 从 water::kHorizonClampSin 上传
@@ -335,7 +335,7 @@ void RejectOccludedV2(WaterSurfaceV2 s, bool skip_depth) {
         //    也不能整条跳过（那会把天际线那 1~2 行的近处物体一起盖掉 ——
         //    2026-11-19 报的「box 上沿被水皮锯 3 行」就是这么来的）。
         //    判据只有一句：这一像素有没有几何。（V1 的最终口径，逐字照抄。）
-        if (scene_ndc < kBackgroundDepth) {
+        if (scene_ndc > kBackgroundDepth) {
             discard;
         }
         return;
@@ -345,7 +345,7 @@ void RejectOccludedV2(WaterSurfaceV2 s, bool skip_depth) {
     // 不透明几何挡住"的像素判成水（水皮画到 box 立面上、SSR 射线从 box 内部出发）。
     // 远场不受影响：谱被像素足迹截断后 WaveSurfaceHit 直接返回平面交点（t 即平面解）。
     float view_z = s.t * dot(s.rd, uCamFwd);
-    if (scene_ndc < kBackgroundDepth) {
+    if (scene_ndc > kBackgroundDepth) {
         float scene_z = LinearizeDepthNdc(scene_ndc, uNear, uFar);
         if (view_z > scene_z + uDepthBiasM) {
             discard;   // 不透明场景挡在水面前
@@ -598,7 +598,7 @@ vec3 RefractionOffsetPx(WaterSurfaceV2 s) {
     // 背景深度：far（天空/远平面）也参与折射，按 uFar 代入。深水像素的位移
     // 因此不会恒为 0；位移由 uRefrMaxOffsetPx 夹住，不会真的跨到几十像素外。
     float scene_ndc = texture(uSceneDepth, gl_FragCoord.xy / uViewport).r;
-    float solid_z = (scene_ndc >= kBackgroundDepth)
+    float solid_z = (scene_ndc <= kBackgroundDepth)
                         ? uFar
                         : LinearizeDepthNdc(scene_ndc, uNear, uFar);
     float water_z = s.t * fwd_dot;
@@ -959,7 +959,7 @@ void ShadeAboveV2(WaterSurfaceV2 s, out WaterShadeV2 o) {
 //
 // 只做几何：不采探针、不采 CSM、不算太阳 —— 纯粹给 SSR 装置产三张 Query 纹理。
 // 输出（全分辨率三附件）：
-//   0 R32F    ：水面窗口深度（与 gl_FragCoord.z 同口径；1.0 = 这一像素不查询）
+//   0 R32F    ：水面窗口深度（与 gl_FragCoord.z 同口径，reversed-Z；0.0 = 这一像素不查询）
 //   1 RGBA16F ：**视空间**中心法线（与属性纹理同一套约定），a = 1 表示有水面
 //   2 RGBA16F ：.a = roughness；rgb 恒 0（水皮是光滑水面 ⇒ 恒写材质 rough = 0；
 //               装置只读 .a，见 ssr_chain.cc 的 CHECK）。
@@ -976,8 +976,8 @@ uniform int uSsrClampNormal;         // 1 = 把 query 法线魔改到"反射方�
 uniform int uSsrUnderwater;          // 1 = 相机在水下（钳位方向反过来：R.y ≤ −sin1°）
 
 void main() {
-    // 默认 = 不查询（深度 1 / 无数据 / 粗糙度 0）：装置只认 a ≥ 0.25 的像素。
-    oQueryDepth = vec4(1.0, 0.0, 0.0, 0.0);
+    // 默认 = 不查询（reversed-Z 深度 0 / 无数据 / 粗糙度 0）：装置只认 a ≥ 0.25 的像素。
+    oQueryDepth = vec4(0.0, 0.0, 0.0, 0.0);
     oQueryNormal = vec4(0.0, 0.0, 1.0, 0.0);
     oQueryRough = vec4(0.0, 0.0, 0.0, 0.0);
 
@@ -991,7 +991,7 @@ void main() {
     // 交点用 s.t（真交点）—— 与着色趟的表面位置、query 自己写出的深度同源。
     float scene_ndc = texture(uSceneDepth, gl_FragCoord.xy / uViewport).r;
     float view_z = s.t * dot(s.rd, uCamFwd);
-    if (scene_ndc < kBackgroundDepth) {
+    if (scene_ndc > kBackgroundDepth) {
         if (s.horizon_clamped) {
             return;        // 天际线钳位行：任何不透明几何都挡在它前面
         }
@@ -1001,11 +1001,12 @@ void main() {
         }
     }
 
-    // ① 窗口深度：与 MRT#1 同口径（1/z 线性映射；装置自己再换回 1/z）。
+    // ① 窗口深度：与 MRT#1 同口径（reversed-Z 窗口深度；装置自己再换回 1/z）。
     //    用波浪求交的 s.t（真交点），不是平面解。
     float z_eye = max(s.t * dot(s.rd, uCamFwd), uNear);
-    float ndc_z = (uFar + uNear - 2.0 * uFar * uNear / z_eye) / (uFar - uNear);
-    oQueryDepth = vec4(clamp(0.5 * ndc_z + 0.5, 0.0, 1.0), 0.0, 0.0, 0.0);
+    // reversed-Z 窗口深度：d = n*(f-z)/(z*(f-n))（z=near→1、z=far→0）。
+    float d_rev = uNear * (uFar - z_eye) / (z_eye * (uFar - uNear));
+    oQueryDepth = vec4(clamp(d_rev, 0.0, 1.0), 0.0, 0.0, 0.0);
 
     // ② query 法线（视空间）。先取中心法线，再按需要"魔改"到反射方向不低于地平线：
     //

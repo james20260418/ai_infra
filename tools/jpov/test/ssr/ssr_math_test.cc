@@ -690,20 +690,18 @@ TEST(SsrMath, DerivedParams) {
 TEST(SsrMath, DegenerateInputs) {
     const Cam cam;
 
-    // near ≈ 0 且 depth = 1.0（分母 0/0）：必须给有限正值，绝不能是 NaN/inf
+    // reversed-Z：near ≈ 0 且 depth = 0（远平面/背景）是 0/0 退化；必须给有限正值
     // —— NaN 会顺着后处理污染整帧。
     for (float near_p : {0.0f, 1.0e-9f}) {
-        const float z = DepthFromWindowDepth(/*depth=*/1.0f, near_p, 1000.0f);
+        const float z = DepthFromWindowDepth(/*depth=*/0.0f, near_p, 1000.0f);
         EXPECT_TRUE(std::isfinite(z)) << "near=" << near_p << " 时深度反算出了 NaN/inf";
         EXPECT_GT(z, 0.0f);
     }
-    // 正常相机：depth 0 / 1 必须是 near / far。
-    EXPECT_NEAR(DepthFromWindowDepth(0.0f, 0.1f, 1000.0f), 0.1f, 1.0e-4f);
-    // far 端：ndc = 1 时公式是 2fn/(2n) 的退化形式，float32 下实测 1000.244（相对 2.4e-4），
-    // 不是实现问题（深度值越靠 far 分辨率越粗，这是透视深度缓冲的固有性质）。
-    EXPECT_NEAR(DepthFromWindowDepth(1.0f, 0.1f, 1000.0f), 1000.0f, 1.0f);
-    // 深度单调：越近的深度值越小。
-    EXPECT_LT(DepthFromWindowDepth(0.2f, 0.1f, 1000.0f), DepthFromWindowDepth(0.6f, 0.1f, 1000.0f));
+    // 正常相机（reversed-Z）：depth 1 / 0 必须是 near / far。
+    EXPECT_NEAR(DepthFromWindowDepth(1.0f, 0.1f, 1000.0f), 0.1f, 1.0e-4f);
+    EXPECT_NEAR(DepthFromWindowDepth(0.0f, 0.1f, 1000.0f), 1000.0f, 1.0f);
+    // 深度单调（reversed-Z）：窗口深度越大越近 ⇒ 反算视距越小。
+    EXPECT_LT(DepthFromWindowDepth(0.6f, 0.1f, 1000.0f), DepthFromWindowDepth(0.2f, 0.1f, 1000.0f));
 
     // 法线 xy 长度 > 1（法线贴图/波浪扰动越界）必须归一化，否则 reflect 会把 R 拉长。
     const Vec3 n = ReconstructNormal(1.4f, 0.2f);
@@ -741,11 +739,11 @@ TEST(SsrMath, DegenerateInputs) {
 //
 // 背景：低分 A 升到全分辨率时要拒绝"跨表面"的邻格。旧判据 =「本像素 w 与低分格子的 w
 // 比固定百分比 5%」。**掠射平面上这条必然误判**：地平线附近同一平面相邻两行的深度比
-// 就有 1.2 倍以上 ⇒ 每 scale 行里只有"贡献了最小深度"的那一行活着
+// 就有 1.2 倍以上 ⇒ 每 scale 行里只有"贡献了最近深度"的那一行活着
 // ⇒ 实拍得到 period = 降采样倍率的横向条纹（1:2 → 2、1:4 → 4、1:1 无）。
 
 // 修法：1/z 在任何平面上对屏幕坐标**仿射** ⇒ 用「本像素 w + 屏幕梯度·偏移」预测格子
-// 应有的 w（且要取格内**最大** w，因为降采样取 min 深度），再比残差。
+// 应有的 w（且要取格内**最大** w，因为降采样取最近表面 = 最大窗口深度），再比残差。
 TEST(SsrMath, UpsampleGrazingPlaneAcceptedAtEveryRow) {
     // 掠射平面：w 对屏幕行仿射（射影几何恒等式）。相邻行相对变化 ≈24% ≫ 5% 容差。
     const float w0 = 0.1389f;   // 行 0 的 1/z
@@ -754,7 +752,7 @@ TEST(SsrMath, UpsampleGrazingPlaneAcceptedAtEveryRow) {
 
     for (int scale : {2, 4}) {
         for (int r0 = 0; r0 < 8; ++r0) {
-            // 低分格子的值 = 格内**最近**（min 深度 = max w）
+            // 低分格子的值 = 格内**最近**（reversed-Z：max 窗口深度 = max w）
             float w_lo = 0.0f;
             for (int i = 0; i < scale; ++i) {
                 w_lo = std::max(w_lo, w_of(r0 + i));
@@ -767,7 +765,7 @@ TEST(SsrMath, UpsampleGrazingPlaneAcceptedAtEveryRow) {
                 EXPECT_TRUE(UpsampleDepthAccept(w_hi, /*gw_x=*/0.0f, /*gw_y=*/b, /*dpx=*/0.0f,
                                                 dp, w_lo, scale, 0.05f))
                     << "掠射平面 scale=" << scale << " r0=" << r0 << " r=" << r << " 被误拒";
-                // 负向对照：**除了贡献最小深度的那一行**，旧判据（不比梯度）在这里必须拒 ——
+                // 负向对照：**除了贡献最近深度的那一行**，旧判据（不比梯度）在这里必须拒 ——
                 // 这正是「每 scale 行只活一行」的来源。最近那一行 w_lo == w_hi，旧判据本来就过，
                 // 所以只对 w_hi < w_lo 的行断言。
                 if (w_hi < w_lo) {

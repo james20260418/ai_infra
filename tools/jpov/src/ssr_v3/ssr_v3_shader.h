@@ -25,8 +25,9 @@
 //   w = 1/z_view 对屏幕坐标仿射 ⇒ 相对误差 = fp16 的 2^-11 ≈ 0.0488% **全距离一致**。
 //   R32F 换 R16F 后：带宽减半（cache 命中翻倍）、fetch 走 half。这是纯工程收益，
 //   不改变判据形式（判据全在 w 空间，本就零除法）。
-//   ⚠️ 切勿把**窗口深度**直接存 half：gl_FragCoord.z 在 far 端挤在 1.0 附近，
-//   5 m 处误差 2.2%、200 m+ 直接四舍五入成 1.0（= 天空），判据全乱。
+//   ⚠️ 切勿把**窗口深度**直接存 half：reversed-Z 下 far 端挤在 0 附近（fp16 次正规区）——
+//   near=0.05/far=12000 时 z≈5 km 的窗口深度 ~6e-6（相对误差 ~1%）、~10 km ~8e-7（~7%），
+//   再远直接舍成 0（= 天空），判据全乱。
 
 #ifndef JPOV_SRC_SSR_V3_SSR_V3_SHADER_H_
 #define JPOV_SRC_SSR_V3_SSR_V3_SHADER_H_
@@ -37,25 +38,20 @@ namespace jpov {
 // 一趟 MRT 同时写源与查询的 w（实心→实心时两张输入是同一张，输出逐字节相同）。
 // 这一步取代 V1 降采样里的"窗口深度 → R32F w"换算：不降采样，只做换算 + 量化。
 inline constexpr const char* kSsrV3WPrepFs = R"glsl(
-uniform sampler2D uSrcDepth;    // 源窗口深度（R32F，1 = 天空/无几何）
-uniform sampler2D uQueryDepth;  // 查询窗口深度（同上）
+uniform sampler2D uSrcDepth;    // 源窗口深度（R32F，reversed-Z：0 = 天空/无几何）
+uniform sampler2D uQueryDepth;  // 查询窗口深度（同上，reversed-Z）
 uniform float uNear;
 uniform float uFar;
 
 layout(location = 0) out float FragSrcW;    // R16F：源 w = 1/z_view（0 = 空）
 layout(location = 1) out float FragQueryW;  // R16F：查询 w
 
-// 与 ssr_math.h::WFromWindowDepth 同式（代数改写为直接算 1/z；含 NaN 守卫）。
+// 与 ssr_math.h::WFromWindowDepth 同式（reversed-Z：直接算 1/z；天空/背景 depth=0 约定为 0）。
 float SsrV3WFromWindowDepth(float depth) {
-    if (!(depth < 1.0)) {
-        return 0.0;   // 清空值（远平面/天空）⇒ 约定为 0
+    if (!(depth > 1.0e-6)) {
+        return 0.0;   // 清空值(0)（远平面/天空）⇒ 约定为 0
     }
-    float ndc = 2.0 * depth - 1.0;
-    float denom = (uFar + uNear) - ndc * (uFar - uNear);
-    if (!(abs(denom) > 1.0e-6)) {
-        return 1.0 / max(uNear, 1.0e-4);
-    }
-    return (denom) / (2.0 * uNear * uFar);   // = 1 / z（z = 2·near·far/denom）
+    return (depth * (uFar - uNear) + uNear) / (uNear * uFar);   // = 1 / z
 }
 
 void main() {

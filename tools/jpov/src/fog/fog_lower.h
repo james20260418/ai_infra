@@ -416,11 +416,14 @@ inline std::vector<float> BuildTileRayData(const float inv_vp[16],
                              * 2.0f - 1.0f;
             const float ny = ((static_cast<float>(tr) + 0.5f) / static_cast<float>(grid_h))
                              * 2.0f - 1.0f;
-            // far 平面点（ndc_z = 1）→ 世界（列主序 inv_vp）。
-            const float cx = inv_vp[0] * nx + inv_vp[4] * ny + inv_vp[8] + inv_vp[12];
-            const float cy = inv_vp[1] * nx + inv_vp[5] * ny + inv_vp[9] + inv_vp[13];
-            const float cz = inv_vp[2] * nx + inv_vp[6] * ny + inv_vp[10] + inv_vp[14];
-            const float cw = inv_vp[3] * nx + inv_vp[7] * ny + inv_vp[11] + inv_vp[15];
+            // far 平面点（reversed-Z：ndc_z = −1）→ 世界（列主序 inv_vp）。
+            // ⚠️ 必须用远点（−1）：reversed-Z 下 ndc_z=+1 是**近平面**（距相机仅 near=0.05 m），
+            // 反投影点离相机太近，世界坐标的 float32 舍入会被放大成方向误差（相机离原点
+            // 900 m 时实测 ~0.5 px、5000 m 时 ~5 px）；远点（ndc −1）精度最好。
+            const float cx = inv_vp[0] * nx + inv_vp[4] * ny - inv_vp[8] + inv_vp[12];
+            const float cy = inv_vp[1] * nx + inv_vp[5] * ny - inv_vp[9] + inv_vp[13];
+            const float cz = inv_vp[2] * nx + inv_vp[6] * ny - inv_vp[10] + inv_vp[14];
+            const float cw = inv_vp[3] * nx + inv_vp[7] * ny - inv_vp[11] + inv_vp[15];
             const float iw = (std::fabs(cw) > 1e-12f) ? (1.0f / cw) : 1.0f;
             const float dx = cx * iw - cam_pos.x();
             const float dy = cy * iw - cam_pos.y();

@@ -7,8 +7,8 @@
 //   ④ 介质与**透明层**的交替：层之前的介质只能积到层深度（不是整列），这是
 //      "把水体当成一层"那个错法的直接反例。
 //
-// 场景刻意取最简：identity 的 view_proj ⇒ p_scene = (ndc.x, ndc.y, 1)，
-// 深度纹理给 0 ⇒ 哑元（dndc = 1 ⇒ 远平面）。这样 CPU 端可以逐像素复算同一个 z_op。
+// 场景刻意取最简：identity 的 view_proj ⇒ p_scene = (ndc.x, ndc.y, −1)，
+// 深度纹理给 0 ⇒ 哑元（dndc = 0 ⇒ reversed-Z 远平面）。这样 CPU 端可以逐像素复算同一个 z_op。
 
 #define GL_GLEXT_PROTOTYPES
 
@@ -186,14 +186,15 @@ struct Fixture {
                       float* z_op) {
         const float ndc_x = 2.0f * ((static_cast<float>(px) + 0.5f) / kWidth) - 1.0f;
         const float ndc_y = 2.0f * ((static_cast<float>(py) + 0.5f) / kHeight) - 1.0f;
-        // identity VP + 深度纹理 1.0 ⇒ p_scene = (ndc.x, ndc.y, 1)
-        const jpov::Vec3f p_scene = {ndc_x, ndc_y, 1.0f};
+        // identity VP + 深度纹理 0（reversed-Z 远平面）⇒ p_scene = (ndc.x, ndc.y, −1)
+        const jpov::Vec3f p_scene = {ndc_x, ndc_y, -1.0f};
         const float dx = p_scene.x() - ro.x();
         const float dy = p_scene.y() - ro.y();
         const float dz = p_scene.z() - ro.z();
         const float len = std::sqrt(dx * dx + dy * dy + dz * dz);
-        // 深度纹理恒为 1.0 ⇒ **背景像素**。按新约定（camera.h::kDepthInfinityM），
-        // 深度 1.0 的语义是「无穷远」，不是 camera.far —— 与合成趟同口径。
+        // 深度纹理恒为 0（reversed-Z 远平面）⇒ **背景像素**。按新约定
+        // （camera.h::kDepthInfinityM），深度 0 的语义是「无穷远」，不是 camera.far ——
+        // 与合成趟同口径。
         (void)len;
         *z_op = jpov::kDepthInfinityM;
         *rd = {dx / len, dy / len, dz / len};

@@ -33,7 +33,7 @@ public:
         Camera camera;                  // 位置/朝向/近远/fov
         int full_w = 0;                 // 3D FBO 宽（= 水面 pass 的目标分辨率）
         int full_h = 0;
-        unsigned int scene_depth_tex = 0;   // MRT#1 场景深度（R32F，1.0 = 背景）
+        unsigned int scene_depth_tex = 0;   // MRT#1 场景深度（R32F，reversed-Z：0 = 背景）
         unsigned int env_cube_tex = 0;      // 天光探针（SkyOutput::kEnvProbe 渲的 cubemap）
         float env_scale = 1.0f;             // 天光反射消费量（= EnvSpecular::sky_scale）
         float level_y = 0.0f;               // 水面世界高度（米）

@@ -175,7 +175,7 @@ private:
     // HDR 亮度。渲染完成后由统一后处理 pass（tone map）压缩到 LDR。
     //
     // ⭐ 第二颜色附件（COLOR_ATTACHMENT1，R32F）= 「场景深度」：值 = gl_FragCoord.z
-    //   （窗口空间 NDC 深度 ∈ [0,1]，1.0=远平面/背景；需线性深度用相机 near/far 反算）。
+    //   （窗口空间 NDC 深度 ∈ [0,1]，reversed-Z：0=远平面/背景；需线性深度用相机 near/far 反算）。
     //   动机（2026-09-30）：llvmpipe 下 shader 采 depth texture 不可靠（见
     //   EnsureShadowFBO 的 2026-08-17 踩坑注释）——直接把场景深度当普通颜色附件写出，
     //   供后续 pass（体积雾深度裁剪 / 软粒子 / DOF）用普通 texture() 采样，绕开该坑。

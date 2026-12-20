@@ -129,9 +129,9 @@ unsigned int MakeEnvCube() {
     return tex;
 }
 
-// 全 1.0 = 背景（没有不透明几何挡住水面）。
+// 全 0.0 = reversed-Z 背景（没有不透明几何挡住水面）。
 unsigned int MakeSceneDepth() {
-    const std::vector<float> values(static_cast<size_t>(kWidth) * kHeight, 1.0f);
+    const std::vector<float> values(static_cast<size_t>(kWidth) * kHeight, 0.0f);
     unsigned int tex = 0;
     glGenTextures(1, &tex);
     glBindTexture(GL_TEXTURE_2D, tex);
@@ -350,9 +350,9 @@ TEST(WaterSsrGpu, QueryDepthMatchesAnalyticPlane) {
                                 (p.y() - pos.y()) * fwd_n.y() +
                                 (p.z() - pos.z()) * fwd_n.z();
             ASSERT_GT(z_eye, 0.0f);
-            const float ndc_z = (kFar + kNear - 2.0f * kFar * kNear / z_eye) /
-                                (kFar - kNear);
-            const float expect = std::min(0.5f * ndc_z + 0.5f, 1.0f);
+            // reversed-Z 窗口深度：near→1、far→0。
+            const float expect =
+                std::min(kNear * (kFar - z_eye) / (z_eye * (kFar - kNear)), 1.0f);
             const float got = depth[static_cast<size_t>(py) * kWidth + px];
             // 允许 0.2% 相对误差：R32F 存储 + 两条不同的算术路径。
             ASSERT_NEAR(got, expect, std::max(2.0e-3f, 0.002f * expect))

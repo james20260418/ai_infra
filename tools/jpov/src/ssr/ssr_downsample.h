@@ -5,11 +5,11 @@
 // 2026-11-27：同一套选点规则要服务**两种**输入（见 ssr_chain.h 的 Source/Query 之分）：
 //   kSource —— 被反射的世界：color + depth(window) + normal  →  color + w + normal
 //   kQuery  —— 谁在问（反射面自己）：depth(window) + normal + rough →  w + normal + rough
-// 两者的**选点规则完全一样**（同一个 N×N 方块里挑窗口深度最小的 texel，各图同源），
+// 两者的**选点规则完全一样**（同一个 N×N 方块里挑窗口深度最大的 texel，各图同源），
 // 所以只写一份着色器、用 `SSR_DOWNSAMPLE_QUERY` 宏切输出布局。
 //
 // 选点规则（**同一 kind 内的几张图必须取自同一个 texel**）：
-//   在 scale×scale 的方块里挑**窗口深度最小**（= 离相机最近）的那一个全分辨率 texel，
+//   在 scale×scale 的方块里挑**窗口深度最大**（reversed-Z：最大 = 离相机最近）的那一个全分辨率 texel，
 //   颜色 / 深度 / 法线 / 粗糙度全部取它。
 //   为什么不能各自取（颜色平均 + 深度取最小）：两者会分属**不同表面**，出错极隐蔽
 //   （倒影里出现"别的物体的颜色"）。为什么取最近：深度缓冲只记最前表面，镜子里能看见的
@@ -50,11 +50,11 @@ inline void DownsampleTargetSize(int full_w, int full_h, int scale, int* out_w, 
     *out_h = std::max(1, (full_h + s - 1) / s);
 }
 
-// 一组 scale×scale 里选出的源 texel（窗口深度 = [0,1]，1.0 = 远平面/天空）。
+// 一组 scale×scale 里选出的源 texel（窗口深度 = [0,1]，reversed-Z：0.0 = 远平面/天空）。
 struct DownsamplePick {
     int x = 0;
     int y = 0;
-    float depth = 2.0f;   // 2.0 = 全部越界时的哨兵（实际不会出现：至少有一个夹取后的 texel）
+    float depth = -1.0f;   // -1 = 哨兵（实际不会保留：至少有一个夹取后的 texel 会覆盖它）
 };
 
 // 选点规则的 CPU 参照（着色器逐字同式）。depth_at(x, y) 返回该全分辨率像素的窗口深度。
@@ -74,7 +74,8 @@ DownsamplePick PickSourceTexel(int dx, int dy, int scale, int full_w, int full_h
             const int p = std::min(std::max(base_x + i, 0), std::max(full_w - 1, 0));
             const int q = std::min(std::max(base_y + j, 0), std::max(full_h - 1, 0));
             const float z = depth_at(p, q);
-            if (z < best.depth) {
+            // reversed-Z：块内**最近**表面 = 最大窗口深度（与降采样 shader 的 best_z 同式）。
+            if (z > best.depth) {
                 best.depth = z;
                 best.x = p;
                 best.y = q;
@@ -104,7 +105,7 @@ public:
     // 一趟的全部输入（只读）。各字段的"未设置 = 0"一律 FATAL，不做兜底。
     struct Inputs {
         unsigned int color_tex = 0;   // 仅 kSource：RGBA16F 源颜色
-        unsigned int depth_tex = 0;   // 必填：R32F **窗口深度**（1 = 天空/无几何）
+        unsigned int depth_tex = 0;   // 必填：R32F **窗口深度**（reversed-Z：0 = 天空/无几何）
         unsigned int normal_tex = 0;  // 必填：RGBA16F rgb = 视空间法线，a = 掩码编码
         unsigned int rough_tex = 0;   // 仅 kQuery：RGBA16F，**只读 .a** = roughness
         int full_w = 0;               // > 0

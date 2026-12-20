@@ -33,6 +33,11 @@ using jpov::water::WaterPixel;
 constexpr float kNear = 0.1f;
 constexpr float kFar = 1000.0f;
 
+// reversed-Z 窗口深度：z=near→1、z=far→0。
+float ReversedWindowDepth(float z_eye, float near_p, float far_p) {
+    return near_p * (far_p - z_eye) / (z_eye * (far_p - near_p));
+}
+
 // ───────────────────────── 临界角 ─────────────────────────
 
 TEST(WaterSkinMath, CriticalCosMatchesSnell) {
@@ -96,10 +101,10 @@ TEST(WaterSkinMath, ReflectionFlipsYAndStaysAboveHorizon) {
 }
 
 TEST(WaterSkinMath, LinearizeDepthMatchesEndpoints) {
-    // ndc_z = 0 ⇒ 近平面；ndc_z = 1 ⇒ 远平面（MRT#1 的 1.0 = 背景）。
-    EXPECT_NEAR(LinearizeDepthNdc(0.0f, kNear, kFar), kNear, 1.0e-4f);
-    EXPECT_NEAR(LinearizeDepthNdc(1.0f, kNear, kFar), kFar, 1.0f);
-    // ndc_z = 0.5（NDC 0）⇒ 2nf/(f+n)。
+    // reversed-Z：窗口深度 1 ⇒ 近平面；0 ⇒ 远平面（MRT#1 的 0.0 = 背景）。
+    EXPECT_NEAR(LinearizeDepthNdc(1.0f, kNear, kFar), kNear, 1.0e-4f);
+    EXPECT_NEAR(LinearizeDepthNdc(0.0f, kNear, kFar), kFar, 1.0f);
+    // 0.5（中位）⇒ 2nf/(f+n)（与方向无关）。
     EXPECT_NEAR(LinearizeDepthNdc(0.5f, kNear, kFar),
                 2.0f * kNear * kFar / (kFar + kNear), 1.0e-3f);
 }
@@ -111,15 +116,14 @@ TEST(WaterSkinMath, PixelRejectedWhenSceneIsCloser) {
     const Vec3f fwd{0.0f, -0.70710678f, 0.70710678f};
     const Vec3f rd = fwd;
     const Vec3f cam{0.0f, 10.0f, 0.0f};
-    // 场景深度 5 m 的 NDC：ndc = (f+n−2nf/z)/(f−n)；这里直接算好再转 [0,1]。
-    const float ndc5 = ((kFar + kNear) - 2.0f * kNear * kFar / 5.0f) / (kFar - kNear);
-    const float ndc5_01 = 0.5f * ndc5 + 0.5f;
+    // 场景深度 5 m 的 reversed-Z 窗口深度。
+    const float d5 = ReversedWindowDepth(5.0f, kNear, kFar);
 
     WaterPixel px;
-    EXPECT_FALSE(EvaluateWaterPixel(cam, fwd, rd, 0.0f, kWaterIorDefault, ndc5_01,
+    EXPECT_FALSE(EvaluateWaterPixel(cam, fwd, rd, 0.0f, kWaterIorDefault, d5,
                                     kNear, kFar, &px));
-    // 背景（远平面）⇒ 必须画（否则水平线附近会留一条地色带）。
-    EXPECT_TRUE(EvaluateWaterPixel(cam, fwd, rd, 0.0f, kWaterIorDefault, 1.0f,
+    // 背景（reversed-Z 清空值 0）⇒ 必须画（否则水平线附近会留一条地色带）。
+    EXPECT_TRUE(EvaluateWaterPixel(cam, fwd, rd, 0.0f, kWaterIorDefault, 0.0f,
                                    kNear, kFar, &px));
     EXPECT_TRUE(px.hit);
     // 视轴深度：14.14 m（45° 斜视），不是欧氏距离 14.14…两者在这里相等；换个斜角验证见下。
@@ -137,7 +141,7 @@ TEST(WaterSkinMath, ViewZIsAxisDepthNotEuclidean) {
     const Vec3f rd{0.0f, -0.5f, 0.8660254f};
     WaterPixel px;
     ASSERT_TRUE(EvaluateWaterPixel(Vec3f{0.0f, 10.0f, 0.0f}, fwd, rd, 0.0f,
-                                   kWaterIorDefault, 1.0f, kNear, kFar, &px));
+                                   kWaterIorDefault, 0.0f, kNear, kFar, &px));
     const float t = 20.0f;   // 10 / 0.5
     EXPECT_NEAR(px.view_z, t * 0.8660254f, 1.0e-3f);
     EXPECT_LT(px.view_z, t);   // 明确区别于「欧氏距离」
@@ -151,12 +155,12 @@ TEST(WaterSkinMath, UnderwaterSwitchesToTirInsideWindow) {
     const Vec3f fwd{0.0f, 1.0f, 0.0f};
     WaterPixel px;
     // 正上方（cos_i = 1）⇒ 窗内，反射率 ≈ 2%。
-    ASSERT_TRUE(EvaluateWaterPixel(cam, fwd, fwd, 0.0f, kWaterIorDefault, 1.0f,
+    ASSERT_TRUE(EvaluateWaterPixel(cam, fwd, fwd, 0.0f, kWaterIorDefault, 0.0f,
                                    kNear, kFar, &px));
     EXPECT_NEAR(px.reflectance, 0.02037f, 2.0e-4f);
     // 与竖直成 60°（cos_i = 0.5 < 0.661）⇒ 窗外 ⇒ TIR，反射率 1。
     const Vec3f rd{0.8660254f, 0.5f, 0.0f};
-    ASSERT_TRUE(EvaluateWaterPixel(cam, fwd, rd, 0.0f, kWaterIorDefault, 1.0f,
+    ASSERT_TRUE(EvaluateWaterPixel(cam, fwd, rd, 0.0f, kWaterIorDefault, 0.0f,
                                    kNear, kFar, &px));
     EXPECT_EQ(px.reflectance, 1.0f);
 }
@@ -166,16 +170,14 @@ TEST(WaterSkinMath, DepthBiasToleranceIsTight) {
     const Vec3f fwd{0.0f, -1.0f, 0.0f};
     const Vec3f cam{0.0f, 10.0f, 0.0f};
     const float z = 10.0f - 0.01f;   // 比水面近 1 cm
-    const float ndc = ((kFar + kNear) - 2.0f * kNear * kFar / z) / (kFar - kNear);
     WaterPixel px;
     EXPECT_TRUE(EvaluateWaterPixel(cam, fwd, fwd, 0.0f, kWaterIorDefault,
-                                   0.5f * ndc + 0.5f, kNear, kFar, &px));
+                                   ReversedWindowDepth(z, kNear, kFar), kNear, kFar, &px));
     // 近 5 cm（> kDepthBiasM）⇒ 判定被挡住。
     ASSERT_TRUE(kDepthBiasM < 0.05f);
     const float z2 = 10.0f - 0.05f;
-    const float ndc2 = ((kFar + kNear) - 2.0f * kNear * kFar / z2) / (kFar - kNear);
     EXPECT_FALSE(EvaluateWaterPixel(cam, fwd, fwd, 0.0f, kWaterIorDefault,
-                                    0.5f * ndc2 + 0.5f, kNear, kFar, &px));
+                                    ReversedWindowDepth(z2, kNear, kFar), kNear, kFar, &px));
 }
 
 // ─────────────── 太阳的像（解析 GGX，盘状光源）───────────────

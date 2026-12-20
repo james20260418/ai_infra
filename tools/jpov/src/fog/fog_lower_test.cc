@@ -291,7 +291,7 @@ TEST(FogLower, ZRangeBehindCameraCoversWholeScreen) {
 }
 
 TEST(FogLower, TileRayDirectionsAreUnitAndCentered) {
-    // 恒等 inv_vp + 相机在原点：tile 中心 NDC 的 far 点方向即 NDC 方向。
+    // 恒等 inv_vp + 相机在原点：tile 中心 NDC 的远点（reversed-Z：ndc_z = −1）方向即 NDC 方向。
     float inv_vp[16];
     IdentityMvp(inv_vp);
     constexpr int kGridW = 2;
@@ -303,13 +303,13 @@ TEST(FogLower, TileRayDirectionsAreUnitAndCentered) {
         const float* p = &rays[(static_cast<size_t>(tr) * kGridW + tc) * 4];
         return std::array<float, 3>{p[0], p[1], p[2]};
     };
-    // tile(0,0) 中心 NDC = (-0.5,-0.5)，far 点 = (-0.5,-0.5,1) ⇒ 方向 ∝ (-0.5,-0.5,1)。
+    // tile(0,0) 中心 NDC = (-0.5,-0.5)，远点 = (-0.5,-0.5,-1) ⇒ 方向 ∝ (-0.5,-0.5,-1)。
     {
         const std::array<float, 3> d = dir(0, 0);
         const float n = std::sqrt(0.25f + 0.25f + 1.0f);
         EXPECT_NEAR(d[0], -0.5f / n, 1e-5f);
         EXPECT_NEAR(d[1], -0.5f / n, 1e-5f);
-        EXPECT_NEAR(d[2], 1.0f / n, 1e-5f);
+        EXPECT_NEAR(d[2], -1.0f / n, 1e-5f);
     }
     // tile(1,0) 中心 NDC = (+0.5,-0.5)。
     {
@@ -317,7 +317,7 @@ TEST(FogLower, TileRayDirectionsAreUnitAndCentered) {
         const float n = std::sqrt(0.25f + 0.25f + 1.0f);
         EXPECT_NEAR(d[0], 0.5f / n, 1e-5f);
         EXPECT_NEAR(d[1], -0.5f / n, 1e-5f);
-        EXPECT_NEAR(d[2], 1.0f / n, 1e-5f);
+        EXPECT_NEAR(d[2], -1.0f / n, 1e-5f);
     }
     // 每个方向必须是单位向量；w 填 1。
     for (int i = 0; i < kGridW * kGridH; ++i) {
