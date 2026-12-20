@@ -3,7 +3,8 @@
 // 钉住三件事：
 //   1. 倍率只接受 1/N（N = 1..4）；
 //   2. 目标尺寸向上取整、至少 1×1；
-//   3. 选点规则 = N×N 组里取**窗口深度最小**的那个 texel（三张图同源的前提）。
+//   3. 选点规则 = N×N 组里取**窗口深度最大**的那个 texel（reversed-Z：最大 = 最近；
+//      三张图同源的前提）。
 // 每条正向断言都配一条负向对照，避免"恒真断言"。
 
 #include "tools/jpov/src/ssr/ssr_downsample.h"
@@ -56,7 +57,7 @@ TEST(SsrDownsample, TargetSizeRoundsUp) {
     EXPECT_EQ(h, 1);
 }
 
-// 8×6 的全分辨率深度图，深度值 = 一个**非单调**的函数（保证"最小值不在组内第一格"）。
+// 8×6 的全分辨率深度图，深度值 = 一个**非单调**的函数（保证"最大值不在组内第一格"）。
 std::vector<float> MakeDepth(int w, int h) {
     std::vector<float> d(static_cast<size_t>(w) * h, 1.0f);
     for (int y = 0; y < h; ++y) {
@@ -68,7 +69,7 @@ std::vector<float> MakeDepth(int w, int h) {
     return d;
 }
 
-TEST(SsrDownsample, PicksMinDepthOfEachGroup) {
+TEST(SsrDownsample, PicksNearestDepthOfEachGroup) {
     constexpr int kW = 8;
     constexpr int kH = 6;
     const std::vector<float> depth = MakeDepth(kW, kH);
@@ -81,17 +82,17 @@ TEST(SsrDownsample, PicksMinDepthOfEachGroup) {
         for (int dy = 0; dy < dh; ++dy) {
             for (int dx = 0; dx < dw; ++dx) {
                 const DownsamplePick p = PickSourceTexel(dx, dy, scale, kW, kH, at);
-                // ① 选出来的必须是组内最小（逐个比）。
-                float best = 2.0f;
+                // ① 选出来的必须是组内最大（reversed-Z：最大 = 最近；逐个比）。
+                float best = -1.0f;
                 for (int j = 0; j < scale; ++j) {
                     for (int i = 0; i < scale; ++i) {
                         const int sx = std::min(std::max(dx * scale + i, 0), kW - 1);
                         const int sy = std::min(std::max(dy * scale + j, 0), kH - 1);
-                        best = std::min(best, at(sx, sy));
+                        best = std::max(best, at(sx, sy));
                     }
                 }
                 EXPECT_FLOAT_EQ(p.depth, best) << "scale=" << scale << " 组(" << dx << "," << dy
-                                               << ") 没取到最小深度";
+                                               << ") 没取到最近（最大）深度";
                 // ② 坐标必须仍落在这一组里（否则三张图会跨组采样）。
                 EXPECT_GE(p.x, std::min(dx * scale, kW - 1));
                 EXPECT_LT(p.x, std::min(dx * scale + scale, kW));

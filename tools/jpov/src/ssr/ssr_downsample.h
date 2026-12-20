@@ -54,7 +54,7 @@ inline void DownsampleTargetSize(int full_w, int full_h, int scale, int* out_w, 
 struct DownsamplePick {
     int x = 0;
     int y = 0;
-    float depth = 2.0f;   // 2.0 = 全部越界时的哨兵（实际不会出现：至少有一个夹取后的 texel）
+    float depth = -1.0f;   // -1 = 哨兵（实际不会保留：至少有一个夹取后的 texel 会覆盖它）
 };
 
 // 选点规则的 CPU 参照（着色器逐字同式）。depth_at(x, y) 返回该全分辨率像素的窗口深度。
@@ -74,7 +74,8 @@ DownsamplePick PickSourceTexel(int dx, int dy, int scale, int full_w, int full_h
             const int p = std::min(std::max(base_x + i, 0), std::max(full_w - 1, 0));
             const int q = std::min(std::max(base_y + j, 0), std::max(full_h - 1, 0));
             const float z = depth_at(p, q);
-            if (z < best.depth) {
+            // reversed-Z：块内**最近**表面 = 最大窗口深度（与降采样 shader 的 best_z 同式）。
+            if (z > best.depth) {
                 best.depth = z;
                 best.x = p;
                 best.y = q;
