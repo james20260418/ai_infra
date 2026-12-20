@@ -3657,7 +3657,9 @@ void Renderer::DrawPickingPass(const RenderCommandList& cmds, int fbo_w, int fbo
 
         glGenRenderbuffers(1, &pick_depth_rb_);
         glBindRenderbuffer(GL_RENDERBUFFER, pick_depth_rb_);
-        glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, fbo_w, fbo_h);
+        // D32F（2026-12-20 reversed-Z）：pick pass 已走 reversed-Z + GL_GREATER，
+        // 深度附件同步升级为 32 位浮点（与 3D/HDR 深度一致）。
+        glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT32F, fbo_w, fbo_h);
         glBindRenderbuffer(GL_RENDERBUFFER, 0);
 
         glGenFramebuffers(1, &pick_fbo_);

@@ -169,3 +169,5 @@ MRT#1 / 深度纹理消费者（由 `grep scene_depth_tex_hdr_ / depth_tex_hdr_ 
 
 **落地记录（2026-12-19/20）**：已按本文实施 reversed-Z 投影 + D32F + MRT#1 口径统一
 （投影/深度状态/各消费者/测试），并把上面的 `radiusPx < 4` 遮丑阈值恢复为 `< 1.0`。
+深度附件：HDR/3D 深度纹理 + SSR attr pass（复用 HDR 深度）+ pick FBO 的深度 renderbuffer 均为 D32F；
+仅阴影 CSM 的深度 renderbuffer 仍为 D24（正交投影，不在本次范围）。
