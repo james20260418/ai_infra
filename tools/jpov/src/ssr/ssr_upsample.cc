@@ -81,7 +81,7 @@ uniform float uMipMaxLod;       // 最大可用 LOD（= 级数 − 1）
 uniform float uRoughToLod;      // roughness → LOD 的斜率（面板可调）
 uniform sampler2D uDownW;       // **查询**的 SSR 分辨率 R32F：w = 1/z（0 = 空）
 uniform sampler2D uDownNormal;  // 查询的 SSR 分辨率 RGBA16F
-uniform sampler2D uQueryDepth;  // 全分辨率 R32F 窗口深度（1 = 无数据）
+uniform sampler2D uQueryDepth;  // 全分辨率 R32F 窗口深度（reversed-Z：0 = 无数据）
 uniform sampler2D uQueryNormal; // 全分辨率 RGBA16F（rgb = 三维视空间法线）
 uniform sampler2D uQueryRough;  // 全分辨率 RGBA16F，**只读 .a** = roughness
 uniform usampler2D uBackface;   // SSR 分辨率 R8UI：bit0 = 背面命中
@@ -130,7 +130,7 @@ float WOf(ivec2 p, out bool has) {
 // "贡献了最小深度"的那一行，其余行全部被判成"不同表面" ⇒ **周期 = 降采样倍率的横向条纹**
 // （实测 1:2 → period 2、1:4 → period 4、1:1 无条纹；条纹带下边界正好落在深度比跌破 5% 的行）。
 //
-// ⚠️ 单侧差分必须有**回退**：紧贴地平线的那几行，上邻居是天空（窗口深度 1.0），
+// ⚠️ 单侧差分必须有**回退**：紧贴地平线的那几行，上邻居是天空（reversed-Z 窗口深度 0），
 //    直接用它会算出 w_sky − w_hi ≈ −w_hi（远平面），预测值被拉到 0 ⇒ 整条带全拒
 //    （实测 1:2 黑 8 行、1:4 黑 27 行，宽度 ∝ 偏移像素数）。平面仿射 ⇒ 换另一侧差分
 //    得到的是**同一个斜率**，所以回退是无损的。两侧都没有数据才归零（退回旧的固定阈值）。

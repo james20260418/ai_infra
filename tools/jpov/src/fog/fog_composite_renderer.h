@@ -151,7 +151,7 @@ uniform sampler2D uLayer3Reveal;
 uniform sampler2D uLayer3Depth;
 uniform sampler2D uLayer3Add;
 
-// 深度 1.0 的语义 = 无穷远（= jpov::kDepthInfinityM），**不是 camera.far**。
+// 背景深度（reversed-Z：0）的语义 = 无穷远（= jpov::kDepthInfinityM），**不是 camera.far**。
 // 相机 far 只负责裁剪远处的模型；雾/介质要的是「背景到底有多远」。
 uniform float uDepthInfinityM;
 // 水凝胶的"无穷远"射线参数：**真 +inf**（解析解在 len→∞ 时收敛）。

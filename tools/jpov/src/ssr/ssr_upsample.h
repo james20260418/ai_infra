@@ -40,7 +40,7 @@ public:
         int mip_levels = 0;                 // ≥ 1（LOD 上限 = 级数 − 1）
         unsigned int down_w_tex = 0;        // R32F，**查询**的 SSR 分辨率 w = 1/z（0 = 空）
         unsigned int down_normal_tex = 0;   // RGBA16F，查询的 SSR 分辨率视空间法线
-        unsigned int query_depth_tex = 0;   // R32F，全分辨率窗口深度（1 = 无数据）
+        unsigned int query_depth_tex = 0;   // R32F，全分辨率窗口深度（reversed-Z：0 = 无数据）
         unsigned int query_normal_tex = 0;  // RGBA16F，全分辨率视空间法线
         unsigned int query_rough_tex = 0;   // RGBA16F，全分辨率，**只读 .a** = roughness
         unsigned int backface_tex = 0;      // R8UI，SSR 分辨率 bit0 = 背面命中
@@ -61,7 +61,7 @@ public:
         // `hint_enabled == false` 时下面四个纹理可以不设（0），也不参与校验。
         unsigned int hit_uv_tex = 0;        // SSR 分辨率 RG32F：xy = Q 的 uv；x < 0 = 无命中
         unsigned int source_color_tex = 0;  // 全分辨率 RGBA16F（纯辐亮度）
-        unsigned int source_depth_tex = 0;  // 全分辨率 R32F 窗口深度（1 = 无数据）
+        unsigned int source_depth_tex = 0;  // 全分辨率 R32F 窗口深度（reversed-Z：0 = 无数据）
         unsigned int source_normal_tex = 0; // 全分辨率 RGBA16F（rgb = 法线，a = 掩码）
         unsigned int slab_back_tex = 0;     // SSR 分辨率 R32F：同面并集柱体的 back（w 阈值）
         bool hint_enabled = false;          // 总闸（默认关 ⇒ 逐字节等于旧行为）

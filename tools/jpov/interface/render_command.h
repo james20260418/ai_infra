@@ -2903,7 +2903,7 @@ struct RenderCommandList {
 
     // 场景深度可视化开关（调试，默认 false）。
     //   HDR 3D pass 用 MRT 把「场景深度」写进第二颜色附件（R32F，值 = gl_FragCoord.z
-    //   ∈ [0,1]，1.0=远平面/背景）。本开关为 true 时，统一 tone map pass 把该深度图
+    //   ∈ [0,1]，reversed-Z：0=远平面/背景）。本开关为 true 时，统一 tone map pass 把该深度图
     //   反算线性深度后对数归一化输出灰度（近暗远亮），跳过色彩处理，用于目视验收
     //   MRT 深度写入是否正确。默认 false（正常 tone map）。
     //   仅在 tone_mapping=true 的 HDR 路径有意义。

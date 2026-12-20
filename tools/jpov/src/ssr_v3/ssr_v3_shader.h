@@ -25,8 +25,9 @@
 //   w = 1/z_view 对屏幕坐标仿射 ⇒ 相对误差 = fp16 的 2^-11 ≈ 0.0488% **全距离一致**。
 //   R32F 换 R16F 后：带宽减半（cache 命中翻倍）、fetch 走 half。这是纯工程收益，
 //   不改变判据形式（判据全在 w 空间，本就零除法）。
-//   ⚠️ 切勿把**窗口深度**直接存 half：gl_FragCoord.z 在 far 端挤在 1.0 附近，
-//   5 m 处误差 2.2%、200 m+ 直接四舍五入成 1.0（= 天空），判据全乱。
+//   ⚠️ 切勿把**窗口深度**直接存 half：reversed-Z 下 far 端挤在 0 附近（fp16 次正规区）——
+//   near=0.05/far=12000 时 z≈5 km 的窗口深度 ~6e-6（相对误差 ~1%）、~10 km ~8e-7（~7%），
+//   再远直接舍成 0（= 天空），判据全乱。
 
 #ifndef JPOV_SRC_SSR_V3_SSR_V3_SHADER_H_
 #define JPOV_SRC_SSR_V3_SSR_V3_SHADER_H_

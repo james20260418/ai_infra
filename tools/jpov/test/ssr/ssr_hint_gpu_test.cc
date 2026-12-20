@@ -606,4 +606,41 @@ TEST(SsrHintGpu, ZeroNeighbourNormalKeepsCoverageFinite) {
     up.Finalize();
 }
 
+// ⑦ 源深度整张是空（reversed-Z：0 = 天空/无几何）⇒ hint 必须完全不命中
+//    （= 与关掉 hint 的输出逐字节相同）。
+//    回归（2026-12-20）：旧判据 `depth < 1.0` 在 reversed-Z 下把天空格当成 far 处的
+//    几何 ⇒ 长射线在屏幕上"命中"天空格（就是 2026-12-03 修过的那条假命中）。
+TEST(SsrHintGpu, EmptySourceDepthNeverHits) {
+    GlEnv::Get().Ensure();
+    ShaderManager mgr;
+    Fixture f = MakeFixture();
+    SsrUpsample up;
+    up.Init(&mgr);
+
+    // 源深度整张置 0（reversed-Z 的背景/天空）。
+    glDeleteTextures(1, &f.src_depth);
+    const std::vector<float> empty_depth(static_cast<size_t>(kFullW) * kFullH, 0.0f);
+    f.src_depth = UploadFloat(kFullW, kFullH, GL_R32F, GL_RED, empty_depth);
+
+    const unsigned int hit_uv =
+        UploadUniformHitUv((f.hit_cx + 0.5f) / kFullW, (f.hit_cy + 0.5f) / kFullH);
+    SsrUpsample::Inputs ui = MakeUpsampleInputs(f, hit_uv, /*hint_on=*/false);
+    const SsrUpsample::Outputs& off = up.Run(ui);
+    const std::vector<float> base = ReadRgba(off.reflection_tex, kFullW, kFullH);
+
+    ui.hint_enabled = true;
+    const SsrUpsample::Outputs& on = up.Run(ui);
+    const std::vector<float> hinted = ReadRgba(on.reflection_tex, kFullW, kFullH);
+
+    ASSERT_EQ(base.size(), hinted.size());
+    for (size_t i = 0; i < base.size(); ++i) {
+        ASSERT_EQ(base[i], hinted[i])
+            << "天空格被当成几何命中（第 " << i << " 个分量）";
+    }
+
+    glDeleteTextures(1, &hit_uv);
+    DeleteFixture(&f);
+    up.Finalize();
+}
+
 }  // namespace

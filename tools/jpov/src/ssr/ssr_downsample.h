@@ -104,7 +104,7 @@ public:
     // 一趟的全部输入（只读）。各字段的"未设置 = 0"一律 FATAL，不做兜底。
     struct Inputs {
         unsigned int color_tex = 0;   // 仅 kSource：RGBA16F 源颜色
-        unsigned int depth_tex = 0;   // 必填：R32F **窗口深度**（1 = 天空/无几何）
+        unsigned int depth_tex = 0;   // 必填：R32F **窗口深度**（reversed-Z：0 = 天空/无几何）
         unsigned int normal_tex = 0;  // 必填：RGBA16F rgb = 视空间法线，a = 掩码编码
         unsigned int rough_tex = 0;   // 仅 kQuery：RGBA16F，**只读 .a** = roughness
         int full_w = 0;               // > 0
