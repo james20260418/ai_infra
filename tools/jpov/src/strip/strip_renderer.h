@@ -190,19 +190,9 @@ layout(location = 2) out vec4 FragAdd;      // 加法集：Σ(色·α)
 // 代表深度：Σ(沿视线的欧氏距离·α·w)。合成器用 z̄ = FragDepth / accum.a 把本层
 // 插到介质/雾的**正确深度**上（否则层会被当成背景，按不透明几何的深度衰减）。
 layout(location = 3) out float FragDepth;
-// 窗口深度 [0,1] → 视空间深度（正，米）。
+// 窗口深度 [0,1] → 视空间深度（正，米）。reversed-Z：z = n*f/(d*(f-n)+n)，分母恒 ≥ n。
 float ZView(float d) {
-    float ndc = 2.0 * d - 1.0;
-    float denom = (uFar + uNear) - ndc * (uFar - uNear);
-    // 退化相机守卫（near = 0 / near ≈ far）：分母趋 0 时这一步就是 0/0 = NaN，
-    // 而 NaN 一旦写进 WBO 或 HDR 目标会顺着后处理污染**整帧**（这一层只是膜，
-    // 没有道理把整张画面拖黑）。正常相机下 |denom| ≥ ~2·near（默认 0.05 ⇒ 0.1），
-    // 这个分支永不进入 ⇒ 正常输入的结果逐位不变。
-    // 用 `!(x > eps)` 而不是 `x < eps`：前者同时把 NaN 拦下来。
-    if (!(abs(denom) > 1e-6)) {
-        return max(uNear, 1e-4);
-    }
-    return (2.0 * uNear * uFar) / denom;
+    return (uNear * uFar) / (d * (uFar - uNear) + uNear);
 }
 // 本片元所属条带的纹理行坐标（texel **中心** ⇒ 竖直方向权重恰好落在本行，
 // 不会渗到相邻条带）。行号按纹理**实际高度**钳一次：texelFetch/取样越界是 UB。

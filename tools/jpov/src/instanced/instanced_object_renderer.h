@@ -396,7 +396,7 @@ flat in vec3 vInstTint1;
 flat in int vTintEnabled;
 flat in int vTintIndex;
 layout(location = 0) out vec4 FragColor;
-// MRT #1：场景深度 = gl_FragCoord.z（窗口空间 NDC 深度 ∈ [0,1]，1.0=远平面/背景）。
+// MRT #1：场景深度 = gl_FragCoord.z（窗口空间 NDC 深度 ∈ [0,1]，reversed-Z：0=远平面/背景）。
 // 不用 varying 传线性深度（llvmpipe 对超大三角形的 varying 插值会退化成 0，实测）；
 // gl_FragCoord.z 由光栅器算出，可靠。输出作 vec4 + alpha=1：3D pass 全局开着
 // alpha 混合，标量 float 输出的缺失 alpha 被 Mesa 当 0 → 写入被丢弃（Blend 实测）。

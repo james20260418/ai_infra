@@ -26,7 +26,7 @@ constexpr const char* kFsWarp = R"glsl(
 #version 330 core
 in vec2 vTexCoord;
 uniform sampler2D uBgColor;  // 拷出来的背景 HDR（opaque + 实心 SSR）
-uniform sampler2D uBgDepth;  // 背景场景深度（R32F，1.0 = 背景/远平面）
+uniform sampler2D uBgDepth;  // 背景场景深度（R32F，reversed-Z：0 = 背景/远平面）
 uniform sampler2D uRefr;     // 水皮 att4（RGBA16F）：xy = **像素偏移**；z = 有效（1/0）
 uniform sampler2D uWarpMask; // 参与扭曲的 mask（R16F）：1 = 有资格
 uniform vec2 uViewport;      // 3D FBO 尺寸（像素偏移 → uv）

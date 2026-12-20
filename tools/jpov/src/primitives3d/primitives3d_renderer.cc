@@ -62,10 +62,13 @@ void Primitives3DRenderer::BuildPerspProj(float fov_y, float aspect, float near,
                                           float far, float out[16]) {
     float f = 1.0f / std::tan(fov_y * 0.5f);
     float range_inv = 1.0f / (near - far);
-    // 列主序
+    // 列主序。Reversed-Z（2026-12-19）：把深度映射翻转为 near→NDC +1、far→NDC −1
+    //（窗口深度 near=1、far=0）。做法 = 标准透视矩阵的 z 行取负（out[10]/out[14]），
+    // 配合 glDepthFunc(GL_GREATER) + glClearDepth(0)，远场 float32 精度从 ~0.1 m/ulp
+    // 提到 ~0.03 mm/ulp（见 docs/jpov_depth_precision_design.md）。
     out[0]  = f / aspect;  out[4]  = 0.0f; out[8]  = 0.0f;                 out[12] = 0.0f;
     out[1]  = 0.0f;        out[5]  = f;     out[9]  = 0.0f;                 out[13] = 0.0f;
-    out[2]  = 0.0f;        out[6]  = 0.0f;  out[10] = (near + far) * range_inv; out[14] = 2.0f * near * far * range_inv;
+    out[2]  = 0.0f;        out[6]  = 0.0f;  out[10] = -(near + far) * range_inv; out[14] = -2.0f * near * far * range_inv;
     out[3]  = 0.0f;        out[7]  = 0.0f;  out[11] = -1.0f;                out[15] = 0.0f;
 }
 

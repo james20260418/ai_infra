@@ -690,20 +690,18 @@ TEST(SsrMath, DerivedParams) {
 TEST(SsrMath, DegenerateInputs) {
     const Cam cam;
 
-    // near ≈ 0 且 depth = 1.0（分母 0/0）：必须给有限正值，绝不能是 NaN/inf
+    // reversed-Z：near ≈ 0 且 depth = 0（远平面/背景）是 0/0 退化；必须给有限正值
     // —— NaN 会顺着后处理污染整帧。
     for (float near_p : {0.0f, 1.0e-9f}) {
-        const float z = DepthFromWindowDepth(/*depth=*/1.0f, near_p, 1000.0f);
+        const float z = DepthFromWindowDepth(/*depth=*/0.0f, near_p, 1000.0f);
         EXPECT_TRUE(std::isfinite(z)) << "near=" << near_p << " 时深度反算出了 NaN/inf";
         EXPECT_GT(z, 0.0f);
     }
-    // 正常相机：depth 0 / 1 必须是 near / far。
-    EXPECT_NEAR(DepthFromWindowDepth(0.0f, 0.1f, 1000.0f), 0.1f, 1.0e-4f);
-    // far 端：ndc = 1 时公式是 2fn/(2n) 的退化形式，float32 下实测 1000.244（相对 2.4e-4），
-    // 不是实现问题（深度值越靠 far 分辨率越粗，这是透视深度缓冲的固有性质）。
-    EXPECT_NEAR(DepthFromWindowDepth(1.0f, 0.1f, 1000.0f), 1000.0f, 1.0f);
-    // 深度单调：越近的深度值越小。
-    EXPECT_LT(DepthFromWindowDepth(0.2f, 0.1f, 1000.0f), DepthFromWindowDepth(0.6f, 0.1f, 1000.0f));
+    // 正常相机（reversed-Z）：depth 1 / 0 必须是 near / far。
+    EXPECT_NEAR(DepthFromWindowDepth(1.0f, 0.1f, 1000.0f), 0.1f, 1.0e-4f);
+    EXPECT_NEAR(DepthFromWindowDepth(0.0f, 0.1f, 1000.0f), 1000.0f, 1.0f);
+    // 深度单调（reversed-Z）：窗口深度越大越近 ⇒ 反算视距越小。
+    EXPECT_LT(DepthFromWindowDepth(0.6f, 0.1f, 1000.0f), DepthFromWindowDepth(0.2f, 0.1f, 1000.0f));
 
     // 法线 xy 长度 > 1（法线贴图/波浪扰动越界）必须归一化，否则 reflect 会把 R 拉长。
     const Vec3 n = ReconstructNormal(1.4f, 0.2f);

@@ -50,7 +50,7 @@ inline void DownsampleTargetSize(int full_w, int full_h, int scale, int* out_w, 
     *out_h = std::max(1, (full_h + s - 1) / s);
 }
 
-// 一组 scale×scale 里选出的源 texel（窗口深度 = [0,1]，1.0 = 远平面/天空）。
+// 一组 scale×scale 里选出的源 texel（窗口深度 = [0,1]，reversed-Z：0.0 = 远平面/天空）。
 struct DownsamplePick {
     int x = 0;
     int y = 0;

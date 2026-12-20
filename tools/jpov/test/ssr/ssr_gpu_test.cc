@@ -118,16 +118,14 @@ Scene MakeScene(bool two_layers, float ny = 0.95f, int sky_rows = 0) {
     sc.normal_xy.resize(static_cast<size_t>(kWidth) * kHeight * 2);
     sc.color.resize(static_cast<size_t>(kWidth) * kHeight * 4);
     auto window_depth_of = [](float d) {
-        // ndc = (far + near − 2·near·far/d) / (far − near)
-        const float ndc =
-            ((kFar + kNear) - 2.0f * kNear * kFar / d) / (kFar - kNear);
-        return 0.5f * ndc + 0.5f;
+        // reversed-Z 窗口深度：near→1、far→0。
+        return kNear * (kFar - d) / (d * (kFar - kNear));
     };
     for (int y = 0; y < kHeight; ++y) {
         for (int x = 0; x < kWidth; ++x) {
             const size_t i = static_cast<size_t>(y) * kWidth + x;
             if (sky_rows > 0 && y >= kHeight - sky_rows) {
-                sc.window_depth[i] = 1.0f;   // 天空：无深度数据（清空值）
+                sc.window_depth[i] = 0.0f;   // 天空：无深度数据（reversed-Z 清空值）
             } else {
                 const float d = (two_layers && y >= kHeight / 2) ? 200.0f : 20.0f;
                 sc.window_depth[i] = window_depth_of(d);
@@ -563,11 +561,11 @@ TEST(SsrGpu, TileIsOnlyPerformance) {
 
 // ④ A 三态：全天空 ⇒ kTooShort(a=0)；命中 ⇒ kHit(a=1)
 TEST(SsrGpu, CoverageStates) {
-    // 全天空：深度全是 1.0（远平面清空值）⇒ 不发射线、a 全 0、reason 全是 kTooShort。
+    // 全天空：深度全是 0.0（reversed-Z 远平面清空值）⇒ 不发射线、a 全 0、reason 全是 kTooShort。
     {
         Scene sc = MakeScene(/*two_layers=*/false);
         for (float& d : sc.window_depth) {
-            d = 1.0f;
+            d = 0.0f;
         }
         Fixture f;
         f.Setup(sc, /*tile=*/2, /*max_ray_pixels=*/160);
@@ -733,14 +731,14 @@ constexpr float kFacingTableDepth = 20.0f;
 
 Scene MakeFacingScene() {
     Scene sc;
-    sc.window_depth.assign(static_cast<size_t>(kWidth) * kHeight, 1.0f);
+    sc.window_depth.assign(static_cast<size_t>(kWidth) * kHeight, 0.0f);
     sc.normal_xy.assign(static_cast<size_t>(kWidth) * kHeight * 2, 0.0f);
     sc.color.assign(static_cast<size_t>(kWidth) * kHeight * 4, 0.0f);
     sc.attr_z.assign(static_cast<size_t>(kWidth) * kHeight, 0.0f);
     sc.kind.assign(static_cast<size_t>(kWidth) * kHeight, 0);
     auto window_depth_of = [](float d) {
-        const float ndc = ((kFar + kNear) - 2.0f * kNear * kFar / d) / (kFar - kNear);
-        return 0.5f * ndc + 0.5f;
+        // reversed-Z 窗口深度：near→1、far→0。
+        return kNear * (kFar - d) / (d * (kFar - kNear));
     };
     for (int y = 0; y < kHeight; ++y) {
         for (int x = 0; x < kWidth; ++x) {
@@ -761,7 +759,7 @@ Scene MakeFacingScene() {
                 kind = 3;                         // 墙：法线朝相机（xy=0 ⇒ N=(0,0,1)）
             }
             sc.kind[i] = kind;
-            sc.window_depth[i] = (kind != 0) ? window_depth_of(d) : 1.0f;   // 1.0 = 无深度
+            sc.window_depth[i] = (kind != 0) ? window_depth_of(d) : 0.0f;   // 0.0 = 无深度
             sc.normal_xy[i * 2 + 0] = 0.0f;
             sc.normal_xy[i * 2 + 1] = ny;
             sc.attr_z[i] = (kind != 0) ? 1.0f : 0.0f;
@@ -897,8 +895,7 @@ ChainScene MakeChainScene(float distance_m, float nx, float ny, float nz) {
     sc.depth.assign(n, 0.0f);
     sc.normal.assign(n * 4, 0.0f);
     sc.color.assign(n * 4, 0.0f);
-    const float ndc = ((kFar + kNear) - 2.0f * kNear * kFar / distance_m) / (kFar - kNear);
-    const float depth = 0.5f * ndc + 0.5f;
+    const float depth = kNear * (kFar - distance_m) / (distance_m * (kFar - kNear));
     for (size_t i = 0; i < n; ++i) {
         sc.depth[i] = depth;
         sc.normal[i * 4 + 0] = nx;

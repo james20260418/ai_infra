@@ -35,8 +35,8 @@ inline constexpr float kHorizonClampSin = 0.0174524064f;
 // 贴着水面的几何（岛屿侧面、水下物体）会在水线处与水面深度几乎相等，容差太小会打架。
 inline constexpr float kDepthBiasM = 0.02f;
 
-// 「场景深度 = 背景（远平面）」的判定阈值。MRT#1 里背景写 1.0。
-inline constexpr float kBackgroundDepthNdc = 0.999999f;
+// 「场景深度 = 背景（远平面）」的判定阈值。reversed-Z：MRT#1 里背景写 0.0。
+inline constexpr float kBackgroundDepthNdc = 1.0e-6f;
 
 // 视线与 y = level 平面的交点参数 t（米，沿单位方向向量）。
 // 返回 false = 视线与平面平行（|dir_y| 过小）或交点在相机后方（t <= 0）。
@@ -98,12 +98,8 @@ inline Vec3f ClampReflectionAboveHorizon(const Vec3f& dir) {
 // 由 NDC 深度（= gl_FragCoord.z ∈ [0,1]，也是 MRT#1 场景深度的编码）
 // 反算**视轴深度**（米，正数）。与 strip/fog 里的线性化公式同一份。
 inline float LinearizeDepthNdc(float ndc_z, float near_plane, float far_plane) {
-    const float ndc = ndc_z * 2.0f - 1.0f;
-    const float denom = far_plane + near_plane - ndc * (far_plane - near_plane);
-    if (std::fabs(denom) < 1.0e-8f) {
-        return far_plane;
-    }
-    return 2.0f * near_plane * far_plane / denom;
+    // reversed-Z：z = n*f/(ndc_z*(f-n)+n)。分母恒 ≥ n > 0。
+    return near_plane * far_plane / (ndc_z * (far_plane - near_plane) + near_plane);
 }
 
 // 一个像素的水面判定结果（= 着色器里那段几何/物理的 CPU 版）。
@@ -119,7 +115,7 @@ struct WaterPixel {
 // 逐像素判定：视线 ∩ 水面 → 场景深度拒绝 → 菲涅尔。
 //   cam_pos / cam_fwd  相机位置与朝向（cam_fwd 用来把 t 换成视轴深度，与 MRT#1 同口径）
 //   ray_dir            该像素的世界射线方向（单位向量）
-//   scene_ndc_z        MRT#1 场景深度（1.0 = 背景/远平面）
+//   scene_ndc_z        MRT#1 场景深度（reversed-Z：0.0 = 背景/远平面）
 //   waves              波浪谱（nullptr / !enabled / num_waves=0 ⇒ 纯平面，与旧版逐字节一致）
 //   flow_x / flow_z    waves 非空时的 flow 向量（CPU 参考在整条射线取同一值）
 // Pre-condition: ray_dir 与 cam_fwd 单位化且 dot > 0；0 < near < far。
@@ -170,7 +166,7 @@ inline bool EvaluateWaterPixel(const Vec3f& cam_pos, const Vec3f& cam_fwd,
 
     // 场景遮挡：只有「有几何」时才比较；背景（远平面）恒被水覆盖 ——
     // 这正是「水面盖住天球下半球地色」那条（2026-10-28 修的地色带）。
-    if (scene_ndc_z < kBackgroundDepthNdc) {
+    if (scene_ndc_z > kBackgroundDepthNdc) {
         const float scene_z = LinearizeDepthNdc(scene_ndc_z, near_plane, far_plane);
         if (view_z > scene_z + kDepthBiasM) {
             return false;

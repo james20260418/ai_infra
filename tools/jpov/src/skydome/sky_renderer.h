@@ -62,7 +62,7 @@ void main() {
     static constexpr const char* kSkyFs = R"glsl(
 #version 330 core
 layout(location = 0) out vec4 FragColor;
-// MRT #1：场景深度。天空是背景（全屏三角形，NDC z=1），恒写 1.0（= 最远）。
+// MRT #1：场景深度。天空是背景（全屏三角形）；reversed-Z：恒写 0.0（= 最远）。
 // vec4 + alpha=1 保证在全局 alpha 混合下恒等写入。
 layout(location = 1) out vec4 FragSceneDepth;
 layout(location = 2) out vec4 FragAmbient;   // 天空不是 ambient 项（AO 不作用于天）
@@ -539,7 +539,7 @@ void main() {
     vec3 out_color = (uSkyOutput == 1) ? sky_env : sky;
     FragColor = vec4(out_color, 1.0);
     FragAmbient = vec4(0.0, 0.0, 0.0, 1.0);
-    FragSceneDepth = vec4(1.0, 0.0, 0.0, 1.0);
+    FragSceneDepth = vec4(0.0, 0.0, 0.0, 1.0);   // reversed-Z：背景/天空深度 = 0（= 远平面）
 }
 )glsl";
 

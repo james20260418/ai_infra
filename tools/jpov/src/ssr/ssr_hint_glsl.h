@@ -153,7 +153,7 @@ bool SsrHintFacing(vec3 ray_dir, ivec2 cell) {
 bool SsrHintBuildRay(vec2 frag, out SsrHintRay ray) {
     ray.ip = ivec2(frag);
     float depth = texelFetch(uQueryDepth, ray.ip, 0).r;
-    if (!(depth < 1.0)) {
+    if (!(depth > 1.0e-6)) {
         return false;
     }
     vec2 ndc = frag / vec2(uFullRes) * 2.0 - 1.0;

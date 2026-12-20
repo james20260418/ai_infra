@@ -200,7 +200,7 @@ uniform vec3 uGradeSlope;
 uniform vec3 uGradeOffset;
 uniform vec3 uGradePower;
 // 场景深度可视化（调试）：uVisualizeSceneDepth != 0 时把 MRT#1 场景深度
-// （R32F，值 = gl_FragCoord.z ∈ [0,1]，1=远平面/背景）先反算线性眼空间深度，
+// （R32F，值 = gl_FragCoord.z ∈ [0,1]，reversed-Z：0=远平面/背景）先反算线性眼空间深度，
 // 再对数归一化后作灰度输出，跳过 tone map。用于目视验收 MRT 深度写入。
 uniform sampler2D uSceneDepthTexture;
 uniform int uVisualizeSceneDepth;
@@ -255,12 +255,10 @@ vec3 srgb_encode(vec3 color) {
 void main() {
     // 场景深度可视化（调试）：输出对数归一化后的深度灰度，不走后续 tone map。
     if (uVisualizeSceneDepth != 0) {
-        float ndc_z = texture(uSceneDepthTexture, vTexCoord).r;  // [0,1]，1=远/背景
-        // NDC z → 线性眼空间深度（米）。
-        float ndc = ndc_z * 2.0 - 1.0;
-        float lin = (2.0 * uCameraNear * uCameraFar) /
-                    (uCameraFar + uCameraNear -
-                     ndc * (uCameraFar - uCameraNear));
+        float ndc_z = texture(uSceneDepthTexture, vTexCoord).r;  // [0,1]，reversed-Z：0=远/背景
+        // reversed-Z 窗口深度 → 线性眼空间深度（米）：z = n*f/(d*(f-n)+n)。
+        float lin = (uCameraNear * uCameraFar) /
+                    (ndc_z * (uCameraFar - uCameraNear) + uCameraNear);
         // 对数归一化到 [0,1]：以 [near,far] 为参照按 log 展开，避免远平面远大于
         // 场景尺寸时近场被压成一团（线性归一化不可读）。
         float t = log(max(lin, uCameraNear) / uCameraNear) /
@@ -969,8 +967,10 @@ void Renderer::Ensure3DFBO(int width, int height) {
 
     glGenTextures(1, &depth_tex_3d_);
     glBindTexture(GL_TEXTURE_2D, depth_tex_3d_);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, width, height, 0,
-                 GL_DEPTH_COMPONENT, GL_UNSIGNED_BYTE, nullptr);
+    // D32F（2026-12-19 reversed-Z）：深度缓冲升级为 32 位浮点，配合 reversed-Z 提升
+    // 远场深度测试精度（原 24 位定点在近 0.05 / 远 12000 下浪费精度）。
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT32F, width, height, 0,
+                 GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
@@ -1033,8 +1033,9 @@ void Renderer::EnsureHDRFBO(int width, int height) {
 
     glGenTextures(1, &depth_tex_hdr_);
     glBindTexture(GL_TEXTURE_2D, depth_tex_hdr_);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, width, height, 0,
-                 GL_DEPTH_COMPONENT, GL_UNSIGNED_BYTE, nullptr);
+    // D32F（2026-12-19 reversed-Z）：同 depth_tex_3d_，升级为 32 位浮点深度。
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT32F, width, height, 0,
+                 GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
@@ -1042,7 +1043,7 @@ void Renderer::EnsureHDRFBO(int width, int height) {
     glBindTexture(GL_TEXTURE_2D, 0);
 
     // MRT #1：场景深度（R32F）。与颜色共享同一渲染 pass，值 = gl_FragCoord.z
-    // （窗口空间 NDC 深度 ∈ [0,1]，1.0=远平面/背景）；需线性深度时下游用相机
+    // （窗口空间 NDC 深度 ∈ [0,1]，reversed-Z：0=远平面/背景）；需线性深度时下游用相机
     // near/far 反算（见 tonemap 的可视化代码）。用 R32F（float32）精度充足。
     glGenTextures(1, &scene_depth_tex_hdr_);
     glBindTexture(GL_TEXTURE_2D, scene_depth_tex_hdr_);
@@ -1890,18 +1891,20 @@ void Renderer::Render(const RenderCommandList& cmds,
 
         glEnable(GL_DEPTH_TEST);
         glDepthMask(GL_TRUE);
-        glDepthFunc(GL_LESS);
+        glDepthFunc(GL_GREATER);   // reversed-Z：near=1、far=0，最近者写入
         glEnable(GL_CULL_FACE);
         glCullFace(GL_BACK);
         glFrontFace(GL_CCW);
 
         // Clear 3D FBO（颜色 + 深度 + [MRT] 场景深度）
+        // reversed-Z：深度清 0（= 最远/背景）。
+        glClearDepth(0.0);
         if (use_hdr) {
             // MRT：分别清三个附件（glClear 用单一 glClearColor，无法给 R32F 附件单独设值）。
-            //   附件0（颜色）= (0,0,0,0)；附件1（场景深度）= 1.0（= 最远/背景）；附件2（ambient）= 0。
+            //   附件0（颜色）= (0,0,0,0)；附件1（场景深度）= 0.0（= 最远/背景）；附件2（ambient）= 0。
             const GLfloat clear_color[4] = {0.0f, 0.0f, 0.0f, 0.0f};
             glClearBufferfv(GL_COLOR, 0, clear_color);
-            const GLfloat clear_scene_depth[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+            const GLfloat clear_scene_depth[4] = {0.0f, 0.0f, 0.0f, 0.0f};
             glClearBufferfv(GL_COLOR, 1, clear_scene_depth);
             glClearBufferfv(GL_COLOR, 2, clear_color);
             glClear(GL_DEPTH_BUFFER_BIT);
@@ -2074,7 +2077,7 @@ void Renderer::Render(const RenderCommandList& cmds,
             // 恢复 3D 物体所需的深度状态
             glEnable(GL_DEPTH_TEST);
             glDepthMask(GL_TRUE);
-            glDepthFunc(GL_LESS);
+            glDepthFunc(GL_GREATER);
             glEnable(GL_CULL_FACE);
             glCullFace(GL_BACK);
             glFrontFace(GL_CCW);
@@ -2247,7 +2250,7 @@ void Renderer::Render(const RenderCommandList& cmds,
             glViewport(0, 0, fbo_3d_w, fbo_3d_h);
             glEnable(GL_DEPTH_TEST);
             glDepthMask(GL_TRUE);
-            glDepthFunc(GL_LESS);
+            glDepthFunc(GL_GREATER);
             glEnable(GL_CULL_FACE);
             glCullFace(GL_BACK);
             glFrontFace(GL_CCW);
@@ -3345,7 +3348,7 @@ void Renderer::DrawShadowPass(const RenderCommandList& cmds, const DirectionalLi
 
         glEnable(GL_DEPTH_TEST);
         glDepthMask(GL_TRUE);
-        glDepthFunc(GL_LESS);
+        glDepthFunc(GL_LESS);   // 阴影是正交投影，不受相机 reversed-Z 影响
         glEnable(GL_CULL_FACE);
         glCullFace(GL_BACK);
         glFrontFace(GL_CCW);
@@ -3354,6 +3357,7 @@ void Renderer::DrawShadowPass(const RenderCommandList& cmds, const DirectionalLi
         // 使任何可见 cur<=clear → 判受照。用 1e16（远超 180m 场景纵深、且是有限值，
         // 规避 llvmpipe 对 +inf 深度的比较/插值不一致与 NaN 风险）。
         glClearColor(1e16f, 1e16f, 1e16f, 1.0f);
+        glClearDepth(1.0);   // 阴影深度缓冲仍是标准近小远大，清 1.0（最远）
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
         for (const auto& o : cmds.object3d) {
@@ -3493,7 +3497,7 @@ bool Renderer::DrawSsrAttrPass(const RenderCommandList& cmds, int w, int h,
     glClear(GL_COLOR_BUFFER_BIT);   // 两个颜色附件一起清（清屏作用于所有 draw buffer）
     glDisable(GL_BLEND);
     glEnable(GL_DEPTH_TEST);
-    glDepthFunc(GL_LEQUAL);
+    glDepthFunc(GL_GEQUAL);   // reversed-Z：near=1、far=0，nearest-or-equal 通过（原 GL_LEQUAL）
     glDepthMask(GL_FALSE);   // 只测不写：HDR 的深度缓冲必须保持原样给后面的 pass 用
 
     // 世界 → 视空间（mat3）：属性纹理里存的是**视空间**法线（SSR 的约定，见 ssr_renderer.h）。
@@ -3673,7 +3677,7 @@ void Renderer::DrawPickingPass(const RenderCommandList& cmds, int fbo_w, int fbo
     glViewport(0, 0, fbo_w, fbo_h);
     glEnable(GL_DEPTH_TEST);
     glDepthMask(GL_TRUE);
-    glDepthFunc(GL_LESS);
+    glDepthFunc(GL_GREATER);   // reversed-Z
     glEnable(GL_CULL_FACE);
     glCullFace(GL_BACK);
     glFrontFace(GL_CCW);
@@ -3682,6 +3686,7 @@ void Renderer::DrawPickingPass(const RenderCommandList& cmds, int fbo_w, int fbo
     // 背景 = 白（0xFFFFFF ≥ kPickIdMax，解码后必判「未命中」）。用白而非黑：internal id 从 0 起，
     // 黑(0) 是**合法 id**（object3d 段第一个可拾取物体），不能当背景。
     glClearColor(1.0f, 1.0f, 1.0f, 1.0f);
+    glClearDepth(0.0);   // reversed-Z：深度清 0（= 最远）
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
     float mvp[16];

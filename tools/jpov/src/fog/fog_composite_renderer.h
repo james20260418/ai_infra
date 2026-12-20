@@ -256,11 +256,11 @@ void main() {
     vec4 pw = uInvVP * vec4(ndc, dndc * 2.0 - 1.0, 1.0);
     vec3 p_scene = pw.xyz / pw.w;
     float z_op = length(p_scene - ro);
-    // 背景像素（深度 = 1.0）的语义是**无穷远**：
+    // 背景像素（reversed-Z：深度 = 0.0）的语义是**无穷远**：
     //   雾积到 uDepthInfinityM（有限，够大）；水凝胶积到 +inf（解析解在 len→∞ 收敛）。
     //   两者都不会发散；camera.far 不参与这里（见 camera.h 的深度约定）。
     float z_med = z_op;
-    if (dndc >= 0.999999) {
+    if (dndc <= 1.0e-6) {
         z_op = uDepthInfinityM;      // 雾：有限但足够远
         z_med = uWaterInfiniteZ;     // 水体：真无穷（解析解收敛）
     }
@@ -382,7 +382,7 @@ private:
     ShaderManager* shader_mgr_ = nullptr;
     unsigned int prog_composite_ = 0;
     std::string fs_composite_;          // 组装后的 FS 源码（须存活到编译完成）
-    unsigned int dummy_depth_tex_ = 0;  // 1×1 R32F（值 1.0）：无场景深度/空槽位时占位
+    unsigned int dummy_depth_tex_ = 0;  // 1×1 R32F（值 0.0 = reversed-Z 背景）：无场景深度/空槽位时占位
     unsigned int dummy_zero_tex_ = 0;   // 1×1 R32F（值 0.0）：无加法集时占位
 };
 

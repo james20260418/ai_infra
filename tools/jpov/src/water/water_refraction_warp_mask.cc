@@ -35,7 +35,7 @@ constexpr const char* kFsWarpMask = R"glsl(
 in vec2 vTexCoord;
 uniform sampler2D uWaterReveal;   // R16F：Π(1−α)（WBO att1）
 uniform sampler2D uWaterDepth;    // R32F：Σ(t·α)，射线距离（米）（WBO att3）
-uniform sampler2D uSolidDepth;    // R32F：opaque 场景深度（窗口 z；1 = 远平面）
+uniform sampler2D uSolidDepth;    // R32F：opaque 场景深度（窗口 z；reversed-Z：0 = 远平面）
 uniform vec3  uCamFwd;
 uniform vec3  uCamRight;
 uniform vec3  uCamUp;
@@ -47,7 +47,7 @@ uniform vec3  uCamPos;      // 相机世界位置（用来还原实心点的世�
 uniform float uLevelY;      // 水面世界高度（平整水位；波浪只改界面几何）
 out float oMask;
 
-const float kBackgroundDepth = 0.999999;
+const float kBackgroundDepth = 1e-6;   // reversed-Z：0 = 背景/远平面
 
 // 保守裕度：贴着阈值的像素一律不纳入扭曲。
 //   绝对下限 2 cm，另加 0.1% 的相对量（按水皮深度缩放）。
@@ -58,9 +58,8 @@ const float kAboveWaterEpsM = 0.0;
 const float kRelMargin = 1.0e-3;
 
 float LinearizeDepthNdc(float ndc_z, float near_plane, float far_plane) {
-    float ndc = ndc_z * 2.0 - 1.0;
-    return 2.0 * near_plane * far_plane /
-           (far_plane + near_plane - ndc * (far_plane - near_plane));
+    // reversed-Z：z = n*f/(ndc_z*(f-n)+n)。
+    return near_plane * far_plane / (ndc_z * (far_plane - near_plane) + near_plane);
 }
 
 void main() {
@@ -86,7 +85,7 @@ void main() {
 
     // ④ 实心背景深度：远平面（天空）当作无穷远 ⇒ 水皮一定在它前面。
     float d = texture(uSolidDepth, vTexCoord).r;
-    float solid_view_z = (d >= kBackgroundDepth)
+    float solid_view_z = (d <= kBackgroundDepth)
                              ? uFar
                              : LinearizeDepthNdc(d, uNear, uFar);
 

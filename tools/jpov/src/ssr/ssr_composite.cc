@@ -57,14 +57,9 @@ uniform mat3  uWorldToView;      // 世界 → 视空间（列主序，旋转）
 
 layout(location = 0) out vec4 FragColor;
 
-// 窗口深度 → 视距（米）。与 ssr_math.h::DepthFromWindowDepth 同一份公式（含 NaN 守卫）。
+// 窗口深度 → 视距（米）。与 ssr_math.h::DepthFromWindowDepth 同一份公式（reversed-Z）。
 float ZView(float depth) {
-    float ndc = 2.0 * depth - 1.0;
-    float denom = (uFar + uNear) - ndc * (uFar - uNear);
-    if (!(abs(denom) > 1.0e-6)) {
-        return max(uNear, 1.0e-4);
-    }
-    return (2.0 * uNear * uFar) / denom;
+    return (uNear * uFar) / (depth * (uFar - uNear) + uNear);
 }
 
 // 属性纹理语义（2026-10-31 起）：rgb = **完整三维视空间法线**，a = 1 反射体 / 0.5 有法线 /

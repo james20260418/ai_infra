@@ -45,17 +45,12 @@ uniform float uFar;
 layout(location = 0) out float FragSrcW;    // R16F：源 w = 1/z_view（0 = 空）
 layout(location = 1) out float FragQueryW;  // R16F：查询 w
 
-// 与 ssr_math.h::WFromWindowDepth 同式（代数改写为直接算 1/z；含 NaN 守卫）。
+// 与 ssr_math.h::WFromWindowDepth 同式（reversed-Z：直接算 1/z；天空/背景 depth=0 约定为 0）。
 float SsrV3WFromWindowDepth(float depth) {
-    if (!(depth < 1.0)) {
-        return 0.0;   // 清空值（远平面/天空）⇒ 约定为 0
+    if (!(depth > 1.0e-6)) {
+        return 0.0;   // 清空值(0)（远平面/天空）⇒ 约定为 0
     }
-    float ndc = 2.0 * depth - 1.0;
-    float denom = (uFar + uNear) - ndc * (uFar - uNear);
-    if (!(abs(denom) > 1.0e-6)) {
-        return 1.0 / max(uNear, 1.0e-4);
-    }
-    return (denom) / (2.0 * uNear * uFar);   // = 1 / z（z = 2·near·far/denom）
+    return (depth * (uFar - uNear) + uNear) / (uNear * uFar);   // = 1 / z
 }
 
 void main() {

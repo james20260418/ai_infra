@@ -105,7 +105,7 @@ uniform float uAspect;       // 宽/高
 uniform float uNear;
 uniform float uFar;
 uniform float uDepthBiasM;       // 水面与场景深度的比较容差（米）
-uniform sampler2D   uSceneDepth; // MRT#1 场景深度（gl_FragCoord.z，1.0 = 背景/远平面）
+uniform sampler2D   uSceneDepth; // MRT#1 场景深度（gl_FragCoord.z，reversed-Z：0.0 = 背景/远平面）
 
 // ── 太阳的像（解析 GGX，盘状光源）──
 // 由 Renderer 从 cmds.sun 填。与介质那份 uWaterSun* 分开：介质可以关，水面依然有日盘像。
@@ -120,7 +120,7 @@ uniform float uSunFootprint;      // 像素足迹带宽开关（1 = 开；GPU �
 // 默认开 ⇒ 与历史行为**逐字节相同**（V1 gold 门禁）。
 uniform int   uSunLobeOn;
 
-const float kBackgroundDepth = 0.999999;
+const float kBackgroundDepth = 1e-6;   // reversed-Z：0 = 背景/远平面
 
 // 无偏振电介质菲涅尔（含全内反射）。与 water_optics.h 的 FresnelDielectric 同源。
 float FresnelDielectric(float cos_i, float n1, float n2) {
@@ -137,8 +137,8 @@ float FresnelDielectric(float cos_i, float n1, float n2) {
 
 // NDC 深度 → 视轴深度（米）。与 water_skin_math.h 的 LinearizeDepthNdc 同源。
 float LinearizeDepthNdc(float ndc_z, float near_plane, float far_plane) {
-    float ndc = ndc_z * 2.0 - 1.0;
-    return 2.0 * near_plane * far_plane / (far_plane + near_plane - ndc * (far_plane - near_plane));
+    // reversed-Z：z = n*f/(ndc_z*(f-n)+n)。
+    return near_plane * far_plane / (ndc_z * (far_plane - near_plane) + near_plane);
 }
 
 // ── 一次求交/求导的全部中间量 ──
@@ -236,7 +236,7 @@ void RejectOccluded(WaterSurface s, bool skip_depth) {
     // 用**平面**交点距离（不用波浪求交的 t）：后者在掠射时相邻像素能差几公里 ⇒ view_z 抖动。
     float view_z = s.t_plane * dot(s.rd, uCamFwd);
     float scene_ndc = texture(uSceneDepth, gl_FragCoord.xy / uViewport).r;
-    if (scene_ndc < kBackgroundDepth) {
+    if (scene_ndc > kBackgroundDepth) {
         float scene_z = LinearizeDepthNdc(scene_ndc, uNear, uFar);
         if (view_z > scene_z + uDepthBiasM) {
             discard;   // 不透明场景挡在水面前

@@ -152,9 +152,9 @@ inline unsigned int MakeGradientEnvCube() {
     return tex;
 }
 
-// 场景深度：全背景（1.0）⇒ 水皮不遮挡，盖满视口。
+// 场景深度：全背景（reversed-Z 清空值 0.0）⇒ 水皮不遮挡，盖满视口。
 inline unsigned int MakeBackgroundDepthTexture() {
-    const std::vector<float> values(static_cast<size_t>(kWidth) * kHeight, 1.0f);
+    const std::vector<float> values(static_cast<size_t>(kWidth) * kHeight, 0.0f);
     unsigned int tex = 0;
     glGenTextures(1, &tex);
     glBindTexture(GL_TEXTURE_2D, tex);

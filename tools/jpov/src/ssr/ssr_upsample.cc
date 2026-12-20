@@ -94,14 +94,9 @@ uniform float uRangeDepthRatio;    // **软权尺度**：rel 等于它时权重�
 uniform float uHardCut;            // rel 超过它 ⇒ 硬拒（数量级不同 = 真跨表面/剪影）
 uniform float uWeightFloor;        // 权重下限（相对空间权）⇒ Σw 永不为 0，不出孔洞
 
-// 窗口深度 → 视距（米）。与 ssr_math.h::DepthFromWindowDepth 同一份公式（含 NaN 守卫）。
+// 窗口深度 → 视距（米）。与 ssr_math.h::DepthFromWindowDepth 同一份公式（reversed-Z）。
 float ZView(float depth) {
-    float ndc = 2.0 * depth - 1.0;
-    float denom = (uFar + uNear) - ndc * (uFar - uNear);
-    if (!(abs(denom) > 1.0e-6)) {
-        return max(uNear, 1.0e-4);
-    }
-    return (2.0 * uNear * uFar) / denom;
+    return (uNear * uFar) / (depth * (uFar - uNear) + uNear);
 }
 
 // 属性纹理语义（2026-10-31 起）：rgb = **完整三维视空间法线**，a = 掩码编码。
@@ -121,7 +116,7 @@ vec3 NormalOf(vec4 attr) {
 // 两条都是纯函数、同一个 texel，合并后结果逐位相同。
 float WOf(ivec2 p, out bool has) {
     float depth = texelFetch(uQueryDepth, p, 0).r;
-    has = depth < 1.0;
+    has = depth > 1.0e-6;   // reversed-Z：0 = 天空/无数据
     return 1.0 / max(ZView(depth), 1.0e-4);
 }
 

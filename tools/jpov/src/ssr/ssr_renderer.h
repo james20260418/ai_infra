@@ -429,7 +429,7 @@ private:
 // ② 起点卫生 + 射线裁剪
 //      P += N · (d_surf · 1e-3)         // 相对量，不是世界常量；与厚度 T 是两件事（§5.3）
 //      R.z > 0 ⇒ rayLen = min(max_distance_m, far, (−near − P.z) / R.z)
-//      depth == 1.0（清空值 = 远平面，天空/背景，d_surf == far）
+//      depth == 0.0（reversed-Z 清空值 = 远平面，天空/背景，d_surf == far）
 //        ⇒ 直接 a = 0、reason = kTooShort，**不发射线**（天空占了半屏的场景最省的是这一步）
 //      rayLen ≈ 0 ⇒ 同上（kTooShort）
 //    起点格整格跳过之后，这个法线偏移的职责只剩「别擦到相邻格的表面」（掠射），

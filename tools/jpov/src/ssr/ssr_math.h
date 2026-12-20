@@ -78,19 +78,15 @@ inline Vec3 Normalize(const Vec3& a) {
 
 // 窗口深度 [0,1]（= gl_FragCoord.z）→ 视距（米，正）。
 //
-// 恒等式：ndc_z = 2·depth − 1，d = 2·near·far / ((far + near) − ndc_z·(far − near))
-// 与 particles/particle_renderer.h 的 ZView 是同一份公式（那边也带同一条 NaN 守卫）。
-//
-// 退化守卫：near ≈ 0 且 ndc_z → 1 时分母趋 0 ⇒ 0/0 = NaN，而 NaN 会顺着后处理污染
-// **整帧**。用 `!(x > eps)` 而不是 `x < eps`：前者同时把 NaN 拦下来。
-// 正常相机（near=0.1, far=1000）下 |denom| ≥ 2·near，此分支永不进入 ⇒ 结果逐位不变。
+// reversed-Z（2026-12-19）：窗口深度 near=1、far=0，恒等式 z = n·f / (depth·(f−n) + n)。
+// 与 particles/particle_renderer.h 的 ZView 同一份公式。分母恒 ≥ n > 0（depth ∈ [0,1]），
+// 不再有旧的“near≈0 且 ndc→1 分母趋 0”退化分支。
 inline float DepthFromWindowDepth(float depth, float near_plane, float far_plane) {
-    const float ndc_z = 2.0f * depth - 1.0f;
-    const float denom = (far_plane + near_plane) - ndc_z * (far_plane - near_plane);
-    if (!(std::fabs(denom) > 1.0e-6f)) {
-        return std::max(near_plane, 1.0e-4f);
+    const float denom = depth * (far_plane - near_plane) + near_plane;
+    if (!(denom > 1.0e-6f)) {
+        return far_plane;   // 退化守护（near≈0 且 depth≈0）：当远平面
     }
-    return (2.0f * near_plane * far_plane) / denom;
+    return (near_plane * far_plane) / denom;
 }
 
 // 窗口深度 → w = 1/z_view（SSR 内部**唯一**使用的深度形式，2026-11-02 起）。
@@ -102,15 +98,15 @@ inline float DepthFromWindowDepth(float depth, float near_plane, float far_plane
 //   降采样时把窗口深度换成 w 的代价是每 SSR 像素 1 次除法（而不是每格一次）。
 //
 // 约定：**w = 0 表示没有深度数据（天空/背景）**。远平面值 z=far 在降采样时也写成 0，
-// 这样"空"只有一个表示，着色器与 CPU 参考不会分叉（旧版靠 `window_depth < 1` 判空）。
+// 这样"空"只有一个表示，着色器与 CPU 参考不会分叉（reversed-Z 下清空值 = 0）。
 inline float WFromWindowDepth(float depth, float near_plane, float far_plane) {
-    if (!(depth < 1.0f)) {
-        return 0.0f;   // 清空值 ⇒ 天空 ⇒ 约定为 0
+    if (!(depth > 1.0e-6f)) {
+        return 0.0f;   // 清空值(0) ⇒ 天空 ⇒ 约定为 0
     }
     return 1.0f / DepthFromWindowDepth(depth, near_plane, far_plane);
 }
 
-// 该像素有没有深度数据。窗口深度 1.0 = 远平面清空值 ⇒ 天空/背景，**不发射线**。
+// 该像素有没有深度数据。窗口深度 0 = 远平面清空值 ⇒ 天空/背景，**不发射线**。
 //
 // 为什么把这句收成函数：着色器与 CPU 参考必须用同一条规则。少了它，天空像素上两边就会
 // 分叉 —— 射线从 far 朝远处走，而"柱子"也在 far（z=far, T=c·far），区间必然重叠 ⇒
@@ -118,7 +114,7 @@ inline float WFromWindowDepth(float depth, float near_plane, float far_plane) {
 //
 // SSR 链路内部用的是 w 形式（`WFromWindowDepth` 已把天空写成 0），这个函数留给
 // 全分辨率的窗口深度（融合层/测试构造输入）。
-inline bool HasDepthData(float window_depth) { return window_depth < 1.0f; }
+inline bool HasDepthData(float window_depth) { return window_depth > 1.0e-6f; }
 
 // 像素中心 uv（∈(0,1)）→ 视空间点，给定该点的视距 d。
 //   dir = vec3(n.x·aspect·tan_half, n.y·tan_half, −1)，n = 2·uv − 1

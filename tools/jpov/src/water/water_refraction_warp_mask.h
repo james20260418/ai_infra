@@ -7,7 +7,7 @@
 // 两个输入都取自几何本身（不用「水位平面 y」这类近似）：
 //   · 水皮覆盖 / 水皮z：水皮 WBO 的 att1（reveal = Π(1−α)）与 att3（Σ t·α，射线距离）；
 //     代表射线距离 t̄ = Σ t·α / (1 − reveal)；
-//   · 实心背景z：opaque 场景深度（MRT#1 的窗口 z；1.0 = 远平面）。
+//   · 实心背景z：opaque 场景深度（MRT#1 的窗口 z；reversed-Z：0.0 = 远平面）。
 // 比较统一在**视空间深度**（米）：t̄ × (rd·camFwd)（同一像素的 rd 相同，与射线距离同序）。
 //
 // 保守：严格小于 + 深度裕度 —— 贴着阈值的像素一律**不**参与扭曲。
@@ -43,7 +43,7 @@ public:
 
     // 全屏：水皮 WBO 的 reveal/depth + 实心场景深度 → 扭曲 mask。
     // water_reveal_tex：R16F（Π(1−α)）；water_depth_tex：R32F（Σ t·α，射线距离）；
-    // solid_depth_tex：R32F（窗口 z，1.0 = 远平面）。
+    // solid_depth_tex：R32F（窗口 z，reversed-Z：0.0 = 远平面）。
     // Pre-condition: 三个纹理均非 0；w/h > 0；GL context 已激活。
     // level_y：水面世界高度；mask 额外要求「实心点 y < level_y」（水面以下的实心才算
     // 折射源），杜绝水上物体的像素混进 mask。

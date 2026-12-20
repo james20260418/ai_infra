@@ -149,10 +149,9 @@ std::vector<unsigned char> ReadR8(unsigned int tex, int w, int h) {
     return out;
 }
 
-// 视距（米）→ 窗口深度（与 shader 的 ZView 互逆）。
+// 视距（米）→ reversed-Z 窗口深度（与 shader 的 ZView 互逆）。
 float WindowDepthOf(float z) {
-    const float ndc = ((kFar + kNear) - 2.0f * kNear * kFar / z) / (kFar - kNear);
-    return 0.5f * ndc + 0.5f;
+    return kNear * (kFar - z) / (z * (kFar - kNear));
 }
 
 // ───────────────────────── 屏幕射线（与 ssr_hint_glsl.h ① / ② 逐字同式）─────────────────────────

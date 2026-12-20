@@ -83,15 +83,15 @@ void FogCompositeRenderer::Init(ShaderManager* shader_mgr, const char* medium_gl
     prog_composite_ = shader_mgr_->GetOrCreate(
         "fog_composite", {kFogVs, fs_composite_.c_str()});
 
-    // 1×1 深度哑元（值 = 1.0 ⇒ 屏幕深度取远平面）：无场景深度时的占位。
-    const float one = 1.0f;
+    // 1×1 深度哑元（值 = 0.0 ⇒ reversed-Z 远平面/背景）：无场景深度时的占位。
+    const float bg_depth = 0.0f;
     glGenTextures(1, &dummy_depth_tex_);
     glBindTexture(GL_TEXTURE_2D, dummy_depth_tex_);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_R32F, 1, 1, 0, GL_RED, GL_FLOAT, &one);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_R32F, 1, 1, 0, GL_RED, GL_FLOAT, &bg_depth);
 
     // 1×1 **零**哑元：给「本层没有加法集」的槽位用。不能复用上面那张 1.0 的
     // ——那个值会被当成加法集亮度直接加到画面上（每层凭空 +1.0）。

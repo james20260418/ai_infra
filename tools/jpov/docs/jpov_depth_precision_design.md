@@ -1,6 +1,6 @@
 # JPOV 深度精度升级（Reversed-Z + D32F + MRT#1）· 设计
 
-> 日期：2026-12-18 ｜ 状态：**设计（未实现）** ｜ 决策人：Danis
+> 日期：2026-12-18 ｜ 状态：**已实现**（2026-12-19/20，`feature/20261219-jpov-reversed-z`）｜ 决策人：Danis
 >
 > 关联：`src/renderer.cc`（HDR FBO / MRT#1 / 深度缓冲）、`src/ao/ao_shader.h`、
 > `src/ssr/*`、`src/water/*`、`src/fog/fog_composite_renderer.*`、`src/particles/*`、
@@ -164,3 +164,8 @@ MRT#1 / 深度纹理消费者（由 `grep scene_depth_tex_hdr_ / depth_tex_hdr_ 
 ---
 **临时措施**：本 PR 把 GTAO 的远场早退从 `radiusPx < 2` 提到 `< 4`（覆盖 csm viewer
 1.66–3.25 px 的残留区间），仅用于发版前遮丑；本设计落地后删除该阈值。
+
+---
+
+**落地记录（2026-12-19/20）**：已按本文实施 reversed-Z 投影 + D32F + MRT#1 口径统一
+（投影/深度状态/各消费者/测试），并把上面的 `radiusPx < 4` 遮丑阈值恢复为 `< 1.0`。
