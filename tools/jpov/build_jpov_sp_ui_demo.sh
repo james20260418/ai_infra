@@ -81,3 +81,6 @@ echo "   ... --bump 0            # 平面边（无剖面明暗）"
 echo "   ... --bump 1 --fade 0   # 圆管银边（默认）"
 echo "   ... --bump 1 --fade 8   # 圆管 + 渐变消失带"
 echo "   ... --no-texture        # 纯色板材（与旧 ui 逐像素对照）"
+
+# ---- JPOV 签名（默认身份取 tools/jpov/signing/default_identity）----
+"$PROJECT_DIR/tools/jpov/signing/sign_jpov.py" "$OUTPUT_DIR"

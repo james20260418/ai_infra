@@ -1,0 +1,10 @@
+{
+  "jpov": {
+    "kind": "local_cert",
+    "display_name": "JPOV",
+    "cert_pem": "identities/jpov/jpov_codesign.crt",
+    "key_pem": "identities/jpov/jpov_codesign.key",
+    "cert_der": "identities/jpov/jpov_codesign.cer",
+    "timestamp_url": ""
+  }
+}

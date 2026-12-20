@@ -62,3 +62,6 @@ echo "       cp $OUTPUT_DIR/jpov_demo.exe /mnt/c/Users/<你的用户名>/Desktop
 echo "       然后在 Windows 资源管理器中双击执行"
 echo ""
 echo "   提示：Windows 版 exe 为静态链接（无 .dll 依赖），可直接拷贝到任意 Windows 机器运行"
+
+# ---- JPOV 签名（默认身份取 tools/jpov/signing/default_identity）----
+"$PROJECT_DIR/tools/jpov/signing/sign_jpov.py" "$OUTPUT_DIR"

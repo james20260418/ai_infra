@@ -117,3 +117,6 @@ echo ""
 echo "   环境镜面 A/B（只切天光消费量 0 / 0.5 / 1）："
 echo "       $OUTPUT_DIR/jpov_skylight_viewer --capture-env <out_dir>"
 echo "       → <out_dir>/env_off.png  env_half.png  env_on.png"
+
+# ---- JPOV 签名（默认身份取 tools/jpov/signing/default_identity）----
+"$PROJECT_DIR/tools/jpov/signing/sign_jpov.py" "$OUTPUT_DIR"

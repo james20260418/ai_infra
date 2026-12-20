@@ -251,3 +251,6 @@ fi
 if [[ -f "$OUT_ROOT/windows/${DEMO}_demo.exe" ]]; then
     echo "  Windows : $OUT_REL/windows/${DEMO}_demo.exe"
 fi
+
+# ---- JPOV 签名（默认身份取 tools/jpov/signing/default_identity）----
+"$REPO_DIR/tools/jpov/signing/sign_jpov.py" "$OUT_ROOT"

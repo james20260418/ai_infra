@@ -71,3 +71,6 @@ echo "       （exe 通过 GetModuleFileName 定位自身旁的相对路径字�
 echo ""
 echo "   验收：1280x720 窗口内操作全部控件（滑条/勾选/输入/下拉/按钮），"
 echo "   右侧实时日志框应逐条反映每次操作（带时间戳）。"
+
+# ---- JPOV 签名（默认身份取 tools/jpov/signing/default_identity）----
+"$PROJECT_DIR/tools/jpov/signing/sign_jpov.py" "$OUTPUT_DIR"
