@@ -63,5 +63,5 @@ echo "       然后在 Windows 资源管理器中双击执行"
 echo ""
 echo "   提示：Windows 版 exe 为静态链接（无 .dll 依赖），可直接拷贝到任意 Windows 机器运行"
 
-# ---- JPOV 签名（身份参数：JPOV_SIGNING_IDENTITY / --identity，默认 jpov）----
-"$PROJECT_DIR/tools/jpov/signing/sign_jpov.py" --identity "${JPOV_SIGNING_IDENTITY:-jpov}" "$OUTPUT_DIR"
+# ---- JPOV 签名（默认身份取 tools/jpov/signing/default_identity）----
+"$PROJECT_DIR/tools/jpov/signing/sign_jpov.py" "$OUTPUT_DIR"

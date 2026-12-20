@@ -12,7 +12,7 @@
 目录会递归查找 *.exe；目录里没有 exe 时直接跳过（Linux-only 构建也安全）。
 签完就地替换原文件，并立即验证签名。
 
-默认身份取环境变量 JPOV_SIGNING_IDENTITY（未设置时为 jpov）。
+默认身份取仓库内 tools/jpov/signing/default_identity（目前为 jpov）。
 """
 import argparse
 import json
@@ -24,6 +24,16 @@ from pathlib import Path
 
 SIGNING_DIR = Path(__file__).resolve().parent
 TIMEOUT_SECONDS = 120
+
+
+def default_identity() -> str:
+    path = SIGNING_DIR / "default_identity"
+    if not path.is_file():
+        sys.exit(f"缺少默认身份文件: {path}")
+    name = path.read_text(encoding="utf-8").strip()
+    if not name:
+        sys.exit(f"默认身份文件为空: {path}")
+    return name
 
 
 def load_identity(name: str) -> dict:
@@ -109,12 +119,12 @@ def sign_windows_store(identity: dict, exe: Path) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="签名 JPOV Windows exe")
-    parser.add_argument("--identity", default=os.environ.get("JPOV_SIGNING_IDENTITY", "jpov"),
-                        help="identities.json 里的身份名（默认 JPOV_SIGNING_IDENTITY 或 jpov）")
+    parser.add_argument("--identity", default=None,
+                        help="identities.json 里的身份名（默认取 signing/default_identity）")
     parser.add_argument("paths", nargs="+", help="exe 文件或目录（目录递归找 *.exe）")
     args = parser.parse_args()
 
-    identity = load_identity(args.identity)
+    identity = load_identity(args.identity or default_identity())
     exes = collect_exes(args.paths)
     if not exes:
         print(f"没有 .exe 需要签名（{', '.join(args.paths)}），跳过")

@@ -2,8 +2,8 @@
 # =============================================================================
 # build_setup_jpov.sh — 构建 setup_jpov.exe（一键把 JPOV 身份装进本机信任库）
 #
-# 身份是构建输入参数：--identity <identities.json 里的名字>，默认 jpov
-# （也可用环境变量 JPOV_SIGNING_IDENTITY 指定）。
+# 身份是构建输入参数：--identity <identities.json 里的名字>，
+# 默认取仓库内 tools/jpov/signing/default_identity（目前为 jpov）。
 #   ./tools/jpov/signing/build_setup_jpov.sh --identity jpov
 #
 # 流程：把该身份的 DER 证书嵌入 setup_jpov.c（xxd -i 生成头文件）→ MinGW
@@ -18,7 +18,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 JPOV_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 PROJECT_DIR="$(cd "$JPOV_DIR/../.." && pwd)"
 OUTPUT_DIR="$PROJECT_DIR/output/jpov_setup"
-IDENTITY="${JPOV_SIGNING_IDENTITY:-jpov}"
+IDENTITY="$(tr -d '[:space:]' < "$SCRIPT_DIR/default_identity")"
 
 while [[ $# -gt 0 ]]; do
     case "$1" in

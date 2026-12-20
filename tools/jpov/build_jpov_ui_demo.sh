@@ -72,5 +72,5 @@ echo ""
 echo "   验收：1280x720 窗口内操作全部控件（滑条/勾选/输入/下拉/按钮），"
 echo "   右侧实时日志框应逐条反映每次操作（带时间戳）。"
 
-# ---- JPOV 签名（身份参数：JPOV_SIGNING_IDENTITY / --identity，默认 jpov）----
-"$PROJECT_DIR/tools/jpov/signing/sign_jpov.py" --identity "${JPOV_SIGNING_IDENTITY:-jpov}" "$OUTPUT_DIR"
+# ---- JPOV 签名（默认身份取 tools/jpov/signing/default_identity）----
+"$PROJECT_DIR/tools/jpov/signing/sign_jpov.py" "$OUTPUT_DIR"

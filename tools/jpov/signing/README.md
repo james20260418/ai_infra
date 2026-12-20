@@ -17,6 +17,7 @@ Windows 电脑会信任发布者 **JPOV**，UAC 显示「已验证的发布者: 
 | 文件 | 用途 |
 |---|---|
 | `identities.json` | 身份注册表：构建/签名时用 `--identity <名字>` 选 |
+| `default_identity` | 仓库内默认身份名（目前 `jpov`），构建脚本与 `sign_jpov.py` 默认读它 |
 | `identities/jpov/jpov_codesign.crt` | PEM 证书（签名用） |
 | `identities/jpov/jpov_codesign.key` | PEM 私钥（签名用，已入 git） |
 | `identities/jpov/jpov_codesign.cer` | DER 证书（`setup_jpov.exe` 嵌入用） |
@@ -58,7 +59,7 @@ certutil -delstore TrustedPublisher <证书 SHA1 指纹>
 构建）就自动跳过。
 
 - 默认身份：`jpov`。
-- 换身份：`JPOV_SIGNING_IDENTITY=company ./tools/jpov/build_jpov_skylight_viewer.sh`
+- 换身份：改仓库内 `tools/jpov/signing/default_identity` 为 `company`，或显式传 `--identity company`（不依赖环境变量/镜像配置）
 - 单独签已有产物：
 
 ```bash
@@ -74,8 +75,8 @@ certutil -delstore TrustedPublisher <证书 SHA1 指纹>
 
 ## 换身份（将来注册公司）
 
-拿到真证书后在 `identities.json` 加一条，然后把 `JPOV_SIGNING_IDENTITY`
-换成新名字即可，代码不用改：
+拿到真证书后在 `identities.json` 加一条，然后把 `tools/jpov/signing/default_identity`
+改成新名字（或显式 `--identity`），代码不用改：
 
 ```json
 "company": {
