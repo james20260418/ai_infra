@@ -116,6 +116,9 @@ public:
 
     // ── 水皮（纯水皮、介质关）──
     bool water_on_ = false;
+    // CSM 深度比较容差增益（1.0 = src/depth_error.h 默认；验收/排查时可直接拉滑条看是否
+    // 属于容差问题；乘在 JpovShadowDepthCompareEps 上，不动 receiver-plane bias / PCF 核）。
+    float shadow_gain_ = 1.0f;
     jpov::water::WaterConfig water_cfg_;
     jpov::water::WaterQuality water_quality_;
     jpov::WaterWaves water_waves_;
@@ -265,6 +268,7 @@ public:
         cmds->ambient = nl.ambient;
         cmds->tone_mapping = true;
         cmds->exposure = 1.0f;
+        cmds->shadow_depth_tol_gain = shadow_gain_;
 
         // 环境镜面（金属方块验收 + 水皮反射必须有它）。
         jpov::EnvSpecular es;
@@ -369,7 +373,7 @@ private:
         const float kRowH = 24.0f;
         const float kSpacing = 5.0f;
         const float kBottom = 16.0f;
-        constexpr int kRows = 6;
+        constexpr int kRows = 7;
         const float top = h - kBottom
                         - (static_cast<float>(kRows) * kRowH
                            + static_cast<float>(kRows - 1) * kSpacing);
@@ -417,6 +421,10 @@ private:
         if (ui_.Checkbox("纯水皮（介质关，§1.6）", &water_on_, row(5))) {
             preset_sel_ = 0;
         }
+        // 行 6：CSM 深度误差容差增益（1.0 = 默认；排查“是否容差问题”的旋钮）。
+        ui_.SliderFloat("深度容差增益 ×", &shadow_gain_, row(6),
+                        /*min*/ 0.0f, /*max*/ 100.0f,
+                        /*decimal_places*/ 1);
     }
 
     jpov::Ui ui_;
