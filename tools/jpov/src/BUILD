@@ -33,6 +33,15 @@ cc_library(
     linkstatic = 1,
 )
 
+# DepthError — 深度误差模型（实心 pass 深度纹理 + CSM 阴影比较容差）的共享 GLSL 片段。
+# 三份 PBR 片元 + GTAO 共用同一份常量/函数，避免散落各自 FS（见 depth_error.h 注释）。
+cc_library(
+    name = "depth_error",
+    hdrs = ["depth_error.h"],
+    visibility = ["//visibility:public"],
+    copts = ["-std=c++20"],
+)
+
 # EnvSpecular — 环境镜面（IBL specular）的共享 GLSL 片段 + uniform 上传。
 # 三份 PBR 片元（object3d / instanced / skinned）共用同一段 GLSL，避免各自拷贝分叉。
 cc_library(
@@ -467,6 +476,7 @@ cc_library(
         ":texture_manager",
         ":texture_units",
         ":env_specular",
+        ":depth_error",
         "//tools/jpov/interface:render_command",
         "//tools/jpov/interface:camera",
         "//tools/jpov/src/water:water_underwater_shading",
@@ -508,6 +518,7 @@ cc_library(
         ":texture_manager",
         ":texture_units",
         ":env_specular",
+        ":depth_error",
         "//tools/jpov/interface:render_command",
         "//tools/jpov/interface:camera",
         "//tools/jpov/src/water:water_underwater_shading",
