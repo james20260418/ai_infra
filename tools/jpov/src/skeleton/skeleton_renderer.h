@@ -97,6 +97,7 @@ layout(location = 1) out vec4 FragSceneDepth;
 layout(location = 2) out vec4 FragAmbient;   // 间接/ambient 亮度（AO 只乘这一项）
 
 uniform vec3 uCameraPos;
+uniform vec3 uCameraFwd;   // 相机前向（世界，单位向量）：级联选级/淡出用**视深**（dot），不是径向距离
 uniform float uCameraNear;   // 相机近平面距离（级联 0 的 near，级联过渡权重用）
 
 uniform vec3  uBaseColor;
@@ -205,7 +206,7 @@ vec2 receiverDepthSlope(mat4 depth_vp, vec3 N, float texel_w) {
 
 // 单 tap：NEAREST 取最近纹素（texelFetch，不做双线性深度插值），把 cur 外推到该纹素中心。
 float pcfTapShadow(sampler2D shadow_map, vec2 uv, float cur, vec2 slope,
-                   float texel_step, vec2 offset_texels) {
+                   float texel_step, float texel_w, vec2 offset_texels) {
     vec2 pos = uv / texel_step;                    // 片元在 shadow map 上的连续纹素坐标
     ivec2 idx = ivec2(floor(pos + offset_texels)); // 命中纹素（GL_NEAREST 口径）
     int size = int(1.0 / texel_step + 0.5);
@@ -213,24 +214,25 @@ float pcfTapShadow(sampler2D shadow_map, vec2 uv, float cur, vec2 slope,
     float stored = texelFetch(shadow_map, idx, 0).r;
     vec2 d = vec2(idx) + 0.5 - pos;                // 命中纹素中心相对 uv 的纹素偏移
     float cur_tap = cur + dot(d, slope);
-    float eps = JpovShadowDepthCompareEps(cur_tap);
+    float eps = JpovShadowDepthCompareEps(cur_tap, texel_w);
     return (cur_tap <= stored + eps) ? 1.0 : 0.0;
 }
 
 // PCF 阴影采样：uv 邻域逐 tap 二值比较取均值（NEAREST + texelFetch）。
 //   uPcfMode==0：固定规则网格 (2R+1)² 点（经典 3×3）。
 //   uPcfMode==1：黄金角螺旋 N 点（采点偏移见 CPU 预算表 uPcfOffsets）。
-float pcfShadow(sampler2D shadow_map, vec2 uv, float cur, vec2 slope, float texel_step) {
+float pcfShadow(sampler2D shadow_map, vec2 uv, float cur, vec2 slope, float texel_step,
+                float texel_w) {
     float s = 0.0;
     if (uPcfMode == 1) {
         for (int i = 0; i < uPcfTapCount; ++i) {
-            s += pcfTapShadow(shadow_map, uv, cur, slope, texel_step, uPcfOffsets[i]);
+            s += pcfTapShadow(shadow_map, uv, cur, slope, texel_step, texel_w, uPcfOffsets[i]);
         }
         return s * uPcfInvTapCount;
     }
     for (int dy = -kGridPcfRadiusT; dy <= kGridPcfRadiusT; ++dy) {
         for (int dx = -kGridPcfRadiusT; dx <= kGridPcfRadiusT; ++dx) {
-            s += pcfTapShadow(shadow_map, uv, cur, slope, texel_step,
+            s += pcfTapShadow(shadow_map, uv, cur, slope, texel_step, texel_w,
                               vec2(float(dx), float(dy)));
         }
     }
@@ -251,7 +253,7 @@ void shadowFactorC0(vec3 world_pos, vec3 N, vec3 L, out float shadow, out float 
     vec4 dpos = uShadowDepthVP[0] * vec4(world_pos, 1.0);
     float cur = dpos.z / dpos.w;
     vec2 slope = receiverDepthSlope(uShadowDepthVP[0], N, uShadowTexelWorld[0]);
-    shadow = pcfShadow(uShadowMap[0], uv, cur, slope, uShadowTexel[0]);
+    shadow = pcfShadow(uShadowMap[0], uv, cur, slope, uShadowTexel[0], uShadowTexelWorld[0]);
     covered = 1.0;
 }
 void shadowFactorC1(vec3 world_pos, vec3 N, vec3 L, out float shadow, out float covered) {
@@ -262,7 +264,7 @@ void shadowFactorC1(vec3 world_pos, vec3 N, vec3 L, out float shadow, out float 
     vec4 dpos = uShadowDepthVP[1] * vec4(world_pos, 1.0);
     float cur = dpos.z / dpos.w;
     vec2 slope = receiverDepthSlope(uShadowDepthVP[1], N, uShadowTexelWorld[1]);
-    shadow = pcfShadow(uShadowMap[1], uv, cur, slope, uShadowTexel[1]);
+    shadow = pcfShadow(uShadowMap[1], uv, cur, slope, uShadowTexel[1], uShadowTexelWorld[1]);
     covered = 1.0;
 }
 void shadowFactorC2(vec3 world_pos, vec3 N, vec3 L, out float shadow, out float covered) {
@@ -273,7 +275,7 @@ void shadowFactorC2(vec3 world_pos, vec3 N, vec3 L, out float shadow, out float 
     vec4 dpos = uShadowDepthVP[2] * vec4(world_pos, 1.0);
     float cur = dpos.z / dpos.w;
     vec2 slope = receiverDepthSlope(uShadowDepthVP[2], N, uShadowTexelWorld[2]);
-    shadow = pcfShadow(uShadowMap[2], uv, cur, slope, uShadowTexel[2]);
+    shadow = pcfShadow(uShadowMap[2], uv, cur, slope, uShadowTexel[2], uShadowTexelWorld[2]);
     covered = 1.0;
 }
 void shadowFactorC3(vec3 world_pos, vec3 N, vec3 L, out float shadow, out float covered) {
@@ -284,7 +286,7 @@ void shadowFactorC3(vec3 world_pos, vec3 N, vec3 L, out float shadow, out float 
     vec4 dpos = uShadowDepthVP[3] * vec4(world_pos, 1.0);
     float cur = dpos.z / dpos.w;
     vec2 slope = receiverDepthSlope(uShadowDepthVP[3], N, uShadowTexelWorld[3]);
-    shadow = pcfShadow(uShadowMap[3], uv, cur, slope, uShadowTexel[3]);
+    shadow = pcfShadow(uShadowMap[3], uv, cur, slope, uShadowTexel[3], uShadowTexelWorld[3]);
     covered = 1.0;
 }
 void shadowFactorC4(vec3 world_pos, vec3 N, vec3 L, out float shadow, out float covered) {
@@ -295,7 +297,7 @@ void shadowFactorC4(vec3 world_pos, vec3 N, vec3 L, out float shadow, out float 
     vec4 dpos = uShadowDepthVP[4] * vec4(world_pos, 1.0);
     float cur = dpos.z / dpos.w;
     vec2 slope = receiverDepthSlope(uShadowDepthVP[4], N, uShadowTexelWorld[4]);
-    shadow = pcfShadow(uShadowMap[4], uv, cur, slope, uShadowTexel[4]);
+    shadow = pcfShadow(uShadowMap[4], uv, cur, slope, uShadowTexel[4], uShadowTexelWorld[4]);
     covered = 1.0;
 }
 
@@ -504,7 +506,7 @@ void main() {
         vec3 L = normalize(-uSunDir);       // 从片元指向光源
         float NdotL = max(dot(N, L), 0.0);
         if (NdotL > 0.0) {
-            float frag_dist = length(uCameraPos - vWorldPos);
+            float frag_dist = dot(vWorldPos - uCameraPos, uCameraFwd);   // 视深（与 cascade_ranges 的切片口径一致；径向距离会在画幅边缘错级）
             float shadow = computeSunShadow(vWorldPos, Ng, L, frag_dist);
             vec3 light_col = uSunColor * uSunIntensity * shadow * w_sun_atten;
 

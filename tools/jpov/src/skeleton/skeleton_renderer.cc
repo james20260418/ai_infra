@@ -417,6 +417,16 @@ void SkeletonRenderer::DrawSkinnedMesh(
     glUniform3f(glGetUniformLocation(sp, "uCameraPos"),
                 cmds.camera.position.x(), cmds.camera.position.y(),
                 cmds.camera.position.z());
+    {   // 相机前向（级联选级/淡出用的视深基准，见 shader 的 frag_dist）
+        const float fx = cmds.camera.target.x() - cmds.camera.position.x();
+        const float fy = cmds.camera.target.y() - cmds.camera.position.y();
+        const float fz = cmds.camera.target.z() - cmds.camera.position.z();
+        const float fl = std::sqrt(fx*fx + fy*fy + fz*fz);
+        glUniform3f(glGetUniformLocation(sp, "uCameraFwd"),
+                    fl > 1.0e-8f ? fx/fl : 0.0f,
+                    fl > 1.0e-8f ? fy/fl : 0.0f,
+                    fl > 1.0e-8f ? fz/fl : -1.0f);
+    }
     glUniform1f(glGetUniformLocation(sp, "uCameraNear"), cmds.camera.near);
 
     if (any_tex) {
