@@ -9,20 +9,21 @@
 
 ## 1. 渲染
 
-### 1.1 CSM 阴影贴图过滤是 `GL_LINEAR` —— 与 acne/bias 耦合，暂不动
+### 1.1 CSM 阴影贴图过滤是 `GL_LINEAR` —— ✅ 已修（2026-12-21，PR Part 1）
 - **现象**：阴影里暗粒之间沿**光空间 texel 网格**出现「亮缝」（屏幕上随相机旋转）。
 - **根因**：阴影贴图是 **RGBA32F 颜色纹理**（`.r` 存线性深度，当年为绕开 llvmpipe 下 depth 纹理采样不可靠）；「无遮挡」texel 存 clear 哨兵 **`1e16`**。过滤误设成 **`GL_LINEAR`**（`EnsureShadowFBO`，MIN+MAG）。PCF 本应按整数 texel 偏移逐 tap 采样，LINEAR 却把每个 tap 变成对 4 texel 的双线性插值 → 沾到 `1e16` 就判受光 → 亮从受光格渗出 ~1 texel。
 - **旁证**：引擎其它 depth 纹理（`depth_tex_3d_` / `depth_tex_hdr_` / `scene_depth_tex_hdr_`）都是 `GL_NEAREST`，只有阴影这张是 LINEAR。
-- **现状（2026-10-09）**：试改 MIN/MAG → `GL_NEAREST`（本地 commit `f2fb92e`，未 push）→ **Danis 在 sky light viewer 看到人体 body 露出 acne** → 判定「不敢妄动」→ **已回退，main 保持 `GL_LINEAR`**，本地分支已删。
+- **现状（2026-12-21）**：**已修**（分支 `feature/20261221-jpov-csm-p0`，PR Part 1）：`GL_NEAREST` + 有限哨兵 `1e5` + 逐 tap 接收面（receiver-plane）深度外推 bias（几何法线 `Ng`）+ 深度误差容差 eps。联动处理了当初「去掉 LINEAR 就露 acne」的耦合；详见 `docs/jpov_csm_precision_design.md`。
+- **历史（2026-10-09）**：曾试改 MIN/MAG → `GL_NEAREST`（本地 commit `f2fb92e`），**Danis 在 sky light viewer 看到人体 body 露出 acne** → 当时判定「不敢妄动」→ **已回退，main 保持 `GL_LINEAR`**。
 - **🔑 关键认知**：`GL_LINEAR` 一直在**顺手扮演「阴影图模糊」**，把本来就有的 acne 糊掉了；去掉它就露出 acne + bias 不足。**所以「过滤」不是孤立 bug，它和 acne / bias 耦合** —— 要正确解决必须**连同 bias/acne 一起设计**，属单独一件事。
-- **可能的修法（下次要动时的骨架）**：① 过滤/哨兵（NEAREST 或**有限哨兵**）；② 同时补 **bias**（自动几何偏置可能对掠射/自遮挡不够 → slope-scale bias / normal offset）。**二者一起调，别单独动。**
+- **教训**：过滤不是孤立 bug，它和 acne / bias / 深度误差容差强耦合 —— 必须一起设计，不能只改一个参数。
 - **🔗 海洋侧的 §1.6 已于 2026-12-18 打假更正：不是 CSM，是环境探针 cubemap 面接缝（已修）；与本条无关。**
 - **来源**：`memory/2026-10-09.md`。
 
 ### 1.2 CSM 阴影 —— sky light viewer 里「蓝人」肩膀可见漏光
 - **现象**：在 sky light viewer 场景里，参考人体（「蓝人」）**肩膀处可见漏光** —— 本该被自身遮挡/压在阴影里的地方透进光。
 - **根因**：待查。**疑似与 1.1 同源**（阴影贴图过滤 + acne/bias 耦合），也可能与自遮挡 / 掠射角 bias 不足或 peter-panning 有关。
-- **现状**：未修。
+- **现状**：**待复验**（2026-12-21 P0 已修 §1.1 的 NEAREST+receiver-plane bias，肩部漏光是否随之消失待验收）。
 - **来源**：Danis 2026-10-10 口述。
 
 ### 1.3 远景（解析）雾边界锯齿 —— 已随整条远景雾功能删除（2026-11-23）
