@@ -37,7 +37,7 @@
 // 用法：
 //   1) 需要 GLSL 片段的 shader：把 JpovDepthErrorGlsl() 拼进 fragment shader（见
 //      Object3DRenderer / InstancedObjectRenderer / SkeletonRenderer / AoRenderer）。
-//   2) CSM 消费端（三份 PBR FS）：逐 tap 深度比较用 JpovShadowDepthCompareEps(cur)。
+//   2) CSM 消费端（三份 PBR FS）：逐 tap 深度比较用 JpovShadowDepthCompareEps(cur, texel_w)。
 //   3) 屏幕空间深度消费者（GTAO）：用 JpovSolidDepthErrorBound(d, n, f) 得到
 //      线性视深 d 处的绝对位置误差界（米），用于中心样本向相机偏置与可信度截断。
 //
@@ -57,17 +57,22 @@ namespace jpov {
 inline constexpr float kSolidDepthNdcErr = 1.5e-7f;
 
 // CSM 阴影深度比较容差（shadow map 存的是线性光空间深度，单位米）：
-//   实测 Windows 的 caster 深度比解析平面系统性近 ~0.016m @222m（相对 7e-5），
-//   固定 0.01m 兜不住 → C4 柱面自身所有 PCF tap 全判遮挡（2026-12-21 柱面巨黑）。
-//   相对项 2e-4 给 ~3× 余量；近景（cur 几米）仍是 0.01m，不抹真自遮挡（peter-pan）。
+//   2026-12-21 导出 C4 cascade 的 Windows/Linux shadow dump 对比（14,064 个非空 texel）：
+//   |Δdepth| **近似常数、与 cur 基本无关**：mean 6.7e-3 m，max 2.09e-2 m（cur 0..2000m
+//   各分箱的 max 都在 1.4e-2..2.1e-2）；相对误差只在 cur 很小时才大（max 0.15% @ cur=10m）。
+//   来源是光栅化亚像素量化：error ≈ 纹素深度跨度 / 2^subpixel ≈ 0.4% × texelW（C4 5.43m
+//   → 0.021m）⇒ 容差必须带一个**纹素相对项**（只按 cur 相对缩放会在 cur≈0 附近漏掉）。
+//   三项取 max：常数 0.01m + 相对 2e-4·|cur|（~3× 实测 7e-5 的 C4 柱面差）+ 纹素 0.01·texelW
+//   （C4=0.054m，≈2.6× 实测 max）。近级联 0.01m 常数项兜底，不抹真自遮挡（peter-pan）。
 inline constexpr float kShadowDepthEps = 0.01f;
 inline constexpr float kShadowDepthEpsRel = 2.0e-4f;
+inline constexpr float kShadowDepthEpsTexel = 0.01f;
 
 // 与上面三个 constexpr 同源的 GLSL 片段（格式化一次，进程内常驻）。
 // 说明：GLSL 侧函数名 JpovSolidDepthErrorBound / JpovSolidDepthRelErrorBound 等。
 inline const char* JpovDepthErrorGlsl() {
     static const std::string src = []() {
-        char buf[2048];
+        char buf[4096];
         std::snprintf(buf, sizeof(buf), R"glsl(
 // ===== JPOV 深度误差模型（唯一真值源：tools/jpov/src/depth_error.h） =====
 // 实心 pass 深度纹理（MRT#1，gl_FragCoord.z）测量：两平台 |Δz_ndc| max ≈ 1.0e-7，
@@ -86,16 +91,20 @@ float JpovSolidDepthRelErrorBound(float d, float near_plane, float far_plane) {
     return JpovSolidDepthErrorBound(d, near_plane, far_plane) / max(d, 1.0e-6);
 }
 
-// CSM 逐 tap 深度比较容差（米）：常数 + 相对项（实测 7e-5 的 ~3× 余量）。
+// CSM 逐 tap 深度比较容差（米）：常数 + 相对项 + 纹素项（shadow dump 实测：误差近似常数
+// ~0.4% texelW；三项取 max 给足余量）。
 const float kJpovShadowDepthEps = %.9g;
 const float kJpovShadowDepthEpsRel = %.9g;
-float JpovShadowDepthCompareEps(float cur) {
-    return max(kJpovShadowDepthEps, kJpovShadowDepthEpsRel * abs(cur));
+const float kJpovShadowDepthEpsTexel = %.9g;
+float JpovShadowDepthCompareEps(float cur, float texel_w) {
+    return max(kJpovShadowDepthEps,
+               max(kJpovShadowDepthEpsRel * abs(cur), kJpovShadowDepthEpsTexel * texel_w));
 }
 )glsl",
                      static_cast<double>(kSolidDepthNdcErr),
                      static_cast<double>(kShadowDepthEps),
-                     static_cast<double>(kShadowDepthEpsRel));
+                     static_cast<double>(kShadowDepthEpsRel),
+                     static_cast<double>(kShadowDepthEpsTexel));
         return std::string(buf);
     }();
     return src.c_str();
