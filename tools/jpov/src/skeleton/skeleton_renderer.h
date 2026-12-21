@@ -136,9 +136,7 @@ uniform sampler2D uShadowMap[5];      // 各级联光空间深度贴图（TEXTUR
 uniform mat4  uShadowVP[5];           // 各级联光空间 ViewProj（用于把 world_pos 投影到 shadow map uv)
 uniform mat4  uShadowDepthVP[5];      // 各级联光空间线性深度矩阵（DepthProj*view，.z = 相对主视锥中心的线深）
 uniform float uShadowTexel[5];        // 各级联 1.0/shadow map 尺寸（PCF 纹素步长）
-uniform int   uShadowBiasOverride;      // 0=自动几何推导（默认）；1=用手工 uShadowBiasCascade
-uniform float uShadowTexelWorld[5];     // 每级联单纹素世界边长（米），自动偏置用
-uniform float uShadowBiasCascade[5];    // override 的等效单纹素世界边长（米），仅 override=1 时用
+uniform float uShadowTexelWorld[5];     // 每级联单纹素世界边长（米），逐 tap 接收面深度梯度用
 
 // ---- PCF 采样核（每帧经 uPcfMode 选择；见 ShadowPcfConfig）----
 // uPcfMode==0：固定规则网格 (2·kGridPcfRadiusT+1)² 点（经典 3×3）。
@@ -148,14 +146,11 @@ const int   kGridPcfTapCountT = (2*kGridPcfRadiusT+1) * (2*kGridPcfRadiusT+1);
 const int   kMaxPcfTaps       = 64;   // == ShadowPcfConfig::kMaxPcfTaps（uPcfOffsets 长度）
 uniform int   uPcfMode;          // 0=规则网格；1=黄金角螺旋
 uniform int   uPcfTapCount;      // 螺旋采样点数 N（仅 mode==1；1..kMaxPcfTaps）
-uniform float uPcfRadiusTexels;  // 采样盘半径 R（纹素，仅 mode==1；>0）——亦用于自动偏置
+uniform float uPcfRadiusTexels;  // 采样盘半径 R（纹素，仅 mode==1；>0）
 uniform float uPcfInvTapCount;   // 1/N（除法→乘倒数；仅 mode==1 用）
 // 黄金角螺旋采点偏移（纹素，已 ×R）：CPU 预算（见 ShadowPcfConfig::GoldenSpiralOffsets）。
 // 仅前 uPcfTapCount 项有效。把 per-tap 的 sqrt/除法/cos/sin 移出 shader。
 uniform vec2  uPcfOffsets[kMaxPcfTaps];
-// ---- 深度偏置与「采样核有效半径」联动（改核半径，偏置自动跟随）----
-const float kBiasSafety    = 1.5;                               // 满径安全裕度
-const float kMinShadowBias = 0.01;                              // 全局兜底（米）
 // 级联权重早退阈值：权重 (wlo·whi) 不大于此值即跳过该级联的 PCF 采样。
 // 与 computeSunShadow 末尾的 `wsum > 1e-5` 同量级——远小于该量的权重对
 // 最终 shadow 的贡献低于浮点有效精度，跳过不改变可见结果。
@@ -179,20 +174,66 @@ const float PI = 3.14159265;
 // 两端同源一致、不经 near/far 归一化。
 // ⚠️ PCF：核由 uPcfMode 选——规则网格 (2·kGridPcfRadiusT+1)²（3×3）或黄金角螺旋
 // uPcfTapCount 点；二者皆“二值比较取均值”的软阴影（参数见 ShadowPcfConfig）。
-// depth bias（自动推导，见 ShadowConfig::cascade_bias）：
-//     bias_c = max(kMinShadowBias, kBiasSafety · 有效半径 · texelW_c · tanθ)
-//     texelW_c = uShadowTexelWorld[c]（该级联单纹素世界边长，米；自动）
-//             或 uShadowBiasCascade[c]（override：手工等效边长）
-//     tanθ = sqrt(1-(N·Ld)²)/max(N·Ld,1e-3)，Ld = 深度轴方向（从 uShadowDepthVP 的 z 行取，
-//            即阴影 pass 实际用的光传播方向的反向 —— 与深度比较同源；不能用 uSunDir，
-//            因为阴影 pass 会对近平行的光方向做偏置以避开 lookAt 退化）
-//   推导：平坦接收面在一个纹素足迹内的光轴深度偏离 = texelWorld·tanθ
-//         （足迹被拉长为 t/cosθ，深度梯度 sinθ，相乘 = t·tanθ）；
-//         PCF 会采到「有效半径」个纹素外，故再乘有效半径（= pcfEffectiveRadiusTexels()）。
-//   ⚠️ 2026-09-17 教训：旧式 bias_base*(1-NdotL) 在垂直光（NdotL→1）下被乘成 0、
-//   退化为 minBias=0.01，而远级联单纹素大（C2 13.2cm/C3 46.6cm/C4 72.6cm），
-//   平坦地面深度误差 texelWorld·tanθ 超过 0.01 → 地面自阴影 acne
-//   （表现为地平线下方一条随级联纹素呈大格子的暗带）。
+//
+// 深度偏置（2026-12-21 P0 重写；旧式全局 bias = 1.5·PCF半径·texelW·tanθ 已废弃）：
+//   旧式把「整个 PCF 足迹的最坏深度斜率」当成一个全局常数从 cur 里抠掉——低太阳
+//   仰角（tanθ 爆炸）+ 大级联纹素时（本场景 10° / C2：1.5·2·0.582·5.67 = 9.9m）
+//   把影子整体推离柱脚（peter-pan / 底部错位），还把偏置与 PCF 核半径绑死。
+//   现式：逐 tap 的接收面深度外推（receiver-plane depth bias）。平面接收面在一个
+//   纹素上的深度梯度 g 由几何法线解析求得；对每个 PCF tap，把片元处的线性深度
+//   cur 外推到「该 tap 实际命中的纹素中心」再比较。对平面接收面这是精确的（平面
+//   方程），只剩常数 eps 兜底浮点/曲率误差——不再需要 tanθ、PCF 半径或安全系数。
+//   梯度 g 与 cur 同源：x/y 取 uShadowDepthVP 的 0/1 行（正交盒横轴），
+//   z 取 2 行（阴影 pass 实际光传播方向，cur 沿该轴增大）。
+// 逐 tap 比较的常数余量（米）：仅作浮点/量化兜底，**不是**用来压地形/曲面残差的
+// 调参项（0.05m 会把真实自遮挡也抹掉 → peter-pan；2026-12-21 实测）。
+const float kShadowDepthEps = 0.01;
+
+// 接收面在光空间一个纹素上的深度梯度（米 / 纹素，沿 uv.x / uv.y 正方向）。
+vec2 receiverDepthSlope(mat4 depth_vp, vec3 N, float texel_w) {
+    vec3 bx = normalize(vec3(depth_vp[0][0], depth_vp[1][0], depth_vp[2][0]));
+    vec3 by = normalize(vec3(depth_vp[0][1], depth_vp[1][1], depth_vp[2][1]));
+    vec3 bz = normalize(vec3(depth_vp[0][2], depth_vp[1][2], depth_vp[2][2]));
+    float nz = dot(N, bz);
+    // N·深度轴→0（掠射）时斜率的解析式会病态；clamp 分母（|N·L| 下限 0.05）。
+    if (abs(nz) < 0.05) {
+        nz = (nz < 0.0) ? -0.05 : 0.05;
+    }
+    return -texel_w * vec2(dot(N, bx), dot(N, by)) / nz;
+}
+
+// 单 tap：NEAREST 取最近纹素（texelFetch，不做双线性深度插值），把 cur 外推到该纹素中心。
+float pcfTapShadow(sampler2D shadow_map, vec2 uv, float cur, vec2 slope,
+                   float texel_step, vec2 offset_texels) {
+    vec2 pos = uv / texel_step;                    // 片元在 shadow map 上的连续纹素坐标
+    ivec2 idx = ivec2(floor(pos + offset_texels)); // 命中纹素（GL_NEAREST 口径）
+    int size = int(1.0 / texel_step + 0.5);
+    idx = clamp(idx, ivec2(0), ivec2(size - 1));
+    float stored = texelFetch(shadow_map, idx, 0).r;
+    vec2 d = vec2(idx) + 0.5 - pos;                // 命中纹素中心相对 uv 的纹素偏移
+    float cur_tap = cur + dot(d, slope);
+    return (cur_tap <= stored + kShadowDepthEps) ? 1.0 : 0.0;
+}
+
+// PCF 阴影采样：uv 邻域逐 tap 二值比较取均值（NEAREST + texelFetch）。
+//   uPcfMode==0：固定规则网格 (2R+1)² 点（经典 3×3）。
+//   uPcfMode==1：黄金角螺旋 N 点（采点偏移见 CPU 预算表 uPcfOffsets）。
+float pcfShadow(sampler2D shadow_map, vec2 uv, float cur, vec2 slope, float texel_step) {
+    float s = 0.0;
+    if (uPcfMode == 1) {
+        for (int i = 0; i < uPcfTapCount; ++i) {
+            s += pcfTapShadow(shadow_map, uv, cur, slope, texel_step, uPcfOffsets[i]);
+        }
+        return s * uPcfInvTapCount;
+    }
+    for (int dy = -kGridPcfRadiusT; dy <= kGridPcfRadiusT; ++dy) {
+        for (int dx = -kGridPcfRadiusT; dx <= kGridPcfRadiusT; ++dx) {
+            s += pcfTapShadow(shadow_map, uv, cur, slope, texel_step,
+                              vec2(float(dx), float(dy)));
+        }
+    }
+    return s / float(kGridPcfTapCountT);
+}
 // ⚠️ GLSL 330 桌面版禁止非编译期常量的 sampler 数组索引，故各级联必须拆成
 // 独立函数（或 if/else 全展开），不能 shadowFactorCascade(c, ...) 里动态取
 // uShadowMap[c]。这里按 kMaxCascades=5 手写全展开。
@@ -200,31 +241,6 @@ const float PI = 3.14159265;
 // covered=1 表示世界坐标落在该级联 shadow map 的 uv 覆盖内（有效采样）；
 // covered=0 表示不在（uv 越界）—— 此时不贡献 shadow，由 computeSunShadow
 // 用其他覆盖该片元的级联做 blend，避免“shadow map 边缘被硬裁成无影”。
-// PCF 采样核的「有效半径」（纹素）：采样最远覆盖多少个纹素。自动深度偏置用它。
-// 网格核 = kGridPcfRadiusT；螺旋核 = uPcfRadiusTexels（螺旋最外圈 ≈ R）。
-float pcfEffectiveRadiusTexels() {
-    return (uPcfMode == 1) ? uPcfRadiusTexels : float(kGridPcfRadiusT);
-}
-// PCF 阴影采样：在 shadow_map 的 uv 邻域对 cur（已减偏置的线性深度）做
-// 「cur <= 深度」二值比较并求平均 → [0,1]（1=受照，0=全影）。
-//   uPcfMode==0：固定规则网格 (2R+1)² 点，箱式平均（经典 3×3）。
-//   uPcfMode==1：黄金角螺旋 N 点——采点偏移由 CPU 预算于 uPcfOffsets（公式真值来源见
-//                ShadowPcfConfig::GoldenSpiralOffsets），此处只剩查表 + 乘加。
-float pcfShadow(sampler2D shadow_map, vec2 uv, float cur, float texel_step) {
-    float s = 0.0;
-    if (uPcfMode == 1) {
-        for (int i = 0; i < uPcfTapCount; ++i) {
-            s += (cur <= texture(shadow_map, uv + uPcfOffsets[i] * texel_step).r) ? 1.0 : 0.0;
-        }
-        return s * uPcfInvTapCount;
-    }
-    for (int dy = -kGridPcfRadiusT; dy <= kGridPcfRadiusT; ++dy) {
-        for (int dx = -kGridPcfRadiusT; dx <= kGridPcfRadiusT; ++dx) {
-            s += (cur <= texture(shadow_map, uv + vec2(float(dx), float(dy)) * texel_step).r) ? 1.0 : 0.0;
-        }
-    }
-    return s / float(kGridPcfTapCountT);
-}
 void shadowFactorC0(vec3 world_pos, vec3 N, vec3 L, out float shadow, out float covered) {
     vec4 lsp = uShadowVP[0] * vec4(world_pos, 1.0);
     vec3 ndc = lsp.xyz / lsp.w;
@@ -232,19 +248,8 @@ void shadowFactorC0(vec3 world_pos, vec3 N, vec3 L, out float shadow, out float 
     if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) { shadow = 0.0; covered = 0.0; return; }
     vec4 dpos = uShadowDepthVP[0] * vec4(world_pos, 1.0);
     float cur = dpos.z / dpos.w;
-    // 深度偏置（推导见 ShadowConfig::cascade_bias）：自动=几何推导，override=手工等效边长。
-    // 深度轴方向 = uShadowDepthVP 的 z 行（= 阴影 pass 实际用的光传播方向）。
-    // 用它算 tanθ 而非 uSunDir：阴影 pass 在光方向近平行世界 up 时会偏置方向以避开
-    // lookAt 退化，此时深度轴与 uSunDir 不同（平坦地面仍有真实深度梯度）。
-    vec3 dfwd0 = vec3(uShadowDepthVP[0][0][2], uShadowDepthVP[0][1][2], uShadowDepthVP[0][2][2]);
-    vec3 Ld0 = -normalize(dfwd0);
-    float ndl0 = max(dot(N, Ld0), 1e-3);
-    float tanTheta0 = sqrt(max(1.0 - ndl0*ndl0, 0.0)) / ndl0;
-    float texelW0 = (uShadowBiasOverride != 0) ? uShadowBiasCascade[0]
-                                                 : uShadowTexelWorld[0];
-    cur -= max(kMinShadowBias,
-               kBiasSafety * pcfEffectiveRadiusTexels() * texelW0 * tanTheta0);
-    shadow = pcfShadow(uShadowMap[0], uv, cur, uShadowTexel[0]);
+    vec2 slope = receiverDepthSlope(uShadowDepthVP[0], N, uShadowTexelWorld[0]);
+    shadow = pcfShadow(uShadowMap[0], uv, cur, slope, uShadowTexel[0]);
     covered = 1.0;
 }
 void shadowFactorC1(vec3 world_pos, vec3 N, vec3 L, out float shadow, out float covered) {
@@ -254,19 +259,8 @@ void shadowFactorC1(vec3 world_pos, vec3 N, vec3 L, out float shadow, out float 
     if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) { shadow = 0.0; covered = 0.0; return; }
     vec4 dpos = uShadowDepthVP[1] * vec4(world_pos, 1.0);
     float cur = dpos.z / dpos.w;
-    // 深度偏置（推导见 ShadowConfig::cascade_bias）：自动=几何推导，override=手工等效边长。
-    // 深度轴方向 = uShadowDepthVP 的 z 行（= 阴影 pass 实际用的光传播方向）。
-    // 用它算 tanθ 而非 uSunDir：阴影 pass 在光方向近平行世界 up 时会偏置方向以避开
-    // lookAt 退化，此时深度轴与 uSunDir 不同（平坦地面仍有真实深度梯度）。
-    vec3 dfwd1 = vec3(uShadowDepthVP[1][0][2], uShadowDepthVP[1][1][2], uShadowDepthVP[1][2][2]);
-    vec3 Ld1 = -normalize(dfwd1);
-    float ndl1 = max(dot(N, Ld1), 1e-3);
-    float tanTheta1 = sqrt(max(1.0 - ndl1*ndl1, 0.0)) / ndl1;
-    float texelW1 = (uShadowBiasOverride != 0) ? uShadowBiasCascade[1]
-                                                 : uShadowTexelWorld[1];
-    cur -= max(kMinShadowBias,
-               kBiasSafety * pcfEffectiveRadiusTexels() * texelW1 * tanTheta1);
-    shadow = pcfShadow(uShadowMap[1], uv, cur, uShadowTexel[1]);
+    vec2 slope = receiverDepthSlope(uShadowDepthVP[1], N, uShadowTexelWorld[1]);
+    shadow = pcfShadow(uShadowMap[1], uv, cur, slope, uShadowTexel[1]);
     covered = 1.0;
 }
 void shadowFactorC2(vec3 world_pos, vec3 N, vec3 L, out float shadow, out float covered) {
@@ -276,19 +270,8 @@ void shadowFactorC2(vec3 world_pos, vec3 N, vec3 L, out float shadow, out float 
     if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) { shadow = 0.0; covered = 0.0; return; }
     vec4 dpos = uShadowDepthVP[2] * vec4(world_pos, 1.0);
     float cur = dpos.z / dpos.w;
-    // 深度偏置（推导见 ShadowConfig::cascade_bias）：自动=几何推导，override=手工等效边长。
-    // 深度轴方向 = uShadowDepthVP 的 z 行（= 阴影 pass 实际用的光传播方向）。
-    // 用它算 tanθ 而非 uSunDir：阴影 pass 在光方向近平行世界 up 时会偏置方向以避开
-    // lookAt 退化，此时深度轴与 uSunDir 不同（平坦地面仍有真实深度梯度）。
-    vec3 dfwd2 = vec3(uShadowDepthVP[2][0][2], uShadowDepthVP[2][1][2], uShadowDepthVP[2][2][2]);
-    vec3 Ld2 = -normalize(dfwd2);
-    float ndl2 = max(dot(N, Ld2), 1e-3);
-    float tanTheta2 = sqrt(max(1.0 - ndl2*ndl2, 0.0)) / ndl2;
-    float texelW2 = (uShadowBiasOverride != 0) ? uShadowBiasCascade[2]
-                                                 : uShadowTexelWorld[2];
-    cur -= max(kMinShadowBias,
-               kBiasSafety * pcfEffectiveRadiusTexels() * texelW2 * tanTheta2);
-    shadow = pcfShadow(uShadowMap[2], uv, cur, uShadowTexel[2]);
+    vec2 slope = receiverDepthSlope(uShadowDepthVP[2], N, uShadowTexelWorld[2]);
+    shadow = pcfShadow(uShadowMap[2], uv, cur, slope, uShadowTexel[2]);
     covered = 1.0;
 }
 void shadowFactorC3(vec3 world_pos, vec3 N, vec3 L, out float shadow, out float covered) {
@@ -298,19 +281,8 @@ void shadowFactorC3(vec3 world_pos, vec3 N, vec3 L, out float shadow, out float 
     if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) { shadow = 0.0; covered = 0.0; return; }
     vec4 dpos = uShadowDepthVP[3] * vec4(world_pos, 1.0);
     float cur = dpos.z / dpos.w;
-    // 深度偏置（推导见 ShadowConfig::cascade_bias）：自动=几何推导，override=手工等效边长。
-    // 深度轴方向 = uShadowDepthVP 的 z 行（= 阴影 pass 实际用的光传播方向）。
-    // 用它算 tanθ 而非 uSunDir：阴影 pass 在光方向近平行世界 up 时会偏置方向以避开
-    // lookAt 退化，此时深度轴与 uSunDir 不同（平坦地面仍有真实深度梯度）。
-    vec3 dfwd3 = vec3(uShadowDepthVP[3][0][2], uShadowDepthVP[3][1][2], uShadowDepthVP[3][2][2]);
-    vec3 Ld3 = -normalize(dfwd3);
-    float ndl3 = max(dot(N, Ld3), 1e-3);
-    float tanTheta3 = sqrt(max(1.0 - ndl3*ndl3, 0.0)) / ndl3;
-    float texelW3 = (uShadowBiasOverride != 0) ? uShadowBiasCascade[3]
-                                                 : uShadowTexelWorld[3];
-    cur -= max(kMinShadowBias,
-               kBiasSafety * pcfEffectiveRadiusTexels() * texelW3 * tanTheta3);
-    shadow = pcfShadow(uShadowMap[3], uv, cur, uShadowTexel[3]);
+    vec2 slope = receiverDepthSlope(uShadowDepthVP[3], N, uShadowTexelWorld[3]);
+    shadow = pcfShadow(uShadowMap[3], uv, cur, slope, uShadowTexel[3]);
     covered = 1.0;
 }
 void shadowFactorC4(vec3 world_pos, vec3 N, vec3 L, out float shadow, out float covered) {
@@ -320,21 +292,11 @@ void shadowFactorC4(vec3 world_pos, vec3 N, vec3 L, out float shadow, out float 
     if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) { shadow = 0.0; covered = 0.0; return; }
     vec4 dpos = uShadowDepthVP[4] * vec4(world_pos, 1.0);
     float cur = dpos.z / dpos.w;
-    // 深度偏置（推导见 ShadowConfig::cascade_bias）：自动=几何推导，override=手工等效边长。
-    // 深度轴方向 = uShadowDepthVP 的 z 行（= 阴影 pass 实际用的光传播方向）。
-    // 用它算 tanθ 而非 uSunDir：阴影 pass 在光方向近平行世界 up 时会偏置方向以避开
-    // lookAt 退化，此时深度轴与 uSunDir 不同（平坦地面仍有真实深度梯度）。
-    vec3 dfwd4 = vec3(uShadowDepthVP[4][0][2], uShadowDepthVP[4][1][2], uShadowDepthVP[4][2][2]);
-    vec3 Ld4 = -normalize(dfwd4);
-    float ndl4 = max(dot(N, Ld4), 1e-3);
-    float tanTheta4 = sqrt(max(1.0 - ndl4*ndl4, 0.0)) / ndl4;
-    float texelW4 = (uShadowBiasOverride != 0) ? uShadowBiasCascade[4]
-                                                 : uShadowTexelWorld[4];
-    cur -= max(kMinShadowBias,
-               kBiasSafety * pcfEffectiveRadiusTexels() * texelW4 * tanTheta4);
-    shadow = pcfShadow(uShadowMap[4], uv, cur, uShadowTexel[4]);
+    vec2 slope = receiverDepthSlope(uShadowDepthVP[4], N, uShadowTexelWorld[4]);
+    shadow = pcfShadow(uShadowMap[4], uv, cur, slope, uShadowTexel[4]);
     covered = 1.0;
 }
+
 
 // 按片元到相机的距离，对**所有级联**加权混合阴影（级联间交叉 fade）。
 // 返回最终阴影因子 [0,1]（1=完全受照无影，0=全影）。
@@ -456,6 +418,7 @@ float geometrySmith(vec3 N, vec3 V, vec3 L, float roughness) {
 )glsl") + kEnvSpecularGlsl + water::kUnderwaterAttenGlsl + R"glsl(
 void main() {
     vec3 N = normalize(vWorldNormal);
+    vec3 Ng = N;   // 未受法线贴图扰动的几何法线（阴影接收面平面用）
     vec3 V = normalize(uCameraPos - vWorldPos);
 
     if (uHasNormalTex == 1) {
@@ -540,7 +503,7 @@ void main() {
         float NdotL = max(dot(N, L), 0.0);
         if (NdotL > 0.0) {
             float frag_dist = length(uCameraPos - vWorldPos);
-            float shadow = computeSunShadow(vWorldPos, N, L, frag_dist);
+            float shadow = computeSunShadow(vWorldPos, Ng, L, frag_dist);
             vec3 light_col = uSunColor * uSunIntensity * shadow * w_sun_atten;
 
             // diffuse（Lambert + 菲涅尔去金属部分）

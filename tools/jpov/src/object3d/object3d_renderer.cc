@@ -1091,16 +1091,9 @@ void Object3DRenderer::UploadSunData(
         // 绑各级联 shadow 深度纹理到 TEXTURE(7+i)，上传对应 ViewProj + texel。
         CHECK_EQ(shadow_fbos.size(), static_cast<size_t>(cascade_count))
             << "UploadSunData: shadow_fbos.size() 与 cascade_count 不一致";
-        // 深度偏置：自动 = shader 用单纹素世界边长几何推导；override = 手工等效边长。
-        // 上传全部 kMaxCascades 位（未用位取 0 或默认，shader 只索引实际级联）。
-        // 见 ShadowConfig::cascade_bias 的公式与推导。
+        // 每级联单纹素世界边长：shader 用它把接收面法线换算成逐 tap 的深度梯度
+        // （receiver-plane depth bias，见 shader 的 receiverDepthSlope）。
         static constexpr int kMaxC = jpov::ShadowConfig::kMaxCascades;
-        float bias[kMaxC] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
-        for (int c = 0; c < kMaxC; ++c) bias[c] = cfg.cascade_bias[c];
-        glUniform1fv(shader_mgr.GetUniform(p, "uShadowBiasCascade"),
-                     kMaxC, bias);
-        glUniform1i(shader_mgr.GetUniform(p, "uShadowBiasOverride"),
-                    cfg.override_cascade_bias ? 1 : 0);
         glUniform1fv(shader_mgr.GetUniform(p, "uShadowTexelWorld"),
                      kMaxC, shadow_texel_world);
         for (int c = 0; c < cascade_count; ++c) {

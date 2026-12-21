@@ -1564,7 +1564,9 @@ struct ShadowConfig {
     // 而盒半径 r ≈ 1.178·far（包围球由远平面那圈定，见 renderer.cc DrawShadowPass），
     // 故 size_c ∝ far_c / 中心距离。下面这组使 5 级屏幕纹素都落在 ~1.9 px（1.86–1.91）；
     // 总纹素数 7.52M ≈ 120 MB（RGBA32F）。**改 cascade_ranges 请按同一关系重标 sizes**。
-    // ⚠️ sizes 同时决定自动深度偏置：texelW = 2r/size，改这里偏置会自动跟随（见 cascade_bias）。
+    // 每级联单纹素世界边长（texelW = 2r/size）由本字段决定；PBR shader 用它把
+    // 接收面法线换算成逐 tap 的深度梯度（receiver-plane depth bias），改分辨率无需
+    // 再手调任何 bias 配置。
     int   cascade_sizes[kMaxCascades]  = {1536, 1152, 1088, 1152, 1152};
     // 级联间混合带宽度（占该级联跨度的比例，取值 (0, 0.5]）。相邻两级在边界附近
     // ±fraction·span 内平滑升降权重、做归一化加权平均；重叠带宽 ≈ 2·min(相邻两级的 b)。
@@ -1575,41 +1577,16 @@ struct ShadowConfig {
     float fade_start = 293.0f;                // 阴影淡出起点（距相机）
     float fade_end   = 440.0f;                // 阴影淡出终点（此距离后无阴影）
 
-    // ⚠️ 以下 cascade_bias 是**可选的 override**（手工覆盖），默认**不启用**。
+    // ⚠️ 以下两个字段仅剩 CsmSingleTap 消费者（fog / strip / water 的单级联单次采样）在用：
+    //   CsmTap 的深度偏置固定按 `cur -= max(0.01, 1.5 * tw)`（tanθ=1 保守值；这些
+    //   消费者没有可靠的接收面法线）。override_cascade_bias=false 时 tw = 该级联
+    //   uShadowTexelWorld[c]；true 时 tw = cascade_bias[c]（手工等效单纹素边长）。
     //
-    // 【默认：自动几何推导，无需任何配置】（override_cascade_bias=false）
-    //   shader 里逐级联算：
-    //       bias_c = max(minBias, kBiasK · texelW_c · tanθ)
-    //     其中
-    //       texelW_c  = 该级联正交盒单边跨度 / cascade_sizes[c]（米）
-    //                   —— 单个 shadow 纹素在世界空间的覆盖边长（shader 取 uShadowTexelWorld[c]）。
-    //                   正交盒现由「视锥切片包围球（含 ~1 纹素防夹边余量）」定，
-    //                   故 texelW_c = 2·盒半径 / cascade_sizes[c]（各向同性；不再取 max(x,y)）。
-    //                   注：盒比原光空间 AABB 略大（典型 ~1.15×）⇒ texelW 随之略增
-    //                   ⇒ 自动偏置随之略增（更不易 acne、略多 peter-pan），属预期。
-    //       kBiasK   = kBiasSafety(1.5) × kPcfRadiusT —— 与 PCF 核半径联动；
-    //       tanθ     = sqrt(1-(N·Ld)²)/max(N·Ld,1e-3)，
-    //                  Ld = 深度轴方向（= 阴影 pass 实际用的光传播方向的反向；
-    //                  shader 从 uShadowDepthVP 的 z 行直接取，保证与深度比较同源）。
-    //                  ⚠️ 不能用 uSunDir 算：阴影 pass 在光方向近平行世界 up 时会偏置
-    //                  方向以避开 lookAt 退化，此时深度轴与 uSunDir 不同 —— 平坦地面
-    //                  在深度轴上仍有真实梯度（2026-09-17 实测：用 uSunDir 会得 tanθ=0，
-    //                  自动偏置塌回 minBias，acne 依旧）。
-    //       minBias  = 0.01（米，全局兜底）。
-    //   推导：平坦接收面在一个纹素足迹内的光轴深度偏离 = texelWorld · tanθ
-    //         （足迹被拉长为 t/cosθ，深度梯度为 sinθ，二者相乘 = t·tanθ）；
-    //         PCF 会采样到核半径个纹素外，故再乘核半径（kBiasK 已含）。
-    //   好处：cascade_sizes 或正交盒 fit 一改，偏置自动跟随，不会出现
-    //         “改了纹素尺寸却忘了改偏置配置”导致的地面自阴影 acne
-    //         （2026-09-17 实测教训：暗带从 C2 起，正是 texelWorld·tanθ 越过 minBias 之处）。
-    //
-    // 【override：手工指定等效纹素边长】（override_cascade_bias=true）
-    //   公式不变，只把 texelW_c 换成手工值 cascade_bias[c]（米，等效单纹素世界边长）：
-    //       bias_c = max(minBias, kBiasK · cascade_bias[c] · tanθ)
-    //   仅在需要偏离几何推导（例如自定义阴影强度）时才用。
-    //   ⚠️ 下面这组默认值是**按旧的光空间 AABB 纹素边长**标定的；正交盒改成「切片包围球」
-    //      后实际的 uShadowTexelWorld 约为其 1.15×。override 默认关，若要开启请按当前
-    //      uShadowTexelWorld 重标，否则偏置会偏小。
+    // PBR 三个渲染器（object3d / instanced / skeleton）已不用这两个字段：
+    //   2026-12-21 起改为逐 tap receiver-plane depth bias（常数 eps=0.01m 兜底），
+    //   旧式 `bias = 1.5·PCF半径·texelW·tanθ` 的全局最坏情况偏置已删除 —— 它在
+    //   低太阳仰角（tanθ 爆炸）+ 大级联纹素时把影子整体推离柱脚（peter-pan /
+    //   阴影底部错位），并把偏置与 PCF 核半径耦合（改软硬程度会改影子位置）。
     bool  override_cascade_bias = false;
     float cascade_bias[kMaxCascades] = {0.005f, 0.033f, 0.073f, 0.260f, 0.406f};
 
@@ -1631,8 +1608,9 @@ struct ShadowConfig {
 //                    （例：N=12,R=2 ≈ 5 纹素；N=25,R=4 ≈ 9 纹素）。
 //                    采点偏移**在 CPU 预算成表**（GoldenSpiralOffsets → shader
 //                    uPcfOffsets），shader 仅做查表 + 乘加，不再逐 tap 算 sqrt/cos/sin。
-// 自动深度偏置随「有效半径」联动（网格=kGridPcfRadiusT，螺旋=R，见 shader
-// pcfEffectiveRadiusTexels），故换核不会出现「改了采样半径却忘了改偏置」的 acne。
+// 深度偏置与采样核无关：PBR 走逐 tap receiver-plane depth bias（见 object3d 等
+// shader 的 receiverDepthSlope），CsmSingleTap 走固定 1.5·texelW；都把「遮挡边缘
+// 抗 acne」与「PCF 软硬/半径」解耦 —— 改核半径不会再改变影子位置。
 struct ShadowPcfConfig {
     // 采样核类型。kGrid=原固定 3×3；kGoldenSpiral=黄金角螺旋。
     enum class Mode { kGrid = 0, kGoldenSpiral = 1 };
@@ -2483,6 +2461,12 @@ struct Object3DCommand {
     // 未设置 RenderCommandList::ssr 时该字段零意义（属性 pass 不跑）。
     // Pre-condition: mesh 必须带法线（kNormal）。
     bool ssr_reflector = false;
+
+    // casts_shadow：本物体是否写入 CSM 阴影图（默认 true）。
+    //   false = 只作为接收面（主 pass 照常影深比较/被别的物体投影），但阴影 pass 不画它。
+    //   典型用途：大而平的地面 —— 它自己不产生有效投影，写进 shadow map 只会让
+    //   贴地物体脚边的 PCF tap 采到地面深度 → 自遮挡发黑（2026-12-21 实测）。
+    bool casts_shadow = true;
 };
 
 // 3D 静态模型的**批量实例**（世界空间，instancing）—— 同一 mesh 摆 N 份。
@@ -3174,6 +3158,7 @@ struct RenderCommandList {
     // 最不常用的 picking_id 放最后。调用处按 cpp-dev-rules 约定加 /*形参名=*/ 注释避免错传。
     // ssr_reflector：本物体是否是 SSR 的反射体（见 Object3DCommand::ssr_reflector）。
     // 未设置 RenderCommandList::ssr 时该参数无意义。
+    // casts_shadow：是否参与 CSM 阴影图（false=只当接收面；见 Object3DCommand::casts_shadow）。
     void DrawObject3D(uint32_t mesh_id, const PBRMaterial& mat,
                       const Vec3f& center,
                       const Vec3f& up, const Vec3f& front,
@@ -3181,7 +3166,8 @@ struct RenderCommandList {
                       bool highlight = false,
                       uint32_t picking_id = 0,
                       const std::optional<WindCommand>& wind = std::nullopt,
-                      bool ssr_reflector = false);
+                      bool ssr_reflector = false,
+                      bool casts_shadow = true);
 
     // 3D 静态模型的**批量实例**绘制（世界空间，instancing）。
     //

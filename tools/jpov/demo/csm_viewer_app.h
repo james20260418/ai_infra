@@ -280,7 +280,10 @@ public:
         cmds->DrawObject3D(ground_mesh_, ground_mat,
                            /*center*/ {0.0f, 0.0f, 0.0f},
                            /*up*/ {0.0f, 1.0f, 0.0f},
-                           /*front*/ {0.0f, 0.0f, 1.0f});
+                           /*front*/ {0.0f, 0.0f, 1.0f},
+                           /*scale*/ 1.0f, /*highlight*/ false, /*picking_id*/ 0,
+                           /*wind*/ std::nullopt, /*ssr_reflector*/ false,
+                           /*casts_shadow*/ false);
 
         // 标定场三方块 + 蓝人（§1.2 场景）。
         cmds->DrawObject3D(box_mesh_, mat_low_, jpov_skylight::BoxCenter(0),
