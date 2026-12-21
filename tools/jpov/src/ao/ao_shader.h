@@ -25,6 +25,10 @@
 #ifndef JPOV_SRC_AO_AO_SHADER_H_
 #define JPOV_SRC_AO_AO_SHADER_H_
 
+#include <string>
+
+#include "tools/jpov/src/depth_error.h"
+
 namespace jpov {
 
 // 全屏三角形 VS（与 SMAA 同款：无 VBO，靠 gl_VertexID 铺满屏幕）。
@@ -47,7 +51,7 @@ void main() {
 )glsl";
 
 // ── GTAO（固定高精度：8 slices × 12 steps/侧）──
-static const char* kAoGtaoFs = R"glsl(
+inline static const std::string kAoGtaoFs = std::string(R"glsl(
 #version 330 core
 in vec2 vUV;
 uniform sampler2D uDepth;
@@ -60,6 +64,7 @@ uniform float uRadius;      // 世界空间采样半径（米）
 uniform int   uHalfRes;     // 1 = 半分辨率输出：本片元代表 2×2 全分辨率方块
 out vec4 FragColor;
 
+)glsl") + JpovDepthErrorGlsl() + R"glsl(
 const int kSlices = 8;      // 切片数（XeGTAO 默认 3、Filament 4；这里取高精度）
 const int kSteps  = 12;     // 每侧步数（全分辨率 8×12×2 = 192 fetch/px；半分辨率 ÷4）
 const float kBgDepth = 1e-6;  // 深度值 ≤ 它 = 远平面/背景（MRT#1 约定，reversed-Z）
@@ -126,6 +131,19 @@ void main() {
         return;
     }
     vec3 P = ViewPosFromDepth((vec2(ip) + 0.5) / uRes, d);
+
+    // 深度误差（见 src/depth_error.h）：MRT#1 的误差在 NDC z 上近似加性 → 反投影
+    // 到视空间后位置误差 ∝ d²（且随 near/far 缩放）。GTAO 的采样/比对都吃这个位置，
+    // 处理两条：
+    //   1) 误差界 ≥ 0.5×AO 半径：位置已经不够支撑这个半径，直接返回无遮蔽；
+    //   2) 中心样本沿 +z 向相机偏置一个误差界（XeGTAO 用 0.99999 固定 1e-5 的同类做法，
+    //      这里按实测误差界随距离缩放），避免深度误差造成自遮挡。
+    float depthErr = JpovSolidDepthErrorBound(-P.z, uNear, uFar);
+    if (depthErr >= 0.5 * uRadius) {
+        FragColor = vec4(1.0, 0.0, 0.0, 1.0);
+        return;
+    }
+    P.z += depthErr;
     vec3 N = ReconstructNormal(ip);
     vec3 V = normalize(-P);
 
@@ -201,7 +219,9 @@ void main() {
         visibility += np * a;
     }
     float ao = clamp(visibility / float(kSlices), 0.0, 1.0);
-    FragColor = vec4(ao, 0.0, 0.0, 1.0);
+    // 误差逼近半径时 AO 可信度线性淡出（0 → 全 AO，0.5r → 无 AO）。
+    float conf = 1.0 - clamp(depthErr / (0.5 * uRadius), 0.0, 1.0);
+    FragColor = vec4(mix(1.0, ao, conf), 0.0, 0.0, 1.0);
 }
 )glsl";
 

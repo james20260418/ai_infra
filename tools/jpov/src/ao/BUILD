@@ -11,6 +11,7 @@ cc_library(
     ],
     visibility = ["//visibility:public"],
     deps = [
+        "//tools/jpov/src:depth_error",
         "//tools/jpov/src:shader_manager",
         "//tools/jpov/interface:render_command",
         "@glog_static//:glog",
