@@ -185,9 +185,17 @@ const float PI = 3.14159265;
 //   方程），只剩常数 eps 兜底浮点/曲率误差——不再需要 tanθ、PCF 半径或安全系数。
 //   梯度 g 与 cur 同源：x/y 取 uShadowDepthVP 的 0/1 行（正交盒横轴），
 //   z 取 2 行（阴影 pass 实际光传播方向，cur 沿该轴增大）。
-// 逐 tap 比较的常数余量（米）：仅作浮点/量化兜底，**不是**用来压地形/曲面残差的
-// 调参项（0.05m 会把真实自遮挡也抹掉 → peter-pan；2026-12-21 实测）。
+// 逐 tap 比较的余量（米）：仅作浮点/量化兜底，**不是**用来压地形/曲面残差的调参项。
+//   kShadowDepthEps（常数）保近景；kShadowDepthEpsRel（× |cur_tap|）保远景。
+//   为什么必须随深度缩放（2026-12-21 Windows RTX 实测）：shadow map 里的深度来自
+//   caster pass 对 vShadowDepth 的**光栅化插值**，主 pass 的 cur 来自
+//   uShadowDepthVP * vWorldPos；两条路径在不同 GPU 上的 float 插值舍入不一致 ——
+//   NVIDIA 上 C4 柱面比 llvmpipe 系统性近 ~0.016m（≈7e-5 × 线性深度 ~220m）。
+//   固定 0.01m 兜不住 → 柱面自身所有 tap 都被判成遮挡 = 整面巨黑（Windows 独有）。
+//   2e-4 × 深度给足余量（C4 ~0.044m @222m），近景（cur 几米）仍只有 0.01m，
+//   不会像全局 0.05m 那样把真自遮挡抹掉（peter-pan）。
 const float kShadowDepthEps = 0.01;
+const float kShadowDepthEpsRel = 2.0e-4;
 
 // 接收面在光空间一个纹素上的深度梯度（米 / 纹素，沿 uv.x / uv.y 正方向）。
 vec2 receiverDepthSlope(mat4 depth_vp, vec3 N, float texel_w) {
@@ -212,7 +220,8 @@ float pcfTapShadow(sampler2D shadow_map, vec2 uv, float cur, vec2 slope,
     float stored = texelFetch(shadow_map, idx, 0).r;
     vec2 d = vec2(idx) + 0.5 - pos;                // 命中纹素中心相对 uv 的纹素偏移
     float cur_tap = cur + dot(d, slope);
-    return (cur_tap <= stored + kShadowDepthEps) ? 1.0 : 0.0;
+    float eps = max(kShadowDepthEps, kShadowDepthEpsRel * abs(cur_tap));
+    return (cur_tap <= stored + eps) ? 1.0 : 0.0;
 }
 
 // PCF 阴影采样：uv 邻域逐 tap 二值比较取均值（NEAREST + texelFetch）。
