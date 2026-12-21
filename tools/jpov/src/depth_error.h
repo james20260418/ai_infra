@@ -62,8 +62,14 @@ inline constexpr float kSolidDepthNdcErr = 1.5e-7f;
 //   各分箱的 max 都在 1.4e-2..2.1e-2）；相对误差只在 cur 很小时才大（max 0.15% @ cur=10m）。
 //   来源是光栅化亚像素量化：error ≈ 纹素深度跨度 / 2^subpixel ≈ 0.4% × texelW（C4 5.43m
 //   → 0.021m）⇒ 容差必须带一个**纹素相对项**（只按 cur 相对缩放会在 cur≈0 附近漏掉）。
-//   三项取 max：常数 0.01m + 相对 2e-4·|cur|（~3× 实测 7e-5 的 C4 柱面差）+ 纹素 0.01·texelW
-//   （C4=0.054m，≈2.6× 实测 max）。近级联 0.01m 常数项兜底，不抹真自遮挡（peter-pan）。
+//   三项取 max：
+//   · 常数 kShadowDepthEps = 0.01m；
+//   · 相对 2e-4·|cur|（~3× 实测 7e-5 的 C4 柱面差）；
+//   · 纹素 0.01·texelW（C4=0.054m，≈2.6× 实测 max；cascade 纹素越大插值误差越大）。
+//   ⚠️ 2026-12-21 曾把本常数临时提到 0.04：当时依据「地面投影条带需 gain×4」——后来查明那个
+//     条带是 snprintf 格式串里裸 '%' 把三个常量打乱成 eps=2e-4/rel=0/texel≈0 导致的回归
+//     （见下方注释的 %%）；gain×4 只是把 2e-4 拉到 8e-4。修好转义后 eps=0.01 即恢复原值，
+//     不需要 0.04（否则近景小物体有 peter-pan 风险，此前 eps=0.05 实测会抹蓝人真自阴影）。
 inline constexpr float kShadowDepthEps = 0.01f;
 inline constexpr float kShadowDepthEpsRel = 2.0e-4f;
 inline constexpr float kShadowDepthEpsTexel = 0.01f;
@@ -92,7 +98,7 @@ float JpovSolidDepthRelErrorBound(float d, float near_plane, float far_plane) {
 }
 
 // CSM 逐 tap 深度比较容差（米）：常数 + 相对项 + 纹素项（shadow dump 实测：误差近似常数
-// ~0.4% texelW；三项取 max 给足余量）。
+// ~0.4%% texelW；三项取 max 给足余量）。
 const float kJpovShadowDepthEps = %.9g;
 const float kJpovShadowDepthEpsRel = %.9g;
 const float kJpovShadowDepthEpsTexel = %.9g;
