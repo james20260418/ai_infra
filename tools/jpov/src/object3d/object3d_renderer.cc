@@ -1042,6 +1042,7 @@ void Object3DRenderer::UploadSunData(
     const float shadow_texel_world[],
     const ShadowConfig& cfg,
     const ShadowPcfConfig& pcf,
+    float depth_tol_gain,
     const std::optional<DirectionalLight>& sun) {
     const int cascade_count = sun.has_value() ? cfg.cascade_count : 0;
 
@@ -1071,6 +1072,7 @@ void Object3DRenderer::UploadSunData(
         glUniform3f(shader_mgr.GetUniform(p, "uSunColor"),
                     sun->color.r, sun->color.g, sun->color.b);
         glUniform1f(shader_mgr.GetUniform(p, "uSunIntensity"), sun->intensity);
+        glUniform1f(shader_mgr.GetUniform(p, "uShadowDepthTolGain"), depth_tol_gain);
         // 光源角半径（弧度）：GGX 的带宽下限，见 shader 里 uSunAngularRadius 的注释。
         // interface 已 CHECK_GT(angular_radius, 0)，这里只做上传。
         glUniform1f(shader_mgr.GetUniform(p, "uSunAngularRadius"), sun->angular_radius);

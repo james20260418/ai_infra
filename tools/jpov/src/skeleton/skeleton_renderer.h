@@ -138,6 +138,7 @@ uniform sampler2D uShadowMap[5];      // 各级联光空间深度贴图（TEXTUR
 uniform mat4  uShadowVP[5];           // 各级联光空间 ViewProj（用于把 world_pos 投影到 shadow map uv)
 uniform mat4  uShadowDepthVP[5];      // 各级联光空间线性深度矩阵（DepthProj*view，.z = 相对主视锥中心的线深）
 uniform float uShadowTexel[5];        // 各级联 1.0/shadow map 尺寸（PCF 纹素步长）
+uniform float uShadowDepthTolGain;      // depth_error.h eps 的增益（1=默认；调大=更宽松，验收旋钮）
 uniform float uShadowTexelWorld[5];     // 每级联单纹素世界边长（米），逐 tap 接收面深度梯度用
 
 // ---- PCF 采样核（每帧经 uPcfMode 选择；见 ShadowPcfConfig）----
@@ -214,7 +215,7 @@ float pcfTapShadow(sampler2D shadow_map, vec2 uv, float cur, vec2 slope,
     float stored = texelFetch(shadow_map, idx, 0).r;
     vec2 d = vec2(idx) + 0.5 - pos;                // 命中纹素中心相对 uv 的纹素偏移
     float cur_tap = cur + dot(d, slope);
-    float eps = JpovShadowDepthCompareEps(cur_tap, texel_w);
+    float eps = JpovShadowDepthCompareEps(cur_tap, texel_w) * uShadowDepthTolGain;
     return (cur_tap <= stored + eps) ? 1.0 : 0.0;
 }
 
@@ -650,6 +651,7 @@ void main() {
         const float shadow_texel_world[],
         const ShadowConfig& cfg,
         const ShadowPcfConfig& pcf,
+        float depth_tol_gain,
         const std::optional<DirectionalLight>& sun);
 
     // ---- UploadAmbient ----

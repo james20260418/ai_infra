@@ -2828,6 +2828,11 @@ struct RenderCommandList {
     // ShadowPcfConfig::Mode::kGrid 即退回原固定 3×3 PCF，用于 A/B 对比。
     ShadowPcfConfig shadow_pcf;
 
+    // 调试/调参：CSM 逐 tap 深度比较容差（src/depth_error.h 的 eps）的增益倍数。
+    // 只放大「深度误差容差」三件套（常数 / 相对 / 纹素），不动 receiver-plane bias 与 PCF 核。
+    // 1.0 = depth_error.h 的默认值；调大 = 更宽松（验收/排查用）。
+    float shadow_depth_tol_gain = 1.0f;
+
     // 全局环境光。未设置时使用默认值（中性灰白 × 0.4），后续可由 SkyCommand
     // 自动推导。有值时按用户给定的颜色/强度照亮物体背阳面（无方向、无影子）。
     std::optional<AmbientLight> ambient;
