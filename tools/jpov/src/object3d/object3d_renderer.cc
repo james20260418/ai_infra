@@ -862,6 +862,10 @@ void Object3DRenderer::DrawObject3D(const Object3DCommand& cmd,
     }
     glUseProgram(selected_prog);
 
+    // per-draw CSM 深度比较容差倍率（帧级 × 本 draw）。默认均 1.0 时与旧行为一致。
+    glUniform1f(shader_mgr.GetUniform(selected_prog, "uShadowDepthTolGain"),
+                cmds.shadow_depth_tol_gain * cmd.shadow_depth_tol_gain);
+
     // cutout 阈值（仅 cutout program 有该 uniform；不透明 program 返回 -1，上传无害）。
     if (cutout) {
         glUniform1f(glGetUniformLocation(selected_prog, "uAlphaCutoff"),
