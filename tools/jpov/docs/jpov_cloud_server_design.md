@@ -188,7 +188,62 @@ key.work = [ (dirty? LUT 瓦片序列 : 空) ] + [ equirect 像素带序列 ]
   方案（见 §11.2）—— 都是配置选择，不需要拆第二个节奏；对外的「不错位」仍由
   snapshot 保证。
 
-### 7.3 自动划分公式（不做相位–步对齐）
+### 7.3 候选：沿射线步续算（状态接力）与子任务接口（推荐，待拍板）
+
+积分不必按像素带切：把 96 步沿视线方向切成若干段，**每步让所有 equirect texel 一起
+前进一段**，中间结果存状态纹理，下个 Step 从中间状态接着算。
+
+- 状态纹理 RGBA16F（可复用 writing 槽）：`RGB = 预乘内散射累加 S`，
+  `A = transmittance T`；首片（`ray_begin == 0`）由 kernel 自己初始化 (S=0,T=1)；
+  末片输出可直接给天球用 `S + T * sky`（或末片把 A 转成 1−T，看天球取样约定）。
+- 好处：没有像素带/瓦片划分，每步是一个统一的全屏 pass（只带 `ray_begin/ray_end`）；
+  调度退化成「第 i 步跑哪段射线」；96 不能被 B 整除也没关系
+  （`ray_begin = floor(i*96/b_march)`，9/10 步交替）。
+- 代价：
+  - GL 禁止读+写同一纹理 ⇒ 状态要 **ping-pong 一对**。ring 由 3 槽变 4 槽
+    （2 ready + 2 ping-pong state；最后一片所在槽直接转正为 ready，另一个槽+最老的
+    ready 槽做下一 key 的 scratch），再加 `b_out` 共 **5 张 equirect**
+    （2048×1024：输出 80 MiB、总计 ≈86 MiB；4096×2048：326 MiB）。
+  - 每步每个 texel 多一次状态读+写（RGBA16F ×2），16F 跨步累积精度要先验证
+    （不行就状态用 RGBA32F 或存 S 用 16F + T 用 32F）。
+- LUT 仍然是 3D 纹理、仍要分步建，但切片退化成**整层/层带**（或 xy 列带）：
+  不需要 per-cell 工作队列。噪声上传也可按 z 层带切。
+
+**子任务 kernel 接口（草案；所有 kernel 只吃 key 的 snapshot，不吃"最新" input）**
+
+> 注意：`CloudInput` 只有在 key 边界被采样进 snapshot。若某一步用「最新 input」而
+> LUT 还是旧 snapshot 的，就会出现 LUT↔积分错位——所以子任务签名里必须是 snapshot。
+
+```cpp
+struct KeySnapshot { CloudInput input; uint32_t lut_id; /* 密度版本等 */ };
+
+// 构造期：噪声 3D 上传（z 层带）
+void UploadNoiseBand(TextureManager& tm, uint32_t noise_id, int z_begin, int z_end);
+
+// key 内：LUT 3D 烘培（连续 z 层或 xy 列带，band 内全量循环）
+void BakeLutBand(const KeySnapshot& snap, uint32_t lut_id, int z_begin, int z_end);
+
+// key 内：所有 equirect texel 一起推进 [ray_begin, ray_end) 段；in/out 不可同一张
+void MarchRayBand(const KeySnapshot& snap, uint32_t state_in, uint32_t state_out,
+                  int ray_begin, int ray_end);
+
+// 输出：b_out = lerp(old_key, new_key, alpha)
+void BlendKeys(uint32_t old_key, uint32_t new_key, float alpha, uint32_t out_tex);
+```
+
+Step 调度（key 内，固定 B 步）：
+
+```
+W_lut = lut_w*lut_h*lut_d*(1+sun_taps)      W_march = w*h*max_march_steps
+dirty LUT: b_lut = ceil(B * W_lut / (W_lut + W_march))，b_march = B - b_lut
+clean LUT: b_lut = 0，b_march = B
+第 i 个 march 步：ray_begin = floor(i*S/b_march)，ray_end = floor((i+1)*S/b_march)
+```
+
+`b_out` 插值的 alpha 仍按「当前 key 已走步数 / B」；boot 期按
+`W_upload / W_lut / W_march` 比例把 `boot_up_steps` 分给 upload / LUT / 首 key。
+
+### 7.4 自动划分公式（不做相位–步对齐）
 
 **标准：没有“LUT 占一步 / Tup 占一步”这种相位绑定；只有一个统一的整数预算池，所有子任务都只是队列里带权重的 item，步边界按预算自动切。**
 
@@ -214,7 +269,7 @@ U_key    = ceil((W_lut + W_march) / steps_per_key)           // 按最坏 key �
 Tup 就在每个 cell 里顺带 cumsum，**不单独占步**。所以「LUT 占一步 / Tup 占一步 /
 合并一步」这些选择都不需要做：配置一变（分辨率、sun_taps、B）分割点自动变。
 
-### 7.4 示例与配参指南（B = 10）
+### 7.5 示例与配参指南（B = 10）
 
 量级估算（1 unit ≈ 1 次等效密度采样）：
 
