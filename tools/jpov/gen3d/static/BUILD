@@ -60,13 +60,7 @@ cc_binary(
 # 并守住 alpha 报告字段的真伪（这是底稿交付方案的判据依据）。
 cc_test(
     name = "image_input_test",
-    srcs = [
-        "image_input_test.cc",
-        # stb_image_write 的"唯一实现单元"（该目标 header-only，需要一处 include
-        # 才能真正产出 stbi_write_* 符号；生产侧由 tools/jpov/src/orm_unpack.cc 承担，
-        # 本测试不链接那个库，故自带一份）。
-        "image_input_test_stb_impl.cc",
-    ],
+    srcs = ["image_input_test.cc"],
     deps = [
         ":gen3d",
         "//third_party/stb:stb_image_write",

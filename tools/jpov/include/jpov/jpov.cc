@@ -954,6 +954,30 @@ uint32_t JPOV::RegisterTextureFromMemory(const std::vector<unsigned char>& encod
     return renderer_->GetTextureManager().FromMemory(encoded, key, opts);
 }
 
+uint32_t JPOV::RegisterUnfilledTexture(int width, int height,
+                                      const jpov::TextureOptions& opts) {
+    CHECK(initialized_) << "JPOV not initialized. Call Init() first.";
+    CHECK_GT(width, 0);
+    CHECK_GT(height, 0);
+    CHECK(renderer_ != nullptr);
+    return renderer_->GetTextureManager().RegisterUnfilledTexture(width, height, opts);
+}
+
+void JPOV::FillSubTexture(uint32_t texture_id, int slice_index,
+                          const jpov::CPUTexture& src) {
+    CHECK(initialized_) << "JPOV not initialized. Call Init() first.";
+    CHECK_GT(texture_id, 0u);
+    CHECK(renderer_ != nullptr);
+    renderer_->GetTextureManager().FillSubTexture(texture_id, slice_index, src);
+}
+
+void JPOV::GenerateMipMap(uint32_t texture_id) {
+    CHECK(initialized_) << "JPOV not initialized. Call Init() first.";
+    CHECK_GT(texture_id, 0u);
+    CHECK(renderer_ != nullptr);
+    renderer_->GetTextureManager().GenerateMipMap(texture_id);
+}
+
 void JPOV::ReleaseTexture(uint32_t texture_id) {
     CHECK(initialized_) << "JPOV not initialized. Call Init() first.";
     CHECK_GT(texture_id, 0u);

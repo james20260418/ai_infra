@@ -1,0 +1,136 @@
+// JPOV CPUTexture 实现 —— 纯 CPU、GL-free。
+
+#include "tools/jpov/interface/cpu_texture.h"
+
+#include <algorithm>
+#include <cstdint>
+#include <limits>
+
+#include "third_party/stb/stb_image.h"
+#include "third_party/stb/stb_image_write.h"
+#include "tools/jpov/interface/log.h"
+
+namespace jpov {
+
+namespace {
+
+// 切片行数：每片尽量不超过 kUploadSliceBytes；一行就超过时退化为 1 行/片。
+int RowsPerSlice(int width) {
+    JPOV_CHECK_GT(width, 0);
+    const int64_t row_bytes = static_cast<int64_t>(width) * 4;
+    const int64_t rows = CPUTexture::kUploadSliceBytes / row_bytes;
+    return rows < 1 ? 1 : static_cast<int>(rows);
+}
+
+void CheckDimensions(int width, int height) {
+    JPOV_CHECK_GT(width, 0);
+    JPOV_CHECK_GT(height, 0);
+    const int64_t pixels = static_cast<int64_t>(width) * height;
+    JPOV_CHECK_LE(pixels, static_cast<int64_t>(std::numeric_limits<size_t>::max() / 4));
+}
+
+}  // namespace
+
+CPUTexture CPUTexture::DecodeFile(const std::string& path) {
+    JPOV_CHECK(!path.empty()) << "CPUTexture::DecodeFile: path is empty";
+    int width = 0;
+    int height = 0;
+    int channels = 0;
+    unsigned char* data = stbi_load(path.c_str(), &width, &height, &channels, 4);
+    JPOV_CHECK(data != nullptr)
+        << "CPUTexture::DecodeFile: failed to load image: " << path
+        << " — " << stbi_failure_reason();
+    CheckDimensions(width, height);
+
+    CPUTexture tex;
+    tex.width_ = width;
+    tex.height_ = height;
+    tex.owned_.assign(data, data + static_cast<size_t>(width) * height * 4);
+    stbi_image_free(data);
+    return tex;
+}
+
+CPUTexture CPUTexture::Decode(const unsigned char* encoded, size_t size) {
+    JPOV_CHECK(encoded != nullptr) << "CPUTexture::Decode: encoded is null";
+    JPOV_CHECK_GT(size, 0u) << "CPUTexture::Decode: encoded is empty";
+    JPOV_CHECK_LE(size, static_cast<size_t>(std::numeric_limits<int>::max()))
+        << "CPUTexture::Decode: encoded too large";
+
+    int width = 0;
+    int height = 0;
+    int channels = 0;
+    unsigned char* data = stbi_load_from_memory(
+        encoded, static_cast<int>(size), &width, &height, &channels, 4);
+    JPOV_CHECK(data != nullptr)
+        << "CPUTexture::Decode: failed to decode image — " << stbi_failure_reason();
+    CheckDimensions(width, height);
+
+    CPUTexture tex;
+    tex.width_ = width;
+    tex.height_ = height;
+    tex.owned_.assign(data, data + static_cast<size_t>(width) * height * 4);
+    stbi_image_free(data);
+    return tex;
+}
+
+CPUTexture CPUTexture::Create(int width, int height) {
+    CheckDimensions(width, height);
+    CPUTexture tex;
+    tex.width_ = width;
+    tex.height_ = height;
+    tex.owned_.assign(static_cast<size_t>(width) * height * 4, 0);
+    return tex;
+}
+
+CPUTexture CPUTexture::View(const unsigned char* rgba, int width, int height) {
+    JPOV_CHECK(rgba != nullptr) << "CPUTexture::View: rgba is null";
+    CheckDimensions(width, height);
+    CPUTexture tex;
+    tex.view_ = rgba;
+    tex.width_ = width;
+    tex.height_ = height;
+    return tex;
+}
+
+const unsigned char* CPUTexture::data() const {
+    return view_ != nullptr ? view_ : owned_.data();
+}
+
+unsigned char* CPUTexture::data() {
+    JPOV_CHECK(view_ == nullptr)
+        << "CPUTexture::data: borrowed view is read-only (use const data())";
+    return owned_.data();
+}
+
+int CPUTexture::slice_count() const {
+    JPOV_CHECK_GT(width_, 0) << "CPUTexture: empty texture has no slices";
+    const int rows = RowsPerSlice(width_);
+    return (height_ + rows - 1) / rows;
+}
+
+TextureSlice CPUTexture::slice(int index) const {
+    JPOV_CHECK_GT(width_, 0) << "CPUTexture: empty texture has no slices";
+    JPOV_CHECK_GE(index, 0) << "CPUTexture::slice: index out of range";
+    JPOV_CHECK_LT(index, slice_count()) << "CPUTexture::slice: index out of range";
+
+    const int rows = RowsPerSlice(width_);
+    const int y = index * rows;
+    const int slice_height = std::min(rows, height_ - y);
+    TextureSlice out;
+    out.x = 0;
+    out.y = y;
+    out.width = width_;
+    out.height = slice_height;
+    out.rgba = data() + static_cast<size_t>(y) * width_ * 4;
+    return out;
+}
+
+void CPUTexture::SavePng(const std::string& path) const {
+    JPOV_CHECK(!path.empty()) << "CPUTexture::SavePng: path is empty";
+    JPOV_CHECK_GT(width_, 0) << "CPUTexture::SavePng: empty texture";
+    const int ok = stbi_write_png(
+        path.c_str(), width_, height_, 4, data(), width_ * 4);
+    JPOV_CHECK(ok != 0) << "CPUTexture::SavePng: failed to write " << path;
+}
+
+}  // namespace jpov

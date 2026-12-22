@@ -1,18 +1,26 @@
 // JPOV TextureManager — GPU 纹理生命周期管理
 //
-// 管理 PNG 图片 → GPU 纹理的加载、去重缓存、释放。
+// 管理 RGBA8 纹理的内存申请 / 切片上传 / mip 生成 / 去重缓存 / 释放。
 // 作为 Renderer 的内部组件，不直接暴露给用户。
-// 用户通过 JPOV::RegisterTexture / JPOV::ReleaseTexture 间接使用。
+// 用户通过 JPOV::RegisterTexture* / RegisterUnfilledTexture / FillSubTexture /
+// GenerateMipMap / ReleaseTexture 间接使用。
 //
 // 纹理 ID:
 //   - 外部纹理 ID 为 uint32_t，由 TextureManager 分配。
 //   - 内部映射到 GL 纹理对象（GLuint）。
 //   - 纹理 ID 在 TextureManager 析构时全部释放。
 //
+// 切片上传（所有上传路径的唯一底层实现）:
+//   - RegisterUnfilledTexture 申请全 0 的 RGBA8 纹理（level 0）。
+//   - FillSubTexture 按 CPUTexture 的切片编号逐片写 level 0。
+//   - GenerateMipMap 由 level 0 生成完整 mip 链（alpha_coverage 由内部 CPU 链上传，
+//     不走公开 GenerateMipMap）。
+//   - LoadFromFile / FromMemory / FromPixels 全部组合自这三步。
+//
 // 去重:
 //   - LoadFromFile 对同一绝对路径只加载一次，返回相同 ID。
 //   - FromMemory / FromPixels 对同一 key 只上传一次（key 由调用方给，如内嵌图内容哈希）。
-//   - Register 直接注册现有 GL 纹理，不查重（调用者保证不重复注册）。
+//   - Register / RegisterUnfilledTexture 不查重。
 
 #ifndef JPOV_TEXTURE_MANAGER_H_
 #define JPOV_TEXTURE_MANAGER_H_
@@ -22,6 +30,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "tools/jpov/interface/cpu_texture.h"
 #include "tools/jpov/interface/id_allocator.h"
 #include "tools/jpov/interface/texture_options.h"
 #include <glog/logging.h>
@@ -67,6 +76,35 @@ public:
     // Pre-condition: GL context 已激活；rgba 指向 width*height*4 字节；width>0；height>0；key 非空。
     uint32_t FromPixels(const unsigned char* rgba, int width, int height,
                         const std::string& key, const TextureOptions& opts = {});
+
+    // RegisterUnfilledTexture: 申请一张全 0 的 RGBA8 纹理（显存已分配、内容清零）。
+    //
+    // 不参与去重，直接分配新 id。采样选项（mipmap / repeat）在这里就设好：
+    //   - mipmap=true 时 MIN_FILTER 立刻设为三线性；在 GenerateMipMap 之前纹理
+    //     mip 链不完整，GL 规范规定采样返回黑色（不会 crash）。
+    //   - 未填区域恒为 0（Register 时清零，不是驱动未定义内容）。
+    //
+    // Pre-condition: GL context 已激活；width > 0；height > 0；
+    //   alpha_coverage.enabled 时 mipmap 必须为 true 且 cutoff ∈ (0,1)。
+    uint32_t RegisterUnfilledTexture(int width, int height,
+                                     const TextureOptions& opts = {});
+
+    // FillSubTexture: 按 CPUTexture 的切片编号，把一片行带写入纹理 level 0。
+    //
+    // 切片编号/region 完全由 src.slice(slice_index) 决定（512 KiB 行带，见 cpu_texture.h）。
+    // 允许乱序、重复填同一片（后写覆盖先写）。
+    //
+    // Pre-condition: GL context 已激活；id 为本管理器拥有的纹理；
+    //   src.width()/height() 与注册时一致；0 <= slice_index < src.slice_count()。
+    void FillSubTexture(uint32_t id, int slice_index, const CPUTexture& src);
+
+    // GenerateMipMap: 由 level 0 生成完整 mip 链（填完所有切片后再调）。
+    //
+    // 不适用于 alpha_coverage 纹理（其 mip 链要 CPU 源，走 RegisterTexture/FromMemory 组合路径）。
+    //
+    // Pre-condition: GL context 已激活；id 为本管理器拥有的纹理；
+    //   注册时 opts.mipmap == true；opts.alpha_coverage.enabled == false。
+    void GenerateMipMap(uint32_t id);
 
     // Register: 直接注册已有 GL 纹理。
     //
@@ -120,17 +158,16 @@ private:
     // gl_tex → id（Register 去重）
     std::unordered_map<uint32_t, uint32_t> gl_tex_to_id_;
 
-    // 像素 → GL 纹理（生成/上传/参数/mipmap/覆盖率保持 alpha 链）。rgba 指向 w*h*4 字节。
-    // Pre-condition: rgba 非空；w>0；h>0。失败 LOG(FATAL)。
-    unsigned int UploadRgba(const unsigned char* rgba, int width, int height,
-                            const TextureOptions& opts);
+    // 整张 CPUTexture 上传（组合路径）：RegisterUnfilledTexture → 逐片 FillSubTexture
+    // → mip 链（alpha_coverage 走 CPU 链，否则 mipmap=true 时 glGenerateMipmap）。
+    // dedup_key 非空时登记去重表；log_name 仅用于日志。返回分配的 id。
+    uint32_t UploadCpuTexture(const CPUTexture& cpu, const TextureOptions& opts,
+                              const std::string& dedup_key,
+                              const std::string& log_name);
 
-    // 登记一个由本管理器拥有的纹理（上传后）：分配 id、写 entries_ 与去重表。
-    // 返回分配的 id。log_name 仅用于日志。
-    uint32_t RegisterOwned(unsigned int gl_tex, int width, int height,
-                           const TextureOptions& opts,
-                           const std::string& dedup_key,
-                           const std::string& log_name);
+    // 覆盖率保持 mip 链（alpha_coverage 专用，内部私有）：CPU 算好后逐级上传
+    // level >= 1（公开 FillSubTexture 只写 level 0）。
+    void UploadCoverageMipChain(uint32_t id, const CPUTexture& src);
 
     // 由「来源前缀 + 名称 + 选项」生成去重键（追加 mip/repeat 位）。
     static std::string MakeDedupKey(const char* kind, const std::string& name,

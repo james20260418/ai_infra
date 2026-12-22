@@ -1,6 +1,6 @@
 // JPOV TextureManager 实现
 //
-// GPU 纹理管理：图片/像素 → GPU 上传 → 去重缓存。
+// GPU 纹理管理：RGBA8 纹理申请/切片上传/mip 生成/去重缓存/释放。
 
 // 需要 glGenerateMipmap 等 GL 扩展函数原型，必须在任何 GL 头 include 之前定义。
 // MinGW 路径：原型经 gl_loader.h 的别名宏替换为运行时加载函数指针。
@@ -31,6 +31,7 @@
 #define glDeleteTextures gl_DeleteTextures
 #define glBindTexture    gl_BindTexture
 #define glTexImage2D     gl_TexImage2D
+#define glTexSubImage2D  gl_TexSubImage2D
 #define glTexParameteri  gl_TexParameteri
 #define glGenerateMipmap gl_GenerateMipmap
 
@@ -46,14 +47,35 @@
 #endif
 #endif
 
-#include "third_party/stb/stb_image.h"
 #include <glog/logging.h>
 
+#include <algorithm>
 #include <cstdio>
+#include <vector>
 
 #include "tools/jpov/src/coverage_mipmap.h"
 
 namespace jpov {
+
+namespace {
+
+// RegisterUnfilledTexture 清零用的零块上限（字节）。切片划分（512 KiB 行带）
+// 只由 CPUTexture 决定；这里只是写零的 IO 分块大小，不构成第二个切片契约。
+constexpr int kZeroChunkBytes = 64 * 1024;
+
+// alpha_coverage 的前置条件（与旧 UploadRgba 保持完全一致）。
+void ValidateTextureOptions(const TextureOptions& opts) {
+    if (opts.alpha_coverage.enabled) {
+        // 覆盖率保持是 mip 生成策略，必须与 mipmap 同时开（否则无 mip 链可保）。
+        CHECK(opts.mipmap) << "TextureManager: alpha_coverage 需 mipmap=true";
+        CHECK_GT(opts.alpha_coverage.cutoff, 0.0f)
+            << "TextureManager: alpha_coverage.cutoff 必须 > 0";
+        CHECK_LT(opts.alpha_coverage.cutoff, 1.0f)
+            << "TextureManager: alpha_coverage.cutoff 必须 < 1";
+    }
+}
+
+}  // namespace
 
 TextureManager::~TextureManager() {
     for (auto& [id, entry] : entries_) {
@@ -82,28 +104,20 @@ std::string TextureManager::MakeDedupKey(const char* kind, const std::string& na
     return key;
 }
 
-unsigned int TextureManager::UploadRgba(const unsigned char* rgba, int width,
-                                        int height, const TextureOptions& opts) {
-    CHECK(rgba != nullptr);
+uint32_t TextureManager::RegisterUnfilledTexture(int width, int height,
+                                                 const TextureOptions& opts) {
     CHECK_GT(width, 0);
     CHECK_GT(height, 0);
-    if (opts.alpha_coverage.enabled) {
-        // 覆盖率保持是 mip 生成策略，必须与 mipmap 同时开（否则无 mip 链可保）。
-        CHECK(opts.mipmap) << "TextureManager: alpha_coverage 需 mipmap=true";
-        CHECK_GT(opts.alpha_coverage.cutoff, 0.0f)
-            << "TextureManager: alpha_coverage.cutoff 必须 > 0";
-        CHECK_LT(opts.alpha_coverage.cutoff, 1.0f)
-            << "TextureManager: alpha_coverage.cutoff 必须 < 1";
-    }
+    ValidateTextureOptions(opts);
 
     GLuint gl_tex = 0;
     glGenTextures(1, &gl_tex);
     CHECK_NE(gl_tex, 0u);
     glBindTexture(GL_TEXTURE_2D, gl_tex);
 
-    // level0：原样上传（近景零回归）。
+    // level 0 先分配显存（内容未定义，下面立刻清零）。
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, height, 0, GL_RGBA,
-                 GL_UNSIGNED_BYTE, rgba);
+                 GL_UNSIGNED_BYTE, nullptr);
 
     // 采样过滤器：mipmap 开 → 三线性（大透视平铺面防摩尔纹/闪烁）；否则单 mip。
     const GLint min_filter = opts.mipmap ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR;
@@ -115,37 +129,113 @@ unsigned int TextureManager::UploadRgba(const unsigned char* rgba, int width,
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, wrap);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, wrap);
 
-    if (opts.alpha_coverage.enabled) {
-        // 覆盖率保持 mip 链：CPU 手写每级（颜色盒式平均 + alpha 按覆盖率二值化），逐级上传。
-        // 不调 glGenerateMipmap（那正是会被把 alpha 平均到 cutoff 以下的那条路）。
-        const std::vector<MipLevel> chain = BuildCoverageMipChain(
-            rgba, width, height, opts.alpha_coverage.cutoff);
-        for (size_t level = 1; level < chain.size(); ++level) {
-            glTexImage2D(GL_TEXTURE_2D, static_cast<GLint>(level), GL_RGBA,
-                         chain[level].width, chain[level].height, 0, GL_RGBA,
-                         GL_UNSIGNED_BYTE, chain[level].rgba.data());
+    // 清零：glTexImage2D(..., nullptr) 的内容按 GL 规范是未定义的，不能把旧显存
+    // 内容漏给用户。——用一块固定大小的零缓冲按行带覆盖整张纹理（每块 ≤ 64 KiB）。
+    {
+        const int row_bytes = width * 4;
+        const int rows = std::max(1, kZeroChunkBytes / row_bytes);
+        const std::vector<unsigned char> zeros(static_cast<size_t>(rows) * row_bytes, 0);
+        for (int y = 0; y < height; y += rows) {
+            const int chunk_height = std::min(rows, height - y);
+            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, y, width, chunk_height,
+                            GL_RGBA, GL_UNSIGNED_BYTE, zeros.data());
         }
-    } else if (opts.mipmap) {
-        // 普通 mipmap：在完整 mip0 上传后交给 GL 生成金字塔链。
-        glGenerateMipmap(GL_TEXTURE_2D);
+    }
+
+    glBindTexture(GL_TEXTURE_2D, 0);
+
+    GLenum err = glGetError();
+    CHECK_EQ(err, GL_NO_ERROR)
+        << "TextureManager: GL error after RegisterUnfilledTexture, code=" << err;
+
+    const uint32_t id = id_alloc_.Acquire();
+    entries_[id] = {gl_tex, width, height, /*owned=*/true, opts};
+    return id;
+}
+
+void TextureManager::FillSubTexture(uint32_t id, int slice_index, const CPUTexture& src) {
+    auto it = entries_.find(id);
+    CHECK(it != entries_.end()) << "FillSubTexture: 纹理 id 不存在: " << id;
+    Entry& entry = it->second;
+    CHECK(entry.owned) << "FillSubTexture: 外部注册纹理不可填充: id=" << id;
+    CHECK_EQ(src.width(), entry.width) << "FillSubTexture: 源宽与纹理不一致";
+    CHECK_EQ(src.height(), entry.height) << "FillSubTexture: 源高与纹理不一致";
+    CHECK_GE(slice_index, 0) << "FillSubTexture: slice_index 越界: " << slice_index;
+    CHECK_LT(slice_index, src.slice_count())
+        << "FillSubTexture: slice_index 越界: " << slice_index;
+
+    const TextureSlice slice = src.slice(slice_index);
+    glBindTexture(GL_TEXTURE_2D, entry.gl_tex);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, slice.x, slice.y, slice.width, slice.height,
+                    GL_RGBA, GL_UNSIGNED_BYTE, slice.rgba);
+    glBindTexture(GL_TEXTURE_2D, 0);
+}
+
+void TextureManager::GenerateMipMap(uint32_t id) {
+    auto it = entries_.find(id);
+    CHECK(it != entries_.end()) << "GenerateMipMap: 纹理 id 不存在: " << id;
+    const Entry& entry = it->second;
+    CHECK(entry.owned) << "GenerateMipMap: 外部注册纹理不可生成 mip: id=" << id;
+    CHECK(entry.opts.mipmap)
+        << "GenerateMipMap: 纹理注册时 opts.mipmap=false（采样器不做 mip 过滤）";
+    CHECK(!entry.opts.alpha_coverage.enabled)
+        << "GenerateMipMap: alpha_coverage 的 mip 链需要 CPU 源（走 RegisterTexture/FromMemory）";
+
+    glBindTexture(GL_TEXTURE_2D, entry.gl_tex);
+    glGenerateMipmap(GL_TEXTURE_2D);
+    glBindTexture(GL_TEXTURE_2D, 0);
+
+    GLenum err = glGetError();
+    CHECK_EQ(err, GL_NO_ERROR)
+        << "TextureManager: GL error after GenerateMipMap, code=" << err;
+}
+
+void TextureManager::UploadCoverageMipChain(uint32_t id, const CPUTexture& src) {
+    auto it = entries_.find(id);
+    CHECK(it != entries_.end()) << "UploadCoverageMipChain: 纹理 id 不存在: " << id;
+    Entry& entry = it->second;
+    CHECK(entry.opts.alpha_coverage.enabled);
+
+    // 覆盖率保持 mip 链：CPU 手写每级（颜色盒式平均 + alpha 按覆盖率二值化），逐级上传。
+    // 不调 glGenerateMipmap（那正是会被把 alpha 平均到 cutoff 以下的那条路）。
+    const std::vector<MipLevel> chain = BuildCoverageMipChain(
+        src.data(), src.width(), src.height(), entry.opts.alpha_coverage.cutoff);
+    glBindTexture(GL_TEXTURE_2D, entry.gl_tex);
+    for (size_t level = 1; level < chain.size(); ++level) {
+        glTexImage2D(GL_TEXTURE_2D, static_cast<GLint>(level), GL_RGBA,
+                     chain[level].width, chain[level].height, 0, GL_RGBA,
+                     GL_UNSIGNED_BYTE, chain[level].rgba.data());
     }
     glBindTexture(GL_TEXTURE_2D, 0);
 
     GLenum err = glGetError();
-    CHECK_EQ(err, GL_NO_ERROR) << "TextureManager: GL error after upload, code=" << err;
-    return gl_tex;
+    CHECK_EQ(err, GL_NO_ERROR)
+        << "TextureManager: GL error after coverage mip upload, code=" << err;
 }
 
-uint32_t TextureManager::RegisterOwned(unsigned int gl_tex, int width, int height,
-                                       const TextureOptions& opts,
-                                       const std::string& dedup_key,
-                                       const std::string& log_name) {
-    uint32_t id = id_alloc_.Acquire();  // 复用释放的纹理 id 或开新号（避回绕，见 id_allocator.h）
-    entries_[id] = {gl_tex, width, height, /*owned=*/true, opts};
-    dedup_to_id_[dedup_key] = id;
+uint32_t TextureManager::UploadCpuTexture(const CPUTexture& cpu,
+                                          const TextureOptions& opts,
+                                          const std::string& dedup_key,
+                                          const std::string& log_name) {
+    // 组合路径：申请空纹理 → 按 CPUTexture 切片逐片填 → mip 链。
+    const uint32_t id = RegisterUnfilledTexture(cpu.width(), cpu.height(), opts);
+    const int slices = cpu.slice_count();
+    for (int i = 0; i < slices; ++i) {
+        FillSubTexture(id, i, cpu);
+    }
+    if (opts.alpha_coverage.enabled) {
+        UploadCoverageMipChain(id, cpu);
+    } else if (opts.mipmap) {
+        GenerateMipMap(id);
+    }
 
-    LOG(INFO) << "TextureManager: loaded " << log_name << " " << width << "x" << height
-              << " → id=" << id << " gl_tex=" << gl_tex
+    if (!dedup_key.empty()) {
+        dedup_to_id_[dedup_key] = id;
+    }
+
+    const Entry& entry = entries_.at(id);
+    LOG(INFO) << "TextureManager: loaded " << log_name << " " << entry.width << "x"
+              << entry.height << " → id=" << id << " gl_tex=" << entry.gl_tex
               << " (mipmap=" << (opts.mipmap ? "on" : "off")
               << ", repeat=" << (opts.repeat ? "on" : "off")
               << (opts.alpha_coverage.enabled ? ", alpha_coverage" : "")
@@ -164,21 +254,8 @@ uint32_t TextureManager::LoadFromFile(const std::string& path,
         return it->second;
     }
 
-    // stb_image 解码
-    int width = 0;
-    int height = 0;
-    int channels = 0;
-    unsigned char* data = stbi_load(path.c_str(), &width, &height, &channels, 4);
-    CHECK(data != nullptr)
-        << "TextureManager::LoadFromFile: failed to load image: " << path
-        << " — " << stbi_failure_reason();
-    CHECK_GT(width, 0);
-    CHECK_GT(height, 0);
-
-    const unsigned int gl_tex = UploadRgba(data, width, height, opts);
-    stbi_image_free(data);
-
-    return RegisterOwned(gl_tex, width, height, opts, key, "\"" + path + "\"");
+    const CPUTexture cpu = CPUTexture::DecodeFile(path);
+    return UploadCpuTexture(cpu, opts, key, "\"" + path + "\"");
 }
 
 uint32_t TextureManager::FromMemory(const std::vector<unsigned char>& encoded,
@@ -193,21 +270,8 @@ uint32_t TextureManager::FromMemory(const std::vector<unsigned char>& encoded,
         return it->second;
     }
 
-    int width = 0;
-    int height = 0;
-    int channels = 0;
-    unsigned char* data = stbi_load_from_memory(
-        encoded.data(), static_cast<int>(encoded.size()), &width, &height, &channels, 4);
-    CHECK(data != nullptr)
-        << "TextureManager::FromMemory: 解码失败 (" << key << ") — "
-        << stbi_failure_reason();
-    CHECK_GT(width, 0);
-    CHECK_GT(height, 0);
-
-    const unsigned int gl_tex = UploadRgba(data, width, height, opts);
-    stbi_image_free(data);
-
-    return RegisterOwned(gl_tex, width, height, opts, dkey, "mem:" + key);
+    const CPUTexture cpu = CPUTexture::Decode(encoded.data(), encoded.size());
+    return UploadCpuTexture(cpu, opts, dkey, "mem:" + key);
 }
 
 uint32_t TextureManager::FromPixels(const unsigned char* rgba, int width, int height,
@@ -224,8 +288,9 @@ uint32_t TextureManager::FromPixels(const unsigned char* rgba, int width, int he
         return it->second;
     }
 
-    const unsigned int gl_tex = UploadRgba(rgba, width, height, opts);
-    return RegisterOwned(gl_tex, width, height, opts, dkey, "pixels:" + key);
+    // 借用调用方像素内存（不拷贝），按切片路径上传。
+    const CPUTexture view = CPUTexture::View(rgba, width, height);
+    return UploadCpuTexture(view, opts, dkey, "pixels:" + key);
 }
 
 uint32_t TextureManager::Register(uint32_t gl_tex, int width, int height) {

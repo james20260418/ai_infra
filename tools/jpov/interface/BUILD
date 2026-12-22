@@ -36,6 +36,33 @@ cc_library(
     visibility = ["//visibility:public"],
 )
 
+# CPUTexture — CPU 侧 RGBA8 纹理（解码/创建/切片/保存 PNG；纯 CPU、GL-free）。
+# 切片方式（512 KiB 行带）的唯一真值在这里，TextureManager 的 FillSubTexture 复用。
+cc_test(
+    name = "cpu_texture_test",
+    srcs = ["cpu_texture_test.cc"],
+    deps = [
+        ":cpu_texture",
+        "@gtest//:gtest_main",
+    ],
+    copts = ["-std=c++20"],
+    linkstatic = 1,
+)
+
+cc_library(
+    name = "cpu_texture",
+    srcs = ["cpu_texture.cc"],
+    hdrs = ["cpu_texture.h"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":log",
+        "//third_party/stb:stb_image",
+        "//third_party/stb:stb_image_write",
+    ],
+    copts = ["-std=c++20"],
+    linkstatic = 1,
+)
+
 # IdAllocator — 可复用/避回绕的 uint32 句柄分配器（freelist / LIFO + live 集）。
 # 作为【新增】skeleton renderer 侧 id 管理；将来修 MeshManager/TextureManager 的裸递增回绕
 # bug 时同款（见 id_allocator.h 文件头）。

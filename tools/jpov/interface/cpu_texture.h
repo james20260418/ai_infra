@@ -1,0 +1,96 @@
+// JPOV CPUTexture —— CPU 侧的 RGBA8 纹理（纯 CPU、GL-free）
+//
+// 定位：纹理的「CPU 真相」。可解码图片、程序生成、长期持有备份；不碰 GL，
+// 可以放在 worker 线程里准备数据，再交给主线程按切片上传。
+//
+// 切片约定（**唯一真值在这里**）：
+//   - 第一版只支持 RGBA8（4 字节/像素），行紧凑（stride = width * 4）。
+//   - JPOV 全局统一一个纹理上传最小单元 kUploadSliceBytes（512 KiB）。
+//   - 纹理按**行带**切分：每片 rows = max(1, kUploadSliceBytes / (width * 4)) 行
+//     （一行就超过单元时，一片 = 1 行），最后一片可能不满。
+//   - 切片按行序覆盖整张纹理，互不重叠：slice(i).y 依次递增。
+//     TextureManager 的 FillSubTexture 只按切片编号取 region，不再自行计算切法。
+//
+// 行序约定：row 0 = 图片顶行（与 stb_image / 现有上传路径一致）。
+
+#ifndef JPOV_INTERFACE_CPU_TEXTURE_H_
+#define JPOV_INTERFACE_CPU_TEXTURE_H_
+
+#include <cstddef>
+#include <string>
+#include <vector>
+
+namespace jpov {
+
+// 一个上传切片：纹理中的一块矩形 + 指向该块第一行像素的指针。
+//
+// 字段语义：
+//   x, y       — 切片左上角在纹理中的像素坐标（y 为行号，row 0 = 图片顶行）
+//   width      — 切片宽度（当前恒等于纹理宽度）
+//   height     — 切片行数
+//   rgba       — 指向切片第一行像素（tight rows，stride = width * 4 字节）
+struct TextureSlice {
+    int x = 0;
+    int y = 0;
+    int width = 0;
+    int height = 0;
+    const unsigned char* rgba = nullptr;
+};
+
+class CPUTexture {
+public:
+    // JPOV 全局统一的纹理上传最小单元（字节）。切法见文件头说明。
+    static constexpr int kUploadSliceBytes = 512 * 1024;
+
+    CPUTexture() = default;
+
+    // DecodeFile: 从图片文件（PNG/JPEG…）解码为 RGBA8。
+    // 文件不存在 / 解码失败 → crash。
+    // Pre-condition: path 非空。
+    static CPUTexture DecodeFile(const std::string& path);
+
+    // Decode: 从内存里的编码图片字节（PNG/JPEG…）解码为 RGBA8。
+    // 解码失败 → crash。
+    // Pre-condition: encoded != nullptr；size > 0。
+    static CPUTexture Decode(const unsigned char* encoded, size_t size);
+
+    // Create: 新建一张全 0 的 RGBA8 纹理。
+    // Pre-condition: width > 0；height > 0。
+    static CPUTexture Create(int width, int height);
+
+    // View: 借用调用方的 RGBA8 像素内存（不拷贝、不拥有）。
+    // 借用期间调用方必须保持 rgba 所指向的内存有效且不被修改；
+    // View 出来的 CPUTexture 是只读的（非 const data() 会 crash）。
+    // Pre-condition: rgba != nullptr；width > 0；height > 0。
+    static CPUTexture View(const unsigned char* rgba, int width, int height);
+
+    int width() const { return width_; }
+    int height() const { return height_; }
+
+    // data: 指向整张纹理的 RGBA8 像素（tight rows，stride = width * 4）。
+    // 非 const 版本只对拥有内存的 CPUTexture 有效（View 会 crash）。
+    const unsigned char* data() const;
+    unsigned char* data();
+
+    // slice_count: 按 JPOV 全局上传单元切出的切片数（恒 >= 1）。
+    int slice_count() const;
+
+    // slice: 取第 index 个切片。
+    // Pre-condition: 0 <= index < slice_count()。
+    TextureSlice slice(int index) const;
+
+    // SavePng: 把像素编码为 PNG 写入文件。
+    // 写失败 → crash。
+    // Pre-condition: path 非空。
+    void SavePng(const std::string& path) const;
+
+private:
+    std::vector<unsigned char> owned_;
+    const unsigned char* view_ = nullptr;  // 非空 = View（不拥有内存）
+    int width_ = 0;
+    int height_ = 0;
+};
+
+}  // namespace jpov
+
+#endif  // JPOV_INTERFACE_CPU_TEXTURE_H_

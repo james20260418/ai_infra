@@ -7,6 +7,7 @@ cc_library(
     hdrs = ["jpov.h"],
     visibility = ["//visibility:public"],
     deps = [
+        "//tools/jpov/interface:cpu_texture",
         "//tools/jpov/interface:texture_options",
         "//tools/jpov/src:debug_overlay_headers",
         "//tools/jpov/src:gltf_loader",

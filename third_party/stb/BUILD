@@ -4,10 +4,10 @@ load("@rules_cc//cc:defs.bzl", "cc_library")
 
 cc_library(
     name = "stb_image_write",
+    srcs = ["stb_image_write_impl.c"],
     hdrs = ["stb_image_write.h"],
     includes = ["."],
     linkstatic = 1,
-    copts = ["-DSTB_IMAGE_WRITE_IMPLEMENTATION"],
 )
 
 cc_library(

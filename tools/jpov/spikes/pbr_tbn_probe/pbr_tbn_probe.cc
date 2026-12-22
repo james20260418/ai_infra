@@ -35,7 +35,6 @@
 #define GLOG_NO_ABBREVIATED_SEVERITIES
 #endif
 #include <glog/logging.h>
-#define STB_IMAGE_WRITE_IMPLEMENTATION
 #include "stb_image_write.h"
 
 namespace {
