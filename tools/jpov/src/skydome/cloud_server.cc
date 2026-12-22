@@ -49,7 +49,8 @@ void CloudServer::Init(TextureManager& texture_manager) {
     // M1：向 TextureManager 申请全部自有纹理（空存储）：
     //   1x 3D R8 噪声  noise_resolution^3
     //   1x 3D RG8 LUT   lut_width x lut_height x lut_depth
-    //   4x 2D RGBA16F   equirect_width x equirect_height（b0/b1/b2/b_out）
+    //   5x 2D equirect  equirect_width x equirect_height
+    //     （2 ready + 2 ping-pong state + b_out；默认 RGBA32F，16F 待对比）
     //   并校验 weather_tex_id 已注册；随后由 Step() 切片推进数据上传与烘焙。
 }
 
@@ -91,7 +92,7 @@ void CloudServer::Finalize() {
     if (!initialized_) {
         return;
     }
-    // M1：逆序 tm.Release(...) 归还 Init() 申请的全部 6 张自有纹理；
+    // M1：逆序 tm.Release(...) 归还 Init() 申请的全部 7 张自有纹理；
     //   不释放借用的 weather 纹理。
     texture_manager_ = nullptr;
     initialized_ = false;

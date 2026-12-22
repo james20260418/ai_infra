@@ -34,7 +34,7 @@
    │   ambient/bounce/haze → RGB 散射 + A 遮蔽     │
    └────────────────────────────────────────────┘
                          │
-              equirect RGBA16F（对外 Output）
+              equirect RGBA32F（默认；对外 Output）
 ```
 
 量级（C1 预实验口径）：
@@ -96,22 +96,30 @@
 - **Tup/Tsun 可分开脏**：Tup 只随密度/roll 变，Tsun 随太阳/密度变。RG8 可只重烘 G 通道
   （省约一半常见开销），密度变才 R/G 一起。是否首版就做按通道脏，留待实现拍板。
 
-## 5. 资源清单：向 TextureManager 申请几张？（答案：6 张 + 1 张借用）
+## 5. 资源清单：向 TextureManager 申请几张？（答案：7 张 + 1 张借用）
+
+> 状态续算方案（§7.3）需要 ping-pong 对；相较旧的 3 槽 ring 多 1 张 equirect。
+> equirect 格式：**默认 RGBA32F**（跨步 accumulated 状态精度优先）；RGBA16F 省显存版
+> 记为 TODO，待效果对比后再切（§11）。
 
 ### 自有（Init 申请、Finalize 归还）
 
-| # | 资源 | 格式 | 尺寸（默认） | 显存 | 说明 |
+| # | 资源 | 格式（默认） | 尺寸 | 显存 | 说明 |
 |---|---|---|---|---|---|
 | 1 | `noise_tex` | R8 3D | 128×128×128 | 2 MiB | 周期 3D 噪声 |
 | 2 | `lut_tex` | RG8 3D | 256×256×32 | 4 MiB | R=Tup, G=Tsun |
-| 3 | `b0` | RGBA16F 2D | equirect | 16 MiB (@2048×1024) | ring：ready |
-| 4 | `b1` | RGBA16F 2D | equirect | 16 MiB | ring：ready |
-| 5 | `b2` | RGBA16F 2D | equirect | 16 MiB | ring：writing（分部写入） |
-| 6 | `b_out` | RGBA16F 2D | equirect | 16 MiB | 对外唯一 Output（两 ready 的插值结果） |
+| 3 | `ready0` | RGBA32F 2D | equirect | 32 MiB (@2048×1024) | ring：ready key |
+| 4 | `ready1` | RGBA32F 2D | equirect | 32 MiB | ring：ready key |
+| 5 | `state0` | RGBA32F 2D | equirect | 32 MiB | ping-pong 状态 A |
+| 6 | `state1` | RGBA32F 2D | equirect | 32 MiB | ping-pong 状态 B |
+| 7 | `b_out` | RGBA32F 2D | equirect | 32 MiB | 对外唯一 Output（两 ready 的插值结果） |
 
-- 默认 2048×1024：输出 4×16 = **64 MiB**，总计 **≈ 70 MiB**。
-- 4096×2048：输出 4×64 = **256 MiB**，总计 **≈ 262 MiB**。
-- 形式：equirect RGB = 内散射辐亮度（add / premultiplied），A = 不透明度（over）。
+- 2048×1024 @32F：输出 5×32 = **160 MiB**，总计 **≈ 166 MiB**。
+- 4096×2048 @32F：输出 5×128 = **640 MiB**，总计 **≈ 646 MiB**。
+- 若切 RGBA16F（TODO）：2048×1024 输出 80 MiB（总 ≈86 MiB）；4096×2048 输出
+  320 MiB（总 ≈326 MiB）。
+- 形式（与状态布局一致）：`RGB = 预乘内散射 S`，`A = transmittance T`；输出可直接
+  供天球做 `S + T * sky`（若天球约定 A=opacity，则末片把 A 转成 1−T）。
 - 采样：equirect clamp + linear、无 mip；LUT clamp + linear；noise repeat + linear。
 
 ### 借用（调用方注册，Server 不申请也不释放）
@@ -120,26 +128,27 @@
 |---|---|---|
 | `weather_tex_id`（Config 传入） | RG8 2D | R=cover, G=type；用户 JPG/PNG 打包或生成后经 TM 注册 |
 
-### 为什么是 4 张输出
+### 为什么是 4 槽 ring + b_out
 
-- 3 张 ring = 2 个 ready（供 `b_out` 插值）+ 1 个 writing（分部写入，绝不暴露半成品）；
-- `b_out` 独立 = 对外 output 始终是一张**确定、完整**的纹理；天球 pass 一次采样即可，
-  不需要知道 ring/插值的内部复杂度。**注意**：这不是零成本 —— 每步要一次全屏
-  blend（读 2 写 1）。若后续证明这个带宽不划算，可改「输出两个 ready 句柄，由天球
-  采样时插值」（设计 §11 待拍板）。
+- `state0/state1` ping-pong：GL 禁止同时采样与渲染同一张纹理；每步读一张写另一张。
+- 一张 key 完成时，结果所在槽转正为 ready；最老的 ready 槽 + 另一 state 槽组成下个
+  key 的 ping-pong 对（4 槽自洽，不需要额外分配）。
+- `b_out` 独立 = 对外 Output 始终是一张**确定、完整**的纹理；天球 pass 一次采样即可。
+  代价是每步一次全屏 blend（读 2 写 1）；若后续证明不划算，可改「输出两个 ready 句柄，
+  由天球采样时插值」（§11 待拍板）。
 
 ## 6. 生命周期与 Init 语义
 
 ```
 CloudServer cfg  ──构造──▶ (纯 CPU 校验，无 GL)
-       │  Init(TextureManager&)   ← 只调一次：申请 6 张空纹理；不传数据、不烘焙、不画
+       │  Init(TextureManager&)   ← 只调一次：申请 7 张空纹理；不传数据、不烘焙、不画
        ▼
    Constructing ──(Step)──▶ 噪声上传切片 → 初始 LUT 烘焙切片 → 首个 key
        │
        ▼
    Ready ──(Step)──▶ 稳态 key 循环（LUT 脏则先 LUT 后积分）+ b_out 插值更新
        │  Invalidate()   → 丢 ready / 写缓冲；Output()=nullopt；重新烘 key
-       │  Finalize()     → tm.Release(6 张自有纹理)，复位；幂等
+       │  Finalize()     → tm.Release(7 张自有纹理)，复位；幂等
        ▼
    Uninitialized（TM 必须先存活）
 ```
@@ -150,14 +159,14 @@ CloudServer cfg  ──构造──▶ (纯 CPU 校验，无 GL)
    「Init 返回」有两种含义（已申请 vs 已就绪），也破坏 Init/Finalize 的对称生命周期；
 2. 切片属于 `Step`：把构造期做成状态机首段（上传噪声 3D 切片、初始 LUT 烘焙切片），
    与稳态共用同一套步预算，不另开第二套进度接口；
-3. 一次性分配 6 张空存储是常数次 GL 对象操作（`glTexStorage` 不传数据），不是逐像素
+3. 一次性分配 7 张空存储是常数次 GL 对象操作（`glTexStorage` 不传数据），不是逐像素
    工作量；切片收益小、反而让「显存什么时候变」不可预期。**Init 之后显存不再变化**：
    后续 Step 只是往既有存储里写 / 在既有纹理上画，不分配、不释放、无 GPU→CPU 回读。
-4. `Finalize()` 把 6 张自有纹理 `tm.Release`（TM 的 `owned=true` 路径负责 `glDeleteTextures`）；
+4. `Finalize()` 把 7 张自有纹理 `tm.Release`（TM 的 `owned=true` 路径负责 `glDeleteTextures`）；
    **借用的 weather 纹理不释放**。析构函数自动调 `Finalize()`；TM 必须比 Server 活得久。
 
 > 约定：头文件里已把 `Init` 写成「一次性 + 空存储申请」，`Step` 承担全部进度。
-> 若之后发现大纹理在某个驱动上分配确实卡顿，再考虑把 6 张分配也摊到构造期步里，
+> 若之后发现大纹理在某个驱动上分配确实卡顿，再考虑把 7 张分配也摊到构造期步里，
 > 但那是实现细节，不改接口语义。
 
 ## 7. 切片：LUT 与 96 步积分怎么切成 10 步
@@ -178,8 +187,9 @@ CloudServer cfg  ──构造──▶ (纯 CPU 校验，无 GL)
 key.work = [ (dirty? LUT 瓦片序列 : 空) ] + [ equirect 像素带序列 ]
 ```
 
-- **积分沿像素切，不沿射线步切**：每带内部对每个 texel 连续走完 96 步（无中间累积
-  缓冲、无 read-modify-write）；沿射线切需要每像素部分累积状态，带宽与状态都翻倍。
+- 积分切法：**采用 §7.3 的沿射线步续算**（每步全 texel 推进一段，状态接力）；
+  「每步一批像素、texel 内走完 96 步」的像素带切法作为备选（免状态 ping-pong，
+  但需要像素带调度）。
 - **LUT 沿列/单元切**：Tup 按列 cumsum（每列独立）、Tsun 每 cell 独立。
 - **顺序依赖**：若本 key 要产新 LUT，全部 LUT 瓦片必须先于积分带（积分要读对应
   snapshot 的 LUT）；同一 key 内串行提交，GL 顺序保证读后写正确。
@@ -188,13 +198,14 @@ key.work = [ (dirty? LUT 瓦片序列 : 空) ] + [ equirect 像素带序列 ]
   方案（见 §11.2）—— 都是配置选择，不需要拆第二个节奏；对外的「不错位」仍由
   snapshot 保证。
 
-### 7.3 候选：沿射线步续算（状态接力）与子任务接口（推荐，待拍板）
+### 7.3 切片：沿射线步续算（状态接力）与子任务接口（已选方案）
 
 积分不必按像素带切：把 96 步沿视线方向切成若干段，**每步让所有 equirect texel 一起
 前进一段**，中间结果存状态纹理，下个 Step 从中间状态接着算。
 
-- 状态纹理 RGBA16F（可复用 writing 槽）：`RGB = 预乘内散射累加 S`，
-  `A = transmittance T`；首片（`ray_begin == 0`）由 kernel 自己初始化 (S=0,T=1)；
+- 状态纹理（与输出同格式，**默认 RGBA32F**；16F 为省显存 TODO）：
+  `RGB = 预乘内散射累加 S`，`A = transmittance T`；首片（`ray_begin == 0`）
+  由 kernel 自己初始化 (S=0,T=1)；
   末片输出可直接给天球用 `S + T * sky`（或末片把 A 转成 1−T，看天球取样约定）。
 - 好处：没有像素带/瓦片划分，每步是一个统一的全屏 pass（只带 `ray_begin/ray_end`）；
   调度退化成「第 i 步跑哪段射线」；96 不能被 B 整除也没关系
@@ -204,8 +215,8 @@ key.work = [ (dirty? LUT 瓦片序列 : 空) ] + [ equirect 像素带序列 ]
     （2 ready + 2 ping-pong state；最后一片所在槽直接转正为 ready，另一个槽+最老的
     ready 槽做下一 key 的 scratch），再加 `b_out` 共 **5 张 equirect**
     （2048×1024：输出 80 MiB、总计 ≈86 MiB；4096×2048：326 MiB）。
-  - 每步每个 texel 多一次状态读+写（RGBA16F ×2），16F 跨步累积精度要先验证
-    （不行就状态用 RGBA32F 或存 S 用 16F + T 用 32F）。
+  - 每步每个 texel 多一次状态读+写（RGBA32F ×2，默认；显存 2K ≈160 MiB）；
+    TODO：对比 RGBA16F（半显存）的跨步累积精度/观感，再决定用哪个（§11）。
 - LUT 仍然是 3D 纹理、仍要分步建，但切片退化成**整层/层带**（或 xy 列带）：
   不需要 per-cell 工作队列。噪声上传也可按 z 层带切。
 
@@ -318,7 +329,7 @@ U_boot  = ceil(W_boot  / boot_up_steps)
 
 现状 TextureManager 只有「2D RGBA8 上传 + Register 外部 GL 纹理」，C2 需要：
 
-1. **自有 2D 渲染目标**：`CreateRenderTarget2D(w, h, 格式)`（RGBA16F），返回 id，TM
+1. **自有 2D 渲染目标**：`CreateRenderTarget2D(w, h, 格式)`（RGBA32F / RGBA16F 可选），返回 id，TM
    `owned=true`、`Release` 时 `glDeleteTextures`；采样参数固定 clamp/linear/无 mip；
 2. **自有 3D 纹理**：`CreateTexture3D(w, h, d, 格式)`（R8 / RG8），空存储返回 id；
 3. **3D 切片上传**：`UploadTexture3DRegion(id, z, 数据)`（用于噪声，以及需要 CPU 初值的
@@ -339,26 +350,28 @@ U_boot  = ceil(W_boot  / boot_up_steps)
 ## 11. 待拍板（本草案的开放项）
 
 1. **`b_out` 是否值得**：保留 = 天球一次采样、但每步一次全屏 blend（读 2 写 1）；
-   省掉 = 3 张输出、天球 shader 里做两纹理 lerp。
+   省掉 = 4 张 equirect、天球 shader 里做两纹理 lerp。
 2. **dirty key 策略**：LUT 脏时让 key 变长（延迟上跳、省预算），还是固定 B 步、
    每步预算按最坏 key 拉大（更稳的延迟、steady 时浪费预算）。当前草案取后者。
 3. **LUT 量化阈值**（sun 角步长 / 密度版本）与是否首版就做按通道脏（Tup vs Tsun）。
 4. **首 key 出图 vs 2 key warm-up**。
 5. **天气输入形态**：RG8 打包一张（当前草案）还是 cover/type 两张。
-6. C2 的实际默认档位（equirect 尺寸 / 半分辨率 / 步数 / 预算），对应「≤ 一个 SSR」
+6. **TODO：equirect/状态纹理 RGBA32F vs RGBA16F 对比** —— 当前默认 32F（精度优先）；
+   16F 显存减半（2K 输出 160→80 MiB），待实测跨步累积精度与画面差异后决定。
+7. C2 的实际默认档位（equirect 尺寸 / 半分辨率 / 步数 / 预算），对应「≤ 一个 SSR」
    的验收口径。
 
 ## 12. 接口速览（与头文件一致）
 
 ```cpp
 CloudServer server(cfg);          // 纯 CPU 校验，不碰 GL
-server.Init(texture_manager);     // 一次：向 TM 申请 6 张空纹理（+ 借用 weather id）
+server.Init(texture_manager);     // 一次：向 TM 申请 7 张空纹理（+ 借用 weather id）
 
 // 每帧 OneIteration 内：
 server.Step(input);               // 1 个 step；0/1/N 次均合法
 std::optional<uint32_t> out = server.Output();
 if (out) {
-    // 把 *out 交给天球 pass 采样（RGBA16F equirect）
+    // 把 *out 交给天球 pass 采样（默认 RGBA32F equirect）
 } else {
     // 加载/启动画面可用进度条：
     CloudServer::Progress p = server.BuildProgress();
@@ -369,5 +382,5 @@ if (out) {
 server.Invalidate();              // Output() 立即回到 nullopt，等新 key
 
 // 销毁（析构也会调）：
-server.Finalize();                // tm.Release 6 张自有纹理；TM 必须仍存活
+server.Finalize();                // tm.Release 7 张自有纹理；TM 必须仍存活
 ```

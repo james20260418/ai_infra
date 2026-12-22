@@ -21,10 +21,11 @@
 //   结果。因此跨 snapshot 只呈现为「旧」（被允许的滞后），不会呈现为「错」。
 //
 // 资源（细节与显存账见 docs/jpov_cloud_server_design.md §5）：
-//   Init() 向 TextureManager 一次性申请 6 张自有纹理（构造完成后显存不再变化）：
+//   Init() 向 TextureManager 一次性申请 7 张自有纹理（构造完成后显存不再变化）：
 //     · 3D 噪声 R8   128x128x128
 //     · 3D LUT   RG8 256x256x32（R = Tup，G = Tsun）
-//     · equirect RGBA16F x4（b0/b1/b2 三个 ring 槽 + b_out 对外输出）
+//     · equirect x5（2 ready + 2 ping-pong state = 4 ring 槽 + b_out 对外输出）
+//       默认 RGBA32F（精度优先）；RGBA16F 省显存版留 TODO 对比（设计文档 §11）
 //   另借用调用方的 2D 天气图（RG8: R=cover, G=type）纹理 id，不释放。
 //
 // Pre-condition（除特别标注外）：Init() 已调用且未 Finalize()；GL context 已激活。
@@ -122,7 +123,8 @@ public:
     CloudServer& operator=(const CloudServer&) = delete;
 
     // Init：绑定 TextureManager 并**一次性**向它申请全部自有纹理（空存储，不含数据）：
-    //   1x 3D R8 噪声、1x 3D RG8 LUT、4x 2D RGBA16F equirect（b0/b1/b2/b_out）。
+    //   1x 3D R8 噪声、1x 3D RG8 LUT、5x 2D equirect（2 ready + 2 ping-pong state + b_out；
+    //   默认 RGBA32F，16F 待对比见设计文档 §11）。
     // 只调用一次；重复调用 → LOG(FATAL)。不在这里上传数据 / 烘焙 / 画任何东西——
     // 构造进度由 Step() 在每步工作量预算下推进（见设计文档 §6）。
     // 要求：weather_tex_id 非 0 且已在 texture_manager 中注册；GL context 已激活。
@@ -137,7 +139,7 @@ public:
     // Pre-condition: Init() 已调用；input.sun_dir 非零且 time_s 有限。
     void Step(const CloudInput& input);
 
-    // Output：当前可用输出 equirect 纹理 id（RGBA16F，可被天球 pass 采样）。
+    // Output：当前可用输出 equirect 纹理 id（默认 RGBA32F；可被天球 pass 采样）。
     //   nullopt = 暂无可用输出（初始构造中 / 已 Invalidate / 未 Init / 已 Finalize）。
     // 一旦返回非空，在 Invalidate()/Finalize() 前保持非空；返回的 id 在此期间有效。
     // 输出可能略旧（延迟 [B, 2B] 步），但永远内部一致（LUT 与积分同一 snapshot）。
