@@ -30,6 +30,7 @@
 #ifndef JPOV_MESH_H_
 #define JPOV_MESH_H_
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <limits>
@@ -38,6 +39,7 @@
 #include "tools/jpov/interface/log.h"
 #include "tools/jpov/interface/geom.h"
 #include "tools/jpov/interface/pbr_material.h"  // kNumBaseTintColors（tint 索引空间单一来源）
+#include "tools/jpov/interface/upload_unit.h"  // kGpuUploadSliceBytes（切片单元单一来源）
 
 namespace jpov {
 
@@ -82,6 +84,70 @@ inline bool WindScalarIsFinite(float v) {
     return v == v && v != std::numeric_limits<float>::infinity() &&
            v != -std::numeric_limits<float>::infinity();
 }
+
+// ==================== 分片上传 ====================
+
+// MeshDesc: 一张网格的 GPU 资源「布局 + 容量」描述（不含顶点数据）。
+//
+// GPU 资源大小完全由这组字段决定：
+//   flags            — 有哪些顶点属性（决定每顶点字节数）
+//   vertex_count     — 顶点数（>= 1）
+//   index_count      — 索引数（>= 0；0 = non-indexed）
+//   wind_joint_count — 植被风关节表条目数（>= 0；0 = 无关节纹理）
+struct MeshDesc {
+    MeshVertexFlags flags = MeshVertexFlags::kPosition;
+    int vertex_count = 0;
+    int index_count = 0;
+    int wind_joint_count = 0;
+};
+
+// 一个上传切片：顶点带（is_indices=false）或索引带（is_indices=true）。
+//   first/count — 顶点序号区间或 index 序号区间（0-based，左闭右开，length=count）。
+struct MeshUploadSlice {
+    bool is_indices = false;
+    int first = 0;
+    int count = 0;
+};
+
+namespace mesh_upload_detail {
+
+// 每顶点在上传切片里计入的字节数：所有已启用属性的元素字节之和
+// （aux 槽 relax/wind/tint 共用，至多计 16 字节）。
+inline int VertexBytes(MeshVertexFlags flags) {
+    int bytes = 0;
+    if (MeshHasFlag(flags, MeshVertexFlags::kPosition)) {
+        bytes += sizeof(Vec3f);
+    }
+    if (MeshHasFlag(flags, MeshVertexFlags::kNormal)) {
+        bytes += sizeof(Vec3f);
+    }
+    if (MeshHasFlag(flags, MeshVertexFlags::kUV)) {
+        bytes += sizeof(Vec2f);
+    }
+    if (MeshHasFlag(flags, MeshVertexFlags::kJoints)) {
+        bytes += static_cast<int>(sizeof(int32_t) * 4 + sizeof(float) * 4);
+    }
+    if (MeshHasFlag(flags, MeshVertexFlags::kTangent)) {
+        bytes += sizeof(Vec3f);
+    }
+    if (MeshHasFlag(flags, MeshVertexFlags::kRelax) ||
+        MeshHasFlag(flags, MeshVertexFlags::kWind) ||
+        MeshHasFlag(flags, MeshVertexFlags::kBaseTint)) {
+        bytes += static_cast<int>(sizeof(float) * 4);
+    }
+    return bytes;
+}
+
+// 每片最多包含的顶点数：按全局 512 KiB 单元切（至少 1 个顶点/片）。
+inline int VerticesPerSlice(MeshVertexFlags flags) {
+    const int bytes_per_vertex = VertexBytes(flags);
+    JPOV_CHECK_GT(bytes_per_vertex, 0)
+        << "MeshData: flags 未启用任何可上传属性（至少需要 kPosition）";
+    const int64_t n = kGpuUploadSliceBytes / bytes_per_vertex;
+    return n < 1 ? 1 : static_cast<int>(n);
+}
+
+}  // namespace mesh_upload_detail
 
 // ==================== CPU 侧网格数据 ====================
 
@@ -152,6 +218,15 @@ struct MeshData {
     // Pre-condition: 已调用 Validate()（或至少 positions 已填充）
     size_t VertexCount() const { return positions.size(); }
 
+    // UploadSliceCount: 按 JPOV 全局上传单元切出的切片总数（顶点片 + 索引片）。
+    // 切片规则（唯一真值见下方 MeshUploadSliceCount，切法与 GPU 路径共用同一实现）：
+    //   - 顶点带：每片一段顶点区间，覆盖全部已启用属性（含合成 aux）；
+    //     verts_per_slice = max(1, 512 KiB / 每顶点字节数)；
+    //   - 索引片（index_count > 0 时跟在顶点片之后）：512 KiB / 4 = 131072 index/片。
+    // 用法（与 CPUTexture::slice_count() 对应）：
+    //   for (int i = 0; i < md.UploadSliceCount(); ++i) FillMeshSlice(id, i, md);
+    int UploadSliceCount() const;
+
     // MakeBox: 构造一个局部坐标轴对齐盒（box），中心在局部原点。
     //
     // 只需三个尺寸（沿局部坐标轴的半宽），摆放位置/朝向交给渲染时的
@@ -199,6 +274,73 @@ struct MeshData {
     // Pre-condition: 调用前应已设置 flags 并填充各数组。
     void Validate() const;
 };
+
+// MakeMeshDesc: 从完整 MeshData 提取布局/容量描述（不拷贝顶点数据）。
+inline MeshDesc MakeMeshDesc(const MeshData& data) {
+    constexpr size_t kMaxInt = static_cast<size_t>(std::numeric_limits<int>::max());
+    JPOV_CHECK_LE(data.positions.size(), kMaxInt)
+        << "MakeMeshDesc: positions 数量超出 int 范围";
+    JPOV_CHECK_LE(data.indices.size(), kMaxInt)
+        << "MakeMeshDesc: indices 数量超出 int 范围";
+    JPOV_CHECK_LE(data.wind_joints.size(), kMaxInt)
+        << "MakeMeshDesc: wind_joints 数量超出 int 范围";
+    MeshDesc desc;
+    desc.flags = data.flags;
+    desc.vertex_count = static_cast<int>(data.positions.size());
+    desc.index_count = static_cast<int>(data.indices.size());
+    desc.wind_joint_count = static_cast<int>(data.wind_joints.size());
+    return desc;
+}
+
+// MeshUploadSliceCount: 切片总数 = 顶点片数 + 索引片数（MeshDesc 版，供 GPU 侧复用）。
+inline int MeshUploadSliceCount(const MeshDesc& desc) {
+    JPOV_CHECK_GT(desc.vertex_count, 0)
+        << "MeshUploadSliceCount: vertex_count 必须 > 0";
+    JPOV_CHECK_GE(desc.index_count, 0)
+        << "MeshUploadSliceCount: index_count 必须 >= 0";
+    JPOV_CHECK_GE(desc.wind_joint_count, 0)
+        << "MeshUploadSliceCount: wind_joint_count 必须 >= 0";
+    const int verts_per_slice = mesh_upload_detail::VerticesPerSlice(desc.flags);
+    const int64_t vertex_slices =
+        (static_cast<int64_t>(desc.vertex_count) + verts_per_slice - 1) / verts_per_slice;
+    const int indices_per_slice = kGpuUploadSliceBytes / static_cast<int>(sizeof(uint32_t));
+    const int64_t index_slices =
+        (static_cast<int64_t>(desc.index_count) + indices_per_slice - 1) / indices_per_slice;
+    const int64_t total = vertex_slices + index_slices;
+    JPOV_CHECK_LE(total, static_cast<int64_t>(std::numeric_limits<int>::max()))
+        << "MeshUploadSliceCount: 切片数量溢出";
+    return static_cast<int>(total);
+}
+
+// MeshUploadSliceAt: 取第 index 个切片（顶点带在前，索引带在后）。
+inline MeshUploadSlice MeshUploadSliceAt(const MeshDesc& desc, int index) {
+    const int verts_per_slice = mesh_upload_detail::VerticesPerSlice(desc.flags);
+    const int64_t vertex_slices =
+        (static_cast<int64_t>(desc.vertex_count) + verts_per_slice - 1) / verts_per_slice;
+    JPOV_CHECK_GE(index, 0) << "MeshUploadSliceAt: index 越界: " << index;
+    JPOV_CHECK_LT(index, MeshUploadSliceCount(desc))
+        << "MeshUploadSliceAt: index 越界: " << index;
+    MeshUploadSlice slice;
+    if (index < vertex_slices) {
+        slice.is_indices = false;
+        slice.first = index * verts_per_slice;
+        slice.count = static_cast<int>(std::min<int64_t>(
+            verts_per_slice, static_cast<int64_t>(desc.vertex_count) - slice.first));
+    } else {
+        const int indices_per_slice = kGpuUploadSliceBytes / static_cast<int>(sizeof(uint32_t));
+        const int index_slice = index - static_cast<int>(vertex_slices);
+        slice.is_indices = true;
+        slice.first = index_slice * indices_per_slice;
+        slice.count = static_cast<int>(std::min<int64_t>(
+            indices_per_slice, static_cast<int64_t>(desc.index_count) - slice.first));
+    }
+    return slice;
+}
+
+// MeshData::UploadSliceCount 见结构体内的说明（走同一份 MeshUploadSliceCount）。
+inline int MeshData::UploadSliceCount() const {
+    return MeshUploadSliceCount(MakeMeshDesc(*this));
+}
 
 // Validate() 实现。
 //

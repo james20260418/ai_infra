@@ -1,6 +1,7 @@
 #ifndef GL_LOADER_H_
 #define GL_LOADER_H_
 
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -12,6 +13,8 @@ typedef void (*GL_GenBuffers)(int, unsigned int*);
 typedef void (*GL_DeleteBuffers)(int, const unsigned int*);
 typedef void (*GL_BindBuffer)(unsigned int, unsigned int);
 typedef void (*GL_BufferData)(unsigned int, int, const void*, unsigned int);
+// glBufferSubData：切片上传（offset/size 用 GLsizeiptr = ptrdiff_t）。
+typedef void (*GL_BufferSubData)(unsigned int, ptrdiff_t, ptrdiff_t, const void*);
 typedef unsigned int (*GL_CreateShader)(unsigned int);
 typedef void (*GL_ShaderSource)(unsigned int, int, const char* const*, const int*);
 typedef void (*GL_CompileShader)(unsigned int);
@@ -100,6 +103,7 @@ extern GL_GenBuffers             gl_GenBuffers;
 extern GL_DeleteBuffers          gl_DeleteBuffers;
 extern GL_BindBuffer             gl_BindBuffer;
 extern GL_BufferData             gl_BufferData;
+extern GL_BufferSubData          gl_BufferSubData;
 extern GL_CreateShader           gl_CreateShader;
 extern GL_ShaderSource           gl_ShaderSource;
 extern GL_CompileShader          gl_CompileShader;
@@ -221,6 +225,7 @@ int gl_loader_init(void);
 #define glReadBuffer             gl_ReadBuffer
 #define glDrawBuffer             gl_DrawBuffer
 #define glBufferData             gl_BufferData
+#define glBufferSubData          gl_BufferSubData
 #define glCheckFramebufferStatus gl_CheckFramebufferStatus
 #define glGenRenderbuffers        gl_GenRenderbuffers
 #define glDeleteRenderbuffers     gl_DeleteRenderbuffers

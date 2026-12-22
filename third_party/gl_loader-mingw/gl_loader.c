@@ -39,6 +39,7 @@ int gl_loader_init(void) {
     LOAD_FUNC(gl_DeleteBuffers,          "glDeleteBuffers");
     LOAD_FUNC(gl_BindBuffer,             "glBindBuffer");
     LOAD_FUNC(gl_BufferData,             "glBufferData");
+    LOAD_FUNC(gl_BufferSubData,          "glBufferSubData");
     LOAD_FUNC(gl_CreateShader,           "glCreateShader");
     LOAD_FUNC(gl_ShaderSource,           "glShaderSource");
     LOAD_FUNC(gl_CompileShader,          "glCompileShader");
@@ -127,6 +128,7 @@ DEFINE_PTR(GL_GenBuffers,             gl_GenBuffers);
 DEFINE_PTR(GL_DeleteBuffers,          gl_DeleteBuffers);
 DEFINE_PTR(GL_BindBuffer,             gl_BindBuffer);
 DEFINE_PTR(GL_BufferData,             gl_BufferData);
+DEFINE_PTR(GL_BufferSubData,          gl_BufferSubData);
 DEFINE_PTR(GL_CreateShader,           gl_CreateShader);
 DEFINE_PTR(GL_ShaderSource,           gl_ShaderSource);
 DEFINE_PTR(GL_CompileShader,          gl_CompileShader);

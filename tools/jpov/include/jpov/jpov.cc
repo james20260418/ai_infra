@@ -1014,6 +1014,20 @@ uint32_t JPOV::RegisterMesh(const jpov::MeshData& data) {
     return renderer_->GetMeshManager().RegisterMesh(data);
 }
 
+uint32_t JPOV::RegisterUnfilledMesh(const jpov::MeshDesc& desc) {
+    CHECK(initialized_) << "JPOV not initialized. Call Init() first.";
+    CHECK(renderer_ != nullptr);
+    return renderer_->GetMeshManager().RegisterUnfilledMesh(desc);
+}
+
+void JPOV::FillMeshSlice(uint32_t mesh_id, int slice_index,
+                         const jpov::MeshData& src) {
+    CHECK(initialized_) << "JPOV not initialized. Call Init() first.";
+    CHECK_GT(mesh_id, 0u);
+    CHECK(renderer_ != nullptr);
+    renderer_->GetMeshManager().FillMeshSlice(mesh_id, slice_index, src);
+}
+
 uint32_t JPOV::RegisterSkeleton(
     const jpov::SkeletonType& type, std::vector<jpov::SkeletonPose> poses,
     std::array<std::vector<int>, jpov::kNumThicknessGroup> thickness_scaling_config,

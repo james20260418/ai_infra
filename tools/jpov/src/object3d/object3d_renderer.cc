@@ -810,6 +810,9 @@ void Object3DRenderer::DrawObject3D(const Object3DCommand& cmd,
     CHECK(mesh != nullptr) << "DrawObject3D: mesh_id " << cmd.mesh_id
                            << " 未注册（DrawObject3D 前需先 RegisterMesh）";
     CHECK_GT(mesh->vao, 0u);
+    if (!mesh->complete) {
+        return;  // 分片上传未完成（合法中间状态）：跳过绘制
+    }
 
     const float up_len =
         std::sqrt(cmd.up.x()*cmd.up.x() + cmd.up.y()*cmd.up.y() + cmd.up.z()*cmd.up.z());
@@ -878,6 +881,9 @@ void Object3DRenderer::DrawObject3DShadow(const Object3DCommand& cmd,
     CHECK(mesh != nullptr) << "DrawObject3DShadow: mesh_id " << cmd.mesh_id
                            << " 未注册";
     CHECK_GT(mesh->vao, 0u);
+    if (!mesh->complete) {
+        return;  // 分片上传未完成（合法中间状态）：跳过绘制
+    }
 
     const float up_len =
         std::sqrt(cmd.up.x()*cmd.up.x() + cmd.up.y()*cmd.up.y() + cmd.up.z()*cmd.up.z());
@@ -958,6 +964,9 @@ void Object3DRenderer::DrawObject3DSelected(const Object3DCommand& cmd,
     const GPUMesh* mesh = mesh_mgr.GetMesh(cmd.mesh_id);
     CHECK(mesh != nullptr) << "DrawObject3DSelected: mesh_id " << cmd.mesh_id << " 未注册";
     CHECK_GT(mesh->vao, 0u);
+    if (!mesh->complete) {
+        return;  // 分片上传未完成（合法中间状态）：跳过绘制
+    }
 
     float model[16];
     float mvp_final[16];

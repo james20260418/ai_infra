@@ -2,7 +2,15 @@
 //
 // 管理 CPU MeshData → GPU（VAO/VBO/EBO）的上传、更新与释放。
 // 作为 Renderer 的内部组件，不直接暴露给用户；
-// 用户通过 JPOV::RegisterMesh / JPOV::UpdateMesh / JPOV::ReleaseMesh 间接使用。
+// 用户通过 JPOV::RegisterMesh / RegisterUnfilledMesh / FillMeshSlice /
+// UpdateMesh / ReleaseMesh 间接使用。
+//
+// 上传分片（切片上传）:
+//   - RegisterUnfilledMesh 按 MeshDesc 申请 VAO + 属性 VBO + EBO 并清零。
+//   - FillMeshSlice 按 MeshData 的切片编号（顶点带 / 索引带，见 mesh.h）逐片写入。
+//   - 所有切片填完后自动完整（bounds 计算 / wind 关节表上传）；未完整时
+//     GPUMesh::complete == false，Renderer 跳过绘制。
+//   - RegisterMesh 组合自这几步；UpdateMesh 保留旧的 delete→重建路径（对照用）。
 //
 // mesh_id:
 //   - 外部 mesh_id 为 uint32_t，由 MeshManager 分配（自 1 递增）。
@@ -30,6 +38,7 @@
 
 #include <cstdint>
 #include <unordered_map>
+#include <vector>
 
 #include "tools/jpov/interface/gpumesh.h"
 #include "tools/jpov/interface/id_allocator.h"
@@ -49,16 +58,37 @@ public:
     //
     // 按 data.flags 决定创建哪些属性 VBO 与 VAO attribute 绑定。
     // data.Validate() 由调用方保证（JPOV::RegisterMesh 内强制校验）。
+    // 实现：RegisterUnfilledMesh(desc) → 逐片 FillMeshSlice → 自动完成。
     //
     // Pre-condition: GL context 已激活
     // Pre-condition: data.Validate() 已通过（数组对齐、flags 与数据一致）
     uint32_t RegisterMesh(const MeshData& data);
 
+    // RegisterUnfilledMesh: 按布局描述申请 GPU 资源（VAO + 属性 VBO + EBO），内容清零。
+    //
+    // 不参与去重；返回 mesh_id。此时 GPUMesh::complete == false，Renderer 不会绘制它，
+    // 直到所有切片（见 MeshData::UploadSliceCount）至少填过一遍。
+    // 顶点属性 VBO / VAO attribute 绑定在此时就按 desc.flags 建好，之后不变。
+    //
+    // Pre-condition: GL context 已激活；desc 合法（vertex_count > 0、kPosition 必有、
+    //   属性组合约束同 MeshData::Validate）。
+    uint32_t RegisterUnfilledMesh(const MeshDesc& desc);
+
+    // FillMeshSlice: 按 MeshData 的切片编号写入一片（顶点带或索引带）。
+    //
+    // 切片几何由 MeshUploadSliceAt(desc, slice_index) 决定（与用户侧 UploadSliceCount
+    // 共用同一实现）。允许乱序、重复填同一片（在完整之前）；所有切片都填过后自动转为完整
+    // （计算 bounds，生成 wind 关节表纹理）。完整之后调用会 CHECK 失败（更新走 UpdateMesh）。
+    //
+    // Pre-condition: GL context 已激活；mesh_id 为本管理器分片注册且未完整的 mesh；
+    //   src 的 flags/各数量与注册时一致；0 <= slice_index < MeshUploadSliceCount(desc)。
+    void FillMeshSlice(uint32_t mesh_id, int slice_index, const MeshData& src);
+
     // UpdateMesh: 更新已有 mesh 的顶点数据。
     //
     // new_data.flags 必须与注册时的 flags 一致（VBO 布局不能变）。
-    // 实现策略：删除旧 GL 资源 → 按新数据重建（简单可靠；
-    // 顶点数不变时可后续优化为 glBufferSubData）。
+    // 实现策略：保留旧的「删除旧 GL 资源 → 按新数据重建」直接上传路径
+    // （与切片上传互为对照，排查问题时可用；不参与分片状态机）。
     //
     // Pre-condition: mesh_id 已注册
     // Pre-condition: new_data.Validate() 已通过
@@ -77,19 +107,43 @@ public:
     const GPUMesh* GetMesh(uint32_t mesh_id) const;
 
 private:
-    // 创建 GL 资源（VAO + 按 flags 分离 VBO + EBO），返回填充好句柄的 GPUMesh。
+    // 一个 mesh 的完整状态：GPU 句柄 + 注册时的布局描述 + 分片填充位图。
+    struct Entry {
+        GPUMesh mesh;
+        MeshDesc desc;
+        std::vector<unsigned char> slice_filled;  // 每个上传切片是否已填过（1 = 已填）
+        int filled_count = 0;
+    };
+
+    // 创建 GL 资源（VAO + 按 flags 分离 VBO + EBO + 属性绑定），返回填充好句柄的 GPUMesh。
+    // data 非空：直接把 data 的数组作为初始内容上传（旧直接上传路径，UpdateMesh 用）；
+    // data 为空：glBufferData(nullptr) 分配并把所有缓冲区清零（分片路径用，complete=false）。
+    // Pre-condition: desc 合法；data 非空时 data->Validate() 已通过且 MakeMeshDesc(*data)==desc。
+    static GPUMesh AllocateGLMeshBuffers(const MeshDesc& desc, const MeshData* data);
+
+    // 旧直接上传路径：完整 MeshData → GPUMesh（含 bounds / wind 关节表 / complete=true）。
+    // 供 RegisterMesh 以外的旧路径（UpdateMesh）使用，行为与分片化之前一致。
     // Pre-condition: data.Validate() 已通过
     static GPUMesh CreateGLMesh(const MeshData& data);
 
-    // 释放单个 GPUMesh 的全部 GL 资源（VAO + 所有非 0 VBO + EBO）。
+    // 释放单个 GPUMesh 的全部 GL 资源（VAO + 所有非 0 VBO + EBO + wind 纹理）。
     static void DestroyGLMesh(GPUMesh* mesh /*inout*/);
+
+    // 计算模型局部 AABB 写入 mesh->bounds_min/max（positions 非空）。
+    static void ComputeBounds(GPUMesh* mesh /*inout*/,
+                              const std::vector<Vec3f>& positions);
+
+    // 生成并上传 wind 关节表纹理（RGBA32F，2N×1），写入 mesh->wind_joint_tex/count。
+    // Pre-condition: joints 非空；2N <= 16384（过大 CHECK 失败）。
+    static void UploadWindJointTexture(GPUMesh* mesh /*inout*/,
+                                       const std::vector<MeshData::WindJoint>& joints);
 
     // mesh_id 分配：IdAllocator（freelist/LIFO 复用 + live 集防回绕踩踏）。0 = 无效 mesh_id。
     //   原裸 uint32 next_id_++ 不回填空号、回绕会踩 live —— 换复用分配器;已释放 id 立即回到池。
     IdAllocator id_alloc_;
 
-    // mesh_id → GPUMesh
-    std::unordered_map<uint32_t, GPUMesh> meshes_;
+    // mesh_id → Entry
+    std::unordered_map<uint32_t, Entry> meshes_;
 };
 
 }  // namespace jpov

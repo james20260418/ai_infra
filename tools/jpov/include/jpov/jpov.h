@@ -441,6 +441,28 @@ public:
     // Pre-condition: data.Validate() 通过（数组对齐、flags 与数据一致）
     uint32_t RegisterMesh(const jpov::MeshData& data);
 
+    // RegisterUnfilledMesh: 按 MeshDesc 申请 GPU mesh 资源（VAO + 属性 VBO + EBO），内容清零。
+    //
+    // 不参与去重。之后按 MeshData::UploadSliceCount() 的切片编号调用 FillMeshSlice 逐片填充；
+    // 全部切片至少填过一遍后自动变为可绘制（计算 bounds / 生成 wind 关节表纹理）。
+    // 未完整之前引用该 mesh 的 Draw 调用会被跳过（不报错、不 crash）。
+    // 注意：MeshDesc 只含布局与数量，顶点数据在 FillMeshSlice 时给。
+    //
+    // Pre-condition: Init() 已调用；desc 合法（vertex_count > 0、kPosition 必有、
+    //   flags 组合约束同 MeshData::Validate、2*wind_joint_count <= 16384）。
+    uint32_t RegisterUnfilledMesh(const jpov::MeshDesc& desc);
+
+    // FillMeshSlice: 按 MeshData 的切片编号（md.UploadSliceCount() 决定数量）写入一片。
+    //
+    // 切片 = 顶点带（覆盖所有已启用顶点属性，含合成 aux）或索引带；切法由 mesh.h
+    // 的 MeshUploadSliceCount/MeshUploadSliceAt 唯一决定（与 MeshData 方法同源）。
+    // 允许乱序、重复填同一片（在完整之前）；完整之后不能再填（更新走 UpdateMesh）。
+    // src 的 flags / 各数组长度必须与注册时一致（否则 LOG(FATAL)）。
+    //
+    // Pre-condition: Init() 已调用；mesh_id 是 RegisterUnfilledMesh 返回且尚未完整的 id；
+    //   0 <= slice_index < src.UploadSliceCount()。
+    void FillMeshSlice(uint32_t mesh_id, int slice_index, const jpov::MeshData& src);
+
     // RegisterSkeleton: 将一种骨架（SkeletonType + 一整包 pose）注册为可蒙皮渲染的
     // 骨架资源（SkeletonManager），返回 skeleton_id（非 0）。
     //
@@ -474,7 +496,7 @@ public:
     // UpdateMesh: 更新已有 mesh 的顶点数据。
     //
     // new_data.flags 必须与注册时一致（VBO 布局不能变）。
-    // 实现策略：删除旧 GL 资源 → 按新数据重建。
+    // 实现策略：保留旧的「删除旧 GL 资源 → 按新数据重建」直接上传路径（与分片上传互为对照）。
     //
     // Pre-condition: Init() 已调用
     // Pre-condition: mesh_id 已注册
