@@ -45,7 +45,7 @@ AlphaCoverage alpha_coverage;
 ```
 
 - `cutoff` **必须与材质的 `alpha_cutoff` 一致**（覆盖率反解用）；启用时须 `mipmap=true`（否则 CHECK）。
-- 启用时 `TextureManager::UploadRgba` **不调 `glGenerateMipmap`**，改为 CPU 算链 + 逐级 `glTexImage2D`。
+- 启用时 **不调 `glGenerateMipmap`**，改为 CPU 算链 + 逐级 `glTexImage2D`（`TextureManager::UploadCoverageMipChain`，内部私有路径）。
 - 去重键含覆盖率位（不同 cutoff = 不同 mip 链 = 不同纹理）。
 - **默认关 = 零回归。**
 

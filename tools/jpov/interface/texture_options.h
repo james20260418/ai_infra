@@ -1,6 +1,6 @@
 // JPOV TextureOptions —— 纹理采样选项（公开类型）
 //
-// 出现在 JPOV::RegisterTexture / RegisterTextureFromMemory 的签名里，属于对外
+// 出现在 JPOV::RegisterTexture* / RegisterUnfilledTexture 的签名里，属于对外
 // 交互类型，因此定义在 interface/（此前它藏在 src/texture_manager.h 里，
 // 用户「能调用、却写不出参数类型」）。
 //
@@ -15,6 +15,7 @@ namespace jpov {
 // TextureManager 纹理采样选项（默认全关 = 保持既有行为）。
 //   mipmap: true → 生成 mipmap 链 + MIN_FILTER=GL_LINEAR_MIPMAP_LINEAR
 //                   （三线性），大透视平铺面（如地面）防摩尔纹/闪烁。
+//                   切片 API 下由调用方填完切片后调 GenerateMipMap。
 //   repeat: true → WRAP_S/T=GL_REPEAT，纹理平铺（UV 超 [0,1] 周期重复）；
 //                   false → GL_CLAMP_TO_EDGE（默认，UV>1 拉边缘色）。
 //   alpha_coverage: 覆盖率保持的 alpha mipmap（见下），专治 alpha cutout（MASK）贴图

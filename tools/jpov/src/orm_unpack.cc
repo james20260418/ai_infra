@@ -1,7 +1,7 @@
 // ORM 通道解包实现 — 用 stb_image_write 把单通道写入 PNG 字节流
 //
-// stb_image_write 的实现宏（STB_IMAGE_WRITE_IMPLEMENTATION）
-// 经由 //third_party/stb:stb_image_write 的 copts 注入。
+// stb_image_write 的实现单元在 //third_party/stb:stb_image_write
+//（stb_image_write_impl.c），本文件只需 include 头文件。
 
 #include "tools/jpov/src/orm_unpack.h"
 

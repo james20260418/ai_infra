@@ -6,9 +6,8 @@
 //
 // 用法：bazel run //tools/jpov/test/water:jpov_water_skin_gold_generator
 //
-// ⚠️ 不在这里定义 STB_IMAGE_WRITE_IMPLEMENTATION：本 target 链接了 //tools/jpov/include/jpov
-//   （其依赖链里有 orm_unpack.cc，已带一份实现），再定义会重复符号。stbi_write_png 符号
-//   由 orm_unpack 提供，这里只 include 头。
+// ⚠️ 不在这里定义 STB_IMAGE_WRITE_IMPLEMENTATION：实现由
+//   //third_party/stb:stb_image_write 的 src 提供，这里只 include 头。
 
 #include <string>
 

@@ -32,6 +32,7 @@ struct GLFWwindow;
 #undef far
 #endif
 
+#include "tools/jpov/interface/cpu_texture.h"
 #include "tools/jpov/interface/input_snapshot.h"
 #include "tools/jpov/interface/debug_info.h"
 #include "tools/jpov/interface/frame_time.h"
@@ -376,6 +377,36 @@ public:
     uint32_t RegisterTextureFromMemory(const std::vector<unsigned char>& encoded,
                                        const std::string& key,
                                        const jpov::TextureOptions& opts = {});
+
+    // RegisterUnfilledTexture: 申请一张全 0 的 RGBA8 纹理（不参与去重）。
+    //
+    // 显存已分配、内容清零（未填区域采样得到 0 = 黑色/alpha 0，不会 crash）。
+    // 之后按 CPUTexture 的切片编号调用 FillSubTexture 逐片填充；
+    // opts.mipmap=true 时，全部填完后调用 GenerateMipMap。
+    // 注意：GenerateMipMap 之前 mip 链不完整，GL 规范规定采样返回黑色。
+    // 不支持 opts.alpha_coverage（覆盖率保持链仅由 RegisterTexture / FromMemory 组合路径处理）。
+    //
+    // Pre-condition: Init() 已调用；width > 0；height > 0；
+    //   opts.alpha_coverage.enabled == false。
+    uint32_t RegisterUnfilledTexture(int width, int height,
+                                     const jpov::TextureOptions& opts = {});
+
+    // FillSubTexture: 按 CPUTexture 的切片编号，把一片行带写入纹理 level 0。
+    //
+    // 切片方式（512 KiB 行带）由 CPUTexture 唯一决定：
+    //   for (int i = 0; i < cpu.slice_count(); ++i) FillSubTexture(id, i, cpu);
+    // 允许乱序、重复填同一片（后写覆盖先写）。
+    //
+    // Pre-condition: Init() 已调用；texture_id 是 RegisterUnfilledTexture 返回的 id；
+    //   src 的宽高与注册时一致；0 <= slice_index < src.slice_count()。
+    void FillSubTexture(uint32_t texture_id, int slice_index,
+                        const jpov::CPUTexture& src);
+
+    // GenerateMipMap: 由 level 0 生成完整 mip 链（填完所有切片后再调）。
+    //
+    // Pre-condition: Init() 已调用；texture_id 是该纹理的 id；
+    //   注册时 opts.mipmap == true；opts.alpha_coverage.enabled == false。
+    void GenerateMipMap(uint32_t texture_id);
 
     // ReleaseTexture: 释放纹理。
     //

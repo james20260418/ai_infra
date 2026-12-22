@@ -249,6 +249,7 @@
 #### 4.7 资源注册与释放
 
 - `RegisterTexture` / `RegisterTextureFromMemory` / `ReleaseTexture`
+- `RegisterUnfilledTexture` / `FillSubTexture` / `GenerateMipMap` + `CPUTexture`（切片上传：RGBA8，512 KiB 行带）
 - `RegisterMesh` / `ReleaseMesh`
 - `LoadGltf` / `ReleaseGltf`
 - `RegisterSkeleton` / `ReleaseSkeleton`

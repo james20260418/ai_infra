@@ -8,7 +8,7 @@
 //   - 本头文件的**纯函数**（NormalizeAlphaWholeImage / NormalizeAlphaInUvTriangles /
 //     CollectSelectedTrianglesUv）只碰 MeshData / UV / RGBA 像素，无 GL、无 stb，可纯单测。
 //   - DecodeImageRgba / EncodeRgbaToPng 的**实现**在 .cc（依赖 stb_image / stb_image_write），
-//     本头只声明，避免把 stb 实现宏拖进多个 TU。
+//     本头只声明，不 include stb。
 //
 // UV 约定（与 gltf_loader 一致）：glTF TEXCOORD_0 原点 (0,0) = 图片左上角、V 向下；
 //   texel (x,y) 的中心 = (u,v) = ((x+0.5)/W, (y+0.5)/H)。覆盖判据 = texel 中心落在 UV 三角形内。

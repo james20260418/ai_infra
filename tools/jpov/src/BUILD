@@ -67,7 +67,7 @@ cc_library(
     linkstatic = 1,
 )
 
-# TextureManager — GPU 纹理生命周期管理（PNG 加载/去重/释放）
+# TextureManager — GPU 纹理生命周期管理（内存申请/切片上传/mip/去重/释放）
 cc_library(
     name = "texture_manager",
     srcs = ["texture_manager.cc"],
@@ -77,7 +77,7 @@ cc_library(
         "//tools/jpov/interface:texture_options",
 
         ":coverage_mipmap",
-        "//third_party/stb:stb_image",
+        "//tools/jpov/interface:cpu_texture",
         "//tools/jpov/interface:id_allocator",
         "@glog_static//:glog",
     ] + select({
@@ -248,7 +248,7 @@ cc_library(
         "//third_party/stb:stb_image_write",
         "@glog_static//:glog",
     ],
-    copts = ["-std=c++20", "-DSTB_IMAGE_WRITE_IMPLEMENTATION"],
+    copts = ["-std=c++20"],
     linkstatic = 1,
 )
 

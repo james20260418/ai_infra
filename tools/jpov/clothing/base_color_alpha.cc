@@ -2,9 +2,8 @@
 //
 // 见 base_color_alpha.h 的说明。本文件只实现 DecodeImageRgba / EncodeRgbaToPng：
 //   - 解码用 stb_image（实现由 //third_party/stb:stb_image 的 src 提供，本文件只 include 声明）；
-//   - 编码复用 //tools/jpov/src:orm_unpack 的 RgbaToPng（其 target 定义了
-//     STB_IMAGE_WRITE_IMPLEMENTATION；实现宏不随依赖传播，故**不**在本文件重复定义，
-//     以免与 orm_unpack 同链时符号冲突）。
+//   - 编码复用 //tools/jpov/src:orm_unpack 的 RgbaToPng（实现由
+//     //third_party/stb:stb_image_write 的 src 提供，本文件不重复定义实现宏）。
 
 #include "tools/jpov/clothing/base_color_alpha.h"
 
