@@ -87,8 +87,9 @@ public:
     // UpdateMesh: 更新已有 mesh 的顶点数据。
     //
     // new_data.flags 必须与注册时的 flags 一致（VBO 布局不能变）。
-    // 实现策略：保留旧的「删除旧 GL 资源 → 按新数据重建」直接上传路径
-    // （与切片上传互为对照，排查问题时可用；不参与分片状态机）。
+    // 实验期（约一周）：与 RegisterMesh 一样走切片组合路径（新建完整 GPUMesh 后
+    // 替换旧句柄，mesh_id 不变）——让每帧动态更新的调用方也压测切片链路。
+    // 稳定后计划切回旧的「删除旧 GL 资源 → 直接上传重建」路径（CreateGLMesh 保留）。
     //
     // Pre-condition: mesh_id 已注册
     // Pre-condition: new_data.Validate() 已通过
@@ -122,9 +123,15 @@ private:
     static GPUMesh AllocateGLMeshBuffers(const MeshDesc& desc, const MeshData* data);
 
     // 旧直接上传路径：完整 MeshData → GPUMesh（含 bounds / wind 关节表 / complete=true）。
-    // 供 RegisterMesh 以外的旧路径（UpdateMesh）使用，行为与分片化之前一致。
+    // 行为与分片化之前一致；当前实验期默认不走，保留用于一周后把一次性 UpdateMesh
+    // 切回直传（见 UpdateMesh 注释）。
     // Pre-condition: data.Validate() 已通过
     static GPUMesh CreateGLMesh(const MeshData& data);
+
+    // 填充一个 Entry 的一个切片（FillMeshSlice / 切片版 UpdateMesh 共用）。
+    // 所有切片填完后自动补 bounds / wind 关节表并置 complete=true。
+    // Pre-condition: entry 非空且未完整；src 与 entry->desc 布局一致；index 合法。
+    static void FillEntrySlice(Entry* entry, int slice_index, const MeshData& src);
 
     // 释放单个 GPUMesh 的全部 GL 资源（VAO + 所有非 0 VBO + EBO + wind 纹理）。
     static void DestroyGLMesh(GPUMesh* mesh /*inout*/);

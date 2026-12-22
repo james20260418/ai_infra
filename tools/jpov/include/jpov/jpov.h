@@ -496,7 +496,8 @@ public:
     // UpdateMesh: 更新已有 mesh 的顶点数据。
     //
     // new_data.flags 必须与注册时一致（VBO 布局不能变）。
-    // 实现策略：保留旧的「删除旧 GL 资源 → 按新数据重建」直接上传路径（与分片上传互为对照）。
+    // 实验期（约一周）：与 RegisterMesh 一致，走切片组合路径（新建完整 GPUMesh 后替换，
+    // mesh_id 不变）；稳定后计划切回一次性直接上传路径。
     //
     // Pre-condition: Init() 已调用
     // Pre-condition: mesh_id 已注册

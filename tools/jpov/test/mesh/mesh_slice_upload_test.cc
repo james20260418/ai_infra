@@ -3,7 +3,7 @@
 // 验证新公开 API（JPOV::RegisterUnfilledMesh / FillMeshSlice）：
 //   ① 多切片网格（2 顶点带 + 2 索引带）乱序填充 → 渲染轮廓与原 RegisterMesh 一致；
 //   ② 未完整（未填 / 只填部分切片）时引用它的 draw 被跳过：画面与空场景一致、不 crash；
-//   ③ 完整后可正常绘制；UpdateMesh 旧直接上传路径仍工作。
+//   ③ 完整后可正常绘制；UpdateMesh（实验期也走切片路径）工作且与 RegisterMesh 一致。
 
 #include <gtest/gtest.h>
 
@@ -174,8 +174,8 @@ TEST(MeshSliceUploadTest, SlicedFillIncompleteSkipAndUpdateMesh) {
     RunOnceTo(app, winfo, input, partial_path);
     EXPECT_EQ(CountForeground(LoadPng(partial_path)), 0);
 
-    // 旧的 UpdateMesh 直接上传路径（CreateGLMesh，不经切片）仍可用：
-    // 更新后渲染与基准（切片路径）逐像素一致 ⇒ 两侧上传结果等价。
+    // UpdateMesh（实验期：走切片组合路径，新建完整 GPUMesh 后替换）可用：
+    // 更新后渲染与基准逐像素一致。
     const uint32_t upd_id = app.RegisterMesh(md);
     app.UpdateMesh(upd_id, md);
     app.SetMesh(upd_id);

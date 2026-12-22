@@ -294,26 +294,22 @@ uint32_t MeshManager::RegisterUnfilledMesh(const MeshDesc& desc) {
     return id;
 }
 
-void MeshManager::FillMeshSlice(uint32_t mesh_id, int slice_index, const MeshData& src) {
-    auto it = meshes_.find(mesh_id);
-    CHECK(it != meshes_.end()) << "FillMeshSlice: mesh_id=" << mesh_id << " 未注册";
-    Entry& entry = it->second;
-    CHECK(!entry.mesh.complete)
-        << "FillMeshSlice: mesh_id=" << mesh_id << " 已完整；更新请用 UpdateMesh";
+void MeshManager::FillEntrySlice(Entry* entry, int slice_index, const MeshData& src) {
+    CHECK(entry != nullptr);
+    CHECK(!entry->mesh.complete) << "FillEntrySlice: mesh 已完整";
+    CheckSourceLayout(src, entry->desc);
+    CHECK_GE(slice_index, 0) << "FillSubMesh: slice_index 越界: " << slice_index;
+    CHECK_LT(slice_index, static_cast<int>(entry->slice_filled.size()))
+        << "FillSubMesh: slice_index 越界: " << slice_index;
 
-    CheckSourceLayout(src, entry.desc);
-    CHECK_GE(slice_index, 0) << "FillMeshSlice: slice_index 越界: " << slice_index;
-    CHECK_LT(slice_index, static_cast<int>(entry.slice_filled.size()))
-        << "FillMeshSlice: slice_index 越界: " << slice_index;
-
-    const MeshUploadSlice slice = MeshUploadSliceAt(entry.desc, slice_index);
+    const MeshUploadSlice slice = MeshUploadSliceAt(entry->desc, slice_index);
     if (!slice.is_indices) {
-        UploadVertexSlice(entry.mesh, src, slice.first, slice.count);
+        UploadVertexSlice(entry->mesh, src, slice.first, slice.count);
     } else {
-        CHECK_NE(entry.mesh.ebo, 0u);
+        CHECK_NE(entry->mesh.ebo, 0u);
         // EBO 绑定属于 VAO 状态：写入索引片必须先绑回该 mesh 的 VAO。
-        glBindVertexArray(entry.mesh.vao);
-        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, entry.mesh.ebo);
+        glBindVertexArray(entry->mesh.vao);
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, entry->mesh.ebo);
         glBufferSubData(GL_ELEMENT_ARRAY_BUFFER,
                         static_cast<GLsizeiptr>(static_cast<size_t>(slice.first) * sizeof(uint32_t)),
                         static_cast<GLsizeiptr>(static_cast<size_t>(slice.count) * sizeof(uint32_t)),
@@ -321,21 +317,30 @@ void MeshManager::FillMeshSlice(uint32_t mesh_id, int slice_index, const MeshDat
         glBindVertexArray(0);
     }
 
-    if (entry.slice_filled[slice_index] == 0) {
-        entry.slice_filled[slice_index] = 1;
-        ++entry.filled_count;
+    if (entry->slice_filled[slice_index] == 0) {
+        entry->slice_filled[slice_index] = 1;
+        ++entry->filled_count;
     }
-    if (entry.filled_count == static_cast<int>(entry.slice_filled.size())) {
+    if (entry->filled_count == static_cast<int>(entry->slice_filled.size())) {
         // 所有切片都已填过：补齐派生状态（bounds / wind 关节表），转可绘制。
-        ComputeBounds(&entry.mesh, src.positions);
+        ComputeBounds(&entry->mesh, src.positions);
         if (!src.wind_joints.empty()) {
-            UploadWindJointTexture(&entry.mesh, src.wind_joints);
+            UploadWindJointTexture(&entry->mesh, src.wind_joints);
         }
         GLenum err = glGetError();
         CHECK_EQ(err, GL_NO_ERROR)
             << "MeshManager: GL error after mesh slice completion, code=" << err;
-        entry.mesh.complete = true;
+        entry->mesh.complete = true;
     }
+}
+
+void MeshManager::FillMeshSlice(uint32_t mesh_id, int slice_index, const MeshData& src) {
+    auto it = meshes_.find(mesh_id);
+    CHECK(it != meshes_.end()) << "FillMeshSlice: mesh_id=" << mesh_id << " 未注册";
+    Entry& entry = it->second;
+    CHECK(!entry.mesh.complete)
+        << "FillMeshSlice: mesh_id=" << mesh_id << " 已完整；更新请用 UpdateMesh";
+    FillEntrySlice(&entry, slice_index, src);
 }
 
 void MeshManager::UpdateMesh(uint32_t mesh_id, const MeshData& new_data) {
@@ -353,12 +358,23 @@ void MeshManager::UpdateMesh(uint32_t mesh_id, const MeshData& new_data) {
         << " (registered=" << static_cast<uint32_t>(old_flags)
         << ", new=" << static_cast<uint32_t>(new_data.flags) << ")";
 
-    // 保留旧的 Delete → Create 直接上传路径（与分片上传互为对照；不走切片状态机）。
+    // 实验期（约一周，2026-12-22 起）：UpdateMesh 也走切片组合路径，让每帧动态
+    // 更新场景一起压测切片链路（新建完整 GPUMesh 后替换旧句柄，mesh_id 不变）。
+    // 稳定后切回旧的 Delete → CreateGLMesh 直接上传（CreateGLMesh 已保留）。
+    const MeshDesc desc = MakeMeshDesc(new_data);
+    const int slice_count = MeshUploadSliceCount(desc);
+    Entry rebuilt;
+    rebuilt.mesh = AllocateGLMeshBuffers(desc, nullptr);
+    rebuilt.desc = desc;
+    rebuilt.slice_filled.assign(static_cast<size_t>(slice_count), 0);
+    rebuilt.filled_count = 0;
+    for (int i = 0; i < slice_count; ++i) {
+        FillEntrySlice(&rebuilt, i, new_data);
+    }
+    CHECK(rebuilt.mesh.complete);
+
     DestroyGLMesh(&it->second.mesh);
-    it->second.mesh = CreateGLMesh(new_data);
-    it->second.desc = MakeMeshDesc(new_data);
-    it->second.slice_filled.clear();
-    it->second.filled_count = 0;
+    it->second = std::move(rebuilt);
 }
 
 void MeshManager::ReleaseMesh(uint32_t mesh_id) {
