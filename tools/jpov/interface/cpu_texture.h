@@ -22,27 +22,33 @@
 
 namespace jpov {
 
-// 一个上传切片：纹理中的一块矩形 + 指向该块第一行像素的指针。
-//
-// 字段语义：
-//   x, y       — 切片左上角在纹理中的像素坐标（y 为行号，row 0 = 图片顶行）
-//   width      — 切片宽度（当前恒等于纹理宽度）
-//   height     — 切片行数
-//   rgba       — 指向切片第一行像素（tight rows，stride = width * 4 字节）
-struct TextureSlice {
-    int x = 0;
-    int y = 0;
-    int width = 0;
-    int height = 0;
-    const unsigned char* rgba = nullptr;
-};
-
 class CPUTexture {
 public:
     // JPOV 全局统一的纹理上传最小单元（字节）。切法见文件头说明。
     static constexpr int kUploadSliceBytes = 512 * 1024;
 
+    // 一个上传切片：纹理中的一块矩形 + 指向该块第一行像素的指针。
+    //
+    // 字段语义：
+    //   x, y       — 切片左上角在纹理中的像素坐标（y 为行号，row 0 = 图片顶行）
+    //   width      — 切片宽度（当前恒等于纹理宽度）
+    //   height     — 切片行数
+    //   rgba       — 指向切片第一行像素（tight rows，stride = width * 4 字节）
+    struct Slice {
+        int x = 0;
+        int y = 0;
+        int width = 0;
+        int height = 0;
+        const unsigned char* rgba = nullptr;
+    };
+
     CPUTexture() = default;
+    // 拷贝拥有内存的 CPUTexture 会复制全部像素；拷贝 View 仍是共享借用（不拷贝）。
+    CPUTexture(const CPUTexture&) = default;
+    CPUTexture& operator=(const CPUTexture&) = default;
+    // 被移走的对象恢复为空 CPUTexture（width/height=0），避免「有尺寸但缓冲已空」的悬空状态。
+    CPUTexture(CPUTexture&& other) noexcept;
+    CPUTexture& operator=(CPUTexture&& other) noexcept;
 
     // DecodeFile: 从图片文件（PNG/JPEG…）解码为 RGBA8。
     // 文件不存在 / 解码失败 → crash。
@@ -77,7 +83,7 @@ public:
 
     // slice: 取第 index 个切片。
     // Pre-condition: 0 <= index < slice_count()。
-    TextureSlice slice(int index) const;
+    Slice slice(int index) const;
 
     // SavePng: 把像素编码为 PNG 写入文件。
     // 写失败 → crash。

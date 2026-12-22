@@ -384,9 +384,10 @@ public:
     // 之后按 CPUTexture 的切片编号调用 FillSubTexture 逐片填充；
     // opts.mipmap=true 时，全部填完后调用 GenerateMipMap。
     // 注意：GenerateMipMap 之前 mip 链不完整，GL 规范规定采样返回黑色。
+    // 不支持 opts.alpha_coverage（覆盖率保持链仅由 RegisterTexture / FromMemory 组合路径处理）。
     //
     // Pre-condition: Init() 已调用；width > 0；height > 0；
-    //   alpha_coverage.enabled 时 mipmap 必须为 true 且 cutoff ∈ (0,1)。
+    //   opts.alpha_coverage.enabled == false。
     uint32_t RegisterUnfilledTexture(int width, int height,
                                      const jpov::TextureOptions& opts = {});
 

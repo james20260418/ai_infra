@@ -8,11 +8,13 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cstdint>
 #include <fstream>
 #include <string>
 #include <vector>
 
+#include "third_party/stb/stb_image.h"
 #include "tools/jpov/include/jpov/jpov.h"
 
 namespace {
@@ -21,6 +23,22 @@ std::vector<uint8_t> ReadBytes(const std::string& path) {
     std::ifstream in(path, std::ios::binary);
     return std::vector<uint8_t>((std::istreambuf_iterator<char>(in)),
                                 std::istreambuf_iterator<char>());
+}
+
+// 读 PNG 中心像素的 RGB（校验未填纹理采样为黑）。
+std::array<int, 3> CenterRgb(const std::string& path) {
+    int w = 0;
+    int h = 0;
+    int comps = 0;
+    unsigned char* pixels = stbi_load(path.c_str(), &w, &h, &comps, 4);
+    if (pixels == nullptr) {
+        ADD_FAILURE() << "stbi_load failed: " << path;
+        return {-1, -1, -1};
+    }
+    const size_t o = (static_cast<size_t>(h / 2) * w + w / 2) * 4;
+    const std::array<int, 3> rgb = {pixels[o], pixels[o + 1], pixels[o + 2]};
+    stbi_image_free(pixels);
+    return rgb;
 }
 
 jpov::CPUTexture MakePattern(int w, int h) {
@@ -104,6 +122,7 @@ TEST(TextureSliceUploadTest, SlicedFillMatchesRegisterTexture) {
     const std::vector<uint8_t> unfilled_bytes = ReadBytes(out_unfilled);
     EXPECT_GT(unfilled_bytes.size(), 0u);
     EXPECT_NE(unfilled_bytes, ref_bytes);
+    EXPECT_EQ(CenterRgb(out_unfilled), (std::array<int, 3>{0, 0, 0}));
 
     // mipmap=true + GenerateMipMap：与原 RegisterTexture(path, opts) 一致。
     jpov::TextureOptions mip_opts;
@@ -123,6 +142,13 @@ TEST(TextureSliceUploadTest, SlicedFillMatchesRegisterTexture) {
     app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, out_mip.c_str());
     const std::vector<uint8_t> mip_bytes = ReadBytes(out_mip);
     EXPECT_EQ(mip_bytes, mip_ref_bytes);
+
+    // mipmap=true 但从未 GenerateMipMap（未填）→ 不 crash，采样黑色。
+    const uint32_t unfilled_mip_id = app.RegisterUnfilledTexture(w, h, mip_opts);
+    app.SetTextureId(unfilled_mip_id);
+    const std::string out_unfilled_mip = dir + "texture_slice_unfilled_mip.png";
+    app.RunOnce(JPOV::DefaultZeroFrameTime(), input, winfo, out_unfilled_mip.c_str());
+    EXPECT_EQ(CenterRgb(out_unfilled_mip), (std::array<int, 3>{0, 0, 0}));
 
     app.Finalize();
 }

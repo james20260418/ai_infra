@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <limits>
+#include <utility>
 
 #include "third_party/stb/stb_image.h"
 #include "third_party/stb/stb_image_write.h"
@@ -25,11 +26,40 @@ int RowsPerSlice(int width) {
 void CheckDimensions(int width, int height) {
     JPOV_CHECK_GT(width, 0);
     JPOV_CHECK_GT(height, 0);
+    // 行字节数 stride = width * 4 以 int 传递（GL / stb 的宽度参数）。
+    JPOV_CHECK_LE(static_cast<int64_t>(width) * 4,
+                  static_cast<int64_t>(std::numeric_limits<int>::max()))
+        << "CPUTexture: width too large";
     const int64_t pixels = static_cast<int64_t>(width) * height;
     JPOV_CHECK_LE(pixels, static_cast<int64_t>(std::numeric_limits<size_t>::max() / 4));
 }
 
 }  // namespace
+
+CPUTexture::CPUTexture(CPUTexture&& other) noexcept
+    : owned_(std::move(other.owned_)),
+      view_(other.view_),
+      width_(other.width_),
+      height_(other.height_) {
+    other.owned_.clear();
+    other.view_ = nullptr;
+    other.width_ = 0;
+    other.height_ = 0;
+}
+
+CPUTexture& CPUTexture::operator=(CPUTexture&& other) noexcept {
+    if (this != &other) {
+        owned_ = std::move(other.owned_);
+        view_ = other.view_;
+        width_ = other.width_;
+        height_ = other.height_;
+        other.owned_.clear();
+        other.view_ = nullptr;
+        other.width_ = 0;
+        other.height_ = 0;
+    }
+    return *this;
+}
 
 CPUTexture CPUTexture::DecodeFile(const std::string& path) {
     JPOV_CHECK(!path.empty()) << "CPUTexture::DecodeFile: path is empty";
@@ -105,10 +135,12 @@ unsigned char* CPUTexture::data() {
 int CPUTexture::slice_count() const {
     JPOV_CHECK_GT(width_, 0) << "CPUTexture: empty texture has no slices";
     const int rows = RowsPerSlice(width_);
-    return (height_ + rows - 1) / rows;
+    const int64_t count = (static_cast<int64_t>(height_) + rows - 1) / rows;
+    JPOV_CHECK_LE(count, static_cast<int64_t>(std::numeric_limits<int>::max()));
+    return static_cast<int>(count);
 }
 
-TextureSlice CPUTexture::slice(int index) const {
+CPUTexture::Slice CPUTexture::slice(int index) const {
     JPOV_CHECK_GT(width_, 0) << "CPUTexture: empty texture has no slices";
     JPOV_CHECK_GE(index, 0) << "CPUTexture::slice: index out of range";
     JPOV_CHECK_LT(index, slice_count()) << "CPUTexture::slice: index out of range";
@@ -116,7 +148,7 @@ TextureSlice CPUTexture::slice(int index) const {
     const int rows = RowsPerSlice(width_);
     const int y = index * rows;
     const int slice_height = std::min(rows, height_ - y);
-    TextureSlice out;
+    Slice out;
     out.x = 0;
     out.y = y;
     out.width = width_;

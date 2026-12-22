@@ -959,6 +959,9 @@ uint32_t JPOV::RegisterUnfilledTexture(int width, int height,
     CHECK(initialized_) << "JPOV not initialized. Call Init() first.";
     CHECK_GT(width, 0);
     CHECK_GT(height, 0);
+    CHECK(!opts.alpha_coverage.enabled)
+        << "RegisterUnfilledTexture: alpha_coverage 不支持切片 API"
+           "（用 RegisterTexture / RegisterTextureFromMemory）";
     CHECK(renderer_ != nullptr);
     return renderer_->GetTextureManager().RegisterUnfilledTexture(width, height, opts);
 }

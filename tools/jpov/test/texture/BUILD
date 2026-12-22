@@ -6,6 +6,7 @@ cc_test(
     srcs = ["texture_slice_upload_test.cc"],
     deps = [
         "//tools/jpov/include/jpov:jpov",
+        "//third_party/stb:stb_image",
         "@gtest//:gtest_main",
     ],
     copts = ["-std=c++20"],

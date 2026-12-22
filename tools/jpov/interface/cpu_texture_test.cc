@@ -10,10 +10,10 @@
 
 #include <gtest/gtest.h>
 
-#include <cstdint>
 #include <cstring>
 #include <fstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -47,7 +47,7 @@ TEST(CPUTextureTest, SliceLayoutCoversEveryRowExactlyOnce) {
 
     int y_expected = 0;
     for (int i = 0; i < t.slice_count(); ++i) {
-        const jpov::TextureSlice s = t.slice(i);
+        const jpov::CPUTexture::Slice s = t.slice(i);
         ASSERT_EQ(s.x, 0);
         ASSERT_EQ(s.y, y_expected);
         ASSERT_EQ(s.width, w);
@@ -78,7 +78,7 @@ TEST(CPUTextureTest, SliceCountMatchesFormulaAcrossSizes) {
         EXPECT_EQ(t.slice_count(), c.expected_slices) << c.w << "x" << c.h;
         int covered = 0;
         for (int i = 0; i < t.slice_count(); ++i) {
-            const jpov::TextureSlice s = t.slice(i);
+            const jpov::CPUTexture::Slice s = t.slice(i);
             EXPECT_EQ(s.y, covered) << c.w << "x" << c.h << " slice " << i;
             EXPECT_GT(s.height, 0);
             covered += s.height;
@@ -94,10 +94,29 @@ TEST(CPUTextureTest, SingleRowWiderThanSliceUnit) {
     jpov::CPUTexture t = jpov::CPUTexture::Create(w, h);
     ASSERT_EQ(t.slice_count(), 3);
     for (int i = 0; i < t.slice_count(); ++i) {
-        const jpov::TextureSlice s = t.slice(i);
+        const jpov::CPUTexture::Slice s = t.slice(i);
         EXPECT_EQ(s.y, i);
         EXPECT_EQ(s.height, 1);
     }
+}
+
+TEST(CPUTextureTest, MoveLeavesSourceEmpty) {
+    jpov::CPUTexture a = jpov::CPUTexture::Create(4, 4);
+    a.data()[0] = 42;
+    jpov::CPUTexture b = std::move(a);
+    EXPECT_EQ(a.width(), 0);
+    EXPECT_EQ(a.height(), 0);
+    EXPECT_EQ(b.width(), 4);
+    ASSERT_NE(b.data(), nullptr);
+    EXPECT_EQ(b.data()[0], 42);
+
+    jpov::CPUTexture c;
+    c = std::move(b);
+    EXPECT_EQ(b.width(), 0);
+    EXPECT_EQ(b.height(), 0);
+    EXPECT_EQ(c.width(), 4);
+    ASSERT_NE(c.data(), nullptr);
+    EXPECT_EQ(c.data()[0], 42);
 }
 
 TEST(CPUTextureTest, ViewBorrowsWithoutCopyAndSlicesPointIntoSource) {

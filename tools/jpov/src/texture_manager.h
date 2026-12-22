@@ -86,6 +86,8 @@ public:
     //
     // Pre-condition: GL context 已激活；width > 0；height > 0；
     //   alpha_coverage.enabled 时 mipmap 必须为 true 且 cutoff ∈ (0,1)。
+    //   注意：公开的 JPOV::RegisterUnfilledTexture 拒绝 alpha_coverage；
+    //   alpha_coverage 仅由本管理器的组合路径（RegisterTexture*/FromMemory）使用。
     uint32_t RegisterUnfilledTexture(int width, int height,
                                      const TextureOptions& opts = {});
 

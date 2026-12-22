@@ -59,9 +59,10 @@ namespace jpov {
 
 namespace {
 
-// RegisterUnfilledTexture 清零用的零块上限（字节）。切片划分（512 KiB 行带）
-// 只由 CPUTexture 决定；这里只是写零的 IO 分块大小，不构成第二个切片契约。
-constexpr int kZeroChunkBytes = 64 * 1024;
+// RegisterUnfilledTexture 清零用的零块上限（字节，与上传单元同尺寸）。
+// 切片划分（512 KiB 行带）只由 CPUTexture 决定；这里只是写零的 IO 分块大小，
+// 不构成第二个切片契约。
+constexpr int kZeroChunkBytes = CPUTexture::kUploadSliceBytes;
 
 // alpha_coverage 的前置条件（与旧 UploadRgba 保持完全一致）。
 void ValidateTextureOptions(const TextureOptions& opts) {
@@ -118,6 +119,14 @@ uint32_t TextureManager::RegisterUnfilledTexture(int width, int height,
     // level 0 先分配显存（内容未定义，下面立刻清零）。
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, height, 0, GL_RGBA,
                  GL_UNSIGNED_BYTE, nullptr);
+    {
+        // 立即检查分配是否成功（尺寸超上限 / 显存不足）——否则下面的清零循环
+        // 会拿一个非法/巨大尺寸继续走，问题被推迟成难查的 crash。
+        GLenum alloc_err = glGetError();
+        CHECK_EQ(alloc_err, GL_NO_ERROR)
+            << "TextureManager: glTexImage2D failed in RegisterUnfilledTexture, "
+               "size=" << width << "x" << height << ", code=" << alloc_err;
+    }
 
     // 采样过滤器：mipmap 开 → 三线性（大透视平铺面防摩尔纹/闪烁）；否则单 mip。
     const GLint min_filter = opts.mipmap ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR;
@@ -130,7 +139,7 @@ uint32_t TextureManager::RegisterUnfilledTexture(int width, int height,
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, wrap);
 
     // 清零：glTexImage2D(..., nullptr) 的内容按 GL 规范是未定义的，不能把旧显存
-    // 内容漏给用户。——用一块固定大小的零缓冲按行带覆盖整张纹理（每块 ≤ 64 KiB）。
+    // 内容漏给用户。——用一块固定大小的零缓冲按行带覆盖整张纹理。
     {
         const int row_bytes = width * 4;
         const int rows = std::max(1, kZeroChunkBytes / row_bytes);
@@ -164,11 +173,13 @@ void TextureManager::FillSubTexture(uint32_t id, int slice_index, const CPUTextu
     CHECK_LT(slice_index, src.slice_count())
         << "FillSubTexture: slice_index 越界: " << slice_index;
 
-    const TextureSlice slice = src.slice(slice_index);
+    const CPUTexture::Slice slice = src.slice(slice_index);
     glBindTexture(GL_TEXTURE_2D, entry.gl_tex);
     glTexSubImage2D(GL_TEXTURE_2D, 0, slice.x, slice.y, slice.width, slice.height,
                     GL_RGBA, GL_UNSIGNED_BYTE, slice.rgba);
     glBindTexture(GL_TEXTURE_2D, 0);
+    // 不逐片 glGetError：一次上传要调 N 片，逐片查可能强制同步且拖慢加载；
+    // 纹理/参数级错误在 RegisterUnfilledTexture / GenerateMipMap 侧检查。
 }
 
 void TextureManager::GenerateMipMap(uint32_t id) {
@@ -193,7 +204,7 @@ void TextureManager::GenerateMipMap(uint32_t id) {
 void TextureManager::UploadCoverageMipChain(uint32_t id, const CPUTexture& src) {
     auto it = entries_.find(id);
     CHECK(it != entries_.end()) << "UploadCoverageMipChain: 纹理 id 不存在: " << id;
-    Entry& entry = it->second;
+    const Entry& entry = it->second;
     CHECK(entry.opts.alpha_coverage.enabled);
 
     // 覆盖率保持 mip 链：CPU 手写每级（颜色盒式平均 + alpha 按覆盖率二值化），逐级上传。
