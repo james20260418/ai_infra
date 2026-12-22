@@ -127,7 +127,7 @@
 - 若切 RGBA16F（TODO）：2048×1024 输出 80 MiB（总 ≈86 MiB）；4096×2048 输出
   320 MiB（总 ≈326 MiB）。
 - 形式（与状态布局一致）：`RGB = 预乘内散射 S`，`A = transmittance T`；输出可直接
-  供天球做 `S + T * sky`（若天球约定 A=opacity，则末片把 A 转成 1−T）。
+  供天球做 `S + T * sky`（输出通道固定为 T/transmittance，不用 opacity）。
 - 采样：equirect clamp + linear、无 mip；LUT clamp + linear；noise repeat + linear。
 
 ### 借用（调用方注册，Server 不申请也不释放）
@@ -189,25 +189,23 @@ CloudServer cfg  ──构造──▶ (纯 CPU 校验，无 GL)
   从配置确定性算出；启动阶段单独用 `U_boot = ceil(W_boot / boot_up_steps)`，
   用户只需说「启动打算用多少步」就能控制启动每帧成本；都不是耗时阈值；
 - **稳态 key 固定占用 B 步**（到第 B 步边界发布；工作没做完=配置错了，不是“再等一等”）。
-  这样 `b_out` 的插值 `α` 可以严格用「当前 key 已走步数 / B」，与跳帧无关；
-  若未重建 LUT 的 key 提前做完，剩余预算空转（固定 cadence 的代价，见 §11.2 的替代）。
+  这样 `b_out` 的插值 `α` 可以严格用「当前 key 已走步数 / B」，与跳帧无关。
+  步内工作按 §7.3 的分配公式切给 LUT 层带与 ray slices。
 
 ### 7.2 key 内工作清单（顺序即依赖）
 
 ```
-key.work = [ (dirty? LUT 瓦片序列 : 空) ] + [ equirect 像素带序列 ]
+key.work = [ (dirty? LUT 层带 b_lut 步 : 空) ] + [ ray slices b_march 步 ]
 ```
 
-- 积分切法：**采用 §7.3 的沿射线步续算**（每步全 texel 推进一段，状态接力）；
-  「每步一批像素、texel 内走完 96 步」的像素带切法作为备选（免状态 ping-pong，
-  但需要像素带调度）。
-- **LUT 沿列/单元切**：Tup 按列 cumsum（每列独立）、Tsun 每 cell 独立。
-- **顺序依赖**：若本 key 要产新 LUT，全部 LUT 瓦片必须先于积分带（积分要读对应
+- 积分切法：**§7.3 的沿射线步续算**（每步全 texel 推进一段，状态接力）。
+- **LUT 切法**：整 z 层带或 xy 列带（band 内全量循环），不做 per-cell 队列；Tup 按列
+  cumsum、Tsun 每 cell 独立。
+- **顺序依赖**：若本 key 要产新 LUT，LUT 层带必须全于 ray slices（积分要读对应
   snapshot 的 LUT）；同一 key 内串行提交，GL 顺序保证读后写正确。
 - LUT **不每 key 都重建**：按「sun 量化 / 密度版本」判定 dirty；未 dirty 的 key 只做
-  积分。首版若固定 B 步，就把每步预算按最坏 key 拉大（§7.1）；也可以改成「慢 key」
-  方案（见 §11.2）—— 都是配置选择，不需要拆第二个节奏；对外的「不错位」仍由
-  snapshot 保证。
+  ray slices。dirty key 固定 B 步内按 §7.3 的 `b_lut / b_march` 分配（单步略重，
+  见 §4 的懒更新说明）；对外的「不错位」仍由 snapshot 保证。
 
 ### 7.3 切片：沿射线步续算（状态接力）与子任务接口（已选方案）
 
@@ -335,8 +333,6 @@ U_boot  = ceil(W_boot  / boot_up_steps)
 - 之后：写 `K_{i+1}` 期间，ready = `{K_{i-1}, K_i}`，`b_out = lerp(K_{i-1}, K_i, α)`；
   `α` 用**步数进度**（当前 key 已走步数 / B，clamp [0,1]）计算，不用墙钟。新 key
   完成时 ready 集合滚动；`K_{i+1}` 写完后下一个 key 再把 `b_out` 推向它。
-- ring 3 槽保证：正在写的槽永不被采样；`Output()` 返回的 `b_out` 是独立纹理，采样
-  安全（仅 Finalize 后失效）。
 - ring 4 槽（2 ready + 2 ping-pong state）：最后一片所在槽转正为 ready，最老的 ready
   槽与另一 state 槽组成下一 key 的 ping-pong 对；正在写的槽永不被采样。
 - `Invalidate()`：复位到 Init 刚完成的初始状态（所有 ready/state/LUT/上传进度全清），
