@@ -2824,8 +2824,9 @@ struct RenderCommandList {
     std::optional<DirectionalLight> sun;
 
     // 阴影 PCF 采样核（每帧可切；不改变 shadow map 几何/FBO）。无 sun 时不生效。
-    // 默认 = 黄金角螺旋 N=12 / R=2 纹素（见 ShadowPcfConfig）。切到
-    // ShadowPcfConfig::Mode::kGrid 即退回原固定 3×3 PCF，用于 A/B 对比。
+    // 默认 = 黄金角螺旋 N=12 / R=2 纹素（见 ShadowPcfConfig；每个 tap 内部做 2×2
+    // compare-then-filter 双线性）。切到 ShadowPcfConfig::Mode::kGrid 即退回原固定
+    // 3×3 网格 PCF，用于 A/B 对比。
     ShadowPcfConfig shadow_pcf;
 
     // 调试/调参：CSM 逐 tap 深度比较容差（src/depth_error.h 的 eps）的增益倍数。

@@ -294,21 +294,50 @@ vec2 receiverDepthSlope(mat4 depth_vp, vec3 N, float texel_w) {
     return -texel_w * vec2(dot(N, bx), dot(N, by)) / nz;
 }
 
-// 单 tap：NEAREST 取最近纹素（texelFetch，不做双线性深度插值），把 cur 外推到该纹素中心。
+// 单 tap：2×2 compare-then-filter（对**比较结果**做双线性，而不是对深度插值）。
+// 取 tap 中心周围 2×2 个 texel 的存储深度，各自用自己的纹素中心把接收面深度 cur
+// 外推（receiver-plane）后做二值比较，再按连续坐标的小数权重双线性加权。
+// 为什么不能直接对深度做 GL_LINEAR：深度跨遮挡边界不连续 + 无遮挡哨兵会被插进来
+// （旧版 §1.1 的亮缝 / 漏光）。对 visibility 双线性 = 硬件 shadow sampler 的语义：
+// 把 1 个阴影纹素尺度的大台阶在屏幕上变成跨 1 纹素宽的平滑过渡。
 float pcfTapShadow(sampler2D shadow_map, vec2 uv, float cur, vec2 slope,
                    float texel_step, float texel_w, vec2 offset_texels) {
-    vec2 pos = uv / texel_step;                    // 片元在 shadow map 上的连续纹素坐标
-    ivec2 idx = ivec2(floor(pos + offset_texels)); // 命中纹素（GL_NEAREST 口径）
+    vec2 pos = uv / texel_step;                     // 片元在 shadow map 上的连续纹素坐标
     int size = int(1.0 / texel_step + 0.5);
-    idx = clamp(idx, ivec2(0), ivec2(size - 1));
-    float stored = texelFetch(shadow_map, idx, 0).r;
-    vec2 d = vec2(idx) + 0.5 - pos;                // 命中纹素中心相对 uv 的纹素偏移
-    float cur_tap = cur + dot(d, slope);
-    float eps = JpovShadowDepthCompareEps(cur_tap, texel_w) * uShadowDepthTolGain;
-    return (cur_tap <= stored + eps) ? 1.0 : 0.0;
+    vec2 p = pos + offset_texels;                   // 本 tap 的连续纹素坐标
+    vec2 u = p - 0.5;                               // texel 中心位于整数+0.5
+    ivec2 i0 = ivec2(floor(u));
+    vec2 f = u - vec2(i0);                          // 小数权重 ∈ [0,1)
+    // 四角权重：(1-fx)(1-fy), fx(1-fy), (1-fx)fy, fx fy（和为 1）。
+    vec4 w = vec4((1.0 - f.x) * (1.0 - f.y),
+                  f.x * (1.0 - f.y),
+                  (1.0 - f.x) * f.y,
+                  f.x * f.y);
+    // 四角：i0、i0+(1,0)、i0+(0,1)、i0+(1,1)
+    ivec2 c00 = clamp(i0, ivec2(0), ivec2(size - 1));
+    ivec2 c10 = clamp(i0 + ivec2(1, 0), ivec2(0), ivec2(size - 1));
+    ivec2 c01 = clamp(i0 + ivec2(0, 1), ivec2(0), ivec2(size - 1));
+    ivec2 c11 = clamp(i0 + ivec2(1, 1), ivec2(0), ivec2(size - 1));
+    vec2 d00 = vec2(c00) + 0.5 - pos;
+    vec2 d10 = vec2(c10) + 0.5 - pos;
+    vec2 d01 = vec2(c01) + 0.5 - pos;
+    vec2 d11 = vec2(c11) + 0.5 - pos;
+    float cur00 = cur + dot(d00, slope);
+    float cur10 = cur + dot(d10, slope);
+    float cur01 = cur + dot(d01, slope);
+    float cur11 = cur + dot(d11, slope);
+    float eps00 = JpovShadowDepthCompareEps(cur00, texel_w) * uShadowDepthTolGain;
+    float eps10 = JpovShadowDepthCompareEps(cur10, texel_w) * uShadowDepthTolGain;
+    float eps01 = JpovShadowDepthCompareEps(cur01, texel_w) * uShadowDepthTolGain;
+    float eps11 = JpovShadowDepthCompareEps(cur11, texel_w) * uShadowDepthTolGain;
+    float s00 = (cur00 <= texelFetch(shadow_map, c00, 0).r + eps00) ? 1.0 : 0.0;
+    float s10 = (cur10 <= texelFetch(shadow_map, c10, 0).r + eps10) ? 1.0 : 0.0;
+    float s01 = (cur01 <= texelFetch(shadow_map, c01, 0).r + eps01) ? 1.0 : 0.0;
+    float s11 = (cur11 <= texelFetch(shadow_map, c11, 0).r + eps11) ? 1.0 : 0.0;
+    return w.x * s00 + w.y * s10 + w.z * s01 + w.w * s11;
 }
 
-// PCF 阴影采样：uv 邻域逐 tap 二值比较取均值（NEAREST + texelFetch）。
+// PCF 阴影采样：每个 tap 做 2×2 compare-then-filter（对 visibility 双线性）再取均值。
 //   uPcfMode==0：固定规则网格 (2R+1)² 点（经典 3×3）。
 //   uPcfMode==1：黄金角螺旋 N 点（采点偏移见 CPU 预算表 uPcfOffsets）。
 float pcfShadow(sampler2D shadow_map, vec2 uv, float cur, vec2 slope, float texel_step,
