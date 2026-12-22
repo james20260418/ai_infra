@@ -291,6 +291,22 @@ cc_library(
     linkstatic = 1,
 )
 
+# CloudServer — C2 体积云切片计算服务（当前仅头文件与框架；实现见
+# tools/jpov/docs/jpov_cloud_server_design.md）
+cc_library(
+    name = "cloud_server",
+    srcs = ["skydome/cloud_server.cc"],
+    hdrs = ["skydome/cloud_server.h"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":texture_manager",
+        "//tools/jpov/interface:geom",
+        "@glog_static//:glog",
+    ],
+    copts = ["-std=c++20"],
+    linkstatic = 1,
+)
+
 # GltfSaver — CPU 资产（MeshData + 材质 + 可选骨架）→ 自洽 .glb（GL-free）
 cc_library(
     name = "gltf_saver",

@@ -1,0 +1,257 @@
+# JPOV CloudServer 设计（C2 体积云切片服务）
+
+> 2026-12-22。对应头文件/框架：`src/skydome/cloud_server.h`、`src/skydome/cloud_server.cc`。
+> 状态：**接口草案 + 框架**（本 PR 不含 GL/shader 实现，编号 M1 起在后续 PR 落）。
+> C1/C2 预实验结论与参数见 2026-12-21 的云方案预实验记录。
+
+## 1. 定位
+
+- **C1**：实时 v8-like 体积云海（2D weather + 高度剖面 + 3D noise 现算密度；
+  Tup/Tsun 3D 体纹理；视锥 96 步积分输出 equirect）。效果已被接受。
+- **C2**：效果同 C1，开销 ≤ 一个 SSR。形态不是「更快的算法」，而是**把一次完整
+  云更新切进固定步数额度的增量任务** —— 即 **CloudServer**。
+- 与现有 puff `CloudRenderer`（CloudCommand / WBO 透明层）**没有关系**，后者保留不动。
+- 该范式只适合**视图无关**量；云照明/云海 equirect 满足，实时 AO/SSR 之类视图相关量
+  不适用（需要重投影另说）。
+
+## 2. 计算管线（C1 回顾）与成本账
+
+```
+输入（构造期锁定）:  2D weather RG8 (R=cover, G=type)
+                    高度剖面（解析）、3D 噪声 R8（128^3）
+每步输入（高频）:    太阳方向/颜色、天光（顶/地平）、地色、观测点（地理坐标）、时间
+                         │
+   ┌─────────────────────┴──────────────────────┐
+   │ Stage L（LUT 烘焙）                         │
+   │   3D RG8 256x256x32：                       │
+   │     R = Tup  （垂直累积透过率，与太阳无关）    │
+   │     G = Tsun （沿太阳方向 16 tap x 400 m）    │
+   └─────────────────────┬──────────────────────┘
+                         │ 被 Stage M 采样（每 sample 一次 RG8 查表）
+   ┌─────────────────────┴──────────────────────┐
+   │ Stage M（equirect 积分）                    │
+   │   每 texel 沿视线 96 步：密度 + LUT + HG/    │
+   │   ambient/bounce/haze → RGB 散射 + A 遮蔽     │
+   └────────────────────────────────────────────┘
+                         │
+              equirect RGBA16F（对外 Output）
+```
+
+量级（C1 预实验口径）：
+
+| 项 | 量级 |
+|---|---|
+| LUT 单元数 | 256×256×32 = 2.1M |
+| Tsun 密度采样 | 2.1M × 16 tap ≈ **34M** |
+| Tup | 按列 cumsum，量级可忽略（同一份密度） |
+| 720p 半分辨率 × 96 步 | ≈ **9–11M** 采样/次 |
+| 2048×1024 全分辨率 × 96 步 | ≈ **201M** 采样/次 |
+
+⇒ 低分辨率档下**重建一次 LUT 比积分一整张 equirect 还贵约 3.7 倍**；4K/高分辨率档
+LUT 相对占比小（≈ 个位数%）。这决定了切片不能「LUT 摊到每步固定几分之一」。
+
+## 3. 调用范式：step 域契约（不是墙钟）
+
+宿主在 `OneIteration` 里每帧调一次 `Step(input)`（也可 0 次 / 多次）：
+
+- 每次 `Step` 推进固定工作量预算（整数 work unit，每步预算 = `ceil(W_worst / B)`）；
+- 稳态下一个 **key** 固定占 `B` 步（`B = steps_per_key`，默认 10）完成一次 equirect 更新；
+  边界由 Server 决定，**用户不知道也不关心某一步是不是边界**；边界处对最近一次
+  `input` 做快照；
+- 全部进度以 Step 次数计。Server 不读墙钟、不假设 60Hz、不假设「一帧 = 60 步」；
+- 输出 `Output() -> std::optional<uint32_t>`，`nullopt` 表示暂时没有可用输出
+  （构造中 / 已 Invalidate）。没有哨兵 id，调用方必须显式处理空。
+
+**step 域保证**（B = `steps_per_key`）：
+
+- **延迟**：输出使用 `[t-B, t-2B]` 内某个 key 快照的插值，延迟 ∈ [B, 2B] 步，
+  上限 **2B = 20 步**；
+- **settle**：若输入在最近 **3B 步**内恒为 `x*`，输出必等于 `f(x*)`
+  （最坏：错过边界等 ≤B + 写 key B + 插值过渡 B）；
+- **跳帧退化**（与设计一致）：墙钟延迟 = `(B..2B) / 实际 Step 频率`，与跳帧比例线性
+  相关；B 步跨过的游戏时间变长 ⇒ 线性插值误差 ≈ `(1/8)|x''|Δ²` 随比例平方增大；
+  所有共用该输出的 pass 共享低刷新频率感；
+- **输入跳变**（拨时间 / 传送 / 换天气）：宿主调用 `Invalidate()`，`Output()` 立即
+  回 `nullopt`，旧 ready 全丢，等新 key；不靠时间阈值猜。
+
+## 4. 对应性：LUT 与积分不错位（结构保证）
+
+- **LUT 是 Server 私有资源，从不对外发布**；对外只发布 equirect 结果。没有「全局最新
+  LUT」这种可被误读的状态。
+- 每个 key 持有一份不可变 `KeySnapshot`（量化太阳/密度版本/内部 LUT 句柄），
+  积分 kernel 的参数只来自该 snapshot。同一 key 内 LUT 与积分同源。
+- 跨 snapshot 时只呈现为「旧」（被允许的滞后），不会呈现为「错」。
+- 复用 LUT（省重烘）时：对太阳/密度做量化后共享同一 LUT 句柄（引用计数，最后一个 key
+  用完再重用/释放）；切换快照时在两个已发布 output 之间 lerp，两边仍各自内部一致。
+- **Tup/Tsun 可分开脏**：Tup 只随密度/roll 变，Tsun 随太阳/密度变。RG8 可只重烘 G 通道
+  （省约一半常见开销），密度变才 R/G 一起。是否首版就做按通道脏，留待实现拍板。
+
+## 5. 资源清单：向 TextureManager 申请几张？（答案：6 张 + 1 张借用）
+
+### 自有（Init 申请、Finalize 归还）
+
+| # | 资源 | 格式 | 尺寸（默认） | 显存 | 说明 |
+|---|---|---|---|---|---|
+| 1 | `noise_tex` | R8 3D | 128×128×128 | 2 MiB | 周期 3D 噪声 |
+| 2 | `lut_tex` | RG8 3D | 256×256×32 | 4 MiB | R=Tup, G=Tsun |
+| 3 | `b0` | RGBA16F 2D | equirect | 16 MiB (@2048×1024) | ring：ready |
+| 4 | `b1` | RGBA16F 2D | equirect | 16 MiB | ring：ready |
+| 5 | `b2` | RGBA16F 2D | equirect | 16 MiB | ring：writing（分部写入） |
+| 6 | `b_out` | RGBA16F 2D | equirect | 16 MiB | 对外唯一 Output（两 ready 的插值结果） |
+
+- 默认 2048×1024：输出 4×16 = **64 MiB**，总计 **≈ 70 MiB**。
+- 4096×2048：输出 4×64 = **256 MiB**，总计 **≈ 262 MiB**。
+- 形式：equirect RGB = 内散射辐亮度（add / premultiplied），A = 不透明度（over）。
+- 采样：equirect clamp + linear、无 mip；LUT clamp + linear；noise repeat + linear。
+
+### 借用（调用方注册，Server 不申请也不释放）
+
+| 资源 | 格式 | 说明 |
+|---|---|---|
+| `weather_tex_id`（Config 传入） | RG8 2D | R=cover, G=type；用户 JPG/PNG 打包或生成后经 TM 注册 |
+
+### 为什么是 4 张输出
+
+- 3 张 ring = 2 个 ready（供 `b_out` 插值）+ 1 个 writing（分部写入，绝不暴露半成品）；
+- `b_out` 独立 = 对外 output 始终是一张**确定、完整**的纹理；天球 pass 一次采样即可，
+  不需要知道 ring/插值的内部复杂度。**注意**：这不是零成本 —— 每步要一次全屏
+  blend（读 2 写 1）。若后续证明这个带宽不划算，可改「输出两个 ready 句柄，由天球
+  采样时插值」（设计 §11 待拍板）。
+
+## 6. 生命周期与 Init 语义
+
+```
+CloudServer cfg  ──构造──▶ (纯 CPU 校验，无 GL)
+       │  Init(TextureManager&)   ← 只调一次：申请 6 张空纹理；不传数据、不烘焙、不画
+       ▼
+   Constructing ──(Step)──▶ 噪声上传切片 → 初始 LUT 烘焙切片 → 首个 key
+       │
+       ▼
+   Ready ──(Step)──▶ 稳态 key 循环（LUT 脏则先 LUT 后积分）+ b_out 插值更新
+       │  Invalidate()   → 丢 ready / 写缓冲；Output()=nullopt；重新烘 key
+       │  Finalize()     → tm.Release(6 张自有纹理)，复位；幂等
+       ▼
+   Uninitialized（TM 必须先存活）
+```
+
+**为什么不「多帧调用 Init 进行自我构造」**：
+
+1. Init 是**资源申请边界**，语义必须单一（"已经建好并绑定 TM"）。把进度混进 Init 会让
+   「Init 返回」有两种含义（已申请 vs 已就绪），也破坏 Init/Finalize 的对称生命周期；
+2. 切片属于 `Step`：把构造期做成状态机首段（上传噪声 3D 切片、初始 LUT 烘焙切片），
+   与稳态共用同一套步预算，不另开第二套进度接口；
+3. 一次性分配 6 张空存储是常数次 GL 对象操作（`glTexStorage` 不传数据），不是逐像素
+   工作量；切片收益小、反而让「显存什么时候变」不可预期。**Init 之后显存不再变化**：
+   后续 Step 只是往既有存储里写 / 在既有纹理上画，不分配、不释放、无 GPU→CPU 回读。
+4. `Finalize()` 把 6 张自有纹理 `tm.Release`（TM 的 `owned=true` 路径负责 `glDeleteTextures`）；
+   **借用的 weather 纹理不释放**。析构函数自动调 `Finalize()`；TM 必须比 Server 活得久。
+
+> 约定：头文件里已把 `Init` 写成「一次性 + 空存储申请」，`Step` 承担全部进度。
+> 若之后发现大纹理在某个驱动上分配确实卡顿，再考虑把 6 张分配也摊到构造期步里，
+> 但那是实现细节，不改接口语义。
+
+## 7. 切片：LUT 与 96 步积分怎么切成 10 步
+
+### 7.1 工作单位
+
+- 统一 `work unit = 1 次等效 3D 密度采样`（整数、确定性；不用实测耗时定阈值）。
+- 每步预算 **U = ceil(W_worst / B)**（W_worst = W_lut + W_march），由 Server 从配置
+  确定性算出，不是用户旋钮、也不是耗时阈值；
+- **稳态 key 固定占用 B 步**（到第 B 步边界发布；工作没做完=配置错了，不是“再等一等”）。
+  这样 `b_out` 的插值 `α` 可以严格用「当前 key 已走步数 / B」，与跳帧无关；
+  若未重建 LUT 的 key 提前做完，剩余预算空转（固定 cadence 的代价，见 §11.2 的替代）。
+
+### 7.2 key 内工作清单（顺序即依赖）
+
+```
+key.work = [ (dirty? LUT 瓦片序列 : 空) ] + [ equirect 像素带序列 ]
+```
+
+- **积分沿像素切，不沿射线步切**：每带内部对每个 texel 连续走完 96 步（无中间累积
+  缓冲、无 read-modify-write）；沿射线切需要每像素部分累积状态，带宽与状态都翻倍。
+- **LUT 沿列/单元切**：Tup 按列 cumsum（每列独立）、Tsun 每 cell 独立。
+- **顺序依赖**：若本 key 要产新 LUT，全部 LUT 瓦片必须先于积分带（积分要读对应
+  snapshot 的 LUT）；同一 key 内串行提交，GL 顺序保证读后写正确。
+- LUT **不每 key 都重建**：按「sun 量化 / 密度版本」判定 dirty；未 dirty 的 key 只做
+  积分。首版若固定 B 步，就把每步预算按最坏 key 拉大（§7.1）；也可以改成「慢 key」
+  方案（见 §11.2）—— 都是配置选择，不需要拆第二个节奏；对外的「不错位」仍由
+  snapshot 保证。
+
+### 7.3 示例（B = 10）
+
+固定 B=10（key 恰 10 步）时，`U` 要按最坏 key 算：
+
+| 档位 | W_march | W_lut | U（key 恰 10 步） | 备注 |
+|---|---|---|---|---|
+| 720p 半分辨率 | ~9–11M | 34M | ≥ ~4.4M/步 | LUT 主导；建议量化 / 分量脏 |
+| 2048×1024 全分辨率 | ~201M | 34M | ≥ ~23.5M/步 | LUT 只占 ~15% |
+
+未 dirty 的 key 只用掉 `B×U` 的一小部分，这是固定 cadence 的代价；替代方案
+（dirty key 变长，延迟上界随 `W_key` 走）见 §11.2。
+
+## 8. 输出与 ring 状态机（草案）
+
+- 首 key 未完成：`Output() == nullopt`。
+- 首个 key 完成：`b_out = K0`，`Output()` 返回 `b_out` 的纹理 id（**草案选 1 key 就出图**；
+  之前讨论过「2 key 才出图」的 warm-up，若有需要再改，见 §11）。
+- 之后：写 `K_{i+1}` 期间，ready = `{K_{i-1}, K_i}`，`b_out = lerp(K_{i-1}, K_i, α)`；
+  `α` 用**步数进度**（当前 key 已走步数 / B，clamp [0,1]）计算，不用墙钟。新 key
+  完成时 ready 集合滚动；`K_{i+1}` 写完后下一个 key 再把 `b_out` 推向它。
+- ring 3 槽保证：正在写的槽永不被采样；`Output()` 返回的 `b_out` 是独立纹理，采样
+  安全（仅 Finalize 后失效）。
+- `Invalidate()`：清空 ready 与 writing，`Output()` 回 `nullopt`；仍需经过构造/首个
+  新 key 才恢复输出。
+
+## 9. TextureManager 需要补的原语（下一 PR）
+
+现状 TextureManager 只有「2D RGBA8 上传 + Register 外部 GL 纹理」，C2 需要：
+
+1. **自有 2D 渲染目标**：`CreateRenderTarget2D(w, h, 格式)`（RGBA16F），返回 id，TM
+   `owned=true`、`Release` 时 `glDeleteTextures`；采样参数固定 clamp/linear/无 mip；
+2. **自有 3D 纹理**：`CreateTexture3D(w, h, d, 格式)`（R8 / RG8），空存储返回 id；
+3. **3D 切片上传**：`UploadTexture3DRegion(id, z, 数据)`（用于噪声，以及需要 CPU 初值的
+   部分；LUT 若在 GPU 上烘则不需要 CPU 上传）；
+4. `Entry` 需要记 `format` / `depth` / 维度（现在只有 width/height）。
+5. 渲染到 TM 纹理：CloudServer 用 `tm.GetGLTexture(id)` 取 GL 名挂 FBO；不新增 TM 渲染 API。
+
+## 10. 本 PR 范围
+
+- ✅ 新增 `src/skydome/cloud_server.h`（完整接口 + 契约注释）、`cloud_server.cc`
+  （构造校验 / Init / Finalize 幂等骨架）、BUILD target。
+- ✅ 新增本设计文档。
+- ❌ 不实现 shader、FBO、纹理上传、LUT 烘焙、96 步积分；不接线 renderer/天球；
+  不修改现有 CloudRenderer/CloudCommand。
+- 后续阶段（M1 起）：补 TextureManager 原语 → 构造期上传/烘焙 → 稳态 key（每步带积分）
+  → b_out 插值 → 接入天球采样。
+
+## 11. 待拍板（本草案的开放项）
+
+1. **`b_out` 是否值得**：保留 = 天球一次采样、但每步一次全屏 blend（读 2 写 1）；
+   省掉 = 3 张输出、天球 shader 里做两纹理 lerp。
+2. **dirty key 策略**：LUT 脏时让 key 变长（延迟上跳、省预算），还是固定 B 步、
+   每步预算按最坏 key 拉大（更稳的延迟、steady 时浪费预算）。当前草案取后者。
+3. **LUT 量化阈值**（sun 角步长 / 密度版本）与是否首版就做按通道脏（Tup vs Tsun）。
+4. **首 key 出图 vs 2 key warm-up**。
+5. **天气输入形态**：RG8 打包一张（当前草案）还是 cover/type 两张。
+6. C2 的实际默认档位（equirect 尺寸 / 半分辨率 / 步数 / 预算），对应「≤ 一个 SSR」
+   的验收口径。
+
+## 12. 接口速览（与头文件一致）
+
+```cpp
+CloudServer server(cfg);          // 纯 CPU 校验，不碰 GL
+server.Init(texture_manager);     // 一次：向 TM 申请 6 张空纹理（+ 借用 weather id）
+
+// 每帧 OneIteration 内：
+server.Step(input);               // 1 个 step；0/1/N 次均合法
+std::optional<uint32_t> out = server.Output();
+if (out) {
+    // 把 *out 交给天球 pass 采样（RGBA16F equirect）
+}
+
+// 参数跳变：
+server.Invalidate();              // Output() 立即回到 nullopt，等新 key
+
+// 销毁（析构也会调）：
+server.Finalize();                // tm.Release 6 张自有纹理；TM 必须仍存活
+```
