@@ -61,6 +61,11 @@ LUT 相对占比小（≈ 个位数%）。这决定了切片不能「LUT 摊到�
 - 全部进度以 Step 次数计。Server 不读墙钟、不假设 60Hz、不假设「一帧 = 60 步」；
 - 输出 `Output() -> std::optional<uint32_t>`，`nullopt` 表示暂时没有可用输出
   （构造中 / 已 Invalidate）。没有哨兵 id，调用方必须显式处理空。
+- **启动进度条**：`BuildProgress() -> {completed_units, total_units}`（确定性整数，
+  `1 unit = 1 次等效 3D 密度采样`）。分母 = 噪声上传 + 初始 LUT 烘培 + 首个 key 的
+  确定总工作量；`completed_units == total_units` 与 `Output()` 变非空在同一步发生。
+  进度只随 Step 推进（每步固定预算），不读墙钟：跳帧只变慢，不倒退。未 Init / 已
+  Finalize 返回 `{0,0}`；`Invalidate()` 后从 0 重新计到下一次可用输出。
 
 **step 域保证**（B = `steps_per_key`）：
 
@@ -247,6 +252,10 @@ server.Step(input);               // 1 个 step；0/1/N 次均合法
 std::optional<uint32_t> out = server.Output();
 if (out) {
     // 把 *out 交给天球 pass 采样（RGBA16F equirect）
+} else {
+    // 加载/启动画面可用进度条：
+    CloudServer::Progress p = server.BuildProgress();
+    // 进度 = 100 * p.completed_units / p.total_units（total_units > 0 时分母有效）
 }
 
 // 参数跳变：

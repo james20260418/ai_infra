@@ -123,6 +123,19 @@ public:
     // 输出可能略旧（延迟 [B, 2B] 步），但永远内部一致（LUT 与积分同一 snapshot）。
     std::optional<uint32_t> Output() const;
 
+    // BuildProgress：当前「从无可用输出到首个可用输出」的构建进度（确定性 work unit）。
+    // 用于启动画面 / 加载条：分母 = 噪声上传 + 初始 LUT 烘培 + 首个 key 的总工作量
+    // （与 Step 预算同一套整数 unit，1 unit = 1 次等效 3D 密度采样）。
+    //   - total_units > 0；completed_units ∈ [0, total_units]；
+    //   - completed_units == total_units ⇔ Output() 非空（同一步到达）；
+    //   - 未 Init / 已 Finalize → {0, 0}；Invalidate() 后从 0 重新计到下一次可用输出；
+    //   - 进度只随 Step 推进（每步固定预算），跳帧只会变慢，不会倒退或依赖墙钟。
+    struct Progress {
+        uint64_t completed_units = 0;
+        uint64_t total_units = 0;
+    };
+    Progress BuildProgress() const;
+
     // Invalidate：显式丢弃所有 ready 输出（参数跳变：拨时间 / 传送 / 换天气）。
     // 之后 Output() 回到 nullopt，直到新 key 完成；进行中的写缓冲一并作废。
     // Pre-condition: Init() 已调用。

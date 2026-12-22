@@ -72,6 +72,15 @@ std::optional<uint32_t> CloudServer::Output() const {
     return std::nullopt;
 }
 
+CloudServer::Progress CloudServer::BuildProgress() const {
+    if (!initialized_) {
+        return Progress{};
+    }
+    // M1：按 work unit 统计构建期（噪声上传 + 初始 LUT 烘培 + 首个 key）的
+    // completed_units / total_units；第一个 key 发布时 completed_units == total_units。
+    return Progress{};
+}
+
 void CloudServer::Invalidate() {
     CHECK(initialized_) << "CloudServer::Invalidate: 需先 Init()";
     // M1：丢弃全部 ready key / 进行中的写缓冲，Output() 回到 nullopt。
