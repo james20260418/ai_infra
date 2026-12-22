@@ -29,6 +29,10 @@
 //   另借用调用方的 2D 天气图（RG8: R=cover, G=type）纹理 id，不释放。
 //
 // Pre-condition（除特别标注外）：Init() 已调用且未 Finalize()；GL context 已激活。
+//
+// 线程 / GL 安全：Init/Step/Invalidate/Finalize 必须在**同一个 GL context 的渲染线程**
+// 调用（不跨线程、不跨 context）；Step 只提交命令，不读回、不 glFinish/sync；
+// context 必须比 CloudServer 活得久（析构/Finalize 时 GL 仍有效）。
 
 #ifndef JPOV_SRC_SKYDOME_CLOUD_SERVER_H_
 #define JPOV_SRC_SKYDOME_CLOUD_SERVER_H_
@@ -108,6 +112,11 @@ struct CloudInput {
     Vec3f ground_color;     // 地色 / 地面反弹色（线性 HDR RGB）
     Vec3f observer_pos;     // 观测点世界坐标（米，y 向上；云层按 xz 周期平铺）
     double time_s = 0.0;    // 云自身演化时间（秒；宿主授时，不是墙钟）
+
+    // 着色常数也走 input（放这里 = 每步可调，代价可忽略，自由度更大；C1 scene 参数）：
+    float amb_gain = 1.0f;        // 天光强度倍率（C1: amb_gain）
+    float bounce_gain = 1.0f;     // 地面反弹倍率（C1: bounce_gain）
+    float haze_scale_m = 0.0f;    // 距离雾尺度（米）；必须 > 0（0 = 未设置 → Step CHECK 失败）
 };
 
 class CloudServer {
@@ -140,9 +149,11 @@ public:
     void Step(const CloudInput& input);
 
     // Output：当前可用输出 equirect 纹理 id（默认 RGBA32F；可被天球 pass 采样）。
+    //   通道：RGB = 预乘内散射 S，A = transmittance T；天球用 `S + T * sky`。
     //   nullopt = 暂无可用输出（初始构造中 / 已 Invalidate / 未 Init / 已 Finalize）。
     // 一旦返回非空，在 Invalidate()/Finalize() 前保持非空；返回的 id 在此期间有效。
-    // 输出可能略旧（延迟 [B, 2B] 步），但永远内部一致（LUT 与积分同一 snapshot）。
+    // 输出可能略旧（延迟 [B, 2B] 步），但永远内部一致（LUT 与积分同一 snapshot）；
+    // b_out 的跨 key 插值对 S、T 分别做线性 lerp（不是物理插值，先按此试）。
     std::optional<uint32_t> Output() const;
 
     // BuildProgress：当前「从无可用输出到首个可用输出」的构建进度（确定性 work unit）。
@@ -158,8 +169,10 @@ public:
     };
     Progress BuildProgress() const;
 
-    // Invalidate：显式丢弃所有 ready 输出（参数跳变：拨时间 / 传送 / 换天气）。
-    // 之后 Output() 回到 nullopt，直到新 key 完成；进行中的写缓冲一并作废。
+    // Invalidate：把 Server 复位到「Init 刚完成」的初始状态（= boot 起点）。
+    // 清掉所有 ready key / ping-pong 状态 / LUT / 上传进度；Output() 回 nullopt，
+    // BuildProgress 回到 {0, W_boot}。之后需重新 Step 走完 boot（噪声→LUT→首个 key）。
+    // 天气纹理/显存分配不动。用于参数跳变（拨时间 / 传送 / 换天气后的重启）。
     // Pre-condition: Init() 已调用。
     void Invalidate();
 

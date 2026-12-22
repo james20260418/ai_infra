@@ -59,6 +59,10 @@ void CloudServer::Step(const CloudInput& input) {
     CHECK_GT(input.sun_dir.Norm(), 0.0f)
         << "CloudServer::Step: sun_dir 不能为零向量";
     CHECK(std::isfinite(input.time_s)) << "CloudServer::Step: time_s 必须有限";
+    CHECK_GT(input.haze_scale_m, 0.0f)
+        << "CloudServer::Step: haze_scale_m 未设置（0 不是合法尺度，必须 > 0）";
+    CHECK_GE(input.amb_gain, 0.0f) << "CloudServer::Step: amb_gain 不能为负";
+    CHECK_GE(input.bounce_gain, 0.0f) << "CloudServer::Step: bounce_gain 不能为负";
     // M1：按工作量预算推进一个 step：
     //   构造期 → 噪声 3D 上传切片 / 初始 LUT 烘焙切片；
     //   稳态期 → 当前 key 的工作清单（LUT 脏则先 LUT，后 equirect 像素带积分），

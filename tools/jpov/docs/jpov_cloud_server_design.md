@@ -20,6 +20,7 @@
 输入（构造期锁定）:  2D weather RG8 (R=cover, G=type)
                     高度剖面（解析）、3D 噪声 R8（128^3）
 每步输入（高频）:    太阳方向/颜色、天光（顶/地平）、地色、观测点（地理坐标）、时间
+                     + 着色常数 amb_gain / bounce_gain / haze_scale_m（走 CloudInput）
                          │
    ┌─────────────────────┴──────────────────────┐
    │ Stage L（LUT 烘焙）                         │
@@ -81,8 +82,10 @@
 - **跳帧退化**（与设计一致）：墙钟延迟 = `(B..2B) / 实际 Step 频率`，与跳帧比例线性
   相关；B 步跨过的游戏时间变长 ⇒ 线性插值误差 ≈ `(1/8)|x''|Δ²` 随比例平方增大；
   所有共用该输出的 pass 共享低刷新频率感；
-- **输入跳变**（拨时间 / 传送 / 换天气）：宿主调用 `Invalidate()`，`Output()` 立即
-  回 `nullopt`，旧 ready 全丢，等新 key；不靠时间阈值猜。
+- **输入跳变**（拨时间 / 传送 / 换天气）：宿主调用 `Invalidate()`，Server **复位到
+  Init 刚完成的初始状态（boot 起点）**：ready / ping-pong state / LUT / 上传进度全清，
+  `Output()` 回 `nullopt`、`BuildProgress()` 回到 `{0, W_boot}`，需重新走完 boot
+  （噪声→LUT→首个 key）；不靠时间阈值猜。
 
 ## 4. 对应性：LUT 与积分不错位（结构保证）
 
@@ -94,7 +97,12 @@
 - 复用 LUT（省重烘）时：对太阳/密度做量化后共享同一 LUT 句柄（引用计数，最后一个 key
   用完再重用/释放）；切换快照时在两个已发布 output 之间 lerp，两边仍各自内部一致。
 - **Tup/Tsun 可分开脏**：Tup 只随密度/roll 变，Tsun 随太阳/密度变。RG8 可只重烘 G 通道
-  （省约一半常见开销），密度变才 R/G 一起。是否首版就做按通道脏，留待实现拍板。
+  （省约一半常见开销），密度变才 R/G 一起。
+- **LUT 懒更新 + 太阳量化**：key 的 snapshot 用**量化后的 sun**（例如 0.25°/0.5° 格），
+  LUT 绑定同一量化 sun；同一格内的多个 key 直接复用 LUT，跨格才重建。收益：步数契约
+  不变（仍 B 步/key），但多数 key 的每步工作量降为 `W_march/B`（少了 LUT 重烘）；
+  跨格那一步的 key 单步会重一些（固定 B 下的尖峰）。量化误差就是「云光照允许滞后」
+  的旋钮。
 
 ## 5. 资源清单：向 TextureManager 申请几张？（答案：7 张 + 1 张借用）
 
@@ -147,7 +155,7 @@ CloudServer cfg  ──构造──▶ (纯 CPU 校验，无 GL)
        │
        ▼
    Ready ──(Step)──▶ 稳态 key 循环（LUT 脏则先 LUT 后积分）+ b_out 插值更新
-       │  Invalidate()   → 丢 ready / 写缓冲；Output()=nullopt；重新烘 key
+       │  Invalidate()   → 复位到 boot 起点（清 ready/state/LUT/上传进度）；重新 boot
        │  Finalize()     → tm.Release(7 张自有纹理)，复位；幂等
        ▼
    Uninitialized（TM 必须先存活）
@@ -164,6 +172,9 @@ CloudServer cfg  ──构造──▶ (纯 CPU 校验，无 GL)
    后续 Step 只是往既有存储里写 / 在既有纹理上画，不分配、不释放、无 GPU→CPU 回读。
 4. `Finalize()` 把 7 张自有纹理 `tm.Release`（TM 的 `owned=true` 路径负责 `glDeleteTextures`）；
    **借用的 weather 纹理不释放**。析构函数自动调 `Finalize()`；TM 必须比 Server 活得久。
+5. **线程 / GL 安全**：Init / Step / Invalidate / Finalize 必须在同一个 GL context 的
+   渲染线程调用（不跨线程/不跨 context）；Step 只提交命令，不读回、不 glFinish/sync；
+   context 必须比 Server 活得久（Finalize/析构时仍有效）。
 
 > 约定：头文件里已把 `Init` 写成「一次性 + 空存储申请」，`Step` 承担全部进度。
 > 若之后发现大纹理在某个驱动上分配确实卡顿，再考虑把 7 张分配也摊到构造期步里，
@@ -206,17 +217,21 @@ key.work = [ (dirty? LUT 瓦片序列 : 空) ] + [ equirect 像素带序列 ]
 - 状态纹理（与输出同格式，**默认 RGBA32F**；16F 为省显存 TODO）：
   `RGB = 预乘内散射累加 S`，`A = transmittance T`；首片（`ray_begin == 0`）
   由 kernel 自己初始化 (S=0,T=1)；
-  末片输出可直接给天球用 `S + T * sky`（或末片把 A 转成 1−T，看天球取样约定）。
+  输出通道定为 `T`（不用 opacity）：`RGB = S`、`A = T`，天球直接用 `S + T * sky`；
+  b_out 的跨 key 插值对 S、T 分别线性 lerp，先按此试。
 - 好处：没有像素带/瓦片划分，每步是一个统一的全屏 pass（只带 `ray_begin/ray_end`）；
   调度退化成「第 i 步跑哪段射线」；96 不能被 B 整除也没关系
   （`ray_begin = floor(i*96/b_march)`，9/10 步交替）。
 - 代价：
-  - GL 禁止读+写同一纹理 ⇒ 状态要 **ping-pong 一对**。ring 由 3 槽变 4 槽
-    （2 ready + 2 ping-pong state；最后一片所在槽直接转正为 ready，另一个槽+最老的
-    ready 槽做下一 key 的 scratch），再加 `b_out` 共 **5 张 equirect**
-    （2048×1024：输出 80 MiB、总计 ≈86 MiB；4096×2048：326 MiB）。
-  - 每步每个 texel 多一次状态读+写（RGBA32F ×2，默认；显存 2K ≈160 MiB）；
-    TODO：对比 RGBA16F（半显存）的跨步累积精度/观感，再决定用哪个（§11）。
+  - GL 禁止读+写同一纹理 ⇒ 状态要 **ping-pong 一对**。ring 4 槽（2 ready +
+    2 ping-pong state；最后一片所在槽直接转正为 ready，另一个槽+最老的 ready 槽
+    做下一 key 的 scratch），再加 `b_out` 共 **5 张 equirect**。
+  - 默认 RGBA32F：2048×1024 输出 160 MiB、总计 ≈166 MiB（4096×2048 输出 640 MiB、
+    总计 ≈646 MiB）；TODO 对比 RGBA16F（半显存：80/86 MiB）。
+  - 每步每个 texel 多一次状态读+写（RGBA32F ×2）。
+  - **无抖动（no jitter）**：v8 没有 jitter，96 步固定相位采样；状态接力每片延续
+    同一相位，不存在跨步换采样点导致闪烁的问题（以后若加 jitter，必须按
+    `(pixel, key_generation)` 固定、跨片不变）。
 - LUT 仍然是 3D 纹理、仍要分步建，但切片退化成**整层/层带**（或 xy 列带）：
   不需要 per-cell 工作队列。噪声上传也可按 z 层带切。
 
@@ -322,8 +337,10 @@ U_boot  = ceil(W_boot  / boot_up_steps)
   完成时 ready 集合滚动；`K_{i+1}` 写完后下一个 key 再把 `b_out` 推向它。
 - ring 3 槽保证：正在写的槽永不被采样；`Output()` 返回的 `b_out` 是独立纹理，采样
   安全（仅 Finalize 后失效）。
-- `Invalidate()`：清空 ready 与 writing，`Output()` 回 `nullopt`；仍需经过构造/首个
-  新 key 才恢复输出。
+- ring 4 槽（2 ready + 2 ping-pong state）：最后一片所在槽转正为 ready，最老的 ready
+  槽与另一 state 槽组成下一 key 的 ping-pong 对；正在写的槽永不被采样。
+- `Invalidate()`：复位到 Init 刚完成的初始状态（所有 ready/state/LUT/上传进度全清），
+  `Output()` 回 `nullopt`、BuildProgress 回 `{0,total}`，需重新走 boot。
 
 ## 9. TextureManager 需要补的原语（下一 PR）
 
@@ -344,18 +361,28 @@ U_boot  = ceil(W_boot  / boot_up_steps)
 - ✅ 新增本设计文档。
 - ❌ 不实现 shader、FBO、纹理上传、LUT 烘焙、96 步积分；不接线 renderer/天球；
   不修改现有 CloudRenderer/CloudCommand。
-- 后续阶段（M1 起）：补 TextureManager 原语 → 构造期上传/烘焙 → 稳态 key（每步带积分）
-  → b_out 插值 → 接入天球采样。
+- 后续阶段（分步实施）：
+  1. **M0（本 PR）**：设计文档 + 头文件/框架。
+  2. **M1**：CPU 链路调度单测（先做，无 GL）：按配置算 W/U、Step 拆分表、Progress、
+     ray slice 无缺口/重叠、key 恰 B 步。
+  3. **M2**：补 TextureManager 原语（3D / RGBA32F），构造期上传 + LUT 烘焙切片。
+  4. **M3**：稳态 key 状态续算 + b_out 插值（接线仍不接天球）。
+  5. **M4**：离线同款图验证：固定机位/参数出 **v8 同款图片**，与 reference 对比；
+     图片差不多再进下一步（交互 viewer 前先看静态图，效率高）。
+  6. **M5**：交互式 viewer / 天球采样接入。
+- 验收按阶段：M1 单测；M4 图像对比（32F vs 16F 也在此阶段 TODO 对比）。
 
 ## 11. 待拍板（本草案的开放项）
 
 1. **`b_out` 是否值得**：保留 = 天球一次采样、但每步一次全屏 blend（读 2 写 1）；
-   省掉 = 4 张 equirect、天球 shader 里做两纹理 lerp。
-2. **dirty key 策略**：LUT 脏时让 key 变长（延迟上跳、省预算），还是固定 B 步、
-   每步预算按最坏 key 拉大（更稳的延迟、steady 时浪费预算）。当前草案取后者。
-3. **LUT 量化阈值**（sun 角步长 / 密度版本）与是否首版就做按通道脏（Tup vs Tsun）。
+   省掉 = 4 张 equirect、天球 shader 里做两纹理 lerp。当前先保留。
+2. **dirty key 策略**：当前：稳态 key 固定 B 步；LUT 懒更新（§4）使多数 key 只做
+   `W_march`、单步轻，跨量化格那个 key 单步尖峰（固定 B）。另一种是 dirty key 变长
+   （每次 step 成本平、墙钟延迟上跳）—— 留待实测决定。
+3. **LUT 量化阈值**（sun 角步长，如 0.25°/0.5°）与是否首版就做按通道脏（Tup vs Tsun）。
 4. **首 key 出图 vs 2 key warm-up**。
-5. **天气输入形态**：RG8 打包一张（当前草案）还是 cover/type 两张。
+5. **天气输入形态**：RG8 打包一张（当前草案）还是 cover/type 两张；weather 生命周期内
+   不可变（换天气走 Invalidate 或重建 Server）。
 6. **TODO：equirect/状态纹理 RGBA32F vs RGBA16F 对比** —— 当前默认 32F（精度优先）；
    16F 显存减半（2K 输出 160→80 MiB），待实测跨步累积精度与画面差异后决定。
 7. C2 的实际默认档位（equirect 尺寸 / 半分辨率 / 步数 / 预算），对应「≤ 一个 SSR」
@@ -379,7 +406,7 @@ if (out) {
 }
 
 // 参数跳变：
-server.Invalidate();              // Output() 立即回到 nullopt，等新 key
+server.Invalidate();              // 复位到 boot 起点；Output() 回 nullopt，BuildProgress=0
 
 // 销毁（析构也会调）：
 server.Finalize();                // tm.Release 7 张自有纹理；TM 必须仍存活
