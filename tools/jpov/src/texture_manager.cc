@@ -64,7 +64,7 @@ namespace {
 // 不构成第二个切片契约。
 constexpr int kZeroChunkBytes = CPUTexture::kUploadSliceBytes;
 
-// alpha_coverage 的前置条件（与旧 UploadRgba 保持完全一致）。
+// alpha_coverage 的前置条件（与历史行为保持一致）。
 void ValidateTextureOptions(const TextureOptions& opts) {
     if (opts.alpha_coverage.enabled) {
         // 覆盖率保持是 mip 生成策略，必须与 mipmap 同时开（否则无 mip 链可保）。

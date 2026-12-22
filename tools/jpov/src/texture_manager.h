@@ -20,7 +20,7 @@
 // 去重:
 //   - LoadFromFile 对同一绝对路径只加载一次，返回相同 ID。
 //   - FromMemory / FromPixels 对同一 key 只上传一次（key 由调用方给，如内嵌图内容哈希）。
-//   - Register / RegisterUnfilledTexture 不查重。
+//   - Register 按 gl_tex 去重；RegisterUnfilledTexture 不查重。
 
 #ifndef JPOV_TEXTURE_MANAGER_H_
 #define JPOV_TEXTURE_MANAGER_H_
@@ -33,7 +33,6 @@
 #include "tools/jpov/interface/cpu_texture.h"
 #include "tools/jpov/interface/id_allocator.h"
 #include "tools/jpov/interface/texture_options.h"
-#include <glog/logging.h>
 
 namespace jpov {
 
@@ -45,12 +44,13 @@ public:
     TextureManager(const TextureManager&) = delete;
     TextureManager& operator=(const TextureManager&) = delete;
 
-    // LoadFromFile: 从 PNG 文件加载纹理到 GPU。
+    // LoadFromFile: 从图片文件（PNG/JPEG…）加载纹理到 GPU。
     //
-    // 使用 stb_image 解码为 RGBA 后调用 glTexImage2D 上传。
+    // CPUTexture::DecodeFile（stb_image）解码后走切片组合路径：
+    // RegisterUnfilledTexture → 逐片 FillSubTexture → mip 链。
     // 同一「路径 + 选项」组合只加载一次，后续调用返回相同 ID（去重）；
     // 同一路径以不同选项加载 → 视为不同纹理。
-    // 加载失败（文件不存在 / 解码失败）→ LOG(FATAL) crash。
+    // 加载失败（文件不存在 / 解码失败）→ crash。
     //
     // Pre-condition: GL context 已激活
     // Pre-condition: path 非空
@@ -60,8 +60,8 @@ public:
     // FromMemory: 从**内存里的编码图片字节**（PNG/JPEG…）加载纹理到 GPU。
     //
     // 用于「本来就在内存里」的图（如 glb 内嵌贴图的 bufferView 字节）——**不再经临时文件**
-    // （文件法不可靠：全局可写路径 + 同名覆盖）。内部走 stbi_load_from_memory 解码后与
-    // LoadFromFile 同一条上传路径。
+    // （文件法不可靠：全局可写路径 + 同名覆盖）。内部走 CPUTexture::Decode
+    // （stbi_load_from_memory）解码后与 LoadFromFile 走同一条切片上传路径。
     // key：去重身份（同一 key+opts 只加载一次、只上传一次）；调用方应给**内容相关**的键
     //   （如内容哈希或资产内 image 下标），不要用可能与别的图重名的东西。
     //
@@ -72,6 +72,7 @@ public:
     // FromPixels: 从**已解码的 RGBA 像素**直接上传（跳过图片编/解码）。
     //
     // 用于「本来就在内存里、且无需再编码」的图（如 ORM 拆包/occlusion 烘焙后的像素）。
+    // 以 CPUTexture::View 借用像素内存（不拷贝），走同一条切片上传路径。
     //
     // Pre-condition: GL context 已激活；rgba 指向 width*height*4 字节；width>0；height>0；key 非空。
     uint32_t FromPixels(const unsigned char* rgba, int width, int height,

@@ -1,6 +1,6 @@
 // JPOV TextureOptions —— 纹理采样选项（公开类型）
 //
-// 出现在 JPOV::RegisterTexture / RegisterTextureFromMemory 的签名里，属于对外
+// 出现在 JPOV::RegisterTexture* / RegisterUnfilledTexture 的签名里，属于对外
 // 交互类型，因此定义在 interface/（此前它藏在 src/texture_manager.h 里，
 // 用户「能调用、却写不出参数类型」）。
 //
