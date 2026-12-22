@@ -50,11 +50,29 @@ struct CloudServerConfig {
     int equirect_width = 2048;
     int equirect_height = 1024;
 
-    // ---- step 域契约 ----
+    // ---- step 域契约（整数 work unit；1 unit = 1 次等效 3D 密度采样）----
     // 一个稳态 key 固定占用的步数 B（输出延迟上限 = 2B 步、恒定输入 settle = 3B 步）。
-    // 每步预算由 Server 从「最坏 key 工作量 / steps_per_key」确定性导出（整数
-    // work unit，1 unit = 1 次等效 3D 密度采样）；不需要也不接受耗时阈值。
+    // 每步预算由 Server 从「最坏 key 工作量 / steps_per_key」确定性导出；
+    // 不接受耗时阈值（跳帧时 Step 次数才是可靠时钟）。
+    //
+    // 配参指南（估算，只用于相对配比；实际每 unit 成本不完全相同）：
+    //   W_march ≈ equirect_w × equirect_h × max_march_steps
+    //   W_lut   ≈ lut_w × lut_h × lut_d × sun_taps（Tsun；Tup 可忽略）
+    //   默认 2048×1024 / 96 步 / 256×256×32×16 tap：W_march ≈ 201M，W_lut ≈ 34M。
+    //   每步成本 ≈ (W_march + W_lut) / B；B=10 → ≈ 23.5M 采样/步（2K）。
+    //   想要更轻的每帧成本就调大 B（B=30 → ≈ 7.8M/步，延迟上限随之变 60 步）；
+    //   健康 60fps 且每帧调 1 次 Step 时，一个 key 的墙钟间隔 = B/60 秒。
     int steps_per_key = 10;
+
+    // 初始构造期在多少步内完成（噪声上传 + 初始 LUT 烘焙 + 首个 key）。
+    // 用户用它控制启动阶段每帧成本（W_boot ≈ W_march + W_lut）：
+    //   每步成本 ≈ W_boot / boot_up_steps。
+    //   · boot_up_steps = steps_per_key（默认）：启动每帧成本 ≈ 稳态每帧成本；
+    //   · 不想启动卡 / 进度条要顺滑 → 调大（如 2×~6×B；60fps 下 boot 0.33~1s，
+    //     2K 档约 4M~12M 采样/步）；
+    //   · 想秒开 → 调小（如 B/2），单帧更重。
+    //   只读 Step 次数，不读墙钟；跳帧时 boot 的墙钟时间按比例变长。
+    int boot_up_steps = 10;
 
     // ---- 借用的输入资源 ----
     // 2D 天气图纹理 id：RG8（R = cover，G = type）。由调用方经 TextureManager 注册；
@@ -127,7 +145,7 @@ public:
     // 用于启动画面 / 加载条：分母 = 噪声上传 + 初始 LUT 烘培 + 首个 key 的总工作量
     // （与 Step 预算同一套整数 unit，1 unit = 1 次等效 3D 密度采样）。
     //   - total_units > 0；completed_units ∈ [0, total_units]；
-    //   - completed_units == total_units ⇔ Output() 非空（同一步到达）；
+    //   - completed_units == total_units ⇔ Output() 非空（同一步到达；共 boot_up_steps 步）；
     //   - 未 Init / 已 Finalize → {0, 0}；Invalidate() 后从 0 重新计到下一次可用输出；
     //   - 进度只随 Step 推进（每步固定预算），跳帧只会变慢，不会倒退或依赖墙钟。
     struct Progress {

@@ -17,6 +17,7 @@ CloudServer::CloudServer(const Config& config) : config_(config) {
     CHECK_EQ(config_.equirect_width, 2 * config_.equirect_height)
         << "CloudServer: equirect 必须 2:1";
     CHECK_GT(config_.steps_per_key, 0);
+    CHECK_GT(config_.boot_up_steps, 0);
     CHECK_GT(config_.noise_resolution, 0);
     CHECK_GT(config_.period_m, 0.0f);
     CHECK_GT(config_.cloud_top_m, config_.cloud_base_m);
