@@ -51,6 +51,8 @@ struct CloudServerConfig {
     int equirect_height = 1024;
 
     // ---- step 域契约（整数 work unit；1 unit = 1 次等效 3D 密度采样）----
+    // 步切分不做「相位 ↔ 步」绑定：所有子任务（LUT cell / equirect texel / 上传片）
+    // 按依赖顺序进同一个带权队列，每步取到预算 U 为止；相位边界可落在步中间。
     // 一个稳态 key 固定占用的步数 B（输出延迟上限 = 2B 步、恒定输入 settle = 3B 步）。
     // 每步预算由 Server 从「最坏 key 工作量 / steps_per_key」确定性导出；
     // 不接受耗时阈值（跳帧时 Step 次数才是可靠时钟）。
