@@ -50,12 +50,19 @@ cc_test(
 )
 
 cc_library(
+    name = "upload_unit",
+    hdrs = ["upload_unit.h"],
+    visibility = ["//visibility:public"],
+)
+
+cc_library(
     name = "cpu_texture",
     srcs = ["cpu_texture.cc"],
     hdrs = ["cpu_texture.h"],
     visibility = ["//visibility:public"],
     deps = [
         ":log",
+        ":upload_unit",
         "//third_party/stb:stb_image",
         "//third_party/stb:stb_image_write",
     ],
@@ -656,11 +663,23 @@ cc_library(
 )
 
 # MeshData — CPU 侧网格数据定义（顶点属性位掩码 + 逐属性数组 + 校验）
+cc_test(
+    name = "mesh_upload_slice_test",
+    srcs = ["mesh_upload_slice_test.cc"],
+    deps = [
+        ":mesh",
+        "@gtest//:gtest_main",
+    ],
+    copts = ["-std=c++20"],
+    linkstatic = 1,
+)
+
 cc_library(
     name = "mesh",
     hdrs = ["mesh.h"],
     visibility = ["//visibility:public"],
     deps = [
+        ":upload_unit",
         "//tools/jpov/interface:geom",
 
         # kNumBaseTintColors（tint 索引空间）单一定义在 pbr_material.h。

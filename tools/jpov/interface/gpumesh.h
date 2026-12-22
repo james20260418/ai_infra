@@ -7,7 +7,7 @@
 //
 // 与 MeshData 的关系：
 //   - MeshData  是 CPU 侧顶点数组（见 mesh.h），用户直接构造。
-//   - GPUMesh   是 MeshData 经 MeshManager::RegisterMesh 上传后的发布结果，
+//   - GPUMesh   是 MeshData 经 MeshManager（RegisterMesh / 切片上传）后的发布结果，
 //     由 MeshManager 分配并持有 GL 资源，用户持 mesh_id 引用。
 //
 // 设计要点（分离 VBO）：
@@ -55,12 +55,16 @@ struct GPUMesh {
     uint32_t index_count = 0;       // indices 数量（0 = non-indexed）
     MeshVertexFlags flags = MeshVertexFlags::kPosition;  // 与上传时 MeshData.flags 一致
 
-    // CPU 侧模型局部坐标的轴对齐包围盒（RegisterMesh 时从 positions 计算缓存）。
+    // CPU 侧模型局部坐标的轴对齐包围盒（RegisterMesh / 分片完成时从 positions 计算缓存）。
     // 供阴影 pass 计算物体的世界包围盒（结合 Draw 的 center/up/front 变换），
     // 从而让级联 shadow 覆盖能包含“往该区域投影的物体”，即使其相机视锥之外。
-    // 仅在 flags 含 kPosition 且 position.
+    // 仅在 flags 含 kPosition（必有）时有效。
     float bounds_min[3] = {0.0f, 0.0f, 0.0f};
     float bounds_max[3] = {0.0f, 0.0f, 0.0f};
+
+    // 上传是否完整：false = 分片上传未完成（合法中间状态，Renderer 跳过引用它的 draw）；
+    // true = RegisterMesh / UpdateMesh / 全部分片填完后的可绘制状态。
+    bool complete = false;
 };
 
 }  // namespace jpov

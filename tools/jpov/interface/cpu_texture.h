@@ -20,12 +20,14 @@
 #include <string>
 #include <vector>
 
+#include "tools/jpov/interface/upload_unit.h"
+
 namespace jpov {
 
 class CPUTexture {
 public:
-    // JPOV 全局统一的纹理上传最小单元（字节）。切法见文件头说明。
-    static constexpr int kUploadSliceBytes = 512 * 1024;
+    // JPOV 全局统一的纹理上传最小单元（字节，见 upload_unit.h）。切法见文件头说明。
+    static constexpr int kUploadSliceBytes = kGpuUploadSliceBytes;
 
     // 一个上传切片：纹理中的一块矩形 + 指向该块第一行像素的指针。
     //

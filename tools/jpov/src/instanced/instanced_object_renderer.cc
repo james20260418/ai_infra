@@ -365,6 +365,9 @@ void InstancedObjectRenderer::DrawInstancedObject(const InstancedObjectCommand& 
     CHECK(mesh != nullptr) << "DrawInstancedObject: mesh_id " << cmd.mesh_id
                            << " 未注册（DrawInstancedObject 前需先 RegisterMesh）";
     CHECK_GT(mesh->vao, 0u);
+    if (!mesh->complete) {
+        return;  // 分片上传未完成（合法中间状态）：跳过绘制
+    }
     CHECK(!cmd.instances.empty()) << "DrawInstancedObject: instances 不能为空";
 
     const bool any_tex =
@@ -586,6 +589,9 @@ void InstancedObjectRenderer::DrawInstancedObjectShadow(const InstancedObjectCom
     CHECK(mesh != nullptr) << "DrawInstancedObjectShadow: mesh_id " << cmd.mesh_id
                            << " 未注册";
     CHECK_GT(mesh->vao, 0u);
+    if (!mesh->complete) {
+        return;  // 分片上传未完成（合法中间状态）：跳过绘制
+    }
     CHECK(!cmd.instances.empty()) << "DrawInstancedObjectShadow: instances 不能为空";
 
     // 双面（同 DrawObject3DShadow）：材质声明 double_sided 时关背面剔除，使薄片两面都投影。
@@ -679,6 +685,9 @@ void InstancedObjectRenderer::DrawInstancedObjectSelected(const InstancedObjectC
     const GPUMesh* mesh = mesh_mgr.GetMesh(cmd.mesh_id);
     CHECK(mesh != nullptr) << "DrawInstancedObjectSelected: mesh_id " << cmd.mesh_id << " 未注册";
     CHECK_GT(mesh->vao, 0u);
+    if (!mesh->complete) {
+        return;  // 分片上传未完成（合法中间状态）：跳过绘制
+    }
     CHECK(!cmd.instances.empty()) << "DrawInstancedObjectSelected: instances 不能为空";
 
     const bool cutout = (cmd.material.alpha_mode == AlphaMode::kMask);

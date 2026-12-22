@@ -251,6 +251,7 @@
 - `RegisterTexture` / `RegisterTextureFromMemory` / `ReleaseTexture`
 - `RegisterUnfilledTexture` / `FillSubTexture` / `GenerateMipMap` + `CPUTexture`（切片上传：RGBA8，512 KiB 行带）
 - `RegisterMesh` / `ReleaseMesh`
+- `RegisterUnfilledMesh` / `FillMeshSlice`（分片上传：顶点带 + 索引带，未完整时自动跳过绘制）
 - `LoadGltf` / `ReleaseGltf`
 - `RegisterSkeleton` / `ReleaseSkeleton`
 - ID 生命周期、帧边界、重复注册去重规则、失败时的行为（CHECK / LOG(FATAL)）

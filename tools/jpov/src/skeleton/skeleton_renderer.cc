@@ -359,6 +359,9 @@ void SkeletonRenderer::DrawSkinnedMesh(
     CHECK(mesh != nullptr) << "DrawSkinnedMesh: mesh_id "
                            << cmd.mesh_id << " 未注册";
     CHECK_GT(mesh->vao, 0u);
+    if (!mesh->complete) {
+        return;  // 分片上传未完成（合法中间状态）：跳过绘制
+    }
     CHECK(MeshHasFlag(mesh->flags, MeshVertexFlags::kNormal))
         << "DrawSkinnedMesh: mesh_id=" << cmd.mesh_id
         << " 需要 kNormal 属性";
@@ -708,6 +711,9 @@ void SkeletonRenderer::DrawSkinnedMeshShadow(
     CHECK(mesh != nullptr) << "DrawSkinnedMeshShadow: mesh_id " << cmd.mesh_id
                            << " 未注册";
     CHECK_GT(mesh->vao, 0u);
+    if (!mesh->complete) {
+        return;  // 分片上传未完成（合法中间状态）：跳过绘制
+    }
     CHECK(!cmd.instances.empty()) << "SkinnedMesh instance 数组不能为空";
 
     // 越界校验（SkinnedInstanceState 契约：越界 → FATAL，不静默读 atlas 里别人的骨骼）。
@@ -853,6 +859,9 @@ void SkeletonRenderer::DrawSkinnedMeshSelected(
     const GPUMesh* mesh = mesh_mgr.GetMesh(cmd.mesh_id);
     CHECK(mesh != nullptr) << "DrawSkinnedMeshSelected: mesh_id " << cmd.mesh_id << " 未注册";
     CHECK_GT(mesh->vao, 0u);
+    if (!mesh->complete) {
+        return;  // 分片上传未完成（合法中间状态）：跳过绘制
+    }
     CHECK(MeshHasFlag(mesh->flags, MeshVertexFlags::kNormal))
         << "DrawSkinnedMeshSelected: mesh_id=" << cmd.mesh_id << " 需要 kNormal 属性";
     CHECK(MeshHasFlag(mesh->flags, MeshVertexFlags::kJoints))
