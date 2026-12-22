@@ -233,7 +233,7 @@ private:
     // 两端一致且不经 near/far 归一化。
     float shadow_depth_vp_[ShadowConfig::kMaxCascades][16];
     // 各级联「单纹素世界边长」（米）= max(正交盒 x 跨度, y 跨度) / cascade_sizes[c]。
-    // DrawShadowPass 每帧算，供 shader 自动推导深度偏置（见 ShadowConfig::cascade_bias）。
+    // DrawShadowPass 每帧算，供 shader 算逐 tap 接收面深度梯度（receiver-plane bias）。
     float shadow_texel_world_[ShadowConfig::kMaxCascades] = {0.0f};
     ShadowConfig shadow_cfg_;               // 当前生效的阴影配置（Init 传入）
 

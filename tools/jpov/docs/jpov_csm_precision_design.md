@@ -1,9 +1,10 @@
-# JPOV CSM 精度与深度误差设计（Part 1）
+# JPOV CSM 精度、深度误差与 PCF 升级设计
 
-> 2026-12-21。范围：
+> 2026-12-21 / 2026-12-22。范围：
 > 1. CSM 两处 P0（NEAREST/有限哨兵 + 逐 tap 接收面深度外推 bias）；
 > 2. 深度误差系统（`src/depth_error.h` 唯一真值源 + GTAO/CSM 消费端）；
-> 3. 地面网格细分 + 深度容差增益滑条 + 巨大三角形 `vWorldPos` 插值误差教训。
+> 3. 地面网格细分 + 深度容差增益 + 巨大三角形 `vWorldPos` 插值误差教训；
+> 4. PCF 每 tap 2×2 compare-then-filter（对 visibility 双线性）+ per-draw 容差增益。
 >
 > 相关：`jpov_depth_precision_design.md`（reversed-Z / D32F / MRT#1，PR #323）。
 
@@ -175,8 +176,42 @@ Linux(llvmpipe) 的亚像素/插值实现不同，所以同机位精确。
    bias 方向相反。
 4. 排查时要 dump 中间量（如把 `cur` 编码进 PNG）再猜，不要只对比最终图像。
 
-## 4. Part 2（明天）
+## 4. PCF 2×2 compare-then-filter + per-draw 容差增益
 
-- 统一 `CsmSingleTap` 旧路径（fog / strip / water 仍是 `texture()` 单 tap + 旧 bias + 径向 dist）。
-- 全套 gold 受本 PR 影响的重出与检查（object3d / ssr / strip / vegetation 等）。
-- 近景蓝人块状自阴影 / 凹角曲面 bias 栈 / 跨 GPU 常数再标定 / known_issue §1.1、§1.2 复验。
+### 4.1 采样：对 visibility 做双线性（而不是对深度插值）
+
+- `pcfTapShadow`（object3d / instanced / skeleton 三份 PBR FS 同步）：每个 tap 的连续纹素坐标
+  `p = pos + offset`，取包围它的 2×2 texel 四角；每角各自按自己的纹素中心做 receiver-plane
+  深度外推（`cur_i = cur + dot(center_i - pos, slope)`）+ 二值比较，再按 `u = p - 0.5` 的
+  小数权重双线性加权。默认仍黄金角螺旋 12 tap / R=2（每 tap 4 次 texelFetch）。
+- 为什么不能回到 `GL_LINEAR` 采深度：深度在遮挡边界不连续，双线性会把哨兵（1e16/1e5）
+  混进邻域并插出不存在的中间深度 → 亮缝/漏光；对 comparison 结果双线性才是硬件
+  shadow sampler 的语义，能把「1 个阴影纹素的硬边」变成跨 1 纹素宽的平滑过渡。
+- 阴影图存储保持 RGBA32F（`GL_NEAREST`）；没有做 2×2 邻域预存 pack 性能优化。
+
+### 4.2 容差增益：帧级 × per-draw（默认均 1.0）
+
+- `ShadowConfig` 之外，`Object3DCommand` / `InstancedObjectCommand` /
+  `SkinnedMeshCommand` 新增 `shadow_depth_tol_gain`（默认 1.0）；`RenderCommandList::
+  shadow_depth_tol_gain` 作为帧级全局倍率，最终
+  `eps = JpovShadowDepthCompareEps(...) × frame_gain × draw_gain`。
+- 三个 `DrawObject3D` / `DrawInstancedObject` / `DrawMeshWithSkeleton` 末尾有可选参数
+  `shadow_depth_tol_gain = 1.0f`；三大 PBR renderer 在 `glUseProgram` 后逐 draw 上传
+  `uShadowDepthTolGain`。
+- 语义：调大 → 更少 self-shadow acne，但影子边缘更易收缩/peter-pan；调小反之。
+  实测 `human_skeleton_gold_t_rest` 的蓝人体表：帧级 gain 1→2 改善最明显，2→3 次级，
+  3–5 基本饱和（4/5 已基本看不到脏影子）。只乘容差，不动 PCF 核 / receiver-plane bias。
+
+### 4.3 验收与 gold
+
+- 66 张实心 pass 相关 gold 已按「main 源码实际渲染（旧 GL_LINEAR+旧 bias）vs 本 PR 源码渲染」
+  做 7 批对照，人工验收通过（见 `output/csm_gold_review/`）；随后重出受影响 gold。
+- `ShadowDepthTolGain` 默认 1.0；csm viewer 面板提供帧级「深度容差增益 ×」（0–100）与
+  per-draw「蓝人容差增益 ×」（1–8，只作用于蒙皮蓝人）滑条。
+
+### 4.4 仍未做（后续）
+
+- 统一 `CsmSingleTap` 旧路径（fog / strip / water 仍是单 tap + 旧 bias + 径向 dist）——
+  独立 TODO（非本 PR）。
+- 级联剔除性能优化（每帧 5 级全场景重画）——独立性能 TODO，见 known_issue §1.4。
+- 2×2 邻域预存 pack（把每像素 2×2 邻域写进 RGBA，省 4× TF）——暂不做。

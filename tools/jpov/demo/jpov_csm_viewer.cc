@@ -29,7 +29,7 @@ inline constexpr const char* kMaleModelPath = "models/mixamo_male.glb";
 inline constexpr const char* kWillowModelPath = "models/willow.glb";
 
 // 宽覆盖阴影配置：5 级覆盖到 2800 m（立柱最远一排）。
-// sizes 按原权威注释的标定关系（screen texel ≈ 1.9 px）对新区间换算：
+// sizes 按原权威注释的标定关系对新区间换算后整体 ×1.5（720p 屏足迹 ≈3.8→2.5 px）：
 //   size_c ∝ (2·1.178·far_c) / mid_c
 jpov::ShadowConfig MakeWideShadowConfig() {
     jpov::ShadowConfig s;

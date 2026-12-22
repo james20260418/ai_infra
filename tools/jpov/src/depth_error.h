@@ -75,7 +75,7 @@ inline constexpr float kShadowDepthEpsRel = 2.0e-4f;
 inline constexpr float kShadowDepthEpsTexel = 0.01f;
 
 // 与上面三个 constexpr 同源的 GLSL 片段（格式化一次，进程内常驻）。
-// 说明：GLSL 侧函数名 JpovSolidDepthErrorBound / JpovSolidDepthRelErrorBound 等。
+// 说明：GLSL 侧函数名 JpovSolidDepthErrorBound / JpovShadowDepthCompareEps。
 inline const char* JpovDepthErrorGlsl() {
     static const std::string src = []() {
         char buf[4096];
@@ -90,11 +90,6 @@ const float kJpovSolidDepthNdcErr = %.9g;
 float JpovSolidDepthErrorBound(float d, float near_plane, float far_plane) {
     return kJpovSolidDepthNdcErr * d * d * (far_plane - near_plane)
            / max(near_plane * far_plane, 1.0e-20);
-}
-
-// 相对误差界（无量纲）：|Δd|/d = |Δz_ndc|*(f-n)*d/(n*f)。
-float JpovSolidDepthRelErrorBound(float d, float near_plane, float far_plane) {
-    return JpovSolidDepthErrorBound(d, near_plane, far_plane) / max(d, 1.0e-6);
 }
 
 // CSM 逐 tap 深度比较容差（米）：常数 + 相对项 + 纹素项（shadow dump 实测：误差近似常数

@@ -109,7 +109,7 @@ inline constexpr float kGroundHalf  = 20.0f;   // 40×40 米
 // 的世界坐标插值误差（vWorldPos / 光空间深度都吃这个误差）。实测 csm viewer 的
 // 6000 m 地面在 Windows 上近三角偏 −1.8 cm（Linux 精确），导致 CSM 阴影半屏错位
 // 且随相机细微移动闪烁；改为 16×16 细分（单三角 375 m）后偏差 < 0.3 mm。
-// 详见 docs/jpov_lesson_large_triangle_worldpos.md。
+// 详见 docs/jpov_csm_precision_design.md（§3）。
 inline constexpr int kGroundSegments = 16;
 
 inline jpov::MeshData MakeGroundQuad(float half_x = kGroundHalf,

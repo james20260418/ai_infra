@@ -921,7 +921,7 @@ void main() {
     // shadow_vp:   各级联光空间 ViewProj，[kMaxCascades][16]。
     // shadow_depth_vp: 各级联光空间线性深度矩阵（DepthProj*view），[kMaxCascades][16]。
     // shadow_texel_world: 各级联单纹素世界边长（米），长度 kMaxCascades；自动深度偏置用
-    //                     （见 ShadowConfig::cascade_bias）。
+    //                     （逐 tap 接收面深度梯度用）。
     // pcf: PCF 采样核（每帧可切；见 ShadowPcfConfig）——上传 uPcfMode/
     //      uPcfTapCount/uPcfRadiusTexels。
     static void UploadSunData(

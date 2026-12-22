@@ -1616,7 +1616,7 @@ struct ShadowPcfConfig {
     enum class Mode { kGrid = 0, kGoldenSpiral = 1 };
 
     // 螺旋采样点数上限 = shader uniform 数组 uPcfOffsets[kMaxPcfTaps] 长度。
-    // ⚠️ 必须与两份 PBR shader 里的 `const int kMaxPcfTaps` 一致。
+    // ⚠️ 必须与三份 PBR shader（object3d / instanced / skeleton）里的 `const int kMaxPcfTaps` 一致。
     static constexpr int kMaxPcfTaps = 64;
 
     Mode  mode = Mode::kGoldenSpiral;  // 默认黄金角螺旋（本次 PCF 采样升级）

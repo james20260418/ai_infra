@@ -3346,7 +3346,7 @@ void Renderer::DrawShadowPass(const RenderCommandList& cmds, const DirectionalLi
         RendererMat4Mul(proj, view, shadow_vp_[c]);
 
         // 该级联单纹素的世界覆盖边长（米）：盒跨度 = 2·盒半径，故 = 2·box_r/map 尺寸。
-        // 供 shader 自动推导深度偏置，见 ShadowConfig::cascade_bias。
+        // 供 shader 算逐 tap 接收面深度梯度（receiver-plane bias）。
         shadow_texel_world_[c] = texel_w;
 
         // 渲第 c 段：绑定对应 FBO + viewport，清屏，画所有投射物体。
