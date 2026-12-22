@@ -394,6 +394,10 @@ void InstancedObjectRenderer::DrawInstancedObject(const InstancedObjectCommand& 
     }
     glUseProgram(selected_prog);
 
+    // per-draw CSM 深度比较容差倍率（帧级 × 本 draw）。
+    glUniform1f(shader_mgr.GetUniform(selected_prog, "uShadowDepthTolGain"),
+                cmds.shadow_depth_tol_gain * cmd.shadow_depth_tol_gain);
+
     if (cutout) {
         glUniform1f(glGetUniformLocation(selected_prog, "uAlphaCutoff"),
                     cmd.material.alpha_cutoff);

@@ -2467,6 +2467,12 @@ struct Object3DCommand {
     //   典型用途：大而平的地面 —— 它自己不产生有效投影，写进 shadow map 只会让
     //   贴地物体脚边的 PCF tap 采到地面深度 → 自遮挡发黑（2026-12-21 实测）。
     bool casts_shadow = true;
+
+    // shadow_depth_tol_gain：本 draw 的 CSM 深度比较容差倍率（默认 1.0）。
+    //   最终 eps = JpovShadowDepthCompareEps(...) × RenderCommandList::shadow_depth_tol_gain
+    //   × 本字段。调大 = 更少 self-shadow acne，但影子边缘更易收缩/peter-pan；
+    //   调小 = 接触更紧但 acne 更多。只影响 CSM 深度比较，不动 PCF 核 / receiver-plane bias。
+    float shadow_depth_tol_gain = 1.0f;
 };
 
 // 3D 静态模型的**批量实例**（世界空间，instancing）—— 同一 mesh 摆 N 份。
@@ -2579,6 +2585,9 @@ struct InstancedObjectCommand {
     //   逐实例的相位 / 摆幅 / 频率 / 阵风相位 / 风向 / 吹倒比例见 InstanceState。
     //   无值 = 整条命令不吹风（VS 整段跳过，零开销）。
     std::optional<WindCommand> wind;
+
+    // 见 Object3DCommand::shadow_depth_tol_gain（per-draw；与帧级值相乘）。
+    float shadow_depth_tol_gain = 1.0f;
 };
 
 // 3D 骨架蒙皮模型（世界空间，instancing 批）
@@ -2618,6 +2627,9 @@ struct SkinnedMeshCommand {
     // 是否是 SSR 的反射体（2026-10-31）：蒙皮网格也能被屏幕空间反射（曲面镜面测试用）。
     // 为 true 时属性 pass 会把它再画一遍（视空间法线 + mask），合成层才在这些像素上叠 SSR。
     bool ssr_reflector = false;
+
+    // 见 Object3DCommand::shadow_depth_tol_gain（per-draw；与帧级值相乘）。
+    float shadow_depth_tol_gain = 1.0f;
 };
 
 // 高亮纯色边框的全局样式（全场景统一）。
@@ -3165,6 +3177,7 @@ struct RenderCommandList {
     // ssr_reflector：本物体是否是 SSR 的反射体（见 Object3DCommand::ssr_reflector）。
     // 未设置 RenderCommandList::ssr 时该参数无意义。
     // casts_shadow：是否参与 CSM 阴影图（false=只当接收面；见 Object3DCommand::casts_shadow）。
+    // shadow_depth_tol_gain：本 draw 的 CSM 深度比较容差倍率（默认 1.0；见 Object3DCommand）。
     void DrawObject3D(uint32_t mesh_id, const PBRMaterial& mat,
                       const Vec3f& center,
                       const Vec3f& up, const Vec3f& front,
@@ -3173,7 +3186,8 @@ struct RenderCommandList {
                       uint32_t picking_id = 0,
                       const std::optional<WindCommand>& wind = std::nullopt,
                       bool ssr_reflector = false,
-                      bool casts_shadow = true);
+                      bool casts_shadow = true,
+                      float shadow_depth_tol_gain = 1.0f);
 
     // 3D 静态模型的**批量实例**绘制（世界空间，instancing）。
     //
@@ -3187,10 +3201,12 @@ struct RenderCommandList {
     // Pre-condition: mesh_id 已注册未释放；instances 非空（空 = 不画）。
     // Pre-condition: base_color_tex == 0，或已注册且 mesh 含 kUV 属性。
     // Pre-condition: 每实例 up/front 非零且不平行；scale > 0。
+    // shadow_depth_tol_gain：本 draw 的 CSM 深度比较容差倍率（默认 1.0）。
     void DrawInstancedObject(uint32_t mesh_id, const PBRMaterial& mat,
                              std::vector<InstanceState> instances,
                              bool highlight = false,
-                             const std::optional<WindCommand>& wind = std::nullopt);
+                             const std::optional<WindCommand>& wind = std::nullopt,
+                             float shadow_depth_tol_gain = 1.0f);
 
     // 便捷：绘制整个 glTF 对象（Renderer::LoadGltf 的产物）。
     //
@@ -3231,12 +3247,14 @@ struct RenderCommandList {
     //
     // Pre-condition: mesh_id / skeleton_id 均已注册未释放；instances 非空。
     // ssr_reflector：本批蒙皮是否是 SSR 的反射体（见 SkinnedMeshCommand::ssr_reflector）。
+    // shadow_depth_tol_gain：本 draw 的 CSM 深度比较容差倍率（默认 1.0）。
     void DrawMeshWithSkeleton(uint32_t mesh_id,
                               uint32_t skeleton_id,
                               const jpov::PBRMaterial& material,
                               std::vector<SkinnedInstanceState> instances,
                               bool highlight = false,
-                              bool ssr_reflector = false);
+                              bool ssr_reflector = false,
+                              float shadow_depth_tol_gain = 1.0f);
 
     // DrawParticles：追加一批广告牌粒子（见 ParticleRenderCommand）。
     // 只是把命令推入 particles 列表；粒子在 3D 不透明内容之后的独立 pass 渲染。

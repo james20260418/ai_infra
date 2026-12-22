@@ -392,6 +392,10 @@ void SkeletonRenderer::DrawSkinnedMesh(
     unsigned int sp = cutout ? skinned_prog_cutout : skinned_prog;
     glUseProgram(sp);
 
+    // per-draw CSM 深度比较容差倍率（帧级 × 本 draw）。
+    glUniform1f(shader_mgr.GetUniform(sp, "uShadowDepthTolGain"),
+                cmds.shadow_depth_tol_gain * cmd.shadow_depth_tol_gain);
+
     // cutout 阈值（仅 cutout program 有该 uniform；不透明 program 返回 -1，上传无害）。
     if (cutout) {
         glUniform1f(glGetUniformLocation(sp, "uAlphaCutoff"), cmd.material.alpha_cutoff);

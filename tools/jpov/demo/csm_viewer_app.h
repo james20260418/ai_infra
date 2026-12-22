@@ -119,6 +119,8 @@ public:
     // CSM 深度比较容差增益（1.0 = src/depth_error.h 默认；验收/排查时可直接拉滑条看是否
     // 属于容差问题；乘在 JpovShadowDepthCompareEps 上，不动 receiver-plane bias / PCF 核）。
     float shadow_gain_ = 1.0f;
+    // 蓝人（蒙皮）per-draw CSM 深度容差增益（默认 1.0；只调人物，不动地面/方块/柱子）。
+    float person_tol_gain_ = 1.0f;
     jpov::water::WaterConfig water_cfg_;
     jpov::water::WaterQuality water_quality_;
     jpov::WaterWaves water_waves_;
@@ -301,7 +303,9 @@ public:
                            /*front*/ {0.0f, 0.0f, 1.0f});
         if (person_mesh_ != 0 && !person_instances_.empty()) {
             cmds->DrawMeshWithSkeleton(person_mesh_, person_skeleton_id_,
-                                       person_material_, person_instances_);
+                                       person_material_, person_instances_,
+                                       /*highlight*/ false, /*ssr_reflector*/ false,
+                                       /*shadow_depth_tol_gain*/ person_tol_gain_);
         }
 
         // 额外模型（叶卡柳树）。
@@ -373,7 +377,7 @@ private:
         const float kRowH = 24.0f;
         const float kSpacing = 5.0f;
         const float kBottom = 16.0f;
-        constexpr int kRows = 7;
+        constexpr int kRows = 8;
         const float top = h - kBottom
                         - (static_cast<float>(kRows) * kRowH
                            + static_cast<float>(kRows - 1) * kSpacing);
@@ -424,6 +428,10 @@ private:
         // 行 6：CSM 深度误差容差增益（1.0 = 默认；排查“是否容差问题”的旋钮）。
         ui_.SliderFloat("深度容差增益 ×", &shadow_gain_, row(6),
                         /*min*/ 0.0f, /*max*/ 100.0f,
+                        /*decimal_places*/ 1);
+        // 行 7：蓝人 per-draw 容差增益（只影响蒙皮蓝人，默认 1.0）。
+        ui_.SliderFloat("蓝人容差增益 ×", &person_tol_gain_, row(7),
+                        /*min*/ 1.0f, /*max*/ 8.0f,
                         /*decimal_places*/ 1);
     }
 
