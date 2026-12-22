@@ -460,7 +460,8 @@ public:
     // src 的 flags / 各数组长度必须与注册时一致（否则 LOG(FATAL)）。
     //
     // Pre-condition: Init() 已调用；mesh_id 是 RegisterUnfilledMesh 返回且尚未完整的 id；
-    //   0 <= slice_index < src.UploadSliceCount()。
+    //   0 <= slice_index < src.UploadSliceCount()；src.Validate() 已通过
+    //   （每片只做 O(1) 长度检查，不重复做逐顶点校验）。
     void FillMeshSlice(uint32_t mesh_id, int slice_index, const jpov::MeshData& src);
 
     // RegisterSkeleton: 将一种骨架（SkeletonType + 一整包 pose）注册为可蒙皮渲染的

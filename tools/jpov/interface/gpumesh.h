@@ -7,7 +7,7 @@
 //
 // 与 MeshData 的关系：
 //   - MeshData  是 CPU 侧顶点数组（见 mesh.h），用户直接构造。
-//   - GPUMesh   是 MeshData 经 MeshManager::RegisterMesh 上传后的发布结果，
+//   - GPUMesh   是 MeshData 经 MeshManager（RegisterMesh / 切片上传）后的发布结果，
 //     由 MeshManager 分配并持有 GL 资源，用户持 mesh_id 引用。
 //
 // 设计要点（分离 VBO）：

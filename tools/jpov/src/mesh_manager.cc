@@ -133,38 +133,38 @@ void ValidateMeshDesc(const MeshDesc& desc) {
         << "MeshDesc: wind_joint 表过大（2N 超纹理宽上限）: N=" << desc.wind_joint_count;
 }
 
-// 校验 FillMeshSlice 的源数据与注册布局一致（O(1) 长度检查；不做逐顶点内容校验）。
+// 校验 FillMeshSlice / UpdateMesh 的源数据与注册布局一致（O(1) 长度检查；不做逐顶点内容校验）。
 void CheckSourceLayout(const MeshData& src, const MeshDesc& desc) {
     CHECK_EQ(static_cast<uint32_t>(src.flags), static_cast<uint32_t>(desc.flags))
-        << "FillMeshSlice: src.flags 与注册时不一致";
+        << "MeshManager: 源数据 flags 与注册布局不一致";
     const size_t vn = static_cast<size_t>(desc.vertex_count);
-    CHECK_EQ(static_cast<int>(src.positions.size()), desc.vertex_count)
-        << "FillMeshSlice: positions.size() 与 vertex_count 不一致";
-    CHECK_EQ(static_cast<int>(src.indices.size()), desc.index_count)
-        << "FillMeshSlice: indices.size() 与 index_count 不一致";
-    CHECK_EQ(static_cast<int>(src.wind_joints.size()), desc.wind_joint_count)
-        << "FillMeshSlice: wind_joints.size() 与 wind_joint_count 不一致";
+    CHECK_EQ(src.positions.size(), vn)
+        << "MeshManager: positions.size() 与 vertex_count 不一致";
+    CHECK_EQ(src.indices.size(), static_cast<size_t>(desc.index_count))
+        << "MeshManager: indices.size() 与 index_count 不一致";
+    CHECK_EQ(src.wind_joints.size(), static_cast<size_t>(desc.wind_joint_count))
+        << "MeshManager: wind_joints.size() 与 wind_joint_count 不一致";
     if (MeshHasFlag(desc.flags, MeshVertexFlags::kNormal)) {
-        CHECK_EQ(src.normals.size(), vn) << "FillMeshSlice: normals 长度不一致";
+        CHECK_EQ(src.normals.size(), vn) << "MeshManager: normals 长度不一致";
     }
     if (MeshHasFlag(desc.flags, MeshVertexFlags::kUV)) {
-        CHECK_EQ(src.uvs.size(), vn) << "FillMeshSlice: uvs 长度不一致";
+        CHECK_EQ(src.uvs.size(), vn) << "MeshManager: uvs 长度不一致";
     }
     if (MeshHasFlag(desc.flags, MeshVertexFlags::kTangent)) {
-        CHECK_EQ(src.tangents.size(), vn) << "FillMeshSlice: tangents 长度不一致";
+        CHECK_EQ(src.tangents.size(), vn) << "MeshManager: tangents 长度不一致";
     }
     if (MeshHasFlag(desc.flags, MeshVertexFlags::kJoints)) {
-        CHECK_EQ(src.joint_indices.size(), vn) << "FillMeshSlice: joint_indices 长度不一致";
-        CHECK_EQ(src.joint_weights.size(), vn) << "FillMeshSlice: joint_weights 长度不一致";
+        CHECK_EQ(src.joint_indices.size(), vn) << "MeshManager: joint_indices 长度不一致";
+        CHECK_EQ(src.joint_weights.size(), vn) << "MeshManager: joint_weights 长度不一致";
     }
     if (MeshHasFlag(desc.flags, MeshVertexFlags::kRelax)) {
-        CHECK_EQ(src.relaxations.size(), vn) << "FillMeshSlice: relaxations 长度不一致";
+        CHECK_EQ(src.relaxations.size(), vn) << "MeshManager: relaxations 长度不一致";
     }
     if (MeshHasFlag(desc.flags, MeshVertexFlags::kWind)) {
-        CHECK_EQ(src.wind_link.size(), vn) << "FillMeshSlice: wind_link 长度不一致";
+        CHECK_EQ(src.wind_link.size(), vn) << "MeshManager: wind_link 长度不一致";
     }
     if (MeshHasFlag(desc.flags, MeshVertexFlags::kBaseTint)) {
-        CHECK_EQ(src.base_tint.size(), vn) << "FillMeshSlice: base_tint 长度不一致";
+        CHECK_EQ(src.base_tint.size(), vn) << "MeshManager: base_tint 长度不一致";
     }
 }
 
@@ -209,7 +209,7 @@ void ZeroBoundBufferContents(GLenum target, GLsizeiptr bytes) {
     }
 }
 
-// 把一个 vector 的 [first, first+count) 元素上传到当前设计的 GL_ARRAY_BUFFER（只绑不写）。
+// 把一个 vector 的 [first, first+count) 元素上传到指定 VBO（只操作 GL_ARRAY_BUFFER，不动 VAO 属性绑定）。
 template <typename T>
 void UploadArrayRange(unsigned int vbo, const std::vector<T>& elems,
                       int first, int count) {
@@ -298,9 +298,9 @@ void MeshManager::FillEntrySlice(Entry* entry, int slice_index, const MeshData& 
     CHECK(entry != nullptr);
     CHECK(!entry->mesh.complete) << "FillEntrySlice: mesh 已完整";
     CheckSourceLayout(src, entry->desc);
-    CHECK_GE(slice_index, 0) << "FillSubMesh: slice_index 越界: " << slice_index;
+    CHECK_GE(slice_index, 0) << "FillEntrySlice: slice_index 越界: " << slice_index;
     CHECK_LT(slice_index, static_cast<int>(entry->slice_filled.size()))
-        << "FillSubMesh: slice_index 越界: " << slice_index;
+        << "FillEntrySlice: slice_index 越界: " << slice_index;
 
     const MeshUploadSlice slice = MeshUploadSliceAt(entry->desc, slice_index);
     if (!slice.is_indices) {

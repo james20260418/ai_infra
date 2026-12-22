@@ -10,7 +10,7 @@
 //   - FillMeshSlice 按 MeshData 的切片编号（顶点带 / 索引带，见 mesh.h）逐片写入。
 //   - 所有切片填完后自动完整（bounds 计算 / wind 关节表上传）；未完整时
 //     GPUMesh::complete == false，Renderer 跳过绘制。
-//   - RegisterMesh 组合自这几步；UpdateMesh 保留旧的 delete→重建路径（对照用）。
+//   - RegisterMesh 组合自这几步；UpdateMesh 实验期同样走切片组合（旧直接上传实现保留）。
 //
 // mesh_id:
 //   - 外部 mesh_id 为 uint32_t，由 MeshManager 分配（自 1 递增）。
