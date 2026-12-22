@@ -180,3 +180,51 @@ Linux(llvmpipe) 的亚像素/插值实现不同，所以同机位精确。
 - 统一 `CsmSingleTap` 旧路径（fog / strip / water 仍是 `texture()` 单 tap + 旧 bias + 径向 dist）。
 - 全套 gold 受本 PR 影响的重出与检查（object3d / ssr / strip / vegetation 等）。
 - 近景蓝人块状自阴影 / 凹角曲面 bias 栈 / 跨 GPU 常数再标定 / known_issue §1.1、§1.2 复验。
+
+
+## 5. Part 2 已实现：实心阴影的屏幕空间遮丑（2026-12-22）
+
+背景：NEAREST + 真 PCF 之后，阴影边界露出阴影图纹素网格的台阶/脏边。实心 PBR 链路
+改成「光照分层 + 遮蔽标量后处理模糊」：PCF/采样逻辑完全不动。
+
+### 5.1 实心 pass 的 5 个 MRT 输出
+
+| 附件 | 格式 | 内容 |
+|---|---|---|
+| 0 | RGBA16F | other = 点光 + 环境镜面×材质AO + 自发光 |
+| 1 | R32F | 场景深度 `gl_FragCoord.z`（不变） |
+| 2 | RGBA16F | ambient（不变，仍含材质AO） |
+| 3 | RGBA16F | **sun_unshadowed** = 太阳直射 diffuse+specular（**不乘 shadow**） |
+| 4 | R16F | **csm_shadow** 标量（1=受照；clear/无太阳/NdotL<=0 恒 1） |
+
+- `object3d` / `instanced` / `skeleton` 三份 PBR FS 同步拆分：太阳项单独攒到
+  `sun_diffuse/sun_specular`，点光源仍走 `total_*`；`FragSun`/`FragShadow` 只写对应层。
+- `sky` / `primitives3d` 也声明并写 `FragSun=0` / `FragShadow=1`，避免 5 附件下
+  MRT 输出未定义。
+- **不能把 shadow 塞进 sun 附件的 alpha**：3D pass 全局开着
+  `GL_SRC_ALPHA/ONE_MINUS_SRC_ALPHA` 混合，现有附件全靠 alpha=1 才等价覆盖。
+- 帧首显式 `glDrawBuffers(5)` 恢复完整 MRT（帧尾雾/合成会把 fbo_hdr_ 的 draw
+  buffers 收窄并跨帧保留；不恢复会让下一帧的 2..4 层写不进去——修复后 csm viewer
+  的 02 蓝人机位（紧跟水皮帧）才正常）。
+
+### 5.2 后处理：同面双边模糊 + 三色合成（`src/shadow_blur/`）
+
+- `ShadowBlurRenderer`：对 MRT#4 的遮蔽标量做可分离 5-tap 同面双边（H→V，迭代 N 遍；
+  开关/遍数 = `RenderCommandList::shadow_blur`，默认 `enabled=true, iterations=3`）。
+  同面判定直接复用 GTAO 降噪口径：`w=1/z` 仿射预测残差 + 法线夹角软权 + 跨深度壁垒
+  硬拒；背景不参与模糊。模糊只作用于遮蔽标量，不动光照颜色。
+- 合成从 `AoRenderer` 拆出成常驻的 `lighting_composite` pass（AO 只管算 AO）：
+  `final = other + ambient×AO + sun_unshadowed×blurredShadow`；AO 关闭时 `uHasAo=0`。
+  管线位置不变：不透明 3D 之后、SSR 之前（SSR 反射到的场景颜色自带 AO/阴影）。
+- 读 FBO 附件又写回附件0 的反馈环：沿用 bgcopy 方案，附件 0/2/3/4 一起 blit 到
+  bgcopy 四张副本后再合成。
+- `AoRenderer` 接口 `Render(inputs, dst_fbo)` → `ComputeAo(inputs) returns AO 纹理`，
+  删除 `kAoCompositeFs`。
+
+### 5.3 验收
+
+- csm viewer 面板新增「阴影遮丑（同面模糊）」开关与「遮丑模糊遍数」滑条（1..6，默认 3），
+  可直接 A/B 不同程度。
+- 关闭遮丑（enabled=false）与 Part1 基线逐像素基本一致（非水皮帧 mean ≤0.011、
+  max ≤1/255；水皮后接的蓝人机位因修复上述 draw buffers 残留 bug 而恢复正确）。
+- 全套受影响 gold 重出（见 PR）。

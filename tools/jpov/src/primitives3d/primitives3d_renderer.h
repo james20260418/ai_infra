@@ -43,11 +43,20 @@ layout(location = 0) out vec4 FragColor;
 // MRT #1：场景深度 = gl_FragCoord.z（仅 .r 被存）。vec4 + alpha=1 保证混合恒等写入。
 layout(location = 1) out vec4 FragSceneDepth;
 layout(location = 2) out vec4 FragAmbient;   // 无光照：ambient 恒 0
+// MRT #3/#4：无光照 primitive 不参与 PBR 分层：太阳项恒 0、遮蔽恒 1。
+layout(location = 3) out vec4 FragSun;
+layout(location = 4) out vec4 FragShadow;
 uniform vec4 uColor;
 
 void main() {
-    FragColor = uColor;
-    FragAmbient = vec4(0.0, 0.0, 0.0, 1.0);
+    float a = uColor.a;
+    FragColor = vec4(uColor.rgb, a);
+    // 分层附件的 alpha 必须跟颜色同 a：半透明 primitive 盖在 PBR 上时，
+    // ambient/sun 层按 (1-a) 衰减（别用 alpha=1 把底层清零）。
+    FragAmbient = vec4(0.0, 0.0, 0.0, a);
+    FragSun = vec4(0.0, 0.0, 0.0, a);
+    // 遮蔽标量层：alpha=0 让自己的混合贡献为 0（底层阴影保持原样）。
+    FragShadow = vec4(0.0);
     FragSceneDepth = vec4(gl_FragCoord.z, 0.0, 0.0, 1.0);
 }
 )glsl";
@@ -79,12 +88,20 @@ layout(location = 0) out vec4 FragColor;
 // MRT #1：场景深度 = gl_FragCoord.z（仅 .r 被存）。vec4 + alpha=1 保证混合恒等写入。
 layout(location = 1) out vec4 FragSceneDepth;
 layout(location = 2) out vec4 FragAmbient;   // 无光照：ambient 恒 0
+// MRT #3/#4：无光照 primitive 不参与 PBR 分层：太阳项恒 0、遮蔽恒 1。
+layout(location = 3) out vec4 FragSun;
+layout(location = 4) out vec4 FragShadow;
 uniform sampler2D uTexture;
 uniform vec4 uColor;
 void main() {
     float alpha = texture(uTexture, vTexCoord).r;
-    FragColor = vec4(uColor.rgb, uColor.a * alpha);
-    FragAmbient = vec4(0.0, 0.0, 0.0, 1.0);
+    float a = uColor.a * alpha;
+    FragColor = vec4(uColor.rgb, a);
+    // 分层附件的 alpha 必须跟颜色同 a（半透明文字/贴片盖在 PBR 上时
+    // ambient/sun 层按 (1-a) 衰减，不能把底层清零）。
+    FragAmbient = vec4(0.0, 0.0, 0.0, a);
+    FragSun = vec4(0.0, 0.0, 0.0, a);
+    FragShadow = vec4(0.0);
     FragSceneDepth = vec4(gl_FragCoord.z, 0.0, 0.0, 1.0);
 }
 )glsl";

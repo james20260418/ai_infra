@@ -985,6 +985,23 @@ struct AoConfig {
     bool half_res = true;
 };
 
+// ==================== CSM 遮蔽标量的屏幕空间遮丑 ====================
+//
+// 实心 PBR pass 把 CSM 遮蔽因子单独写 MRT#4（1=受照），后处理对这张标量做
+// 「同面双边」可分离 5-tap 模糊（与 GTAO 降噪同款：w=1/z 仿射残差 + 法线夹角 +
+// 跨深度壁垒硬拒），把 NEAREST+PCF 留下的 texel 台阶/脏边糊平成柔和过渡。
+// 光照三项合成：other（点光/环境镜面/自发光）+ ambient×AO + sun(未乘影)×blurredShadow。
+// 管线位置：不透明 3D 之后、AO/SSR 之前（独立 pass，不依赖 AO 开关）。
+// Pre-condition（enabled=true 时）：tone_mapping=true（需要 HDR + MRT 分层）。
+struct ShadowBlurConfig {
+    // true（默认）= 启用：对 CSM 遮蔽标量做同面双边模糊后再与 sun 项合成。
+    // false = 跳过模糊，直接按逐像素遮蔽合成（A/B 对照；光照分层链路不变）。
+    bool enabled = true;
+    // 同面双边模糊 H+V 迭代遍数（≥1；每遍 = 1 次水平 5-tap + 1 次垂直 5-tap）。
+    // 遍数越大越糊；跨深度壁垒的邻居被硬拒（不会串色）。默认 3 与 GTAO 降噪一致。
+    int iterations = 3;
+};
+
 // ==================== 水体（Water）====================
 //
 // 水体介质：水面 `y <= level_y` 的半空间里充满**均质**介质（逐通道 σa / σs + HG 相位）。
@@ -2858,6 +2875,11 @@ struct RenderCommandList {
     // Pre-condition（enabled=true 且要跑）：tone_mapping = true（HDR + MRT#1 场景深度；
     // 不满足时 Renderer 会 LOG(WARNING) 并跳过，不跑 AO）。
     AoConfig ao;
+
+    // CSM 遮蔽标量的屏幕空间模糊（遮 NEAREST+PCF 的 texel 台阶脏边）：
+    // **默认开启**（enabled=true）；只影响实心 PBR 的太阳项合成，不改 PCF/采样逻辑。
+    // 显式关闭：`cmds.shadow_blur.enabled = false`（或 iterations=0）⇒ 不糊、按逐像素遮蔽合成。
+    ShadowBlurConfig shadow_blur;
 
     // 天球背景。有值时在 3D 物体之前绘制 HDR 环境贴图作为背景，
     // 姿态由 sun.direction 定死（无 sun 时用 HDRI 原方向）。

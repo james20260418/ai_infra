@@ -138,6 +138,12 @@ layout(location = 0) out vec4 FragColor;
 // alpha 混合，标量 float 输出的缺失 alpha 被 Mesa 当 0 → 写入被丢弃（Blend 实测）。
 layout(location = 1) out vec4 FragSceneDepth;
 layout(location = 2) out vec4 FragAmbient;   // 间接/ambient 亮度（AO 只乘这一项）
+// MRT #3：未乘 CSM 遮蔽的太阳直射项（diffuse+specular）。与 MRT#0 的 other、MRT#2 的
+// ambient 分层，后处理在屏幕空间把 MRT#4 的遮蔽标量模糊后再乘回来（见 ShadowBlurConfig）。
+layout(location = 3) out vec4 FragSun;
+// MRT #4：CSM 遮蔽标量（1=受照，0=全影；无太阳/NdotL<=0 时恒写 1，避免模糊带暗）。
+// 单独一张 R16F 附件：3D pass 开着 alpha 混合，不能塞进 sun 的 alpha 通道。
+layout(location = 4) out vec4 FragShadow;
 
 struct Light {
     vec3 position;
@@ -211,6 +217,9 @@ uniform int uTileCulling;
 // uHasSun=1 时施加直射 GGX 光照（diffuse+specular），并按片元距相机距离选级联，
 // 采样对应 uShadowMap[c] 做 PCF 阴影；最后按距相机距离淡出影子强度。
 uniform int   uHasSun;
+// HDR 路径=1：FragColor 只写 other 层（ambient/sun/shadow 由后处理合成）；
+// LDR 单附件路径=0：FragColor 一次写出完整结果（旧公式，字节兼容）。
+uniform int   uLayeredLighting;
 uniform vec3  uSunDir;       // 光传播方向（归一化），从光源指向场景
 uniform vec3  uSunColor;     // 光颜色
 uniform float uSunIntensity;
@@ -701,23 +710,27 @@ void main() {
 
     vec3 total_diffuse = vec3(0.0);
     vec3 total_specular = vec3(0.0);
+    // 太阳直射项单独攒（不混进 total_* 的点光源），阴影标量另写 MRT#4。
+    vec3 sun_diffuse = vec3(0.0);
+    vec3 sun_specular = vec3(0.0);
+    float sun_shadow = 1.0;   // 无太阳 / NdotL<=0 时恒 1（受照）
 
-    // ── 太阳平行光（直射 GGX diffuse + specular，× 级联阴影因子）──
+    // ── 太阳平行光（直射 GGX diffuse + specular；阴影标量单独输出到 MRT#4）──
     // 平行光无衰减、方向全局，独立于 tile culling 的点光源循环。
     if (uHasSun == 1) {
         vec3 L = normalize(-uSunDir);       // 从片元指向光源
         float NdotL = max(dot(N, L), 0.0);
         if (NdotL > 0.0) {
             float frag_dist = dot(vWorldPos - uCameraPos, uCameraFwd);   // 视深（与 cascade_ranges 的切片口径一致；径向距离会在画幅边缘错级）
-            float shadow = computeSunShadow(vWorldPos, Ng, L, frag_dist);
-            vec3 light_col = uSunColor * uSunIntensity * shadow * w_sun_atten;
+            sun_shadow = computeSunShadow(vWorldPos, Ng, L, frag_dist);
+            vec3 light_col = uSunColor * uSunIntensity * w_sun_atten;   // 未乘影：后处理模糊后再乘
 
             // diffuse（Lambert + 菲涅尔去金属部分）
             vec3 Hd = normalize(L + V);
             vec3 Fd = fresnelSchlick(max(dot(Hd, V), 0.0),
                          mix(vec3(0.04), base_color, metallic));
             vec3 kD = (vec3(1.0) - Fd) * (1.0 - metallic);
-            total_diffuse += light_col * (kD * base_color / PI) * NdotL;
+            sun_diffuse += light_col * (kD * base_color / PI) * NdotL;
 
             // specular（GGX Cook-Torrance）
             // 带宽 = 粗糙度项 + 光源角半径项：a2_eff = roughness⁴ + (θ/2)²。
@@ -733,7 +746,7 @@ void main() {
             float D = distributionGGX(N, H, sun_a2);
             float G = geometrySmith(N, V, L, roughness);
             vec3 spec = (F * D * G) / max(4.0 * NdotL * NdotV, 1e-5);
-            total_specular += light_col * spec * NdotL;
+            sun_specular += light_col * spec * NdotL;
         }
     }
 
@@ -754,12 +767,23 @@ void main() {
         }
     }
 
-    // 光照分层：颜色写完整结果（AO 关闭时零回归），ambient 项另写 MRT#2 供 AO 只乘它。
+    // 光照分层（后处理合成）：other / ambient / sun(未乘影) / CSM 遮蔽标量 四项分开写。
+    //   FragColor = other（点光源 + 环境镜面×材质AO + 自发光）
+    //   FragAmbient = ambient 项（AO 只乘这一项）
+    //   FragSun = 未乘阴影的太阳直射项；FragShadow = 遮蔽标量（1=受照）
     vec3 indirect = ambient * base_color * ao / PI;
-    vec3 result = indirect + total_diffuse + total_specular
-                + EnvSpecularTerm(N, V, roughness, metallic, base_color) * ao + emissive;
-    FragColor = vec4(result, 1.0);
+    vec3 other = total_diffuse + total_specular
+               + EnvSpecularTerm(N, V, roughness, metallic, base_color) * ao + emissive;
+    vec3 sun_total = sun_diffuse + sun_specular;
     FragAmbient = vec4(indirect, 1.0);
+    FragSun = vec4(sun_total, 1.0);
+    FragShadow = vec4(sun_shadow, 0.0, 0.0, 1.0);
+    if (uLayeredLighting == 1) {
+        FragColor = vec4(other, 1.0);
+    } else {
+        // LDR 单附件路径：保持旧公式（ambient + sun×shadow + other 一次写出）
+        FragColor = vec4(indirect + other + sun_total * sun_shadow, 1.0);
+    }
     FragSceneDepth = vec4(gl_FragCoord.z, 0.0, 0.0, 1.0);
 }
 )glsl";

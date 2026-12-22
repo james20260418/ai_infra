@@ -535,6 +535,31 @@ void main() {
     FragColor = vec4(uColor, edge);
 }
 )glsl";
+// 实心光照三色 + CSM 遮蔽的最终合成（代替原 AO composite）：
+//   final = other（点光/环境镜面/自发光） + ambient × AO + sun(未乘影) × blurredShadow
+// AO 关闭时 uHasAo=0（AO 系数按 1）；shadow 已由 ShadowBlurRenderer 同面双边糊过。
+const char* kLightingCompositeFs = R"glsl(
+#version 330 core
+in vec2 vTexCoord;
+uniform sampler2D uOther;    // bgcopy 附件0：点光 + 环境镜面×材质AO + 自发光
+uniform sampler2D uAmbient;  // bgcopy 附件1：ambient 项（MRT#2）
+uniform sampler2D uSun;      // bgcopy 附件2：未乘阴影的太阳直射项（MRT#3）
+uniform sampler2D uShadow;   // CSM 遮蔽标量（MRT#4 原样或同面模糊结果，R16F）
+uniform sampler2D uAo;       // 全分辨率 AO（R16F；uHasAo=0 时不采样）
+uniform int uHasAo;
+out vec4 FragColor;
+
+void main() {
+    ivec2 ip = ivec2(gl_FragCoord.xy);
+    vec4 other = texelFetch(uOther, ip, 0);
+    vec3 ambient = texelFetch(uAmbient, ip, 0).rgb;
+    vec3 sun = texelFetch(uSun, ip, 0).rgb;
+    float shadow = texelFetch(uShadow, ip, 0).r;
+    float ao = (uHasAo != 0) ? clamp(texelFetch(uAo, ip, 0).r, 0.0, 1.0) : 1.0;
+    FragColor = vec4(other.rgb + ambient * ao + sun * shadow, other.a);
+}
+)glsl";
+
 // host 侧边框半径上限（与 kHighlightCompositeFs 的 kMaxR 同步）。
 constexpr int kMaxHighlightOutlinePx = 8;
 
@@ -692,6 +717,7 @@ Renderer::~Renderer() {
     smaa_renderer_.Finalize();
     outlier_lut_renderer_.Finalize();
     ao_renderer_.Finalize();
+    shadow_blur_renderer_.Finalize();
     debug_overlay_renderer_.Finalize();
     // per-pass 耗时统计的 GPU query 池
     for (GpuTimerPool& pool : gpu_timer_) {
@@ -766,6 +792,12 @@ void Renderer::DestroyHDRFBO() {
         if (color_ambient_tex_hdr_) {
             glDeleteTextures(1, &color_ambient_tex_hdr_);
         }
+        if (color_sun_tex_hdr_) {
+            glDeleteTextures(1, &color_sun_tex_hdr_);
+        }
+        if (color_shadow_tex_hdr_) {
+            glDeleteTextures(1, &color_shadow_tex_hdr_);
+        }
         if (scene_depth_tex_hdr_) {
             glDeleteTextures(1, &scene_depth_tex_hdr_);
         }
@@ -791,6 +823,8 @@ void Renderer::DestroyHDRFBO() {
         fbo_hdr_ = 0;
         color_tex_hdr_ = 0;
         color_ambient_tex_hdr_ = 0;
+        color_sun_tex_hdr_ = 0;
+        color_shadow_tex_hdr_ = 0;
         scene_depth_tex_hdr_ = 0;
         depth_tex_hdr_ = 0;
     }
@@ -1034,6 +1068,28 @@ void Renderer::EnsureHDRFBO(int width, int height) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     glBindTexture(GL_TEXTURE_2D, 0);
 
+    // MRT #3：未乘 CSM 遮蔽的太阳直射项（RGBA16F）。后处理把 MRT#4 糊完再乘回来。
+    glGenTextures(1, &color_sun_tex_hdr_);
+    glBindTexture(GL_TEXTURE_2D, color_sun_tex_hdr_);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, width, height, 0,
+                 GL_RGBA, GL_FLOAT, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glBindTexture(GL_TEXTURE_2D, 0);
+
+    // MRT #4：CSM 遮蔽标量（R16F，1=受照）。模糊/合成只做 texelFetch，NEAREST 足够。
+    glGenTextures(1, &color_shadow_tex_hdr_);
+    glBindTexture(GL_TEXTURE_2D, color_shadow_tex_hdr_);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_R16F, width, height, 0,
+                 GL_RED, GL_FLOAT, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glBindTexture(GL_TEXTURE_2D, 0);
+
     glGenTextures(1, &depth_tex_hdr_);
     glBindTexture(GL_TEXTURE_2D, depth_tex_hdr_);
     // D32F（2026-12-19 reversed-Z）：同 depth_tex_3d_，升级为 32 位浮点深度。
@@ -1066,13 +1122,19 @@ void Renderer::EnsureHDRFBO(int width, int height) {
                            GL_TEXTURE_2D, scene_depth_tex_hdr_, 0);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT2,
                            GL_TEXTURE_2D, color_ambient_tex_hdr_, 0);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT3,
+                           GL_TEXTURE_2D, color_sun_tex_hdr_, 0);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT4,
+                           GL_TEXTURE_2D, color_shadow_tex_hdr_, 0);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT,
                            GL_TEXTURE_2D, depth_tex_hdr_, 0);
-    // 开启 MRT：0=颜色（直光+环境镜面+自发光），1=场景深度，2=ambient 项。
+    // 开启 MRT：0=other（点光+环境镜面+自发光），1=场景深度，2=ambient 项，
+    // 3=未乘影太阳项，4=CSM 遮蔽标量。
     {
-        const GLenum bufs[3] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1,
-                                GL_COLOR_ATTACHMENT2};
-        glDrawBuffers(3, bufs);
+        const GLenum bufs[5] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1,
+                                GL_COLOR_ATTACHMENT2, GL_COLOR_ATTACHMENT3,
+                                GL_COLOR_ATTACHMENT4};
+        glDrawBuffers(5, bufs);
     }
 
     // 注意：HDR FBO 不再带 stencil。高亮（方法 B）由独立的 DrawHighlightPass
@@ -1155,7 +1217,7 @@ void Renderer::EnsureHdrBgCopy(int width, int height) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     glBindTexture(GL_TEXTURE_2D, 0);
 
-    // 附件1：MRT#2 ambient 项副本（AO 合成时读；只做 color blit 的调用方不碰它）。
+    // 附件1：MRT#2 ambient 项副本（lighting composite 读；只做 color blit 的调用方不碰它）。
     glGenTextures(1, &color_tex_hdr_ambient_bgcopy_);
     glBindTexture(GL_TEXTURE_2D, color_tex_hdr_ambient_bgcopy_);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, width, height, 0,
@@ -1166,14 +1228,41 @@ void Renderer::EnsureHdrBgCopy(int width, int height) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     glBindTexture(GL_TEXTURE_2D, 0);
 
+    // 附件2：MRT#3 sun 项副本。
+    glGenTextures(1, &color_tex_hdr_sun_bgcopy_);
+    glBindTexture(GL_TEXTURE_2D, color_tex_hdr_sun_bgcopy_);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, width, height, 0,
+                 GL_RGBA, GL_FLOAT, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glBindTexture(GL_TEXTURE_2D, 0);
+
+    // 附件3：MRT#4 CSM 遮蔽标量副本（背景模糊输入的源）。
+    glGenTextures(1, &color_tex_hdr_shadow_bgcopy_);
+    glBindTexture(GL_TEXTURE_2D, color_tex_hdr_shadow_bgcopy_);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_R16F, width, height, 0,
+                 GL_RED, GL_FLOAT, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glBindTexture(GL_TEXTURE_2D, 0);
+
     glGenFramebuffers(1, &fbo_hdr_bgcopy_);
     glBindFramebuffer(GL_FRAMEBUFFER, fbo_hdr_bgcopy_);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
                            color_tex_hdr_bgcopy_, 0);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, GL_TEXTURE_2D,
                            color_tex_hdr_ambient_bgcopy_, 0);
-    const GLenum bufs[2] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1};
-    glDrawBuffers(2, bufs);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT2, GL_TEXTURE_2D,
+                           color_tex_hdr_sun_bgcopy_, 0);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT3, GL_TEXTURE_2D,
+                           color_tex_hdr_shadow_bgcopy_, 0);
+    const GLenum bufs[4] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1,
+                            GL_COLOR_ATTACHMENT2, GL_COLOR_ATTACHMENT3};
+    glDrawBuffers(4, bufs);
     CHECK_EQ(glCheckFramebufferStatus(GL_FRAMEBUFFER), GL_FRAMEBUFFER_COMPLETE)
         << "HDR bgcopy FBO incomplete";
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -1194,6 +1283,14 @@ void Renderer::DestroyHdrBgCopy() {
     if (color_tex_hdr_ambient_bgcopy_ != 0) {
         glDeleteTextures(1, &color_tex_hdr_ambient_bgcopy_);
         color_tex_hdr_ambient_bgcopy_ = 0;
+    }
+    if (color_tex_hdr_sun_bgcopy_ != 0) {
+        glDeleteTextures(1, &color_tex_hdr_sun_bgcopy_);
+        color_tex_hdr_sun_bgcopy_ = 0;
+    }
+    if (color_tex_hdr_shadow_bgcopy_ != 0) {
+        glDeleteTextures(1, &color_tex_hdr_shadow_bgcopy_);
+        color_tex_hdr_shadow_bgcopy_ = 0;
     }
     fbo_hdr_bgcopy_w_ = 0;
     fbo_hdr_bgcopy_h_ = 0;
@@ -1530,6 +1627,12 @@ unsigned int Renderer::BloomCompositeProg() {
         {kBloomVs, kBloomCompositeFs});
 }
 
+// 实心光照三色 + CSM 遮蔽合成 program（见 kLightingCompositeFs）。
+unsigned int Renderer::LightingCompositeProg() {
+    return shader_mgr_.GetOrCreate("lighting_composite",
+        {kTonemapVs, kLightingCompositeFs});
+}
+
 // 拾取（color-ID）pass shader（见 kPickVs/kPickFs）。
 unsigned int Renderer::PickProg() {
     return shader_mgr_.GetOrCreate("pick", {kPickVs, kPickFs});
@@ -1554,6 +1657,7 @@ void Renderer::CompileShaders() {
     BloomDownsampleProg();
     BloomUpsampleProg();
     BloomCompositeProg();
+    LightingCompositeProg();
 }
 
 void Renderer::CreateStreamVBO() {
@@ -1621,6 +1725,7 @@ void Renderer::Init(
     smaa_renderer_.Init(&shader_mgr_);
     outlier_lut_renderer_.Init(&shader_mgr_);
     ao_renderer_.Init(&shader_mgr_);
+    shadow_blur_renderer_.Init(&shader_mgr_);
     ssr_opaque_reflection_.Init(&shader_mgr_);
     water_ssr_chain_.Init(&shader_mgr_);
     water_ssr_v3_.Init(&shader_mgr_);
@@ -1896,6 +2001,14 @@ void Renderer::Render(const RenderCommandList& cmds,
         }
         glBindFramebuffer(GL_FRAMEBUFFER, fbo_3d_target);
         glViewport(0, 0, fbo_3d_w, fbo_3d_h);
+        if (use_hdr) {
+            // 帧尾的雾/合成 pass 会把 fbo_hdr_ 的 draw buffers 收窄（1 或 2）且跨帧保留；
+            // 每帧开工前显式恢复完整 MRT，保证天空/实心 pass 的 5 个输出都写进去。
+            const GLenum mrt_start[5] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1,
+                                         GL_COLOR_ATTACHMENT2, GL_COLOR_ATTACHMENT3,
+                                         GL_COLOR_ATTACHMENT4};
+            glDrawBuffers(5, mrt_start);
+        }
 
         glEnable(GL_DEPTH_TEST);
         glDepthMask(GL_TRUE);
@@ -1908,13 +2021,18 @@ void Renderer::Render(const RenderCommandList& cmds,
         // reversed-Z：深度清 0（= 最远/背景）。
         glClearDepth(0.0);
         if (use_hdr) {
-            // MRT：分别清三个附件（glClear 用单一 glClearColor，无法给 R32F 附件单独设值）。
-            //   附件0（颜色）= (0,0,0,0)；附件1（场景深度）= 0.0（= 最远/背景）；附件2（ambient）= 0。
+            // MRT：分别清五个附件（glClear 用单一 glClearColor，无法给 R32F/R16F 附件单独设值）。
+            //   附件0（other）/2（ambient）/3（sun）= 0；附件1（场景深度）= 0（最远/背景）；
+            //   附件4（CSM 遮蔽标量）= 1（受照）。
             const GLfloat clear_color[4] = {0.0f, 0.0f, 0.0f, 0.0f};
             glClearBufferfv(GL_COLOR, 0, clear_color);
             const GLfloat clear_scene_depth[4] = {0.0f, 0.0f, 0.0f, 0.0f};
             glClearBufferfv(GL_COLOR, 1, clear_scene_depth);
             glClearBufferfv(GL_COLOR, 2, clear_color);
+            glClearBufferfv(GL_COLOR, 3, clear_color);
+            // 遮蔽标量清 1（受照）：背景/无物体区域参与模糊时不能带暗。
+            const GLfloat clear_shadow[4] = {1.0f, 0.0f, 0.0f, 1.0f};
+            glClearBufferfv(GL_COLOR, 4, clear_shadow);
             glClear(GL_DEPTH_BUFFER_BIT);
         } else {
             glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
@@ -2194,6 +2312,24 @@ void Renderer::Render(const RenderCommandList& cmds,
                 SkinnedMeshProgCutout(), ambient);
         }
 
+        // 光照分层开关：HDR 路径=1（FragColor 只写 other，后处理合成三色）；
+        // LDR 单附件路径=0（FragColor 一次写出旧公式完整结果）。全部 PBR 变体都要上传。
+        if (!cmds.object3d.empty() || !cmds.instanced_object.empty() ||
+            !cmds.skinned_mesh.empty()) {
+            const unsigned int layered_progs[] = {
+                DrawObject3DProg(), DrawObject3DProgFull(),
+                DrawObject3DProgCutout(), DrawObject3DProgFullCutout(),
+                DrawInstancedObjectProg(), DrawInstancedObjectProgFull(),
+                DrawInstancedObjectProgCutout(), DrawInstancedObjectProgFullCutout(),
+                SkinnedMeshProg(), SkinnedMeshProgCutout(),
+            };
+            for (unsigned int p : layered_progs) {
+                glUseProgram(p);
+                glUniform1i(shader_mgr_.GetUniform(p, "uLayeredLighting"),
+                            use_hdr ? 1 : 0);
+            }
+        }
+
         // 水下照明衰减 uniform：与 ambient/sun 同样的分组（一个 program 都不能漏 ——
         // 漏掉的 program 会沿用上一帧的开关，A/B 时看起来像"某个 pass 不听话"）。
         if (!cmds.object3d.empty() || !cmds.instanced_object.empty()) {
@@ -2275,11 +2411,14 @@ void Renderer::Render(const RenderCommandList& cmds,
         // hint 抽样叠加图（调试档 5）。0 = 本帧没有 ⇒ tone map 不做混合（零回归）。
         unsigned int ssr_hint_debug_tex = 0;
 
-        // ---- AO（GTAO 高精度 + 同面降噪 + 可选半分辨率）：不透明 3D 之后、SSR 之前、透明层/雾之前 ----
-        // 从 MRT#1 场景深度算 AO；只乘 MRT#2 的 ambient 项（独立光照分层），
-        // 然后写回颜色纹理：final = other + ambient × AO。
-        // 位置放在 SSR 之前：SSR 反射到的场景颜色自带 AO；且反射高光不再被接收像素的 AO 压暗。
-        // 颜色/ambient 同时被读会形成反馈环 ⇒ 先把两个附件 blit 到 bgcopy 的两张副本。
+        // ---- 光照后处理（CSM 遮蔽遮丑 + AO）：不透明 3D 之后、SSR 之前、透明层/雾之前 ----
+        // 实心 pass 把光照分四层写进 MRT：0=other（点光/环境镜面/自发光）、2=ambient、
+        // 3=未乘影 sun、4=CSM 遮蔽标量。这里：blit 到 bgcopy →（可选）同面双边模糊遮蔽
+        // 标量 →（可选）GTAO → 合成写回附件0：
+        //   final = other + ambient × AO + sun × blurredShadow
+        // 位置放在 SSR 之前：SSR 反射到的场景颜色自带 AO/阴影；且反射高光不再被接收
+        // 像素的 AO 压暗。读本 FBO 附件又写回同纹理会形成反馈环 ⇒ 先把 0/2/3/4 四张
+        // 附件 blit 到 bgcopy 副本，合成只读 bgcopy + 外部结果。
         const bool has_3d_opaque = !cmds.object3d.empty() ||
                                    !cmds.skinned_mesh.empty() ||
                                    !cmds.instanced_object.empty();
@@ -2288,8 +2427,7 @@ void Renderer::Render(const RenderCommandList& cmds,
                 << "AO: tone_mapping=false（LDR 路径）→ 跳过 AO（AO 需要 HDR；"
                 << "不需要 AO 请显式 cmds.ao.enabled=false 消除本提示）";
         }
-        if (cmds.ao.enabled && has_3d_opaque && use_hdr) {
-            ScopedPass ao_timer(this, PassId::kAo);
+        if (has_3d_opaque && use_hdr) {
             EnsureHdrBgCopy(fbo_3d_w, fbo_3d_h);
             glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo_hdr_);
             glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fbo_hdr_bgcopy_);
@@ -2301,28 +2439,121 @@ void Renderer::Render(const RenderCommandList& cmds,
             glDrawBuffer(GL_COLOR_ATTACHMENT1);
             glBlitFramebuffer(0, 0, fbo_3d_w, fbo_3d_h, 0, 0, fbo_3d_w, fbo_3d_h,
                               GL_COLOR_BUFFER_BIT, GL_NEAREST);
+            glReadBuffer(GL_COLOR_ATTACHMENT3);
+            glDrawBuffer(GL_COLOR_ATTACHMENT2);
+            glBlitFramebuffer(0, 0, fbo_3d_w, fbo_3d_h, 0, 0, fbo_3d_w, fbo_3d_h,
+                              GL_COLOR_BUFFER_BIT, GL_NEAREST);
+            glReadBuffer(GL_COLOR_ATTACHMENT4);
+            glDrawBuffer(GL_COLOR_ATTACHMENT3);
+            glBlitFramebuffer(0, 0, fbo_3d_w, fbo_3d_h, 0, 0, fbo_3d_w, fbo_3d_h,
+                              GL_COLOR_BUFFER_BIT, GL_NEAREST);
 
-            AoPassInputs ai;
-            ai.depth_tex = scene_depth_tex_hdr_;
-            ai.color_copy_tex = color_tex_hdr_bgcopy_;
-            ai.ambient_copy_tex = color_tex_hdr_ambient_bgcopy_;
-            ai.width = fbo_3d_w;
-            ai.height = fbo_3d_h;
-            ai.near_plane = cmds.camera.near;
-            ai.far_plane = cmds.camera.far;
-            ai.tan_half_fov_y =
+            const float tan_half_fov_y =
                 std::tan(0.5f * cmds.camera.fov * 3.14159265358979323846f / 180.0f);
-            ai.aspect = static_cast<float>(fbo_3d_w) / static_cast<float>(fbo_3d_h);
-            ai.cfg = cmds.ao;
-            ao_renderer_.Render(ai, fbo_hdr_);
-            // Render 里的合成只写了 COLOR_ATTACHMENT0；主 pass 后续假设“3D FBO 已绑
-            // + MRT 三附件”，这里重新绑定恢复。
+            const float aspect =
+                static_cast<float>(fbo_3d_w) / static_cast<float>(fbo_3d_h);
+
+            // 可选 GTAO（tone_mapping=true 才走到这里）。
+            unsigned int ao_tex = 0;
+            if (cmds.ao.enabled) {
+                ScopedPass ao_timer(this, PassId::kAo);
+                AoPassInputs ai;
+                ai.depth_tex = scene_depth_tex_hdr_;
+                ai.width = fbo_3d_w;
+                ai.height = fbo_3d_h;
+                ai.near_plane = cmds.camera.near;
+                ai.far_plane = cmds.camera.far;
+                ai.tan_half_fov_y = tan_half_fov_y;
+                ai.aspect = aspect;
+                ai.cfg = cmds.ao;
+                ao_tex = ao_renderer_.ComputeAo(ai);
+            }
+
+            // 可选 CSM 遮蔽标量模糊（enabled=false/iterations=0 时原样返回 bgcopy 副本）。
+            ShadowBlurPassInputs sbi;
+            sbi.shadow_tex = color_tex_hdr_shadow_bgcopy_;
+            sbi.depth_tex = scene_depth_tex_hdr_;
+            sbi.width = fbo_3d_w;
+            sbi.height = fbo_3d_h;
+            sbi.near_plane = cmds.camera.near;
+            sbi.far_plane = cmds.camera.far;
+            sbi.tan_half_fov_y = tan_half_fov_y;
+            sbi.aspect = aspect;
+            sbi.cfg = cmds.shadow_blur;
+            const unsigned int shadow_tex = shadow_blur_renderer_.Render(sbi);
+
+            // 合成：other + ambient × AO + sun × blurredShadow → 附件0。
+            GLint prev_depth_mask = GL_TRUE;
+            glGetIntegerv(GL_DEPTH_WRITEMASK, &prev_depth_mask);
+            const GLint prev_depth_test = glIsEnabled(GL_DEPTH_TEST);
+            const GLint prev_cull_face = glIsEnabled(GL_CULL_FACE);
+            const GLint prev_blend = glIsEnabled(GL_BLEND);
+            glDisable(GL_DEPTH_TEST);
+            glDisable(GL_CULL_FACE);
+            glDisable(GL_BLEND);
+            glDepthMask(GL_FALSE);
+
+            const unsigned int prog = LightingCompositeProg();
             glBindFramebuffer(GL_FRAMEBUFFER, fbo_hdr_);
             glViewport(0, 0, fbo_3d_w, fbo_3d_h);
-            const GLenum mrt_ao[3] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1,
-                                      GL_COLOR_ATTACHMENT2};
-            glDrawBuffers(3, mrt_ao);
-            glReadBuffer(GL_COLOR_ATTACHMENT0);   // bgcopy 读 ambient 把它留在 ATTACHMENT2
+            const GLenum draw_one[1] = {GL_COLOR_ATTACHMENT0};
+            glDrawBuffers(1, draw_one);
+            glUseProgram(prog);
+            glUniform1i(shader_mgr_.GetUniform(prog, "uOther"), 0);
+            glUniform1i(shader_mgr_.GetUniform(prog, "uAmbient"), 1);
+            glUniform1i(shader_mgr_.GetUniform(prog, "uSun"), 2);
+            glUniform1i(shader_mgr_.GetUniform(prog, "uShadow"), 3);
+            glUniform1i(shader_mgr_.GetUniform(prog, "uAo"), 4);
+            glUniform1i(shader_mgr_.GetUniform(prog, "uHasAo"),
+                        cmds.ao.enabled ? 1 : 0);
+            glActiveTexture(GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_2D, color_tex_hdr_bgcopy_);
+            glActiveTexture(GL_TEXTURE1);
+            glBindTexture(GL_TEXTURE_2D, color_tex_hdr_ambient_bgcopy_);
+            glActiveTexture(GL_TEXTURE2);
+            glBindTexture(GL_TEXTURE_2D, color_tex_hdr_sun_bgcopy_);
+            glActiveTexture(GL_TEXTURE3);
+            glBindTexture(GL_TEXTURE_2D, shadow_tex);
+            glActiveTexture(GL_TEXTURE4);
+            glBindTexture(GL_TEXTURE_2D, ao_tex);
+            glDrawArrays(GL_TRIANGLES, 0, 3);
+            glActiveTexture(GL_TEXTURE4);
+            glBindTexture(GL_TEXTURE_2D, 0);
+            glActiveTexture(GL_TEXTURE3);
+            glBindTexture(GL_TEXTURE_2D, 0);
+            glActiveTexture(GL_TEXTURE2);
+            glBindTexture(GL_TEXTURE_2D, 0);
+            glActiveTexture(GL_TEXTURE1);
+            glBindTexture(GL_TEXTURE_2D, 0);
+            glActiveTexture(GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_2D, 0);
+            glUseProgram(0);
+            glDepthMask(prev_depth_mask == GL_TRUE ? GL_TRUE : GL_FALSE);
+            if (prev_depth_test) {
+                glEnable(GL_DEPTH_TEST);
+            } else {
+                glDisable(GL_DEPTH_TEST);
+            }
+            if (prev_cull_face) {
+                glEnable(GL_CULL_FACE);
+            } else {
+                glDisable(GL_CULL_FACE);
+            }
+            if (prev_blend) {
+                glEnable(GL_BLEND);
+            } else {
+                glDisable(GL_BLEND);
+            }
+
+            // 合成只写了 COLOR_ATTACHMENT0；主 pass 后续假设“3D FBO 已绑 + MRT 五附件”，
+            // 这里重新绑定恢复。
+            glBindFramebuffer(GL_FRAMEBUFFER, fbo_hdr_);
+            glViewport(0, 0, fbo_3d_w, fbo_3d_h);
+            const GLenum mrt_post[5] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1,
+                                        GL_COLOR_ATTACHMENT2, GL_COLOR_ATTACHMENT3,
+                                        GL_COLOR_ATTACHMENT4};
+            glDrawBuffers(5, mrt_post);
+            glReadBuffer(GL_COLOR_ATTACHMENT0);
         }
 
         // SSR：**不透明 3D + AO 之后、半透明之前**，用屏幕数据替换环境镜面项。
@@ -2365,12 +2596,13 @@ void Renderer::Render(const RenderCommandList& cmds,
                 ssr_opaque_reflection_.Render(ssi, fbo_hdr_);
                 ssr_hint_debug_tex = ssr_opaque_reflection_.hint_debug_tex();
                 // Render 内恢复了调用前的 FBO/viewport，但主 pass 后续假设"3D FBO 已绑"，
-                // 这里重新绑定一次（draw buffer 也恢复成 MRT 三附件）。
+                // 这里重新绑定一次（draw buffer 也恢复成 MRT 五附件）。
                 glBindFramebuffer(GL_FRAMEBUFFER, fbo_hdr_);
                 glViewport(0, 0, fbo_3d_w, fbo_3d_h);
-                const GLenum mrt[3] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1,
-                                       GL_COLOR_ATTACHMENT2};
-                glDrawBuffers(3, mrt);
+                const GLenum mrt[5] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1,
+                                       GL_COLOR_ATTACHMENT2, GL_COLOR_ATTACHMENT3,
+                                       GL_COLOR_ATTACHMENT4};
+                glDrawBuffers(5, mrt);
             }
         }
 
@@ -2657,14 +2889,16 @@ void Renderer::Render(const RenderCommandList& cmds,
                             }
 
                             // 装置内已存/恢 FBO/viewport/program，但主 pass 后续假设
-                            // "3D FBO 已绑 + MRT 三附件"：补齐（用本帧的 3D 目标，
+                            // "3D FBO 已绑 + MRT 五附件"：补齐（用本帧的 3D 目标，
                             // 不写死 fbo_hdr_ —— 虽然水皮已 CHECK use_hdr，少一层隐含假设）。
                             glBindFramebuffer(GL_FRAMEBUFFER, fbo_3d_target);
                             glViewport(0, 0, fbo_3d_w, fbo_3d_h);
-                            const GLenum mrt_w2[3] = {GL_COLOR_ATTACHMENT0,
+                            const GLenum mrt_w2[5] = {GL_COLOR_ATTACHMENT0,
                                                       GL_COLOR_ATTACHMENT1,
-                                                      GL_COLOR_ATTACHMENT2};
-                            glDrawBuffers(3, mrt_w2);
+                                                      GL_COLOR_ATTACHMENT2,
+                                                      GL_COLOR_ATTACHMENT3,
+                                                      GL_COLOR_ATTACHMENT4};
+                            glDrawBuffers(5, mrt_w2);
                         }
                     }
                     water_skin_v2_renderer_.Draw(wsi, samples, water_csm_ptr);
@@ -2685,9 +2919,10 @@ void Renderer::Render(const RenderCommandList& cmds,
                 // Draw 改了 FBO / viewport / 纹理单元：恢复主 3D 目标。
                 glBindFramebuffer(GL_FRAMEBUFFER, fbo_hdr_);
                 glViewport(0, 0, fbo_3d_w, fbo_3d_h);
-                const GLenum mrt_w[3] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1,
-                                         GL_COLOR_ATTACHMENT2};
-                glDrawBuffers(3, mrt_w);
+                const GLenum mrt_w[5] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1,
+                                         GL_COLOR_ATTACHMENT2, GL_COLOR_ATTACHMENT3,
+                                         GL_COLOR_ATTACHMENT4};
+                glDrawBuffers(5, mrt_w);
 
                 // ── 折射扭曲 mask ──────────────────────────────────────
                 // mask = 水皮覆盖 ∩ 水皮z + 裕度 < 实心背景z（保守）。
@@ -2711,7 +2946,7 @@ void Renderer::Render(const RenderCommandList& cmds,
                         // mask pass 改了 FBO / viewport / draw buffers ⇒ 再恢复一次。
                         glBindFramebuffer(GL_FRAMEBUFFER, fbo_hdr_);
                         glViewport(0, 0, fbo_3d_w, fbo_3d_h);
-                        glDrawBuffers(3, mrt_w);
+                        glDrawBuffers(5, mrt_w);
                     }
                 }
             }

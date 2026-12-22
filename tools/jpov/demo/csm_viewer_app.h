@@ -119,6 +119,9 @@ public:
     // CSM 深度比较容差增益（1.0 = src/depth_error.h 默认；验收/排查时可直接拉滑条看是否
     // 属于容差问题；乘在 JpovShadowDepthCompareEps 上，不动 receiver-plane bias / PCF 核）。
     float shadow_gain_ = 1.0f;
+    // CSM 遮蔽标量屏幕空间遮丑（同面双边模糊）开关 + 迭代遍数（程度）。
+    bool shadow_blur_ = true;
+    float shadow_blur_iters_ = 3.0f;
     jpov::water::WaterConfig water_cfg_;
     jpov::water::WaterQuality water_quality_;
     jpov::WaterWaves water_waves_;
@@ -269,6 +272,9 @@ public:
         cmds->tone_mapping = true;
         cmds->exposure = 1.0f;
         cmds->shadow_depth_tol_gain = shadow_gain_;
+        cmds->shadow_blur.enabled = shadow_blur_;
+        cmds->shadow_blur.iterations =
+            static_cast<int>(shadow_blur_iters_ + 0.5f);
 
         // 环境镜面（金属方块验收 + 水皮反射必须有它）。
         jpov::EnvSpecular es;
@@ -373,7 +379,7 @@ private:
         const float kRowH = 24.0f;
         const float kSpacing = 5.0f;
         const float kBottom = 16.0f;
-        constexpr int kRows = 7;
+        constexpr int kRows = 9;
         const float top = h - kBottom
                         - (static_cast<float>(kRows) * kRowH
                            + static_cast<float>(kRows - 1) * kSpacing);
@@ -425,6 +431,12 @@ private:
         ui_.SliderFloat("深度容差增益 ×", &shadow_gain_, row(6),
                         /*min*/ 0.0f, /*max*/ 100.0f,
                         /*decimal_places*/ 1);
+        // 行 7：CSM 遮蔽遮丑总开关（同面双边模糊）。
+        ui_.Checkbox("阴影遮丑（同面模糊）", &shadow_blur_, row(7));
+        // 行 8：遮丑模糊迭代遍数（程度）。
+        ui_.SliderFloat("遮丑模糊遍数", &shadow_blur_iters_, row(8),
+                        /*min*/ 1.0f, /*max*/ 6.0f,
+                        /*decimal_places*/ 0);
     }
 
     jpov::Ui ui_;

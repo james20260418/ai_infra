@@ -27,6 +27,7 @@
 #include "tools/jpov/src/strip/strip_renderer.h"
 #include "tools/jpov/src/smaa/smaa_renderer.h"
 #include "tools/jpov/src/ao/ao_renderer.h"
+#include "tools/jpov/src/shadow_blur/shadow_blur_renderer.h"
 #include "tools/jpov/src/outlier_lut/outlier_lut_renderer.h"
 #include "tools/jpov/src/ssr/ssr_opaque_reflection.h"
 #include "tools/jpov/src/font2d/font_renderer.h"
@@ -198,8 +199,12 @@ private:
     unsigned int fbo_hdr_ = 0, color_tex_hdr_ = 0, depth_tex_hdr_ = 0;
     unsigned int scene_depth_tex_hdr_ = 0;   // MRT #1（普通单采样 R32F 纹理）
     // MRT #2：ambient/间接光项（RGBA16F）。实心 pass 把 ambient 单独写这里，
-    // AO 合成时只乘这一项（other + ambient×AO），避免 AO 压到直光/高光。
+    // 后处理合成时只乘这一项，避免 AO 压到直光/高光。
     unsigned int color_ambient_tex_hdr_ = 0;
+    // MRT #3：未乘 CSM 遮蔽的太阳直射项（RGBA16F）；
+    // MRT #4：CSM 遮蔽标量（R16F，1=受照）。后处理先模糊 #4 再把 #3 × blur(#4) 加回。
+    unsigned int color_sun_tex_hdr_ = 0;
+    unsigned int color_shadow_tex_hdr_ = 0;
     int fbo_hdr_w_ = 0, fbo_hdr_h_ = 0;
 
     // 折射 mask：水皮 pass 之后、合成之前算；同一帧供 warp 做源/命中判定。
@@ -210,6 +215,8 @@ private:
     // color1 = 折射后的场景深度）。尺寸变化才重建。
     unsigned int fbo_hdr_bgcopy_ = 0, color_tex_hdr_bgcopy_ = 0;
     unsigned int color_tex_hdr_ambient_bgcopy_ = 0;   // bgcopy FBO 附件1（MRT#2 ambient 副本）
+    unsigned int color_tex_hdr_sun_bgcopy_ = 0;       // bgcopy FBO 附件2（MRT#3 sun 副本）
+    unsigned int color_tex_hdr_shadow_bgcopy_ = 0;    // bgcopy FBO 附件3（MRT#4 shadow 副本）
     int fbo_hdr_bgcopy_w_ = 0, fbo_hdr_bgcopy_h_ = 0;
     unsigned int fbo_refr_warp_ = 0, refr_depth_tex_ = 0;
     int fbo_refr_warp_w_ = 0, fbo_refr_warp_h_ = 0;
@@ -392,6 +399,7 @@ private:
     unsigned int BloomDownsampleProg();
     unsigned int BloomUpsampleProg();
     unsigned int BloomCompositeProg();
+    unsigned int LightingCompositeProg();
     // 蒙皮渲染 program（kSkinnedVs + SkeletonRenderer::kMeshFs3dPBR）。
     unsigned int SkinnedMeshProg();
     // alpha-test（cutout）蒙皮变体：同源，仅多一个 JPOV_ALPHA_CUTOUT 宏（含 discard）。
@@ -451,6 +459,7 @@ private:
     // 屏幕空间 AO（GTAO + 同面降噪）：不透明 3D（含 SSR）之后、透明层/雾之前。
     // 见 src/ao/。
     AoRenderer ao_renderer_;
+    ShadowBlurRenderer shadow_blur_renderer_;
 
 public:
     // ---- 骨架（SkeletonManager）注册 / 取用 ----

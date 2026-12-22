@@ -66,6 +66,9 @@ layout(location = 0) out vec4 FragColor;
 // vec4 + alpha=1 保证在全局 alpha 混合下恒等写入。
 layout(location = 1) out vec4 FragSceneDepth;
 layout(location = 2) out vec4 FragAmbient;   // 天空不是 ambient 项（AO 不作用于天）
+// MRT #3/#4：CSM 遮丑用的太阳项与遮蔽标量。天空不是 PBR 几何：太阳项恒 0、遮蔽恒 1。
+layout(location = 3) out vec4 FragSun;
+layout(location = 4) out vec4 FragShadow;
 // uSkyOutput 选择本趟要输出什么（见 SkyOutput）：
 //   0 = 完整天空（含日月盘/光晕）；1 = 环境反射探针（不含日月盘/光晕，下半球用**地色**）。
 // 分离成多趟绘制：日月盘是光源，不该成为远处收敛色，也不该在反射里再算一次
@@ -539,6 +542,8 @@ void main() {
     vec3 out_color = (uSkyOutput == 1) ? sky_env : sky;
     FragColor = vec4(out_color, 1.0);
     FragAmbient = vec4(0.0, 0.0, 0.0, 1.0);
+    FragSun = vec4(0.0, 0.0, 0.0, 1.0);
+    FragShadow = vec4(1.0, 0.0, 0.0, 1.0);
     FragSceneDepth = vec4(0.0, 0.0, 0.0, 1.0);   // reversed-Z：背景/天空深度 = 0（= 远平面）
 }
 )glsl";

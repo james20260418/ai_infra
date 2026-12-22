@@ -70,6 +70,9 @@ public:
         deg_.moon_red        = 0.0f;
         deg_.night_blue      = 0.0f;
         cmds->shadow_pcf = pcf_;
+        // 本 gold 保护的是 **PCF 采样核本身**（黄金角螺旋 vs 固定 3×3）：
+        // 关闭屏幕空间遮丑，避免同面模糊把 PCF 核的差异一起糊掉、让 gold 失去判别力。
+        cmds->shadow_blur.enabled = false;
         jpov_skylight::SkylightApp::OneIteration(frame_count, input, winfo, cmds);
     }
 
