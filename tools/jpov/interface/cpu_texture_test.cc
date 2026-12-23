@@ -179,4 +179,41 @@ TEST(CPUTextureTest, SavePngDecodeRoundTrip) {
               0);
 }
 
+
+TEST(CPUTextureF32Test, SliceLayoutMatchesUploadUnitRule) {
+    // RGBA32F: 16 B/px；1024 宽 → 行 16 KiB → 每片 32 行；70 行 → 3 片（32/32/6）。
+    const int w = 1024;
+    const int h = 70;
+    jpov::CPUTextureF32 t = jpov::CPUTextureF32::Create(w, h);
+    EXPECT_EQ(jpov::TextureUploadRowsPerSlice(w, 16), 32);
+    ASSERT_EQ(t.slice_count(), 3);
+    float* p = t.data();
+    for (int y = 0; y < h; ++y) {
+        for (int x = 0; x < w; ++x) {
+            const float v = static_cast<float>(y) * 1000.0f + static_cast<float>(x);
+            for (int c = 0; c < 4; ++c) {
+                p[(static_cast<size_t>(y) * w + x) * 4 + c] = v + c * 0.25f;
+            }
+        }
+    }
+    int y_expected = 0;
+    for (int i = 0; i < t.slice_count(); ++i) {
+        const jpov::CPUTextureF32::Slice s = t.slice(i);
+        EXPECT_EQ(s.x, 0);
+        EXPECT_EQ(s.y, y_expected);
+        EXPECT_EQ(s.width, w);
+        EXPECT_EQ(s.height, (i == 2) ? 6 : 32);
+        EXPECT_EQ(s.rgba, t.data() + static_cast<size_t>(s.y) * w * 4);
+        EXPECT_EQ(s.rgba[0], static_cast<float>(s.y) * 1000.0f);
+        EXPECT_EQ(s.rgba[3], static_cast<float>(s.y) * 1000.0f + 0.75f);
+        y_expected += s.height;
+    }
+    EXPECT_EQ(y_expected, h);
+
+    // View 借用同一内存（不拷贝）。
+    const jpov::CPUTextureF32 view = jpov::CPUTextureF32::View(t.data(), w, h);
+    EXPECT_EQ(view.slice_count(), 3);
+    EXPECT_EQ(view.slice(1).rgba, t.data() + static_cast<size_t>(32) * w * 4);
+}
+
 }  // namespace

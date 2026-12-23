@@ -26,8 +26,9 @@ class JPOV;
 
 namespace jpov {
 
-// 仅用于 CloudServer 私有 Init 的签名（由 JPOV 友元调用）；用户 API 不会出现此类型。
+// 仅用于 CloudServer 私有 Init 的签名（由 JPOV 友元调用）；用户 API 不会出现这些类型。
 class TextureManager;
+class ShaderManager;
 
 // CloudServer 构造期锁定的配置（此后不可变）。
 //
@@ -69,7 +70,8 @@ struct CloudServerConfig {
 
     // ---- 借用的输入资源 ----
     // 2D 天气图纹理 id：RG8（R = cover，G = type）。由调用方通过 JPOV::RegisterTexture
-    // 注册；Server 只借用，不在 Finalize 里释放。0 = 未提供（创建时 CHECK 失败）。
+    // 注册（需周期平铺：TextureOptions.repeat = true）；Server 只借用，不在 Finalize 里释放。
+    // 0 = 未提供（创建时 CHECK 失败）。
     uint32_t weather_tex_id = 0;
 
     // ---- 密度场 ----
@@ -117,8 +119,8 @@ struct CloudBuildProgress {
 // **同一个 GL context 的渲染线程**调用（不跨线程、不跨 context）；Step 只提交命令，
 // 不读回、不 glFinish/sync；JPOV（及其 GL context）必须比本对象活得久。
 //
-// M1 状态：接口已定稿；GPU 实现（纹理申请 / LUT 烘焙 / 积分）在 M2/M3 落地，
-// 当前 Step / Output 仍为空实现（Output 恒 nullopt）。
+// 实现进度：M2 已落 Init 纹理申请 + 构造期噪声上传 / LUT 逐层烘焙；首个 key 积分与
+// b_out 插值在 M3，当前 Step 只推进 boot、Output 仍恒 nullopt。
 class CloudServer {
 public:
     using Config = CloudServerConfig;
@@ -170,7 +172,7 @@ private:
 
     // 私有：由 JPOV::CreateCloudServer() 调用。
     explicit CloudServer(const CloudServerConfig& config);
-    void Init(TextureManager& texture_manager);
+    void Init(TextureManager& texture_manager, ShaderManager& shader_manager);
 
     class Impl;
     std::unique_ptr<Impl> impl_;

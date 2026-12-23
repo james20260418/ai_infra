@@ -18,9 +18,17 @@ namespace {
 // 切片行数：每片尽量不超过 kUploadSliceBytes；一行就超过时退化为 1 行/片。
 int RowsPerSlice(int width) {
     JPOV_CHECK_GT(width, 0);
-    const int64_t row_bytes = static_cast<int64_t>(width) * 4;
-    const int64_t rows = CPUTexture::kUploadSliceBytes / row_bytes;
-    return rows < 1 ? 1 : static_cast<int>(rows);
+    return TextureUploadRowsPerSlice(width, 4);
+}
+
+void CheckDimensionsF32(int width, int height) {
+    JPOV_CHECK_GT(width, 0);
+    JPOV_CHECK_GT(height, 0);
+    JPOV_CHECK_LE(static_cast<int64_t>(width) * 16,
+                  static_cast<int64_t>(std::numeric_limits<int>::max()))
+        << "CPUTextureF32: width too large";
+    const int64_t pixels = static_cast<int64_t>(width) * height;
+    JPOV_CHECK_LE(pixels, static_cast<int64_t>(std::numeric_limits<size_t>::max() / 16));
 }
 
 void CheckDimensions(int width, int height) {
@@ -146,6 +154,82 @@ CPUTexture::Slice CPUTexture::slice(int index) const {
     JPOV_CHECK_LT(index, slice_count()) << "CPUTexture::slice: index out of range";
 
     const int rows = RowsPerSlice(width_);
+    const int y = index * rows;
+    const int slice_height = std::min(rows, height_ - y);
+    Slice out;
+    out.x = 0;
+    out.y = y;
+    out.width = width_;
+    out.height = slice_height;
+    out.rgba = data() + static_cast<size_t>(y) * width_ * 4;
+    return out;
+}
+
+CPUTextureF32::CPUTextureF32(CPUTextureF32&& other) noexcept
+    : owned_(std::move(other.owned_)),
+      view_(other.view_),
+      width_(other.width_),
+      height_(other.height_) {
+    other.owned_.clear();
+    other.view_ = nullptr;
+    other.width_ = 0;
+    other.height_ = 0;
+}
+
+CPUTextureF32& CPUTextureF32::operator=(CPUTextureF32&& other) noexcept {
+    if (this != &other) {
+        owned_ = std::move(other.owned_);
+        view_ = other.view_;
+        width_ = other.width_;
+        height_ = other.height_;
+        other.owned_.clear();
+        other.view_ = nullptr;
+        other.width_ = 0;
+        other.height_ = 0;
+    }
+    return *this;
+}
+
+CPUTextureF32 CPUTextureF32::Create(int width, int height) {
+    CheckDimensionsF32(width, height);
+    CPUTextureF32 tex;
+    tex.width_ = width;
+    tex.height_ = height;
+    tex.owned_.assign(static_cast<size_t>(width) * height * 4, 0.0f);
+    return tex;
+}
+
+CPUTextureF32 CPUTextureF32::View(const float* rgba, int width, int height) {
+    JPOV_CHECK(rgba != nullptr) << "CPUTextureF32::View: rgba is null";
+    CheckDimensionsF32(width, height);
+    CPUTextureF32 tex;
+    tex.view_ = rgba;
+    tex.width_ = width;
+    tex.height_ = height;
+    return tex;
+}
+
+const float* CPUTextureF32::data() const {
+    return view_ != nullptr ? view_ : owned_.data();
+}
+
+float* CPUTextureF32::data() {
+    JPOV_CHECK(view_ == nullptr)
+        << "CPUTextureF32::data: borrowed view is read-only (use const data())";
+    return owned_.data();
+}
+
+int CPUTextureF32::slice_count() const {
+    JPOV_CHECK_GT(width_, 0) << "CPUTextureF32: empty texture has no slices";
+    return TextureUploadSliceCount(width_, height_, 16);
+}
+
+CPUTextureF32::Slice CPUTextureF32::slice(int index) const {
+    JPOV_CHECK_GT(width_, 0) << "CPUTextureF32: empty texture has no slices";
+    JPOV_CHECK_GE(index, 0) << "CPUTextureF32::slice: index out of range";
+    JPOV_CHECK_LT(index, slice_count()) << "CPUTextureF32::slice: index out of range";
+
+    const int rows = TextureUploadRowsPerSlice(width_, 16);
     const int y = index * rows;
     const int slice_height = std::min(rows, height_ - y);
     Slice out;

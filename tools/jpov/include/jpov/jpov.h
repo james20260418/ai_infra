@@ -406,6 +406,23 @@ public:
     void FillSubTexture(uint32_t texture_id, int slice_index,
                         const jpov::CPUTexture& src);
 
+    // RegisterUnfilledTextureF32: 申请一张全 0 的 RGBA32F 纹理（4 float/像素）。
+    //
+    // 切片规则与 RGBA8 完全相同（512 KiB 行带；CPUTextureF32::slice_count()/slice(i)）；
+    // 用 FillSubTexture 的 CPUTextureF32 重载逐片填充。不支持 alpha_coverage。
+    //
+    // Pre-condition: Init() 已调用；width > 0；height > 0；
+    //   opts.alpha_coverage.enabled == false。
+    uint32_t RegisterUnfilledTextureF32(int width, int height,
+                                        const jpov::TextureOptions& opts = {});
+
+    // FillSubTexture（RGBA32F 重载）：按 CPUTextureF32 的切片编号写入 level 0 一片。
+    //
+    // Pre-condition: Init() 已调用；texture_id 是 RegisterUnfilledTextureF32 返回的 id；
+    //   src 的宽高与注册时一致；0 <= slice_index < src.slice_count()。
+    void FillSubTexture(uint32_t texture_id, int slice_index,
+                        const jpov::CPUTextureF32& src);
+
     // GenerateMipMap: 由 level 0 生成完整 mip 链（填完所有切片后再调）。
     //
     // Pre-condition: Init() 已调用；texture_id 是该纹理的 id；
