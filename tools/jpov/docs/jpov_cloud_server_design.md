@@ -1,7 +1,7 @@
 # JPOV CloudServer 设计（C2 体积云切片服务）
 
 > 2026-12-22。对应头文件/框架：`src/skydome/cloud_server.h`、`src/skydome/cloud_server.cc`。
-> 状态：**接口草案 + 框架**（本 PR 不含 GL/shader 实现，编号 M1 起在后续 PR 落）。
+> 状态：**M0 接口 + M1 CPU 调度器已落**（本阶段无 GL/shader 实现；M2 起在后续 PR 落）。
 > C1/C2 预实验结论与参数见 2026-12-21 的云方案预实验记录。
 
 ## 1. 定位
@@ -267,31 +267,52 @@ clean LUT: b_lut = 0，b_march = B
 `b_out` 插值的 alpha 仍按「当前 key 已走步数 / B」；boot 期按
 `W_upload / W_lut / W_march` 比例把 `boot_up_steps` 分给 upload / LUT / 首 key。
 
-### 7.4 自动划分公式（不做相位–步对齐）
+### 7.4 自动划分公式（按阶段比例取步）
 
-**标准：没有“LUT 占一步 / Tup 占一步”这种相位绑定；只有一个统一的整数预算池，所有子任务都只是队列里带权重的 item，步边界按预算自动切。**
-
-权重模型（确定性整数，来自配置；不需要实测耗时）：
+权重模型（确定性整数，只由配置决定；不需要实测耗时）：
 
 ```
 w_cell   = 1 + sun_taps          // LUT 单元：1 次节点密度 + Tsun 各 tap（Tup 复用同一列，≈0）
 w_texel  = max_march_steps       // 输出 texel：96 步（LUT 查表/着色折算进等效密度采样）
 
-W_lut    = lut_w * lut_h * lut_d * w_cell                    // 2K 配置 ≈ 2.1M×17 ≈ 35.7M
-W_march  = equirect_w * equirect_h * max_march_steps         // 2K 配置 ≈ 2.1M×96 ≈ 201M
-W_upload = 噪声上传等效工作量（很小，可忽略）
+W_upload = noise_resolution^3                                // 128^3 = 2.1M
+W_lut    = lut_w * lut_h * lut_d * w_cell                    // 2K 配置 = 2.1M×17 = 35.7M
+W_march  = equirect_w * equirect_h * max_march_steps         // 2K 配置 = 2.1M×96 = 201M
+W_boot   = W_upload + W_lut + W_march
+W_key    = W_lut + W_march
 
-U_boot   = ceil((W_upload + W_lut + W_march) / boot_up_steps)
-U_key    = ceil((W_lut + W_march) / steps_per_key)           // 按最坏 key 算
+U_boot   = ceil(W_boot / boot_up_steps)
+U_key    = ceil(W_key  / steps_per_key)                      // 按最坏 key（脏 LUT）算
 ```
 
-步执行规则：按依赖顺序（脏则先 LUT cell，后 equirect texel）从队列前端取 item，
-累计到 `≥ U` 时结束本步（最后一项可略超 U，超出量 ≤ 单项权重；队列空则提前结束）。
-按此规则总步数不会超过预算步数。
+阶段步数（整数步；每个阶段至少 1 步，因此 `boot_up_steps >= 3`、`steps_per_key >= 2`）：
 
-结果（2K、B=10）：LUT 35.7M ≈ **1.5 步**（跨步），积分 201M ≈ **8.5 步**；
-Tup 就在每个 cell 里顺带 cumsum，**不单独占步**。所以「LUT 占一步 / Tup 占一步 /
-合并一步」这些选择都不需要做：配置一变（分辨率、sun_taps、B）分割点自动变。
+```
+boot（N = boot_up_steps）：
+  b_upload = clamp(ceil(N * W_upload / W_boot), 1, N - 2)
+  b_lut    = clamp(ceil((N - b_upload) * W_lut / W_key), 1, N - b_upload - 1)
+  b_march  = N - b_upload - b_lut
+
+稳态 dirty key（B = steps_per_key）：
+  b_lut    = clamp(ceil(B * W_lut / W_key), 1, B - 1)
+  b_march  = B - b_lut
+
+稳态 clean key：
+  b_lut = 0，b_march = B
+```
+
+阶段内第 i 步（0 ≤ i < b）的带区间（len = 噪声 z 层数 / LUT z 层数 / max_march_steps）：
+
+```
+band_begin = floor(i * len / b)，band_end = floor((i + 1) * len / b)
+```
+
+每条带互不重叠且覆盖 `[0, len)`；`len < b` 时会出现空带（该步仍然计入步数）。
+按此规则总步数恰为 N（boot）/ B（稳态 key），没有相位绑定、配置一变分割点自动跟着变。
+
+`U_boot` / `U_key` 是每步预算的参考值（按最坏情况均摊）；因为阶段步数要取整，单步实际
+工作量会在 U 附近小幅波动（2K、B=10 的 dirty key：LUT 2 步各 ≈17.8M，积分 8 步各
+≈25.2M，参考 `U_key ≈ 23.7M`）。`b_out` 插值的 alpha 仍按「当前 key 已走步数 / B」。
 
 ### 7.5 示例与配参指南（B = 10）
 
@@ -350,22 +371,19 @@ U_boot  = ceil(W_boot  / boot_up_steps)
 4. `Entry` 需要记 `format` / `depth` / 维度（现在只有 width/height）。
 5. 渲染到 TM 纹理：CloudServer 用 `tm.GetGLTexture(id)` 取 GL 名挂 FBO；不新增 TM 渲染 API。
 
-## 10. 本 PR 范围
+## 10. 实施路线
 
-- ✅ 新增 `src/skydome/cloud_server.h`（完整接口 + 契约注释）、`cloud_server.cc`
-  （构造校验 / Init / Finalize 幂等骨架）、BUILD target。
-- ✅ 新增本设计文档。
-- ❌ 不实现 shader、FBO、纹理上传、LUT 烘焙、96 步积分；不接线 renderer/天球；
-  不修改现有 CloudRenderer/CloudCommand。
+- ✅ **M0**（PR #325）：设计文档 + 头文件/框架（构造校验 / Init / Finalize 幂等骨架）。
+- ✅ **M1（本阶段）**：CPU 调度器（`CloudWorkUnits` / `CloudStepPlan` / `CloudScheduler`，
+  纯 CPU、无 GL）+ 单测 `tools/jpov/test/cloud_scheduler_test.cc`：按配置算 W/U、
+  boot / key 步数契约、带区间无缺口/无重叠、BuildProgress 与 Output 同步、Reset。
+  本阶段不实现 shader / FBO / 纹理上传 / LUT 烘焙 / 96 步积分；不接线 renderer / 天球。
 - 后续阶段（分步实施）：
-  1. **M0（本 PR）**：设计文档 + 头文件/框架。
-  2. **M1**：CPU 链路调度单测（先做，无 GL）：按配置算 W/U、Step 拆分表、Progress、
-     ray slice 无缺口/重叠、key 恰 B 步。
-  3. **M2**：补 TextureManager 原语（3D / RGBA32F），构造期上传 + LUT 烘焙切片。
-  4. **M3**：稳态 key 状态续算 + b_out 插值（接线仍不接天球）。
-  5. **M4**：离线同款图验证：固定机位/参数出 **v8 同款图片**，与 reference 对比；
+  1. **M2**：补 TextureManager 原语（3D / RGBA32F），构造期上传 + LUT 烘焙切片。
+  2. **M3**：稳态 key 状态续算 + b_out 插值（接线仍不接天球）。
+  3. **M4**：离线同款图验证：固定机位/参数出 **v8 同款图片**，与 reference 对比；
      图片差不多再进下一步（交互 viewer 前先看静态图，效率高）。
-  6. **M5**：交互式 viewer / 天球采样接入。
+  4. **M5**：交互式 viewer / 天球采样接入。
 - 验收按阶段：M1 单测；M4 图像对比（32F vs 16F 也在此阶段 TODO 对比）。
 
 ## 11. 待拍板（本草案的开放项）

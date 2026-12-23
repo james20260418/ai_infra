@@ -233,3 +233,20 @@ cc_test(
     linkstatic = 1,
     target_compatible_with = ["@platforms//os:linux", "@platforms//cpu:x86_64"],
 )
+
+# CloudServer CPU 调度器单测（M1，无 GL 上下文）：W/U 公式、boot / key 步数契约、
+# 带区间无缺口/无重叠、BuildProgress 与 Output 同步、Reset。
+# 需要 -lGL：cloud_server 库引用 TextureManager 的符号（测试不调用任何 GL 路径）。
+cc_test(
+    name = "cloud_scheduler_test",
+    srcs = ["cloud_scheduler_test.cc"],
+    deps = [
+        "//tools/jpov/src:cloud_server",
+        "@glog_static//:glog",
+        "@gtest//:gtest_main",
+    ],
+    copts = ["-std=c++20"],
+    linkstatic = 1,
+    linkopts = ["-lGL"],
+    target_compatible_with = ["@platforms//os:linux", "@platforms//cpu:x86_64"],
+)
