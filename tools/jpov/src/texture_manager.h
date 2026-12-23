@@ -147,13 +147,13 @@ public:
     //   format ∈ {kRGBA16F, kRGBA32F}。
     uint32_t CreateRenderTarget2D(int width, int height, TextureFormat format);
 
-    // CreateTexture3D: 申请一张空的 3D 纹理（R8 / RG8）。
+    // CreateTexture3D: 申请一张空的 3D 纹理（R8 / RG8 / RGBA8）。
     //
     // - owned=true；采样固定 LINEAR / 无 mip；wrap 由 wrap 指定
     // - 内容未定义；用 UploadTexture3DRegion 按 z 层带填入（或作为渲染目标）
     //
     // Pre-condition: GL context 已激活；width/height/depth > 0；
-    //   format ∈ {kR8, kRG8}。
+    //   format ∈ {kR8, kRG8, kRGBA8}。
     uint32_t CreateTexture3D(int width, int height, int depth, TextureFormat format,
                              TextureWrap wrap);
 

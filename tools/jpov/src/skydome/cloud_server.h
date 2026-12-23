@@ -23,7 +23,7 @@
 //
 // 资源（细节与显存账见 docs/jpov_cloud_server_design.md §5）：
 //   Init() 向 TextureManager 一次性申请 7 张自有纹理（构造完成后显存不再变化）：
-//     · 3D 噪声 R8   128x128x128
+//     · 3D 噪声 RGBA8 noise_resolution³（C2 4 通道噪声体；数据来自 config.noise_voxels）
 //     · 3D LUT   RG8 256x256x32（R = Tup，G = Tsun）
 //     · equirect x5（2 ready + 2 ping-pong state = 4 ring 槽 + b_out 对外输出）
 //       默认 RGBA32F（精度优先）；RGBA16F 省显存版留 TODO 对比（设计文档 §11）
@@ -41,6 +41,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <vector>
 
 #include "tools/jpov/interface/cloud_server.h"
 #include "tools/jpov/src/shader_manager.h"
@@ -224,7 +225,10 @@ private:
     // ---- M1 调度 ----
     CloudScheduler scheduler_;
     CloudWorkUnits units_;
-    uint64_t build_completed_units_ = 0;  // 已实际执行（upload/LUT）的 work unit
+    uint64_t build_completed_units_ = 0;  // 已实际执行（upload/LUT/march）的 work unit
+
+    // C2 3D 噪声体数据（RGBA8，Init 从 config.noise_voxels 拷贝；boot 按 z 带上传）
+    std::vector<unsigned char> noise_voxels_;
 
     // ---- 自有纹理（Init 申请、Finalize 释放）----
     uint32_t noise_texture_id_ = 0;

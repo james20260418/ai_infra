@@ -75,7 +75,13 @@ struct CloudServerConfig {
     uint32_t weather_tex_id = 0;
 
     // ---- 密度场 ----
-    int noise_resolution = 128;             // 3D 噪声立方边长（周期 R8）
+    int noise_resolution = 128;             // 3D 噪声立方边长（周期 RGBA8；C2 对比用 256）
+    // C2 预实验 3D 噪声体数据（RGBA8：R=LF Perlin-Worley, G=HF Perlin-Worley,
+    // B=LF Worley, A=HF Worley；周期）。分辨率 noise_resolution^3，布局与
+    // UploadTexture3DRegion 一致（z 切片连续，每片 y 行 × x 列 × RGBA）。
+    // 由调用方提供；Server 在 Init 拷贝一份（256³ 约 64 MiB），boot 期间按 z 层带上传。
+    // Pre-condition: 非空（创建时 CHECK 失败）。
+    const unsigned char* noise_voxels = nullptr;
     float period_m = 48000.0f;              // 世界 xz 平铺周期（米）
     float cloud_base_m = 3000.0f;           // 云底高度（世界 y，米）
     float cloud_top_m = 5000.0f;            // 云顶高度（世界 y，米）

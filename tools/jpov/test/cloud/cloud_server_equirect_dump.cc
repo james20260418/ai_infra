@@ -81,21 +81,22 @@ jpov::CloudInput MakeC1SunsetInput() {
 }  // namespace
 
 int main(int argc, char** argv) {
-    if (argc < 5) {
+    if (argc < 6) {
         std::fprintf(stderr,
-                     "usage: %s <cover.png> <type.png> <out.f32> <base_name> "
-                     "[equirect_w] [equirect_h] [steps] [sigma]\n",
+                     "usage: %s <cover.png> <type.png> <noise_rgba8.raw> <out.f32> "
+                     "<base_name> [equirect_w] [equirect_h] [steps] [sigma]\n",
                      argv[0]);
         return 2;
     }
     const std::string cover_path = argv[1];
     const std::string type_path = argv[2];
-    const std::string out_path = argv[3];
-    const std::string base_name = argv[4];
-    const int eq_w = argc > 5 ? std::atoi(argv[5]) : 1024;
-    const int eq_h = argc > 6 ? std::atoi(argv[6]) : 512;
-    const int steps = argc > 7 ? std::atoi(argv[7]) : 48;
-    const float sigma = argc > 8 ? static_cast<float>(std::atof(argv[8])) : 0.018f;
+    const std::string noise_path = argv[3];
+    const std::string out_path = argv[4];
+    const std::string base_name = argv[5];
+    const int eq_w = argc > 6 ? std::atoi(argv[6]) : 1024;
+    const int eq_h = argc > 7 ? std::atoi(argv[7]) : 512;
+    const int steps = argc > 8 ? std::atoi(argv[8]) : 48;
+    const float sigma = argc > 9 ? static_cast<float>(std::atof(argv[9])) : 0.018f;
 
     JPOV::Config cfg;
     cfg.title = "CloudServer Equirect Dump";
@@ -130,13 +131,27 @@ int main(int argc, char** argv) {
         tm.FillSubTexture(weather_id, i, weather);
     }
 
+    // C2 预实验 3D 噪声体（RGBA8, 256³；<z,y,x,rgba8> 行主序）。
+    const int kNoiseRes = 256;
+    std::vector<unsigned char> noise_raw(
+        static_cast<size_t>(kNoiseRes) * kNoiseRes * kNoiseRes * 4);
+    {
+        std::ifstream in(noise_path, std::ios::binary);
+        CHECK(in.good()) << "无法打开 noise raw: " << noise_path;
+        in.read(reinterpret_cast<char*>(noise_raw.data()),
+                static_cast<std::streamsize>(noise_raw.size()));
+        CHECK_EQ(static_cast<size_t>(in.gcount()), noise_raw.size())
+            << "noise raw 大小不足（需要 256³×4 字节）";
+    }
+
     jpov::CloudServerConfig c;
     c.equirect_width = eq_w;
     c.equirect_height = eq_h;
     c.steps_per_key = 10;
     c.boot_up_steps = 10;
     c.weather_tex_id = weather_id;
-    c.noise_resolution = 128;
+    c.noise_resolution = kNoiseRes;
+    c.noise_voxels = noise_raw.data();
     c.period_m = 48000.0f;
     c.cloud_base_m = 3000.0f;
     c.cloud_top_m = 5000.0f;

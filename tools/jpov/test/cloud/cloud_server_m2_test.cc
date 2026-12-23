@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstring>
 #include <memory>
 #include <vector>
 
@@ -88,6 +89,12 @@ jpov::CloudServerConfig MakeSmallConfig(uint32_t weather_id) {
     return cfg;
 }
 
+std::vector<unsigned char> MakeSmallNoise() {
+    // 合成周期噪声（RGBA8；通道值偏高以产生非零密度）。
+    return std::vector<unsigned char>(
+        static_cast<size_t>(32) * 32 * 32 * 4, 204);
+}
+
 jpov::CloudInput MakeInput() {
     jpov::CloudInput in;
     in.sun_dir = jpov::Vec3f(0.3f, 0.6f, -0.5f).Unit();
@@ -108,6 +115,8 @@ TEST(CloudServerM2Test, BootBuildsNoiseAndLut) {
 
     const uint32_t weather_id = RegisterWeatherRg8(tm, 8, 8);
     jpov::CloudServerConfig cfg = MakeSmallConfig(weather_id);
+    const std::vector<unsigned char> noise = MakeSmallNoise();
+    cfg.noise_voxels = noise.data();
     const jpov::CloudWorkUnits units = jpov::ComputeCloudWorkUnits(cfg);
 
     jpov::CloudServerImpl server(cfg);
@@ -153,15 +162,16 @@ TEST(CloudServerM2Test, BootBuildsNoiseAndLut) {
 
     // 读回噪声：值域正确、非恒定。
     glBindTexture(GL_TEXTURE_3D, tm.GetGLTexture(server.noise_texture_id()));
-    std::vector<unsigned char> noise(static_cast<size_t>(cfg.noise_resolution) *
-                                     cfg.noise_resolution * cfg.noise_resolution);
+    std::vector<unsigned char> noise_back(
+        static_cast<size_t>(cfg.noise_resolution) * cfg.noise_resolution *
+        cfg.noise_resolution * 4);
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
-    glGetTexImage(GL_TEXTURE_3D, 0, GL_RED, GL_UNSIGNED_BYTE, noise.data());
+    glGetTexImage(GL_TEXTURE_3D, 0, GL_RGBA, GL_UNSIGNED_BYTE, noise_back.data());
     glPixelStorei(GL_PACK_ALIGNMENT, 4);
     glBindTexture(GL_TEXTURE_3D, 0);
     EXPECT_EQ(glGetError(), static_cast<GLenum>(GL_NO_ERROR));
-    const auto minmax = std::minmax_element(noise.begin(), noise.end());
-    EXPECT_LT(*minmax.first, *minmax.second);
+    ASSERT_EQ(noise_back.size(), noise.size());
+    EXPECT_EQ(std::memcmp(noise_back.data(), noise.data(), noise.size()), 0);
 
     // 读回 LUT：Tup 随深度（z 从 0=云顶到 d-1=云底）单调非增；Tup/Tsun ∈ [0,1]。
     const int lw = cfg.lut_width;
@@ -216,6 +226,8 @@ TEST(CloudServerM2Test, InvalidateResetsAndReboots) {
     jpov::ShaderManager sm;
     const uint32_t weather_id = RegisterWeatherRg8(tm, 8, 8);
     jpov::CloudServerConfig cfg = MakeSmallConfig(weather_id);
+    const std::vector<unsigned char> noise = MakeSmallNoise();
+    cfg.noise_voxels = noise.data();
     const jpov::CloudWorkUnits units = jpov::ComputeCloudWorkUnits(cfg);
 
     jpov::CloudServerImpl server(cfg);
@@ -252,6 +264,8 @@ TEST(CloudServerM2Test, SteadyKeysKeepOutputAndProgress) {
     jpov::ShaderManager sm;
     const uint32_t weather_id = RegisterWeatherRg8(tm, 8, 8);
     jpov::CloudServerConfig cfg = MakeSmallConfig(weather_id);
+    const std::vector<unsigned char> noise = MakeSmallNoise();
+    cfg.noise_voxels = noise.data();
     const jpov::CloudWorkUnits units = jpov::ComputeCloudWorkUnits(cfg);
 
     jpov::CloudServerImpl server(cfg);

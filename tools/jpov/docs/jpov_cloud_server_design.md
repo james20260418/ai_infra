@@ -18,8 +18,9 @@
 ## 2. 计算管线（C1 回顾）与成本账
 
 ```
-输入（构造期锁定）:  2D weather RG8 (R=cover, G=type)
-                    高度剖面（解析）、3D 噪声 R8（128^3）
+输入（构造期锁定）:  2D weather RG8 (R=cover, G=type；C2 实验 tex_cover/tex_type)
+                    高度剖面（解析）、3D 噪声 RGBA8 体（C2 实验 noise_vol：R/G=Perlin-Worley LF/HF，
+                    B/A=Worley LF/HF；M4 对比用 256³）
 每步输入（高频）:    太阳方向/颜色、天光（顶/地平）、地色、观测点（地理坐标）、时间
                      + 着色常数 amb_gain / bounce_gain / haze_scale_m（走 CloudInput）
                          │
@@ -115,7 +116,7 @@
 
 | # | 资源 | 格式（默认） | 尺寸 | 显存 | 说明 |
 |---|---|---|---|---|---|
-| 1 | `noise_tex` | R8 3D | 128×128×128 | 2 MiB | 周期 3D 噪声 |
+| 1 | `noise_tex` | RGBA8 3D | noise_resolution³（C2 实验 256³） | 64 MiB @256³ | 周期 3D 噪声（C2 4 通道体；数据由 config.noise_voxels 提供，Init 拷贝、boot 按 z 带上传） |
 | 2 | `lut_tex` | RG8 3D | 256×256×32 | 4 MiB | R=Tup, G=Tsun |
 | 3 | `ready0` | RGBA32F 2D | equirect | 32 MiB (@2048×1024) | ring：ready key |
 | 4 | `ready1` | RGBA32F 2D | equirect | 32 MiB | ring：ready key |
@@ -127,7 +128,7 @@
 > Tup 的跨层 cumsum 光深 τ 从上一层带到下一层（见 §7.2 / M2 实现）。约 2×1 MiB，
 > 不计入对外资源契约、也不随 equirect 分辨率变化。
 
-- 2048×1024 @32F：输出 5×32 = **160 MiB**，总计 **≈ 166 MiB**。
+- 2048×1024 @32F：输出 5×32 = **160 MiB**，+ LUT 4 MiB，总计 **≈ 166 MiB**（256³ RGBA8 噪声体再 +64 MiB）。
 - 4096×2048 @32F：输出 5×128 = **640 MiB**，总计 **≈ 646 MiB**。
 - 若切 RGBA16F（TODO）：2048×1024 输出 80 MiB（总 ≈86 MiB）；4096×2048 输出
   320 MiB（总 ≈326 MiB）。
@@ -400,10 +401,11 @@ cadence 的代价；替代方案（dirty key 变长，延迟上界随 `W_key` �
   （state 乒乓 + ready 轮转）、b_out 按步数进度对 S/T lerp、Output() 首个 key 后返回 RGBA32F
   equirect（RGB=S, A=T）、`KeySnapshot` 在 key 边界锁存。
 - ✅ **M4（本 PR）**：离线 equirect 导出工具 `test/cloud/cloud_server_equirect_dump` +
-  `output/cloud_server_m4/` 对比脚本；用 C1 同款 weather + sunset(el=2.6°) 场景与
-  `C1_config_sunset.png` 做相机投影对比（布局/颜色/太阳位置一致；细节为临时密度/单 R8 噪声）。
-  密度标定 `cloudDensity * 0.125` 与 C1 `factors=0.125` 对齐；新增 `CloudServerConfig::max_dist_m`
-  （默认 60000，与 C1 一致）。
+  `output/cloud_server_m4/` 对比脚本；**改用 C2 预实验原版密度公式 + C2 4 通道 3D 噪声体**
+  （`noise_vol` 256³ RGBA8）+ 原版 weather（tex_cover/tex_type），对齐 `C1_config_sunset_4k_s96.png`
+  做 4K 相机投影对比（形状/透明度/颜色一致）。密度标定 `cloudBaseDensity * 0.125` 与 C1
+  `factors=0.125` 对齐；新增 `CloudServerConfig::max_dist_m`（默认 60000）与
+  `noise_voxels`（RGBA8 体数据，Init 拷贝、boot 按 z 带上传）。
 - 后续阶段（分步实施）：
   1. **M5**：交互式 viewer / 天球采样接入。
 - 验收按阶段：M1 单测；M4 图像对比（32F vs 16F 也在此阶段 TODO 对比）。
