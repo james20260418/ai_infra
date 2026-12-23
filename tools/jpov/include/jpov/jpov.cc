@@ -1070,7 +1070,7 @@ std::unique_ptr<jpov::CloudServer> JPOV::CreateCloudServer(
     CHECK(initialized_) << "JPOV not initialized. Call Init() first.";
     CHECK(renderer_ != nullptr);
     std::unique_ptr<jpov::CloudServer> server(new jpov::CloudServer(config));
-    server->Init(renderer_->GetTextureManager());
+    server->Init(renderer_->GetTextureManager(), renderer_->GetShaderManager());
     return server;
 }
 

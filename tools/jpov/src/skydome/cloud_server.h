@@ -28,6 +28,7 @@
 //     · equirect x5（2 ready + 2 ping-pong state = 4 ring 槽 + b_out 对外输出）
 //       默认 RGBA32F（精度优先）；RGBA16F 省显存版留 TODO 对比（设计文档 §11）
 //   另借用调用方的 2D 天气图（RG8: R=cover, G=type）纹理 id，不释放。
+//   另有 2 张内部 carry scratch（256x256 RGBA32F，LUT 烘焙跨层 cumsum 乒乓），不计对外资源。
 //
 // Pre-condition（除特别标注外）：Init() 已调用且未 Finalize()；GL context 已激活。
 //
@@ -42,6 +43,7 @@
 #include <optional>
 
 #include "tools/jpov/interface/cloud_server.h"
+#include "tools/jpov/src/shader_manager.h"
 #include "tools/jpov/src/texture_manager.h"
 
 namespace jpov {
@@ -136,7 +138,7 @@ private:
     uint64_t completed_units_ = 0;
 };
 
-// 内部实现：由 JPOV::CreateCloudServer 构造并 Init(TextureManager&)。
+// 内部实现：由 JPOV::CreateCloudServer 构造并 Init(TextureManager&, ShaderManager&)。
 // 用户只看到 interface/cloud_server.h 的 CloudServer（方法一一转发到这里）。
 class CloudServerImpl {
 public:
@@ -144,6 +146,7 @@ public:
 
     // 构造：只做配置校验并拷贝，**不碰 GL、不申请任何资源**。
     // 必填字段非法（尺寸非 2:1、步数 <= 0、云顶 <= 云底等）→ LOG(FATAL)。
+    // 同时构造 CloudScheduler 并计算 work unit（M1）。
     explicit CloudServerImpl(const Config& config);
     ~CloudServerImpl();  // 调用 Finalize()（幂等）
 
@@ -157,7 +160,7 @@ public:
     // 构造进度由 Step() 在每步工作量预算下推进（见设计文档 §6）。
     // 要求：weather_tex_id 非 0 且已在 texture_manager 中注册；GL context 已激活。
     // 生命周期要求：TextureManager 必须比本对象活得久（先 Finalize，再销毁 TM）。
-    void Init(TextureManager& texture_manager);
+    void Init(TextureManager& texture_manager, ShaderManager& shader_manager);
 
     // Step：每帧调用（OneIteration 内），调用 0 / 1 / N 次都合法。
     //   - 初始构造期：推进噪声上传 / 初始 LUT 烘焙的切片；
@@ -196,12 +199,61 @@ public:
     // 不释放借用的 weather 纹理。
     void Finalize();
 
+    // 内部/测试访问器：LUT / 噪声 / 输出纹理 id（M3 也要用；未 Init 时为 0）。
+    uint32_t lut_texture_id() const { return lut_texture_id_; }
+    uint32_t noise_texture_id() const { return noise_texture_id_; }
+    uint32_t output_texture_id() const { return output_texture_id_; }
+
 private:
+    void ReleaseOwnedTextures();
+    void UploadNoiseBand(int z_begin, int z_end);
+    void BeginLutBake(const CloudInput& input);
+    void BakeLutBand(int z_begin, int z_end);
+
     Config config_;
 
-    // 归属关系：config_ 的拷贝归本对象；texture_manager_ 必须在 Finalize 前存活。
+    // 归属关系：config_ 的拷贝归本对象；texture_manager_ / shader_manager_ 必须在
+    // Finalize 前存活（ShaderManager 只在 Init 编译一次 LUT program，之后不再引用）。
     TextureManager* texture_manager_ = nullptr;
+    ShaderManager* shader_manager_ = nullptr;
     bool initialized_ = false;
+
+    // ---- M1 调度 ----
+    CloudScheduler scheduler_;
+    CloudWorkUnits units_;
+    uint64_t build_completed_units_ = 0;  // 已实际执行（upload/LUT）的 work unit
+
+    // ---- 自有纹理（Init 申请、Finalize 释放）----
+    uint32_t noise_texture_id_ = 0;
+    uint32_t lut_texture_id_ = 0;
+    uint32_t ready_texture_ids_[2] = {0, 0};
+    uint32_t state_texture_ids_[2] = {0, 0};
+    uint32_t output_texture_id_ = 0;
+    // LUT 烘焙内部 scratch：2× RGBA32F 2D（乒乓 carry，存累积光深 τ）
+    uint32_t carry_texture_ids_[2] = {0, 0};
+
+    // ---- LUT 烘焙 GL 资源（GL 名用 unsigned int，避免把 GL 头拖进本头文件）----
+    unsigned int lut_program_ = 0;
+    unsigned int lut_fbo_ = 0;
+    // uniform 位置（-1 = 未找到；GLSL 优化掉的变量不会上传）
+    int u_weather_ = -1;
+    int u_noise_ = -1;
+    int u_carry_in_ = -1;
+    int u_period_m_ = -1;
+    int u_base_m_ = -1;
+    int u_top_m_ = -1;
+    int u_sigma_ext_ = -1;
+    int u_sun_dir_ = -1;
+    int u_sun_tap_step_ = -1;
+    int u_sun_taps_ = -1;
+    int u_lut_w_ = -1;
+    int u_lut_h_ = -1;
+    int u_lut_d_ = -1;
+    int u_layer_ = -1;
+    // LUT 烘焙状态：carry 乒乓源下标、是否正在烘焙、当前输入快照的太阳方向
+    int carry_src_ = 0;
+    bool lut_build_active_ = false;
+    Vec3f sun_dir_{0.0f, 1.0f, 0.0f};
 };
 
 }  // namespace jpov

@@ -11,11 +11,8 @@
 // GL 头文件必须最先 include（在 MinGW #define 宏替换之前），
 // 否则 GL 常量（GL_TEXTURE_2D 等）在 MinGW 路径下不可见。
 // 顺序：GL 常量声明 → 再 #define 函数名映射
-#ifdef _WIN32
 #include <GL/gl.h>
-#else
-#include <GL/gl.h>
-#endif
+#include <GL/glext.h>
 
 #ifdef _WIN32
 // MinGW: windows.h 定义 ERROR 宏与 glog 冲突，必须在 glog 之前 suppress
@@ -63,6 +60,30 @@ namespace {
 // 切片划分（512 KiB 行带）只由 CPUTexture 决定；这里只是写零的 IO 分块大小，
 // 不构成第二个切片契约。
 constexpr int kZeroChunkBytes = CPUTexture::kUploadSliceBytes;
+
+struct GlFormatInfo {
+    GLint internal_format = 0;
+    GLenum format = 0;
+    GLenum type = 0;
+    int bytes_per_pixel = 0;
+};
+
+GlFormatInfo ResolveGlFormat(TextureFormat format) {
+    switch (format) {
+        case TextureFormat::kR8:
+            return {GL_R8, GL_RED, GL_UNSIGNED_BYTE, 1};
+        case TextureFormat::kRG8:
+            return {GL_RG8, GL_RG, GL_UNSIGNED_BYTE, 2};
+        case TextureFormat::kRGBA16F:
+            return {GL_RGBA16F, GL_RGBA, GL_HALF_FLOAT, 8};
+        case TextureFormat::kRGBA32F:
+            return {GL_RGBA32F, GL_RGBA, GL_FLOAT, 16};
+        case TextureFormat::kRGBA8:
+            return {GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, 4};
+    }
+    CHECK(false) << "TextureManager: 未知 TextureFormat";
+    return {};
+}
 
 // alpha_coverage 的前置条件（与历史行为保持一致）。
 void ValidateTextureOptions(const TextureOptions& opts) {
@@ -158,8 +179,130 @@ uint32_t TextureManager::RegisterUnfilledTexture(int width, int height,
         << "TextureManager: GL error after RegisterUnfilledTexture, code=" << err;
 
     const uint32_t id = id_alloc_.Acquire();
-    entries_[id] = {gl_tex, width, height, /*owned=*/true, opts};
+    Entry entry;
+    entry.gl_tex = gl_tex;
+    entry.width = width;
+    entry.height = height;
+    entry.depth = 1;
+    entry.is_3d = false;
+    entry.format = TextureFormat::kRGBA8;
+    entry.owned = true;
+    entry.opts = opts;
+    entries_[id] = entry;
     return id;
+}
+
+uint32_t TextureManager::CreateRenderTarget2D(int width, int height, TextureFormat format) {
+    CHECK_GT(width, 0);
+    CHECK_GT(height, 0);
+    CHECK(format == TextureFormat::kRGBA16F || format == TextureFormat::kRGBA32F)
+        << "CreateRenderTarget2D: 只支持 kRGBA16F / kRGBA32F";
+    const GlFormatInfo info = ResolveGlFormat(format);
+
+    GLuint gl_tex = 0;
+    glGenTextures(1, &gl_tex);
+    CHECK_NE(gl_tex, 0u);
+    glBindTexture(GL_TEXTURE_2D, gl_tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, info.internal_format, width, height, 0,
+                 info.format, info.type, nullptr);
+    GLenum alloc_err = glGetError();
+    CHECK_EQ(alloc_err, GL_NO_ERROR)
+        << "TextureManager: CreateRenderTarget2D glTexImage2D failed, size=" << width
+        << "x" << height << ", code=" << alloc_err;
+
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glBindTexture(GL_TEXTURE_2D, 0);
+
+    GLenum err = glGetError();
+    CHECK_EQ(err, GL_NO_ERROR)
+        << "TextureManager: GL error after CreateRenderTarget2D, code=" << err;
+
+    const uint32_t id = id_alloc_.Acquire();
+    Entry entry;
+    entry.gl_tex = gl_tex;
+    entry.width = width;
+    entry.height = height;
+    entry.depth = 1;
+    entry.is_3d = false;
+    entry.format = format;
+    entry.owned = true;
+    entries_[id] = entry;
+    return id;
+}
+
+uint32_t TextureManager::CreateTexture3D(int width, int height, int depth,
+                                         TextureFormat format, TextureWrap wrap) {
+    CHECK_GT(width, 0);
+    CHECK_GT(height, 0);
+    CHECK_GT(depth, 0);
+    CHECK(format == TextureFormat::kR8 || format == TextureFormat::kRG8)
+        << "CreateTexture3D: 只支持 kR8 / kRG8";
+    const GlFormatInfo info = ResolveGlFormat(format);
+
+    GLuint gl_tex = 0;
+    glGenTextures(1, &gl_tex);
+    CHECK_NE(gl_tex, 0u);
+    glBindTexture(GL_TEXTURE_3D, gl_tex);
+    glTexImage3D(GL_TEXTURE_3D, 0, info.internal_format, width, height, depth, 0,
+                 info.format, info.type, nullptr);
+    GLenum alloc_err = glGetError();
+    CHECK_EQ(alloc_err, GL_NO_ERROR)
+        << "TextureManager: CreateTexture3D glTexImage3D failed, size=" << width << "x"
+        << height << "x" << depth << ", code=" << alloc_err;
+
+    glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    const GLint gl_wrap = (wrap == TextureWrap::kRepeat) ? GL_REPEAT : GL_CLAMP_TO_EDGE;
+    glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_S, gl_wrap);
+    glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_T, gl_wrap);
+    glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_R, gl_wrap);
+    glBindTexture(GL_TEXTURE_3D, 0);
+
+    GLenum err = glGetError();
+    CHECK_EQ(err, GL_NO_ERROR)
+        << "TextureManager: GL error after CreateTexture3D, code=" << err;
+
+    const uint32_t id = id_alloc_.Acquire();
+    Entry entry;
+    entry.gl_tex = gl_tex;
+    entry.width = width;
+    entry.height = height;
+    entry.depth = depth;
+    entry.is_3d = true;
+    entry.format = format;
+    entry.owned = true;
+    entries_[id] = entry;
+    return id;
+}
+
+void TextureManager::UploadTexture3DRegion(uint32_t id, int z_begin, int z_end,
+                                           const unsigned char* data) {
+    CHECK(data != nullptr) << "UploadTexture3DRegion: data 为空";
+    auto it = entries_.find(id);
+    CHECK(it != entries_.end()) << "UploadTexture3DRegion: 纹理 id 不存在: " << id;
+    Entry& entry = it->second;
+    CHECK(entry.is_3d) << "UploadTexture3DRegion: 不是 3D 纹理: id=" << id;
+    CHECK(entry.owned) << "UploadTexture3DRegion: 外部注册纹理不可填充: id=" << id;
+    CHECK(entry.format == TextureFormat::kR8 || entry.format == TextureFormat::kRG8)
+        << "UploadTexture3DRegion: 仅支持 kR8 / kRG8";
+    CHECK_GE(z_begin, 0) << "UploadTexture3DRegion: z_begin 越界: " << z_begin;
+    CHECK_GT(z_end, z_begin) << "UploadTexture3DRegion: z 区间为空";
+    CHECK_LE(z_end, entry.depth) << "UploadTexture3DRegion: z_end 越界: " << z_end;
+
+    const GlFormatInfo info = ResolveGlFormat(entry.format);
+    glBindTexture(GL_TEXTURE_3D, entry.gl_tex);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glTexSubImage3D(GL_TEXTURE_3D, 0, 0, 0, z_begin, entry.width, entry.height,
+                    z_end - z_begin, info.format, info.type, data);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+    glBindTexture(GL_TEXTURE_3D, 0);
+
+    GLenum err = glGetError();
+    CHECK_EQ(err, GL_NO_ERROR)
+        << "TextureManager: GL error after UploadTexture3DRegion, code=" << err;
 }
 
 void TextureManager::FillSubTexture(uint32_t id, int slice_index, const CPUTexture& src) {
@@ -316,7 +459,15 @@ uint32_t TextureManager::Register(uint32_t gl_tex, int width, int height) {
     }
 
     uint32_t id = id_alloc_.Acquire();  // 复用释放的纹理 id 或开新号（见 id_allocator.h）
-    entries_[id] = {gl_tex, width, height, /*owned=*/false, /*opts=*/{}};
+    Entry entry;
+    entry.gl_tex = gl_tex;
+    entry.width = width;
+    entry.height = height;
+    entry.depth = 1;
+    entry.is_3d = false;
+    entry.format = TextureFormat::kRGBA8;
+    entry.owned = false;
+    entries_[id] = entry;
     gl_tex_to_id_[gl_tex] = id;
 
     return id;

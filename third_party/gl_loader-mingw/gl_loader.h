@@ -41,6 +41,8 @@ typedef void (*GL_GenFramebuffers)(int, unsigned int*);
 typedef void (*GL_DeleteFramebuffers)(int, const unsigned int*);
 typedef void (*GL_BindFramebuffer)(unsigned int, unsigned int);
 typedef void (*GL_FramebufferTexture2D)(unsigned int, unsigned int, unsigned int, unsigned int, int);
+// 3D 纹理层附件（CloudServer LUT 烘焙用；= 核心 glFramebufferTexture3D）。
+typedef void (*GL_FramebufferTexture3D)(unsigned int, unsigned int, unsigned int, unsigned int, int, int);
 typedef unsigned int (*GL_CheckFramebufferStatus)(unsigned int);
 typedef void (*GL_GenRenderbuffers)(int, unsigned int*);
 typedef void (*GL_DeleteRenderbuffers)(int, const unsigned int*);
@@ -127,6 +129,7 @@ extern GL_GenFramebuffers        gl_GenFramebuffers;
 extern GL_DeleteFramebuffers     gl_DeleteFramebuffers;
 extern GL_BindFramebuffer        gl_BindFramebuffer;
 extern GL_FramebufferTexture2D   gl_FramebufferTexture2D;
+extern GL_FramebufferTexture3D   gl_FramebufferTexture3D;
 extern GL_CheckFramebufferStatus gl_CheckFramebufferStatus;
 extern GL_GenRenderbuffers        gl_GenRenderbuffers;
 extern GL_DeleteRenderbuffers     gl_DeleteRenderbuffers;
@@ -244,6 +247,7 @@ int gl_loader_init(void);
 #define glDisableVertexAttribArray gl_DisableVertexAttribArray
 #define glEnableVertexAttribArray  gl_EnableVertexAttribArray
 #define glFramebufferTexture2D   gl_FramebufferTexture2D
+#define glFramebufferTexture3D   gl_FramebufferTexture3D
 #define glGenBuffers             gl_GenBuffers
 #define glGenFramebuffers        gl_GenFramebuffers
 #define glGenTextures            gl_GenTextures
@@ -279,6 +283,24 @@ int gl_loader_init(void);
 // 这些 define 仅在常量未定义时补值，避免与系统头文件冲突。
 #ifndef GL_R8
 #define GL_R8 0x8229
+#endif
+#ifndef GL_RGBA32F
+#define GL_RGBA32F 0x8814
+#endif
+#ifndef GL_RGBA16F
+#define GL_RGBA16F 0x881A
+#endif
+#ifndef GL_TEXTURE_3D
+#define GL_TEXTURE_3D 0x806F
+#endif
+#ifndef GL_TEXTURE_WRAP_R
+#define GL_TEXTURE_WRAP_R 0x8072
+#endif
+#ifndef GL_RG
+#define GL_RG 0x8227
+#endif
+#ifndef GL_HALF_FLOAT
+#define GL_HALF_FLOAT 0x140B
 #endif
 #ifndef GL_RG8
 #define GL_RG8 0x822B

@@ -105,7 +105,7 @@
   跨格那一步的 key 单步会重一些（固定 B 下的尖峰）。量化误差就是「云光照允许滞后」
   的旋钮。
 
-## 5. 资源清单：向 TextureManager 申请几张？（答案：7 张 + 1 张借用）
+## 5. 资源清单：向 TextureManager 申请几张？（答案：7 张自有 + 1 张借用 + 2 张内部 carry）
 
 > 状态续算方案（§7.3）需要 ping-pong 对；相较旧的 3 槽 ring 多 1 张 equirect。
 > equirect 格式：**默认 RGBA32F**（跨步 accumulated 状态精度优先）；RGBA16F 省显存版
@@ -122,6 +122,10 @@
 | 5 | `state0` | RGBA32F 2D | equirect | 32 MiB | ping-pong 状态 A |
 | 6 | `state1` | RGBA32F 2D | equirect | 32 MiB | ping-pong 状态 B |
 | 7 | `b_out` | RGBA32F 2D | equirect | 32 MiB | 对外唯一 Output（两 ready 的插值结果） |
+
+> 另有 2 张**内部 carry scratch**（`256×256 RGBA32F`，乒乓缓冲），用于 LUT 烘焙时把
+> Tup 的跨层 cumsum 光深 τ 从上一层带到下一层（见 §7.2 / M2 实现）。约 2×1 MiB，
+> 不计入对外资源契约、也不随 equirect 分辨率变化。
 
 - 2048×1024 @32F：输出 5×32 = **160 MiB**，总计 **≈ 166 MiB**。
 - 4096×2048 @32F：输出 5×128 = **640 MiB**，总计 **≈ 646 MiB**。
@@ -150,7 +154,7 @@
 
 ```
 CloudServer cfg  ──构造──▶ (纯 CPU 校验，无 GL)
-       │  Init(TextureManager&)   ← 只调一次：申请 7 张空纹理；不传数据、不烘焙、不画
+       │  Init(TextureManager&)   ← 只调一次：申请 7 张空纹理（+2 张内部 carry）；不传数据、不烘焙、不画
        ▼
    Constructing ──(Step)──▶ 噪声上传切片 → 初始 LUT 烘焙切片 → 首个 key
        │
@@ -168,7 +172,7 @@ CloudServer cfg  ──构造──▶ (纯 CPU 校验，无 GL)
    「Init 返回」有两种含义（已申请 vs 已就绪），也破坏 Init/Finalize 的对称生命周期；
 2. 切片属于 `Step`：把构造期做成状态机首段（上传噪声 3D 切片、初始 LUT 烘焙切片），
    与稳态共用同一套步预算，不另开第二套进度接口；
-3. 一次性分配 7 张空存储是常数次 GL 对象操作（`glTexStorage` 不传数据），不是逐像素
+3. 一次性分配 7 张（+2 张内部 carry）空存储是常数次 GL 对象操作，不是逐像素
    工作量；切片收益小、反而让「显存什么时候变」不可预期。**Init 之后显存不再变化**：
    后续 Step 只是往既有存储里写 / 在既有纹理上画，不分配、不释放、无 GPU→CPU 回读。
 4. `Finalize()` 把 7 张自有纹理 `tm.Release`（TM 的 `owned=true` 路径负责 `glDeleteTextures`）；
@@ -366,31 +370,32 @@ cadence 的代价；替代方案（dirty key 变长，延迟上界随 `W_key` �
 - `Invalidate()`：复位到 Init 刚完成的初始状态（所有 ready/state/LUT/上传进度全清），
   `Output()` 回 `nullopt`、BuildProgress 回 `{0,total}`，需重新走 boot。
 
-## 9. TextureManager 需要补的原语（下一 PR）
+## 9. TextureManager 需要补的原语（✅ M2 已实现）
 
 现状 TextureManager 只有「2D RGBA8 上传 + Register 外部 GL 纹理」，C2 需要：
 
-1. **自有 2D 渲染目标**：`CreateRenderTarget2D(w, h, 格式)`（RGBA32F / RGBA16F 可选），返回 id，TM
-   `owned=true`、`Release` 时 `glDeleteTextures`；采样参数固定 clamp/linear/无 mip；
-2. **自有 3D 纹理**：`CreateTexture3D(w, h, d, 格式)`（R8 / RG8），空存储返回 id；
-3. **3D 切片上传**：`UploadTexture3DRegion(id, z, 数据)`（用于噪声，以及需要 CPU 初值的
-   部分；LUT 若在 GPU 上烘则不需要 CPU 上传）；
-4. `Entry` 需要记 `format` / `depth` / 维度（现在只有 width/height）。
-5. 渲染到 TM 纹理：CloudServer 用 `tm.GetGLTexture(id)` 取 GL 名挂 FBO；不新增 TM 渲染 API。
+1. **自有 2D 渲染目标**：`CreateRenderTarget2D(w, h, 格式)`（RGBA32F / RGBA16F），返回 id，TM
+   `owned=true`、`Release` 时 `glDeleteTextures`；采样参数固定 clamp/linear/无 mip；✅
+2. **自有 3D 纹理**：`CreateTexture3D(w, h, d, 格式)`（R8 / RG8），空存储返回 id；✅
+3. **3D 切片上传**：`UploadTexture3DRegion(id, z_begin, z_end, data)`（噪声按 z 层带上传；
+   LUT 在 GPU 上烘，不需要 CPU 上传）；✅
+4. `Entry` 记录 `format` / `depth` / `is_3d` / 维度。✅
+5. 渲染到 TM 纹理：CloudServer 用 `tm.GetGLTexture(id)` 取 GL 名挂 FBO；LUT 层经
+   `glFramebufferTexture3D` 挂颜色附件；不新增 TM 渲染 API。✅
 
 ## 10. 实施路线
 
 - ✅ **M0**（PR #325）：设计文档 + 头文件/框架（构造校验 / Init / Finalize 幂等骨架）。
-- ✅ **M1（本阶段）**：CPU 调度器（`CloudWorkUnits` / `CloudStepPlan` / `CloudScheduler`，
-  纯 CPU、无 GL）+ 单测 `tools/jpov/test/cloud_scheduler_test.cc`：按配置算 W/U、
-  boot / key 步数契约、带区间无缺口/无重叠、BuildProgress 与 Output 同步、Reset。
-  本阶段不实现 shader / FBO / 纹理上传 / LUT 烘焙 / 96 步积分；不接线 renderer / 天球。
+- ✅ **M1**：CPU 调度器（`CloudWorkUnits` / `CloudStepPlan` / `CloudScheduler`，纯 CPU、无 GL）
+  + 单测 `tools/jpov/test/cloud_scheduler_test.cc`。
+- ✅ **M2（本阶段）**：TextureManager 原语（3D R8/RG8 + RGBA16F/32F 渲染目标 + 3D 层带上传）
+  + CloudServerImpl 自有纹理申请 + 噪声上传切片 + LUT 逐层烘焙（Tup carry 乒乓）+ 测试
+  `tools/jpov/test/texture/texture_3d_rt_test.cc`、`tools/jpov/test/cloud/cloud_server_m2_test.cc`。
 - 后续阶段（分步实施）：
-  1. **M2**：补 TextureManager 原语（3D / RGBA32F），构造期上传 + LUT 烘焙切片。
-  2. **M3**：稳态 key 状态续算 + b_out 插值（接线仍不接天球）。
-  3. **M4**：离线同款图验证：固定机位/参数出 **v8 同款图片**，与 reference 对比；
+  1. **M3**：稳态 key 状态续算 + b_out 插值（接线仍不接天球）。
+  2. **M4**：离线同款图验证：固定机位/参数出 **v8 同款图片**，与 reference 对比；
      图片差不多再进下一步（交互 viewer 前先看静态图，效率高）。
-  4. **M5**：交互式 viewer / 天球采样接入。
+  3. **M5**：交互式 viewer / 天球采样接入。
 - 验收按阶段：M1 单测；M4 图像对比（32F vs 16F 也在此阶段 TODO 对比）。
 
 ## 11. 待拍板（本草案的开放项）

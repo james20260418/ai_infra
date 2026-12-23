@@ -26,8 +26,9 @@ class JPOV;
 
 namespace jpov {
 
-// 仅用于 CloudServer 私有 Init 的签名（由 JPOV 友元调用）；用户 API 不会出现此类型。
+// 仅用于 CloudServer 私有 Init 的签名（由 JPOV 友元调用）；用户 API 不会出现这些类型。
 class TextureManager;
+class ShaderManager;
 
 // CloudServer 构造期锁定的配置（此后不可变）。
 //
@@ -170,7 +171,7 @@ private:
 
     // 私有：由 JPOV::CreateCloudServer() 调用。
     explicit CloudServer(const CloudServerConfig& config);
-    void Init(TextureManager& texture_manager);
+    void Init(TextureManager& texture_manager, ShaderManager& shader_manager);
 
     class Impl;
     std::unique_ptr<Impl> impl_;

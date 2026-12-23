@@ -94,6 +94,8 @@ struct Renderer {
 
     TextureManager& GetTextureManager() { return texture_mgr_; }
 
+    ShaderManager& GetShaderManager() { return shader_mgr_; }
+
     MeshManager& GetMeshManager() { return mesh_mgr_; }
 
     // 上一次拾取查询的结果（方法甲：渲染时填入 last_pick_，下帧读取）。
