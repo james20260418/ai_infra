@@ -17,7 +17,7 @@
 //
 // 阴影配置：默认覆盖到 2800 m（否则 500 m 以外的立柱没有影子，方阵失去意义）：
 //   cascade_ranges = {24, 90, 300, 800, 2800}
-//   cascade_sizes  = {1536, 1216, 1216, 1120, 1216}  （按原比例使屏幕纹素 ≈ 1.9 px）
+//   cascade_sizes  = {2304, 1824, 1824, 1680, 1824}  （720p 屏幕纹素足迹 ≈ 2.5 px）
 //   fade_start/fade_end = 1867 / 2800
 // 另提供 `--shadow-default` 启动参数退回 ShadowConfig::Default()（0~440 m）做对照。
 
@@ -116,6 +116,11 @@ public:
 
     // ── 水皮（纯水皮、介质关）──
     bool water_on_ = false;
+    // CSM 深度比较容差增益（1.0 = src/depth_error.h 默认；验收/排查时可直接拉滑条看是否
+    // 属于容差问题；乘在 JpovShadowDepthCompareEps 上，不动 receiver-plane bias / PCF 核）。
+    float shadow_gain_ = 1.0f;
+    // 蓝人（蒙皮）per-draw CSM 深度容差增益（默认 1.0；只调人物，不动地面/方块/柱子）。
+    float person_tol_gain_ = 1.0f;
     jpov::water::WaterConfig water_cfg_;
     jpov::water::WaterQuality water_quality_;
     jpov::WaterWaves water_waves_;
@@ -265,6 +270,7 @@ public:
         cmds->ambient = nl.ambient;
         cmds->tone_mapping = true;
         cmds->exposure = 1.0f;
+        cmds->shadow_depth_tol_gain = shadow_gain_;
 
         // 环境镜面（金属方块验收 + 水皮反射必须有它）。
         jpov::EnvSpecular es;
@@ -280,7 +286,10 @@ public:
         cmds->DrawObject3D(ground_mesh_, ground_mat,
                            /*center*/ {0.0f, 0.0f, 0.0f},
                            /*up*/ {0.0f, 1.0f, 0.0f},
-                           /*front*/ {0.0f, 0.0f, 1.0f});
+                           /*front*/ {0.0f, 0.0f, 1.0f},
+                           /*scale*/ 1.0f, /*highlight*/ false, /*picking_id*/ 0,
+                           /*wind*/ std::nullopt, /*ssr_reflector*/ false,
+                           /*casts_shadow*/ false);
 
         // 标定场三方块 + 蓝人（§1.2 场景）。
         cmds->DrawObject3D(box_mesh_, mat_low_, jpov_skylight::BoxCenter(0),
@@ -294,7 +303,9 @@ public:
                            /*front*/ {0.0f, 0.0f, 1.0f});
         if (person_mesh_ != 0 && !person_instances_.empty()) {
             cmds->DrawMeshWithSkeleton(person_mesh_, person_skeleton_id_,
-                                       person_material_, person_instances_);
+                                       person_material_, person_instances_,
+                                       /*highlight*/ false, /*ssr_reflector*/ false,
+                                       /*shadow_depth_tol_gain*/ person_tol_gain_);
         }
 
         // 额外模型（叶卡柳树）。
@@ -366,7 +377,7 @@ private:
         const float kRowH = 24.0f;
         const float kSpacing = 5.0f;
         const float kBottom = 16.0f;
-        constexpr int kRows = 6;
+        constexpr int kRows = 8;
         const float top = h - kBottom
                         - (static_cast<float>(kRows) * kRowH
                            + static_cast<float>(kRows - 1) * kSpacing);
@@ -414,6 +425,14 @@ private:
         if (ui_.Checkbox("纯水皮（介质关，§1.6）", &water_on_, row(5))) {
             preset_sel_ = 0;
         }
+        // 行 6：CSM 深度误差容差增益（1.0 = 默认；排查“是否容差问题”的旋钮）。
+        ui_.SliderFloat("深度容差增益 ×", &shadow_gain_, row(6),
+                        /*min*/ 0.0f, /*max*/ 100.0f,
+                        /*decimal_places*/ 1);
+        // 行 7：蓝人 per-draw 容差增益（只影响蒙皮蓝人，默认 1.0）。
+        ui_.SliderFloat("蓝人容差增益 ×", &person_tol_gain_, row(7),
+                        /*min*/ 1.0f, /*max*/ 8.0f,
+                        /*decimal_places*/ 1);
     }
 
     jpov::Ui ui_;

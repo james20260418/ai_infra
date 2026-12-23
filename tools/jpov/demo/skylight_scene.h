@@ -103,6 +103,15 @@ inline constexpr float kGroundHalf  = 20.0f;   // 40×40 米
 
 // 地面 quad。默认 40×40（老调用点不变）；材质阶梯用的是 20×200 的长条。
 // 参数是**半**尺寸（与 kGroundHalf 同语义）。
+//
+// 细分：不能只用 2 个巨大三角形。顶点世界坐标跨 ±3000 m 时，GPU 的顶点亚像素
+// snapping（典型 1/256 px）会让跨几百像素的三角形每 ~1/256 px 的屏幕相位跳几厘米
+// 的世界坐标插值误差（vWorldPos / 光空间深度都吃这个误差）。实测 csm viewer 的
+// 6000 m 地面在 Windows 上近三角偏 −1.8 cm（Linux 精确），导致 CSM 阴影半屏错位
+// 且随相机细微移动闪烁；改为 16×16 细分（单三角 375 m）后偏差 < 0.3 mm。
+// 详见 docs/jpov_csm_precision_design.md（§3）。
+inline constexpr int kGroundSegments = 16;
+
 inline jpov::MeshData MakeGroundQuad(float half_x = kGroundHalf,
                                      float half_z = kGroundHalf) {
     jpov::MeshData mesh;
@@ -112,17 +121,31 @@ inline jpov::MeshData MakeGroundQuad(float half_x = kGroundHalf,
     const float y = kGroundY;
     const float hx = half_x;
     const float hz = half_z;
-    mesh.positions = {
-        {-hx, y,  hz},  // 0
-        { hx, y,  hz},  // 1
-        { hx, y, -hz},  // 2
-        {-hx, y, -hz},  // 3
-    };
-    mesh.normals = {
-        {0.0f, 1.0f, 0.0f}, {0.0f, 1.0f, 0.0f},
-        {0.0f, 1.0f, 0.0f}, {0.0f, 1.0f, 0.0f},
-    };
-    mesh.indices = {0, 1, 2, 0, 2, 3};
+    const int seg = kGroundSegments;
+    const float sx = (2.0f * hx) / static_cast<float>(seg);
+    const float sz = (2.0f * hz) / static_cast<float>(seg);
+    const size_t nverts = static_cast<size_t>((seg + 1) * (seg + 1));
+    mesh.positions.reserve(nverts);
+    mesh.normals.reserve(nverts);
+    for (int j = 0; j <= seg; ++j) {
+        for (int i = 0; i <= seg; ++i) {
+            mesh.positions.push_back(
+                {-hx + sx * static_cast<float>(i), y,
+                 hz - sz * static_cast<float>(j)});
+            mesh.normals.push_back({0.0f, 1.0f, 0.0f});
+        }
+    }
+    mesh.indices.reserve(static_cast<size_t>(seg * seg * 6));
+    for (int j = 0; j < seg; ++j) {
+        for (int i = 0; i < seg; ++i) {
+            const uint32_t a =
+                static_cast<uint32_t>(j * (seg + 1) + i);
+            const uint32_t b = a + 1;
+            const uint32_t c = a + static_cast<uint32_t>(seg + 1);
+            const uint32_t d = c + 1;
+            mesh.indices.insert(mesh.indices.end(), {a, b, d, a, d, c});
+        }
+    }
     mesh.Validate();
     return mesh;
 }

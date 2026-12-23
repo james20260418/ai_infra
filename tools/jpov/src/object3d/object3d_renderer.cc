@@ -435,6 +435,16 @@ void DrawObject3DMaterialAndDraw(const Object3DCommand& cmd,
     glUniform3f(glGetUniformLocation(selected_prog, "uCameraPos"),
                 cmds.camera.position.x(), cmds.camera.position.y(),
                 cmds.camera.position.z());
+    {   // 相机前向（级联选级/淡出用的视深基准，见 shader 的 frag_dist）
+        const float fx = cmds.camera.target.x() - cmds.camera.position.x();
+        const float fy = cmds.camera.target.y() - cmds.camera.position.y();
+        const float fz = cmds.camera.target.z() - cmds.camera.position.z();
+        const float fl = std::sqrt(fx*fx + fy*fy + fz*fz);
+        glUniform3f(glGetUniformLocation(selected_prog, "uCameraFwd"),
+                    fl > 1.0e-8f ? fx/fl : 0.0f,
+                    fl > 1.0e-8f ? fy/fl : 0.0f,
+                    fl > 1.0e-8f ? fz/fl : -1.0f);
+    }
     glUniform1f(glGetUniformLocation(selected_prog, "uCameraNear"),
                 cmds.camera.near);
 
@@ -855,6 +865,10 @@ void Object3DRenderer::DrawObject3D(const Object3DCommand& cmd,
     }
     glUseProgram(selected_prog);
 
+    // per-draw CSM 深度比较容差倍率（帧级 × 本 draw）。默认均 1.0 时与旧行为一致。
+    glUniform1f(shader_mgr.GetUniform(selected_prog, "uShadowDepthTolGain"),
+                cmds.shadow_depth_tol_gain * cmd.shadow_depth_tol_gain);
+
     // cutout 阈值（仅 cutout program 有该 uniform；不透明 program 返回 -1，上传无害）。
     if (cutout) {
         glUniform1f(glGetUniformLocation(selected_prog, "uAlphaCutoff"),
@@ -1041,6 +1055,7 @@ void Object3DRenderer::UploadSunData(
     const float shadow_texel_world[],
     const ShadowConfig& cfg,
     const ShadowPcfConfig& pcf,
+    float depth_tol_gain,
     const std::optional<DirectionalLight>& sun) {
     const int cascade_count = sun.has_value() ? cfg.cascade_count : 0;
 
@@ -1070,6 +1085,7 @@ void Object3DRenderer::UploadSunData(
         glUniform3f(shader_mgr.GetUniform(p, "uSunColor"),
                     sun->color.r, sun->color.g, sun->color.b);
         glUniform1f(shader_mgr.GetUniform(p, "uSunIntensity"), sun->intensity);
+        glUniform1f(shader_mgr.GetUniform(p, "uShadowDepthTolGain"), depth_tol_gain);
         // 光源角半径（弧度）：GGX 的带宽下限，见 shader 里 uSunAngularRadius 的注释。
         // interface 已 CHECK_GT(angular_radius, 0)，这里只做上传。
         glUniform1f(shader_mgr.GetUniform(p, "uSunAngularRadius"), sun->angular_radius);
@@ -1100,16 +1116,9 @@ void Object3DRenderer::UploadSunData(
         // 绑各级联 shadow 深度纹理到 TEXTURE(7+i)，上传对应 ViewProj + texel。
         CHECK_EQ(shadow_fbos.size(), static_cast<size_t>(cascade_count))
             << "UploadSunData: shadow_fbos.size() 与 cascade_count 不一致";
-        // 深度偏置：自动 = shader 用单纹素世界边长几何推导；override = 手工等效边长。
-        // 上传全部 kMaxCascades 位（未用位取 0 或默认，shader 只索引实际级联）。
-        // 见 ShadowConfig::cascade_bias 的公式与推导。
+        // 每级联单纹素世界边长：shader 用它把接收面法线换算成逐 tap 的深度梯度
+        // （receiver-plane depth bias，见 shader 的 receiverDepthSlope）。
         static constexpr int kMaxC = jpov::ShadowConfig::kMaxCascades;
-        float bias[kMaxC] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
-        for (int c = 0; c < kMaxC; ++c) bias[c] = cfg.cascade_bias[c];
-        glUniform1fv(shader_mgr.GetUniform(p, "uShadowBiasCascade"),
-                     kMaxC, bias);
-        glUniform1i(shader_mgr.GetUniform(p, "uShadowBiasOverride"),
-                    cfg.override_cascade_bias ? 1 : 0);
         glUniform1fv(shader_mgr.GetUniform(p, "uShadowTexelWorld"),
                      kMaxC, shadow_texel_world);
         for (int c = 0; c < cascade_count; ++c) {

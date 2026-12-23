@@ -29,7 +29,7 @@ inline constexpr const char* kMaleModelPath = "models/mixamo_male.glb";
 inline constexpr const char* kWillowModelPath = "models/willow.glb";
 
 // 宽覆盖阴影配置：5 级覆盖到 2800 m（立柱最远一排）。
-// sizes 按原权威注释的标定关系（screen texel ≈ 1.9 px）对新区间换算：
+// sizes 按原权威注释的标定关系对新区间换算后整体 ×1.5（720p 屏足迹 ≈3.8→2.5 px）：
 //   size_c ∝ (2·1.178·far_c) / mid_c
 jpov::ShadowConfig MakeWideShadowConfig() {
     jpov::ShadowConfig s;
@@ -39,11 +39,13 @@ jpov::ShadowConfig MakeWideShadowConfig() {
     s.cascade_ranges[2] = 300.0f;
     s.cascade_ranges[3] = 800.0f;
     s.cascade_ranges[4] = 2800.0f;
-    s.cascade_sizes[0] = 1536;
-    s.cascade_sizes[1] = 1216;
-    s.cascade_sizes[2] = 1216;
-    s.cascade_sizes[3] = 1120;
-    s.cascade_sizes[4] = 1216;
+    // 原 1536/1216/1216/1120/1216：720p 下逐级纹素屏幕足迹约 3.8 px（偏糊）。
+    // 整体 ×1.5 提清晰度：足迹 ~2.5 px；总纹素 8.0M→18.1M（RGBA32F ~129→290 MB）。
+    s.cascade_sizes[0] = 2304;
+    s.cascade_sizes[1] = 1824;
+    s.cascade_sizes[2] = 1824;
+    s.cascade_sizes[3] = 1680;
+    s.cascade_sizes[4] = 1824;
     s.fade_start = 1867.0f;
     s.fade_end = 2800.0f;
     return s;

@@ -244,7 +244,9 @@ void RenderCommandList::DrawObject3D(uint32_t mesh_id, const PBRMaterial& mat,
                                       bool highlight,
                                       uint32_t picking_id,
                                       const std::optional<WindCommand>& wind,
-                                      bool ssr_reflector) {
+                                      bool ssr_reflector,
+                                      bool casts_shadow,
+                                      float shadow_depth_tol_gain) {
     JPOV_CHECK_GT(mesh_id, 0u);
     // 纹理着色要求 mesh 含 UV，运行期在 Renderer 中校验（此处不知 mesh flags）。
     int idx = static_cast<int>(object3d.size());
@@ -259,6 +261,8 @@ void RenderCommandList::DrawObject3D(uint32_t mesh_id, const PBRMaterial& mat,
     cmd.highlight = highlight;
     cmd.wind = wind;
     cmd.ssr_reflector = ssr_reflector;
+    cmd.casts_shadow = casts_shadow;
+    cmd.shadow_depth_tol_gain = shadow_depth_tol_gain;
     object3d.push_back(cmd);
     order.emplace_back(DrawCommandType::kObject3D, idx);
 }
@@ -266,7 +270,8 @@ void RenderCommandList::DrawObject3D(uint32_t mesh_id, const PBRMaterial& mat,
 void RenderCommandList::DrawInstancedObject(uint32_t mesh_id, const PBRMaterial& mat,
                                             std::vector<InstanceState> instances,
                                             bool highlight,
-                                            const std::optional<WindCommand>& wind) {
+                                            const std::optional<WindCommand>& wind,
+                                            float shadow_depth_tol_gain) {
     JPOV_CHECK_GT(mesh_id, 0u) << "DrawInstancedObject: mesh_id 必须 > 0";
     JPOV_CHECK(!instances.empty()) << "DrawInstancedObject: instances 不能为空";
     int idx = static_cast<int>(instanced_object.size());
@@ -276,6 +281,7 @@ void RenderCommandList::DrawInstancedObject(uint32_t mesh_id, const PBRMaterial&
     cmd.instances = std::move(instances);
     cmd.highlight = highlight;
     cmd.wind = wind;
+    cmd.shadow_depth_tol_gain = shadow_depth_tol_gain;
     instanced_object.push_back(std::move(cmd));
     order.emplace_back(DrawCommandType::kInstancedObject, idx);
 }
@@ -325,7 +331,7 @@ void RenderCommandList::DrawMeshWithSkeleton(
     uint32_t mesh_id, uint32_t skeleton_id,
     const jpov::PBRMaterial& material,
     std::vector<SkinnedInstanceState> instances,
-    bool highlight, bool ssr_reflector) {
+    bool highlight, bool ssr_reflector, float shadow_depth_tol_gain) {
     JPOV_CHECK_GT(mesh_id, 0u) << "DrawMeshWithSkeleton: mesh_id 必须 > 0";
     JPOV_CHECK_GT(skeleton_id, 0u) << "DrawMeshWithSkeleton: skeleton_id 必须 > 0"
         << "（先经 JPOV::RegisterSkeleton(SkeletonType, poses) 创建骨架拿到 id）";
@@ -338,6 +344,7 @@ void RenderCommandList::DrawMeshWithSkeleton(
     cmd.instances = std::move(instances);  // 每实例自己的插值 pose(pose_a/pose_b/ratio)在 instances 里(见 skeleton_types.h)
     cmd.highlight = highlight;
     cmd.ssr_reflector = ssr_reflector;
+    cmd.shadow_depth_tol_gain = shadow_depth_tol_gain;
     skinned_mesh.push_back(cmd);
     order.emplace_back(DrawCommandType::kSkinnedMesh, idx);
 }

@@ -72,7 +72,7 @@ void AoRenderer::Init(ShaderManager* shader_mgr) {
     Finalize();
     shader_mgr_ = shader_mgr;
     prog_gtao_ = shader_mgr_->GetOrCreate(
-        "ao_gtao", {kAoFullscreenVs, kAoGtaoFs, {}});
+        "ao_gtao", {kAoFullscreenVs, kAoGtaoFs.c_str(), {}});
     prog_upsample_ = shader_mgr_->GetOrCreate(
         "ao_upsample", {kAoFullscreenVs, kAoUpsampleFs, {}});
     prog_blur_ = shader_mgr_->GetOrCreate(

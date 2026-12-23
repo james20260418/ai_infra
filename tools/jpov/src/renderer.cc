@@ -883,8 +883,11 @@ void Renderer::EnsureShadowFBO(const ShadowConfig& cfg) {
         glBindTexture(GL_TEXTURE_2D, c.tex);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, size, size, 0,
                      GL_RGBA, GL_FLOAT, nullptr);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        // 2026-12-21 P0：阴影深度图必须 NEAREST 采样 —— shader 的 PCF 是「逐 tap
+        // 二值比较再平均」；GL_LINEAR 会把相邻 4 个纹素的深度（含无遮挡哨兵）先做
+        // 双线性插值再比较，不是 PCF、且哨兵混入邻域 → 亮缝/漏光/边缘偏移。
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 
@@ -2138,33 +2141,33 @@ void Renderer::Render(const RenderCommandList& cmds,
             Object3DRenderer::UploadSunData(shader_mgr_,
                 DrawObject3DProg(), DrawObject3DProgFull(),
                 shadow_fbos_, shadow_vp_, shadow_depth_vp_,
-                shadow_texel_world_, shadow_cfg_, cmds.shadow_pcf, eff_sun);
+                shadow_texel_world_, shadow_cfg_, cmds.shadow_pcf, cmds.shadow_depth_tol_gain, eff_sun);
             // cutout 变体 program 同源，也需 sun/阴影 uniform。
             Object3DRenderer::UploadSunData(shader_mgr_,
                 DrawObject3DProgCutout(), DrawObject3DProgFullCutout(),
                 shadow_fbos_, shadow_vp_, shadow_depth_vp_,
-                shadow_texel_world_, shadow_cfg_, cmds.shadow_pcf, eff_sun);
+                shadow_texel_world_, shadow_cfg_, cmds.shadow_pcf, cmds.shadow_depth_tol_gain, eff_sun);
             // 实例 program 同源，也需 sun/阴影 uniform。
             InstancedObjectRenderer::UploadSunData(shader_mgr_,
                 DrawInstancedObjectProg(), DrawInstancedObjectProgFull(),
                 shadow_fbos_, shadow_vp_, shadow_depth_vp_,
-                shadow_texel_world_, shadow_cfg_, cmds.shadow_pcf, eff_sun);
+                shadow_texel_world_, shadow_cfg_, cmds.shadow_pcf, cmds.shadow_depth_tol_gain, eff_sun);
             InstancedObjectRenderer::UploadSunData(shader_mgr_,
                 DrawInstancedObjectProgCutout(), DrawInstancedObjectProgFullCutout(),
                 shadow_fbos_, shadow_vp_, shadow_depth_vp_,
-                shadow_texel_world_, shadow_cfg_, cmds.shadow_pcf, eff_sun);
+                shadow_texel_world_, shadow_cfg_, cmds.shadow_pcf, cmds.shadow_depth_tol_gain, eff_sun);
             // 蒙皮 program 也要 sun/ambient（若这批里带骨物体）—— 蒙皮走
             // SkeletonRenderer::DrawSkinnedMesh，其本身不上传光照。
             if (!cmds.skinned_mesh.empty()) {
                 SkeletonRenderer::UploadSunData(shader_mgr_,
                     SkinnedMeshProg(),
                     shadow_fbos_, shadow_vp_, shadow_depth_vp_,
-                    shadow_texel_world_, shadow_cfg_, cmds.shadow_pcf, eff_sun);
+                    shadow_texel_world_, shadow_cfg_, cmds.shadow_pcf, cmds.shadow_depth_tol_gain, eff_sun);
                 // cutout 变体同源，也需 sun/阴影 uniform。
                 SkeletonRenderer::UploadSunData(shader_mgr_,
                     SkinnedMeshProgCutout(),
                     shadow_fbos_, shadow_vp_, shadow_depth_vp_,
-                    shadow_texel_world_, shadow_cfg_, cmds.shadow_pcf, eff_sun);
+                    shadow_texel_world_, shadow_cfg_, cmds.shadow_pcf, cmds.shadow_depth_tol_gain, eff_sun);
             }
         }
 
@@ -3343,7 +3346,7 @@ void Renderer::DrawShadowPass(const RenderCommandList& cmds, const DirectionalLi
         RendererMat4Mul(proj, view, shadow_vp_[c]);
 
         // 该级联单纹素的世界覆盖边长（米）：盒跨度 = 2·盒半径，故 = 2·box_r/map 尺寸。
-        // 供 shader 自动推导深度偏置，见 ShadowConfig::cascade_bias。
+        // 供 shader 算逐 tap 接收面深度梯度（receiver-plane bias）。
         shadow_texel_world_[c] = texel_w;
 
         // 渲第 c 段：绑定对应 FBO + viewport，清屏，画所有投射物体。
@@ -3359,13 +3362,18 @@ void Renderer::DrawShadowPass(const RenderCommandList& cmds, const DirectionalLi
         glFrontFace(GL_CCW);
 
         // 清颜色为“最深”哨兵：线性深度越大=越深（远离光）。无遮挡格清新深，
-        // 使任何可见 cur<=clear → 判受照。用 1e16（远超 180m 场景纵深、且是有限值，
-        // 规避 llvmpipe 对 +inf 深度的比较/插值不一致与 NaN 风险）。
-        glClearColor(1e16f, 1e16f, 1e16f, 1.0f);
+        // 使任何可见 cur<=clear → 判受照。用有限远哨兵 1e5 m（>> 阴影纵深：
+        // far_dist = 4*shadow_dist ≤ 11200m），不再用 1e16（float32 下与真实深度
+        // 相差过大，曾配合 GL_LINEAR 时把哨兵混进邻域造成漏光）。
+        constexpr float kShadowDepthClear = 1.0e5f;
+        glClearColor(kShadowDepthClear, kShadowDepthClear, kShadowDepthClear, 1.0f);
         glClearDepth(1.0);   // 阴影深度缓冲仍是标准近小远大，清 1.0（最远）
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
         for (const auto& o : cmds.object3d) {
+            if (!o.casts_shadow) {
+                continue;   // 只当接收面（如地面）：不写 shadow map，避免脚边 PCF 采到它
+            }
             Object3DRenderer::DrawObject3DShadow(o, mesh_mgr_, texture_mgr_, shader_mgr_,
                                                  shadow_vp_[c], shadow_depth_vp_[c],
                                                  shadow_prog, shadow_prog_cutout);
