@@ -9,7 +9,7 @@
 //
 // LUT 层索引约定：layer 0 = 云顶（h = 1 − (layer+0.5)/uLutD），向下递减到云底；
 // 这样 z 层带按调度器递增顺序从上往下烘，Tup 的跨层 cumsum 用 carry 乒乓传递，
-// 无需回读。R = Tup = exp(−τ)，G = Tsun = exp(−σ·∫D ds)（16 tap × uSunTapStep）。
+// 无需回读。R = Tup = exp(−τ)，G = Tsun = exp(−σ·∫D ds)（uSunTaps 个 tap × uSunTapStep）。
 
 #ifndef JPOV_SRC_SKYDOME_CLOUD_DENSITY_GLSL_H_
 #define JPOV_SRC_SKYDOME_CLOUD_DENSITY_GLSL_H_

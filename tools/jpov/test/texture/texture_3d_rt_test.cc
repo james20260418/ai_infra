@@ -13,7 +13,6 @@
 #include <GL/glext.h>
 
 #include <algorithm>
-#include <cmath>
 #include <cstdint>
 #include <memory>
 #include <vector>

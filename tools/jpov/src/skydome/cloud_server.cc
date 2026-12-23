@@ -167,11 +167,14 @@ float FbmNoise(float u, float v, float w, int res) {
     }
     static constexpr float kWeights[] = {0.55f, 0.30f, 0.15f};
     float total = 0.0f;
+    float weight_sum = 0.0f;
     for (int i = 0; i < count; ++i) {
         const float wgt = (i < 3) ? kWeights[i] : 0.0f;
         total += ValueNoise(u, v, w, cells[i], /*seed=*/i + 1) * wgt;
+        weight_sum += wgt;
     }
-    return std::clamp(total, 0.0f, 1.0f);
+    // 只有 1 个八度（res 不能整除 4/8/16/32）时也要归一到 [0,1]。
+    return weight_sum > 0.0f ? std::clamp(total / weight_sum, 0.0f, 1.0f) : 0.0f;
 }
 
 // 生成噪声 3D 纹理的 z 层带 [z_begin, z_end)，每体素 1 字节（0..255）。
@@ -401,6 +404,8 @@ CloudServerImpl::CloudServerImpl(const Config& config)
     CHECK_GE(config_.boot_up_steps, 3)
         << "CloudServer: boot_up_steps 至少为 3（噪声上传 / 初始 LUT / 首 key 各 1 步）";
     CHECK_GT(config_.noise_resolution, 0);
+    CHECK_LE(config_.noise_resolution, 256)
+        << "CloudServer: noise_resolution 过大（设计上限 256；默认 128）";
     CHECK_GT(config_.period_m, 0.0f);
     CHECK_GT(config_.cloud_top_m, config_.cloud_base_m);
     CHECK_GT(config_.sigma_ext_per_m, 0.0f);

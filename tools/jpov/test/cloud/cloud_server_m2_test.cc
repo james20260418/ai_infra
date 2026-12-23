@@ -176,7 +176,10 @@ TEST(CloudServerM2Test, BootBuildsNoiseAndLut) {
         EXPECT_LE(tup_mean[z], tup_mean[z - 1] + 1e-6)
             << "Tup 应随深度单调非增，layer " << z;
     }
-    EXPECT_GE(tsun_max, tsun_min);
+    // 非恒真：有密度时底部 Tup 必须低于顶部，且 Tsun 不能全为 1。
+    EXPECT_LT(tup_mean[ld - 1], tup_mean[0]);
+    EXPECT_LT(tsun_min, 1.0);
+    EXPECT_LE(tsun_max, 1.0);
 
     server.Finalize();
     EXPECT_EQ(server.lut_texture_id(), 0u);

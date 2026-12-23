@@ -205,7 +205,9 @@ key.work = [ (dirty? LUT 层带 b_lut 步 : 空) ] + [ ray slices b_march 步 ]
 
 - 积分切法：**§7.3 的沿射线步续算**（每步全 texel 推进一段，状态接力）。
 - **LUT 切法**：整 z 层带或 xy 列带（band 内全量循环），不做 per-cell 队列；Tup 按列
-  cumsum、Tsun 每 cell 独立。
+  cumsum、Tsun 每 cell 独立。实现上 LUT layer 0 = 云顶、逐层向下烘：每层 attach
+  `LUT layer z` + `carry_out` 两个颜色附件（MRT），`carry_in → carry_out` 乒乓传递
+  累积光深 τ，跨层 cumsum 无需回读。
 - **顺序依赖**：若本 key 要产新 LUT，LUT 层带必须全于 ray slices（积分要读对应
   snapshot 的 LUT）；同一 key 内串行提交，GL 顺序保证读后写正确。
 - LUT **不每 key 都重建**：按「sun 量化 / 密度版本」判定 dirty；未 dirty 的 key 只做

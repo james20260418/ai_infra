@@ -1,10 +1,11 @@
-// JPOV CPUTexture —— CPU 侧的 RGBA8 纹理（纯 CPU、GL-free）
+// JPOV CPUTexture / CPUTextureF32 —— CPU 侧纹理（纯 CPU、GL-free）
 //
 // 定位：纹理的「CPU 真相」。可解码图片、程序生成、长期持有备份；不碰 GL，
 // 可以放在 worker 线程里准备数据，再交给主线程按切片上传。
 //
-// 切片约定（**唯一真值在这里**）：
-//   - 第一版只支持 RGBA8（4 字节/像素），行紧凑（stride = width * 4）。
+// 切片约定（规则唯一真值在 upload_unit.h）：
+//   - CPUTexture = RGBA8（4 字节/像素），行紧凑（stride = width * 4）。
+//   - CPUTextureF32 = RGBA32F（16 字节/像素，见下文），共用同一行带规则。
 //   - JPOV 全局统一一个纹理上传最小单元 kUploadSliceBytes（512 KiB）。
 //   - 纹理按**行带**切分：每片 rows = max(1, kUploadSliceBytes / (width * 4)) 行
 //     （一行就超过单元时，一片 = 1 行），最后一片可能不满。
