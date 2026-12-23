@@ -46,6 +46,7 @@ cc_library(
     hdrs = ["skeleton_renderer.h"],
     visibility = ["//visibility:public"],
     deps = [
+        "//tools/jpov/src/csm_v2:csm_v2",
         "//tools/jpov/interface:geom",
 
         "//tools/jpov/src:instance_buffer",

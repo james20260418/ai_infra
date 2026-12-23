@@ -127,10 +127,14 @@ JPOV::Config MakeConfig(bool headless, bool shadow_default) {
 }
 
 // headless 拍摄：3 个预设 + UI 面板 + 柳树近景（供视觉自检）。
-int RunCapture(const std::string& out_dir, bool shadow_default) {
+int RunCapture(const std::string& out_dir, bool shadow_default, bool csm_v2,
+               float csm_v2_n, float csm_v2_first) {
     JPOV::Config cfg = MakeConfig(/*headless=*/true, shadow_default);
     jpov_csm::CsmApp app(cfg);
     app.SetShowPanel(false);
+    app.csm_v2_on_ = csm_v2;
+    app.csm_v2_cascades_ = csm_v2_n;
+    app.csm_v2_first_ = csm_v2_first;
     app.Init();
     app.InstallTextMeasure();
     app.InstallBaseScene();
@@ -186,15 +190,24 @@ int RunCapture(const std::string& out_dir, bool shadow_default) {
 int main(int argc, char** argv) {
     std::string capture_out_dir;
     bool shadow_default = false;
+    bool csm_v2 = false;
+    float csm_v2_n = 6.0f;
+    float csm_v2_first = 12.0f;
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--capture") == 0 && i + 1 < argc) {
             capture_out_dir = argv[i + 1];
         } else if (std::strcmp(argv[i], "--shadow-default") == 0) {
             shadow_default = true;
+        } else if (std::strcmp(argv[i], "--csm-v2") == 0) {
+            csm_v2 = true;
+        } else if (std::strcmp(argv[i], "--csm-v2-n") == 0 && i + 1 < argc) {
+            csm_v2_n = static_cast<float>(std::atof(argv[i + 1]));
+        } else if (std::strcmp(argv[i], "--csm-v2-first") == 0 && i + 1 < argc) {
+            csm_v2_first = static_cast<float>(std::atof(argv[i + 1]));
         }
     }
     if (!capture_out_dir.empty()) {
-        return RunCapture(capture_out_dir, shadow_default);
+        return RunCapture(capture_out_dir, shadow_default, csm_v2, csm_v2_n, csm_v2_first);
     }
 
     JPOV::Config cfg = MakeConfig(/*headless=*/false, shadow_default);
@@ -202,6 +215,9 @@ int main(int argc, char** argv) {
 
     jpov_csm::CsmApp app(cfg);
     app.SetShowPanel(true);
+    app.csm_v2_on_ = csm_v2;
+    app.csm_v2_cascades_ = csm_v2_n;
+    app.csm_v2_first_ = csm_v2_first;
     app.Init();
     app.InstallTextMeasure();
     app.InstallBaseScene();
