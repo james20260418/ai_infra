@@ -1,10 +1,10 @@
-// JPOV CloudServer 成员函数实现 + CPU 调度器（M1）+ 构造期上传 / LUT 烘焙（M2）
+// JPOV CloudServer 成员函数实现（M0~M4）
 //
 // M0：接口与生命周期骨架（配置校验 / Init / Finalize 的幂等约定）。
 // M1：CPU 调度器（CloudWorkUnits / CloudScheduler，纯 CPU 无 GL）。
-// M2：TextureManager 原语接入 + CloudServerImpl 自有纹理申请 / 噪声上传切片 /
-//     LUT 逐层烘焙（Tup 用 carry 乒乓做跨层 cumsum）。
-// 96 步积分与 b_out 插值见 M3；密度公式临时版见 cloud_density_glsl.h。
+// M2：TextureManager 原语 + 自有纹理申请 / 噪声上传切片 / LUT 逐层烘焙。
+// M3：首个 key 积分 + 稳态 key 状态续算 + b_out 插值。
+// M4：C2 原版密度/4 通道噪声/3 层 detail 对齐与离线 equirect 对比（cloud_density_glsl.h）。
 
 #define GL_GLEXT_PROTOTYPES
 
@@ -91,8 +91,6 @@ int ChooseDirtyLutSteps(const CloudServerConfig& config) {
     }
     return best_lut_steps;
 }
-
-// ---- 3D 周期值噪声（临时版：单 R8 噪声，M4 出图后可替换为 Perlin-Worley）----
 
 // GL 状态快照/恢复（Step 里的 LUT 烘焙会改 viewport / 开关 / FBO / program / active
 // 纹理单元，必须在结束前还原，避免污染渲染器的后续 pass）。
@@ -336,6 +334,8 @@ void CloudServerImpl::Init(TextureManager& texture_manager, ShaderManager& shade
     const size_t noise_bytes =
         static_cast<size_t>(config_.noise_resolution) * config_.noise_resolution *
         config_.noise_resolution * 4u;
+    CHECK_EQ(config_.noise_voxels_bytes, noise_bytes)
+        << "CloudServer::Init: noise_voxels_bytes 与 noise_resolution^3*4 不一致";
     noise_voxels_.assign(config_.noise_voxels, config_.noise_voxels + noise_bytes);
 
     texture_manager_ = &texture_manager;
@@ -379,6 +379,8 @@ void CloudServerImpl::Init(TextureManager& texture_manager, ShaderManager& shade
     u_base_m_ = shader_manager.GetUniform(lut_program_, "uBaseM");
     u_top_m_ = shader_manager.GetUniform(lut_program_, "uTopM");
     u_sigma_ext_ = shader_manager.GetUniform(lut_program_, "uSigmaExt");
+    u_inv_period_m_ = shader_manager.GetUniform(lut_program_, "uInvPeriodM");
+    u_inv_cloud_height_ = shader_manager.GetUniform(lut_program_, "uInvCloudHeight");
     u_sun_dir_ = shader_manager.GetUniform(lut_program_, "uSunDir");
     u_sun_tap_step_ = shader_manager.GetUniform(lut_program_, "uSunTapStep");
     u_sun_taps_ = shader_manager.GetUniform(lut_program_, "uSunTaps");
@@ -451,9 +453,8 @@ void CloudServerImpl::UploadNoiseBand(int z_begin, int z_end) {
                                             noise_voxels_.data() + offset);
 }
 
-void CloudServerImpl::BeginLutBake(const CloudInput& input) {
+void CloudServerImpl::BeginLutBake() {
     CHECK(texture_manager_ != nullptr);
-    sun_dir_ = input.sun_dir.Unit();
 
     // 清空两张 carry（光深 τ 从 0 开始），carry_src_ = 0 作为第一个读源。
     glBindFramebuffer(GL_FRAMEBUFFER, work_fbo_);
@@ -498,6 +499,9 @@ void CloudServerImpl::BakeLutBand(int z_begin, int z_end) {
     glUniform1f(u_base_m_, config_.cloud_base_m);
     glUniform1f(u_top_m_, config_.cloud_top_m);
     glUniform1f(u_sigma_ext_, config_.sigma_ext_per_m);
+    glUniform1f(u_inv_period_m_, 1.0f / config_.period_m);
+    glUniform1f(u_inv_cloud_height_,
+                1.0f / (config_.cloud_top_m - config_.cloud_base_m));
     glUniform3f(u_sun_dir_, sun_dir_.x(), sun_dir_.y(), sun_dir_.z());
     glUniform1f(u_sun_tap_step_, config_.sun_tap_step_m);
     glUniform1i(u_sun_taps_, config_.sun_taps);
@@ -580,7 +584,7 @@ void CloudServerImpl::RenderMarchSlice(int ray_begin, int ray_end, bool init_sta
     glUniform1i(loc("uLut"), 3);
 
     const CloudInput& in = snapshot_;
-    const Vec3f sun = in.sun_dir.Unit();
+    const Vec3f& sun = sun_dir_;
     glUniform3f(loc("uObserver"), in.observer_pos.x(), in.observer_pos.y(),
                 in.observer_pos.z());
     glUniform1i(loc("uEqW"), config_.equirect_width);
@@ -602,11 +606,14 @@ void CloudServerImpl::RenderMarchSlice(int ray_begin, int ray_end, bool init_sta
                 in.ground_color.z());
     glUniform1f(loc("uAmbGain"), in.amb_gain);
     glUniform1f(loc("uBounceGain"), in.bounce_gain);
-    glUniform1f(loc("uHazeScaleM"), in.haze_scale_m);
     glUniform1f(loc("uPeriodM"), config_.period_m);
+    glUniform1f(loc("uInvPeriodM"), 1.0f / config_.period_m);
     glUniform1f(loc("uBaseM"), config_.cloud_base_m);
     glUniform1f(loc("uTopM"), config_.cloud_top_m);
+    glUniform1f(loc("uInvCloudHeight"),
+                1.0f / (config_.cloud_top_m - config_.cloud_base_m));
     glUniform1f(loc("uSigmaExt"), config_.sigma_ext_per_m);
+    glUniform1f(loc("uInvHazeScaleM"), 1.0f / std::max(in.haze_scale_m, 1e-3f));
 
     glBindFramebuffer(GL_FRAMEBUFFER, work_fbo_);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, out_gl, 0);
@@ -727,6 +734,7 @@ void CloudServerImpl::Step(const CloudInput& input) {
     const CloudStepPlan plan = scheduler_.Advance(/*lut_dirty=*/true);
     if (plan.key_begin) {
         snapshot_ = input;
+        sun_dir_ = input.sun_dir.Unit();
         key_steps_done_ = 0;
     }
 
@@ -736,7 +744,7 @@ void CloudServerImpl::Step(const CloudInput& input) {
             break;
         case CloudStepPlan::Task::kBakeLut:
             if (plan.key_begin) {
-                BeginLutBake(snapshot_);
+                BeginLutBake();
             }
             BakeLutBand(plan.band_begin, plan.band_end);
             break;

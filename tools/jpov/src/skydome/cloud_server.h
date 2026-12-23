@@ -155,7 +155,7 @@ public:
     CloudServerImpl& operator=(const CloudServerImpl&) = delete;
 
     // Init：绑定 TextureManager 并**一次性**向它申请全部自有纹理（空存储，不含数据）：
-    //   1x 3D R8 噪声、1x 3D RG8 LUT、5x 2D equirect（2 ready + 2 ping-pong state + b_out；
+    //   1x 3D RGBA8 噪声、1x 3D RGBA32F LUT、5x 2D equirect（2 ready + 2 ping-pong state + b_out；
     //   默认 RGBA32F，16F 待对比见设计文档 §11）。
     // 只调用一次；重复调用 → LOG(FATAL)。不在这里上传数据 / 烘焙 / 画任何东西——
     // 构造进度由 Step() 在每步工作量预算下推进（见设计文档 §6）。
@@ -208,7 +208,7 @@ public:
 private:
     void ReleaseOwnedTextures();
     void UploadNoiseBand(int z_begin, int z_end);
-    void BeginLutBake(const CloudInput& input);
+    void BeginLutBake();
     void BakeLutBand(int z_begin, int z_end);
     void RenderMarchSlice(int ray_begin, int ray_end, bool init_state);
     void UpdateBlendOutput(float alpha, bool two_ready);
@@ -252,6 +252,8 @@ private:
     int u_base_m_ = -1;
     int u_top_m_ = -1;
     int u_sigma_ext_ = -1;
+    int u_inv_period_m_ = -1;
+    int u_inv_cloud_height_ = -1;
     int u_sun_dir_ = -1;
     int u_sun_tap_step_ = -1;
     int u_sun_taps_ = -1;

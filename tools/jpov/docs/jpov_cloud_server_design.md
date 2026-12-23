@@ -18,7 +18,8 @@
 ## 2. 计算管线（C1 回顾）与成本账
 
 ```
-输入（构造期锁定）:  2D weather RG8 (R=cover, G=type；C2 实验 tex_cover/tex_type)
+输入（构造期锁定，参考素材见 tools/jpov/assets/cloud_server/）:
+                    2D weather RG8 (R=cover, G=type；C2 实验 tex_cover/tex_type)
                     高度剖面（解析）、3D 噪声 RGBA8 体（C2 实验 noise_vol：R/G=Perlin-Worley LF/HF，
                     B/A=Worley LF/HF；M4 对比用 256³）
 每步输入（高频）:    太阳方向/颜色、天光（顶/地平）、地色、观测点（地理坐标）、时间
@@ -26,11 +27,11 @@
                          │
    ┌─────────────────────┴──────────────────────┐
    │ Stage L（LUT 烘焙）                         │
-   │   3D RG8 256x256x32：                       │
+   │   3D RGBA32F 256x256x32（raw Tup/Tsun）：    │
    │     R = Tup  （垂直累积透过率，与太阳无关）    │
    │     G = Tsun （沿太阳方向 16 tap x 400 m）    │
    └─────────────────────┬──────────────────────┘
-                         │ 被 Stage M 采样（每 sample 一次 RG8 查表）
+                         │ 被 Stage M 采样（每 sample 一次 RG 查表，之后 **0.125）
    ┌─────────────────────┴──────────────────────┐
    │ Stage M（equirect 积分）                    │
    │   每 texel 沿视线 96 步：密度 + LUT + HG/    │
@@ -98,7 +99,7 @@
 - 跨 snapshot 时只呈现为「旧」（被允许的滞后），不会呈现为「错」。
 - 复用 LUT（省重烘）时：对太阳/密度做量化后共享同一 LUT 句柄（引用计数，最后一个 key
   用完再重用/释放）；切换快照时在两个已发布 output 之间 lerp，两边仍各自内部一致。
-- **Tup/Tsun 可分开脏**：Tup 只随密度/roll 变，Tsun 随太阳/密度变。RG8 可只重烘 G 通道
+- **Tup/Tsun 可分开脏**：Tup 只随密度/roll 变，Tsun 随太阳/密度变。R/G 通道可分开重烘
   （省约一半常见开销），密度变才 R/G 一起。
 - **LUT 懒更新 + 太阳量化**：key 的 snapshot 用**量化后的 sun**（例如 0.25°/0.5° 格），
   LUT 绑定同一量化 sun；同一格内的多个 key 直接复用 LUT，跨格才重建。收益：步数契约
@@ -382,7 +383,7 @@ cadence 的代价；替代方案（dirty key 变长，延迟上界随 `W_key` �
 
 1. **自有 2D 渲染目标**：`CreateRenderTarget2D(w, h, 格式)`（RGBA32F / RGBA16F），返回 id，TM
    `owned=true`、`Release` 时 `glDeleteTextures`；采样参数固定 clamp/linear/无 mip；✅
-2. **自有 3D 纹理**：`CreateTexture3D(w, h, d, 格式)`（R8 / RG8），空存储返回 id；✅
+2. **自有 3D 纹理**：`CreateTexture3D(w, h, d, 格式)`（R8 / RG8 / RGBA8 / RGBA16F / RGBA32F），空存储返回 id；✅
 3. **3D 切片上传**：`UploadTexture3DRegion(id, z_begin, z_end, data)`（噪声按 z 层带上传；
    LUT 在 GPU 上烘，不需要 CPU 上传）；✅
 4. `Entry` 记录 `format` / `depth` / `is_3d` / 维度。✅
@@ -396,7 +397,7 @@ cadence 的代价；替代方案（dirty key 变长，延迟上界随 `W_key` �
   + 单测 `tools/jpov/test/cloud_scheduler_test.cc`。
 - ✅ **M2**：TextureManager 原语（3D R8/RG8 + RGBA16F/32F 渲染目标 + 3D 层带上传）
   + CloudServerImpl 自有纹理申请 + 噪声上传切片 + LUT 逐层烘焙（Tup carry 乒乓）+ 测试
-  `tools/jpov/test/texture/texture_3d_rt_test.cc`、`tools/jpov/test/cloud/cloud_server_m2_test.cc`。
+  `tools/jpov/test/texture/texture_3d_rt_test.cc`、`tools/jpov/test/cloud/cloud_server_test.cc`。
 - ✅ **M3（本 PR）**：首个 key 视线积分（equirect 全屏 per-slice 推进）、稳态 key 状态续算
   （state 乒乓 + ready 轮转）、b_out 按步数进度对 S/T lerp、Output() 首个 key 后返回 RGBA32F
   equirect（RGB=S, A=T）、`KeySnapshot` 在 key 边界锁存。

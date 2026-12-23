@@ -40,20 +40,22 @@ inline constexpr const char* kCloudDensityGlsl = R"glsl(
 uniform sampler2D uWeather;
 uniform sampler3D uNoise;
 uniform float uPeriodM;
+uniform float uInvPeriodM;
 uniform float uBaseM;
 uniform float uTopM;
+uniform float uInvCloudHeight;
 
 const float kDensityCalibration = 0.125;  // == C1 预实验 factors=0.125
 
 // C1/C2 预实验基础密度（density_field_periodic）：未乘 0.125 标定，∈ [0,1]。
 float cloudBaseDensity(vec3 P) {
-    float h = (P.y - uBaseM) / (uTopM - uBaseM);
+    float h = (P.y - uBaseM) * uInvCloudHeight;
     if (h <= 0.0 || h >= 1.0) {
         return 0.0;
     }
     float hc = clamp(h, 0.0, 1.0);
-    float p = P.x / uPeriodM;
-    float q = P.z / uPeriodM;
+    float p = P.x * uInvPeriodM;
+    float q = P.z * uInvPeriodM;
 
     // 3D 噪声采样坐标与 C1 的 sample_vol(vol,u,v,w) 一致：(x, z, y)。
     // 周期 wrap + linear 由 GL 采样器（REPEAT/LINEAR）完成。
@@ -71,10 +73,13 @@ float cloudBaseDensity(vec3 P) {
 
     float xw = P.x + 1000.0 * wdx + 400.0 * wdx_d;
     float zw = P.z + 1000.0 * wdz + 400.0 * wdz_d;
-    vec2 wuv = vec2(xw / uPeriodM, zw / uPeriodM);
+    vec2 wuv = vec2(xw * uInvPeriodM, zw * uInvPeriodM);
     vec2 weather = texture(uWeather, wuv).rg;
     float C = weather.x;
     float T = weather.y;
+    if (C <= 0.0) {
+        return 0.0;
+    }
 
     float warp = (0.5 * texture(uNoise, tc / 6000.0).b - 0.5) * 0.20;
     float hw = clamp(hc + warp, 0.0, 1.0);
@@ -134,7 +139,7 @@ float cloudMarchDensityRaw(vec3 P, float t) {
 }
 )glsl";
 
-// LUT 逐层烘焙 main（location 0 = LUT RG8: R=Tup,G=Tsun；location 1 = carry RGBA32F）。
+// LUT 逐层烘焙 main（location 0 = LUT RGBA32F: R=Tup,G=Tsun；location 1 = carry RGBA32F）。
 inline constexpr const char* kCloudLutMainGlsl = R"glsl(
 uniform sampler2D uCarryIn;
 uniform float uSigmaExt;
@@ -188,6 +193,7 @@ uniform int   uRayBegin;
 uniform int   uRayEnd;
 uniform int   uInit;          // 1 = 首片（S=0,T=1，不读 uStateIn）
 uniform float uSigmaExt;
+uniform float uInvHazeScaleM;
 uniform float uMaxDistM;
 uniform vec3  uSunDir;
 uniform vec3  uSunColor;
@@ -197,14 +203,13 @@ uniform vec3  uSkyHorizon;
 uniform vec3  uGroundColor;
 uniform float uAmbGain;
 uniform float uBounceGain;
-uniform float uHazeScaleM;
 
 layout(location = 0) out vec4 oColor;
 
 float hgPhase(float c, float g) {
     float g2 = g * g;
     float denom = max(1.0 + g2 - 2.0 * g * c, 1e-4);
-    return (1.0 - g2) / pow(denom, 1.5);
+    return (1.0 - g2) / (denom * sqrt(denom));
 }
 
 void main() {
@@ -244,7 +249,7 @@ void main() {
     }
 
     float dsc = (t1 - t0) / float(uMaxSteps);
-    vec3 sun_dir = normalize(uSunDir);
+    vec3 sun_dir = uSunDir;  // 调用方保证已归一化
     float fade_width = max(uMaxDistM * 0.2, 1.0);
     float lut_d = max(float(textureSize(uLut, 0).z), 1.0);
 
@@ -256,19 +261,19 @@ void main() {
             continue;
         }
         float Deff = D * kDensityCalibration;
-        float hh = clamp((p.y - uBaseM) / (uTopM - uBaseM), 0.0, 1.0);
+        float hh = clamp((p.y - uBaseM) * uInvCloudHeight, 0.0, 1.0);
         float lut_w = clamp(1.0 - hh, 0.5 / lut_d, 1.0 - 0.5 / lut_d);
-        vec2 lut_rg = texture(uLut, vec3(p.x / uPeriodM, p.z / uPeriodM, lut_w)).rg;
-        // C1 口径：先三线性采样原始 Tup/Tsun，再取 **k（不要预先烘成 ^k）。
-        float tupk = pow(clamp(lut_rg.r, 0.0, 1.0), kDensityCalibration);
-        float Tk = pow(clamp(lut_rg.g, 0.0, 1.0), kDensityCalibration);
+        vec2 lut_rg = texture(uLut, vec3(p.x * uInvPeriodM, p.z * uInvPeriodM, lut_w)).rg;
+        // C1 口径：先三线性采样原始 Tup/Tsun，再取 **k=0.125（3 次 sqrt，比 pow 快）。
+        float tupk = sqrt(sqrt(sqrt(clamp(lut_rg.r, 0.0, 1.0))));
+        float Tk = sqrt(sqrt(sqrt(clamp(lut_rg.g, 0.0, 1.0))));
 
         float cos_sun = dot(dir, sun_dir);
         float ph0 = 0.7 * hgPhase(cos_sun, 0.70) + 0.3 * hgPhase(cos_sun, -0.25);
         float ph1 = 0.7 * hgPhase(cos_sun * 0.5, 0.70) + 0.3 * hgPhase(cos_sun * 0.5, -0.25);
         float ph2 = 0.7 * hgPhase(cos_sun * 0.25, 0.70) + 0.3 * hgPhase(cos_sun * 0.25, -0.25);
         vec3 sun_L = uSunColor * (ph0 * Tk + 0.35 * ph1 * sqrt(Tk) +
-                                  0.15 * ph2 * pow(Tk, 0.25));
+                                  0.15 * ph2 * sqrt(sqrt(Tk)));
         vec3 ambc = mix(uSkyAmbHorizon, uSkyAmbTop, hh);
         vec3 skyamb = ambc * (0.30 + 0.70 * tupk) * uAmbGain;
         vec3 bounce = uGroundColor * ((1.0 - 0.6 * tupk) * uBounceGain);
@@ -276,7 +281,7 @@ void main() {
 
         float fade = clamp((uMaxDistM - t) / fade_width, 0.0, 1.0);
         float a = (1.0 - exp(-uSigmaExt * Deff * dsc)) * fade;
-        float haze = 1.0 - exp(-t / max(uHazeScaleM, 1e-3));
+        float haze = 1.0 - exp(-t * uInvHazeScaleM);
         L = L * (1.0 - haze) + uSkyHorizon * haze;
         S += T * a * L;
         T *= (1.0 - a);

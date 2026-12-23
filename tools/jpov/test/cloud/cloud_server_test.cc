@@ -109,7 +109,7 @@ jpov::CloudInput MakeInput() {
     return in;
 }
 
-TEST(CloudServerM2Test, BootBuildsNoiseAndLut) {
+TEST(CloudServerTest, BootBuildsNoiseAndLut) {
     EnsureGlContext();
     jpov::TextureManager tm;
     jpov::ShaderManager sm;
@@ -118,6 +118,7 @@ TEST(CloudServerM2Test, BootBuildsNoiseAndLut) {
     jpov::CloudServerConfig cfg = MakeSmallConfig(weather_id);
     const std::vector<unsigned char> noise = MakeSmallNoise();
     cfg.noise_voxels = noise.data();
+    cfg.noise_voxels_bytes = noise.size();
     const jpov::CloudWorkUnits units = jpov::ComputeCloudWorkUnits(cfg);
 
     jpov::CloudServerImpl server(cfg);
@@ -219,7 +220,7 @@ TEST(CloudServerM2Test, BootBuildsNoiseAndLut) {
     EXPECT_EQ(server.noise_texture_id(), 0u);
 }
 
-TEST(CloudServerM2Test, InvalidateResetsAndReboots) {
+TEST(CloudServerTest, InvalidateResetsAndReboots) {
     EnsureGlContext();
     jpov::TextureManager tm;
     jpov::ShaderManager sm;
@@ -227,6 +228,7 @@ TEST(CloudServerM2Test, InvalidateResetsAndReboots) {
     jpov::CloudServerConfig cfg = MakeSmallConfig(weather_id);
     const std::vector<unsigned char> noise = MakeSmallNoise();
     cfg.noise_voxels = noise.data();
+    cfg.noise_voxels_bytes = noise.size();
     const jpov::CloudWorkUnits units = jpov::ComputeCloudWorkUnits(cfg);
 
     jpov::CloudServerImpl server(cfg);
@@ -257,7 +259,7 @@ TEST(CloudServerM2Test, InvalidateResetsAndReboots) {
     EXPECT_FALSE(server.Output().has_value());
 }
 
-TEST(CloudServerM2Test, SteadyKeysKeepOutputAndProgress) {
+TEST(CloudServerTest, SteadyKeysKeepOutputAndProgress) {
     EnsureGlContext();
     jpov::TextureManager tm;
     jpov::ShaderManager sm;
@@ -265,6 +267,7 @@ TEST(CloudServerM2Test, SteadyKeysKeepOutputAndProgress) {
     jpov::CloudServerConfig cfg = MakeSmallConfig(weather_id);
     const std::vector<unsigned char> noise = MakeSmallNoise();
     cfg.noise_voxels = noise.data();
+    cfg.noise_voxels_bytes = noise.size();
     const jpov::CloudWorkUnits units = jpov::ComputeCloudWorkUnits(cfg);
 
     jpov::CloudServerImpl server(cfg);

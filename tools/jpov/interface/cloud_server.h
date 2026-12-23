@@ -16,6 +16,7 @@
 #ifndef JPOV_INTERFACE_CLOUD_SERVER_H_
 #define JPOV_INTERFACE_CLOUD_SERVER_H_
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -80,8 +81,11 @@ struct CloudServerConfig {
     // B=LF Worley, A=HF Worley；周期）。分辨率 noise_resolution^3，布局与
     // UploadTexture3DRegion 一致（z 切片连续，每片 y 行 × x 列 × RGBA）。
     // 由调用方提供；Server 在 Init 拷贝一份（256³ 约 64 MiB），boot 期间按 z 层带上传。
-    // Pre-condition: 非空（创建时 CHECK 失败）。
+    // 参考素材：tools/jpov/assets/cloud_server/（C1 预实验 tex_cover/tex_type + 噪声 atlas）。
+    // Pre-condition: noise_voxels 非空且 noise_voxels_bytes == noise_resolution³ × 4
+    //   （创建时 CHECK 失败）。
     const unsigned char* noise_voxels = nullptr;
+    size_t noise_voxels_bytes = 0;
     float period_m = 48000.0f;              // 世界 xz 平铺周期（米）
     float cloud_base_m = 3000.0f;           // 云底高度（世界 y，米）
     float cloud_top_m = 5000.0f;            // 云顶高度（世界 y，米）
@@ -89,7 +93,7 @@ struct CloudServerConfig {
     float max_dist_m = 60000.0f;            // 视线最远距离（米；超过截断，末 20% 渐隐）
     int max_march_steps = 96;               // 每输出 texel 沿视线的积分步数上限
 
-    // ---- 3D LUT（RG8：R = Tup，G = Tsun）----
+    // ---- 3D LUT（RGBA32F：raw Tup / Tsun，采样后 **0.125）----
     int lut_width = 256;
     int lut_height = 256;
     int lut_depth = 32;
