@@ -131,6 +131,7 @@ cc_library(
     ],
     visibility = ["//visibility:public"],
     deps = [
+        "//tools/jpov/src/csm_v2:csm_v2",
         ":water_medium_math",
         ":water_skin_math",
         ":water_skin_renderer",   # 共享输入契约（WaterSkinRenderer::Inputs）

@@ -24,6 +24,8 @@
 
 #include <glog/logging.h>
 
+#include "tools/jpov/src/csm_v2/csm_v2.h"
+#include "tools/jpov/src/csm_v2/csm_v2_shadow_glsl.h"
 #include "tools/jpov/src/csm_shadow_glsl.h"
 #include "tools/jpov/src/texture_units.h"
 #include "tools/jpov/src/wbo/wbo_shader.h"
@@ -60,8 +62,9 @@ void StripRenderer::Init(ShaderManager* shader_mgr) {
     const std::string fs_draw_off =
         std::string(kCommonFsHead) + kWboWeightGlsl + kFsEmit + kSkyLightOffFs + kFsMain;
     const std::string fs_draw_lit = std::string(kCommonFsHead) + kWboWeightGlsl + kFsEmit +
-                                    kCsmSingleTapGlsl + water::kUnderwaterAttenGlsl + kSkyLightFs +
-                                    kFsMain;
+                                    kCsmSingleTapGlsl + kCsmV2CommonGlsl +
+                                    kCsmV2SingleTapGlsl + water::kUnderwaterAttenGlsl +
+                                    kSkyLightFs + kFsMain;
     prog_draw_ = shader_mgr_->GetOrCreate("strip_wbo_draw", {kVs, fs_draw_off.c_str()});
     prog_draw_lit_ =
         shader_mgr_->GetOrCreate("strip_wbo_draw_lit", {kVs, fs_draw_lit.c_str()});
@@ -113,8 +116,9 @@ void StripRenderer::Init(ShaderManager* shader_mgr) {
     const std::string fs_smooth_off = std::string(kCommonFsHead) + kWboWeightGlsl + kFsEmit +
                                       kSkyLightOffFs + kSmoothFsMain;
     const std::string fs_smooth_lit = std::string(kCommonFsHead) + kWboWeightGlsl + kFsEmit +
-                                      kCsmSingleTapGlsl + water::kUnderwaterAttenGlsl + kSkyLightFs +
-                                      kSmoothFsMain;
+                                      kCsmSingleTapGlsl + kCsmV2CommonGlsl +
+                                      kCsmV2SingleTapGlsl + water::kUnderwaterAttenGlsl +
+                                      kSkyLightFs + kSmoothFsMain;
     prog_smooth_ = shader_mgr_->GetOrCreate("strip_wbo_smooth",
                                             {kSmoothVs, fs_smooth_off.c_str()});
     prog_smooth_lit_ = shader_mgr_->GetOrCreate("strip_wbo_smooth_lit",
@@ -639,7 +643,8 @@ void StripRenderer::DrawShared(BatchDrawContext& ctx, TextureManager& texture_mg
 }
 
 void StripRenderer::ApplyCommonUniforms(const CommonUniforms& uniforms,
-                                        const BatchDrawContext& ctx) {
+                                        const BatchDrawContext& ctx,
+                                        unsigned int program) {
     CHECK(ctx.style != nullptr) << "ApplyCommonUniforms: ctx.style 不能为空";
     CHECK(ctx.camera != nullptr) << "ApplyCommonUniforms: ctx.camera 不能为空";
     CHECK(ctx.view_proj != nullptr) << "ApplyCommonUniforms: ctx.view_proj 不能为空";
@@ -722,9 +727,13 @@ void StripRenderer::ApplyCommonUniforms(const CommonUniforms& uniforms,
 
         // CSM：与天光**同一个开关**（sky_light 开着就吃阴影）。没有太阳/级联时写 0，
         // 太阳项退化为完全受照 —— 与「不开天光」的差别只在颜色，不在是否出错。
-        const bool has_csm = ctx.csm != nullptr && ctx.csm->IsValid();
+        const bool has_v2 = ctx.csm != nullptr && ctx.csm->csm_v2 != nullptr
+                         && ctx.csm->csm_v2->valid;
+        const bool has_csm = has_v2 || (ctx.csm != nullptr && ctx.csm->IsValid());
         glUniform1i(uniforms.has_csm, has_csm ? 1 : 0);
-        if (has_csm) {
+        UploadCsmV2ShadowUniforms(*shader_mgr_, program,
+                                  has_v2 ? ctx.csm->csm_v2 : nullptr, 1.0f);
+        if (has_csm && !has_v2) {
             const StripCsmShadow& csm = *ctx.csm;
             const int n = std::min(csm.cfg.cascade_count, ShadowConfig::kMaxCascades);
             CHECK_GT(n, 0) << "StripCsmShadow: cascade_count 必须 > 0（没有级联就别传 csm）";
@@ -789,7 +798,8 @@ void StripRenderer::DrawPolyline(const BatchDrawContext& ctx) {
 
     // 选 program：开天光走 lit 变体（两套 shader 只差 ApplySkyLight 的定义）。
     glUseProgram(ctx.want_light ? prog_draw_lit_ : prog_draw_);
-    ApplyCommonUniforms(ctx.want_light ? draw_lit_uniforms_ : draw_uniforms_, ctx);
+    ApplyCommonUniforms(ctx.want_light ? draw_lit_uniforms_ : draw_uniforms_, ctx,
+                        ctx.want_light ? prog_draw_lit_ : prog_draw_);
     const size_t total = ctx.strip_count;
     // 一次 draw call 画完整批；超过 kMaxStripsPerDraw 才分块（不截断）。
     const int chunks =
@@ -841,7 +851,7 @@ void StripRenderer::DrawSmooth(const BatchDrawContext& ctx) {
     // 选 program / uniform 集：开天光走 lit 变体（两套 shader 只差 ApplySkyLight 的定义）。
     const SmoothUniforms& u = ctx.want_light ? smooth_lit_uniforms_ : smooth_uniforms_;
     glUseProgram(ctx.want_light ? prog_smooth_lit_ : prog_smooth_);
-    ApplyCommonUniforms(u.common, ctx);
+    ApplyCommonUniforms(u.common, ctx, ctx.want_light ? prog_smooth_lit_ : prog_smooth_);
     glUniform1f(u.seg_count, static_cast<float>(ctx.layout.quads));
 
     // 数据纹理占 kSmoothDataUnit（unit0 = 场景深度、unit1 = 条带纹理、

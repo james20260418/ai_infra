@@ -4,6 +4,7 @@
 
 #define GL_GLEXT_PROTOTYPES
 
+#include "tools/jpov/src/csm_v2/csm_v2.h"
 #include "tools/jpov/src/skeleton/skeleton_renderer.h"
 
 #include "tools/jpov/src/texture_units.h"
@@ -611,8 +612,10 @@ void SkeletonRenderer::UploadSunData(
     const ShadowConfig& cfg,
     const ShadowPcfConfig& pcf,
     float depth_tol_gain,
-    const std::optional<DirectionalLight>& sun) {
+    const std::optional<DirectionalLight>& sun,
+    const CsmV2ShadowData* csm_v2) {
     const int cascade_count = sun.has_value() ? cfg.cascade_count : 0;
+    const bool use_v2 = (csm_v2 != nullptr) && csm_v2->valid;
 
     // PCF 采样核参数校验 + 黄金角螺旋采点偏移表（CPU 预算，见
     // ShadowPcfConfig::GoldenSpiralOffsets —— 公式真值在那边）。shader 里仅剩
@@ -628,6 +631,7 @@ void SkeletonRenderer::UploadSunData(
     glUseProgram(prog);
     glUniform1i(shader_mgr.GetUniform(prog, "uHasSun"), sun.has_value() ? 1 : 0);
     glUniform1i(shader_mgr.GetUniform(prog, "uCascadeCount"), cascade_count);
+    UploadCsmV2ShadowUniforms(shader_mgr, prog, use_v2 ? csm_v2 : nullptr, depth_tol_gain);
     if (!sun.has_value()) {
         // 无太阳：仅置 uHasSun=0 / uCascadeCount=0（防止上一帧残留直射光）。
         return;
@@ -640,6 +644,10 @@ void SkeletonRenderer::UploadSunData(
     glUniform1f(shader_mgr.GetUniform(prog, "uShadowDepthTolGain"), depth_tol_gain);
     // 光源角半径（弧度）：GGX 的带宽下限（见 shader 里 uSunAngularRadius）。
     glUniform1f(shader_mgr.GetUniform(prog, "uSunAngularRadius"), sun->angular_radius);
+    if (use_v2) {
+        glActiveTexture(GL_TEXTURE0);
+        return;   // CSM V2：v1 的级联数据全部不参与
+    }
 
     // 各级联 far 距离 + 阴影淡出范围。
     CHECK_LE(cascade_count, ShadowConfig::kMaxCascades);
@@ -765,7 +773,7 @@ void SkeletonRenderer::DrawSkinnedMeshShadow(
 
     // cutout：上传阈值 + 绑 baseColor 贴图（同主 pass 的 unit 分配，见 texture_units.h）。
     if (cutout) {
-        glUniform1f(glGetUniformLocation(sp, "uAlphaCutoff"),
+        glUniform1f(shader_mgr.GetUniform(sp, "uAlphaCutoff"),
                     cmd.material.alpha_cutoff);
         if (cmd.material.base_color_tex != 0) {
             CHECK(MeshHasFlag(mesh->flags, MeshVertexFlags::kUV))
@@ -776,46 +784,46 @@ void SkeletonRenderer::DrawSkinnedMeshShadow(
             const int u = kTexUnitMaterialBase + 0;
             glActiveTexture(GL_TEXTURE0 + u);
             glBindTexture(GL_TEXTURE_2D, gl_tex);
-            glUniform1i(glGetUniformLocation(sp, "uBaseColorTex"), u);
-            glUniform1i(glGetUniformLocation(sp, "uHasBaseColorTex"), 1);
+            glUniform1i(shader_mgr.GetUniform(sp, "uBaseColorTex"), u);
+            glUniform1i(shader_mgr.GetUniform(sp, "uHasBaseColorTex"), 1);
         } else {
-            glUniform1i(glGetUniformLocation(sp, "uHasBaseColorTex"), 0);
+            glUniform1i(shader_mgr.GetUniform(sp, "uHasBaseColorTex"), 0);
         }
     }
 
     glActiveTexture(GL_TEXTURE0 + kTexUnitPoseAtlas);
     glBindTexture(GL_TEXTURE_2D, gh.pose_atlas_tex);
-    glUniform1i(glGetUniformLocation(sp, "uPoseAtlas"), kTexUnitPoseAtlas);
-    glUniform1i(glGetUniformLocation(sp, "uBoneCount"), gh.bone_count);
-    glUniform1i(glGetUniformLocation(sp, "uPoseRow"), 0);
-    glUniform2f(glGetUniformLocation(sp, "uAtlasDim"),
+    glUniform1i(shader_mgr.GetUniform(sp, "uPoseAtlas"), kTexUnitPoseAtlas);
+    glUniform1i(shader_mgr.GetUniform(sp, "uBoneCount"), gh.bone_count);
+    glUniform1i(shader_mgr.GetUniform(sp, "uPoseRow"), 0);
+    glUniform2f(shader_mgr.GetUniform(sp, "uAtlasDim"),
                 static_cast<float>(SkeletonManager::kPoseAtlasDim),
                 static_cast<float>(SkeletonManager::kPoseAtlasDim));
     // 部位粗细：与主 pass **同一开关 + 同一份表 + 同一份 per-instance 系数**（异则影子错位）。
-    glUniform1i(glGetUniformLocation(sp, "uThicknessEnabled"),
+    glUniform1i(shader_mgr.GetUniform(sp, "uThicknessEnabled"),
                 gh.thickness_bind_tex != 0 ? 1 : 0);
     glActiveTexture(GL_TEXTURE0 + kTexUnitThicknessBind);
     glBindTexture(GL_TEXTURE_2D, gh.thickness_bind_tex);
-    glUniform1i(glGetUniformLocation(sp, "uThicknessBind"), kTexUnitThicknessBind);
+    glUniform1i(shader_mgr.GetUniform(sp, "uThicknessBind"), kTexUnitThicknessBind);
     // 部位额外旋转：与主 pass **同一开关 + 同一份表 + 同一份 per-instance 旋转**（否则影子错位）。
     const int partial_on =
         (gh.partial_rotation_bind_tex != 0 && gh.partial_rotation_channel_tex != 0 &&
          AnyNonIdentityPartialRotation(cmd.instances))
             ? 1 : 0;
-    glUniform1i(glGetUniformLocation(sp, "uPartialEnabled"), partial_on);
+    glUniform1i(shader_mgr.GetUniform(sp, "uPartialEnabled"), partial_on);
     glActiveTexture(GL_TEXTURE0 + kTexUnitPartialRotationBind);
     glBindTexture(GL_TEXTURE_2D, gh.partial_rotation_bind_tex);
-    glUniform1i(glGetUniformLocation(sp, "uPartialBind"), kTexUnitPartialRotationBind);
+    glUniform1i(shader_mgr.GetUniform(sp, "uPartialBind"), kTexUnitPartialRotationBind);
     glActiveTexture(GL_TEXTURE0 + kTexUnitPartialRotationChannel);
     glBindTexture(GL_TEXTURE_2D, gh.partial_rotation_channel_tex);
-    glUniform1i(glGetUniformLocation(sp, "uPartialChannel"),
+    glUniform1i(shader_mgr.GetUniform(sp, "uPartialChannel"),
                 kTexUnitPartialRotationChannel);
     // LAG：与主 pass **同一开关**（`lag_on`）—— 否则影子与身体错位（LAG mix 须两侧一致）。
-    glUniform1i(glGetUniformLocation(sp, "uLagEnabled"), lag_on ? 1 : 0);
+    glUniform1i(shader_mgr.GetUniform(sp, "uLagEnabled"), lag_on ? 1 : 0);
     // 光空间 VP 走 uniform（不含 model）。
-    glUniformMatrix4fv(glGetUniformLocation(sp, "uShadowViewProj"),
+    glUniformMatrix4fv(shader_mgr.GetUniform(sp, "uShadowViewProj"),
                        1, GL_FALSE, shadow_vp);
-    glUniformMatrix4fv(glGetUniformLocation(sp, "uShadowDepthViewProj"),
+    glUniformMatrix4fv(shader_mgr.GetUniform(sp, "uShadowDepthViewProj"),
                        1, GL_FALSE, depth_vp);
 
     const GLsizei n_inst = static_cast<GLsizei>(cmd.instances.size());

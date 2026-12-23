@@ -27,6 +27,7 @@
 #include "tools/jpov/src/strip/strip_renderer.h"
 #include "tools/jpov/src/smaa/smaa_renderer.h"
 #include "tools/jpov/src/ao/ao_renderer.h"
+#include "tools/jpov/src/csm_v2/csm_v2.h"
 #include "tools/jpov/src/outlier_lut/outlier_lut_renderer.h"
 #include "tools/jpov/src/ssr/ssr_opaque_reflection.h"
 #include "tools/jpov/src/font2d/font_renderer.h"
@@ -239,6 +240,15 @@ private:
     float shadow_texel_world_[ShadowConfig::kMaxCascades] = {0.0f};
     ShadowConfig shadow_cfg_;               // 当前生效的阴影配置（Init 传入）
 
+    // CSM V2（RenderCommandList::use_csm_v2 为真时使用；懒初始化，与 v1 互斥）。
+    // 旧 shadow_fbos_/shadow_vp_/... 在 V2 生效时一律不参与；消费端读 csm_v2_data_。
+    std::unique_ptr<CsmV2> csm_v2_;
+    CsmV2ShadowData csm_v2_data_;           // 本帧快照（valid=false ⇒ 消费端走旧路径）
+    // 逐级联剔除的命中下标表（跨帧复用，只存下标、不复制命令）。
+    std::vector<uint32_t> shadow_caster_object_idx_;
+    std::vector<uint32_t> shadow_caster_instanced_idx_;
+    std::vector<uint32_t> shadow_caster_skinned_idx_;
+
     void EnsureFBO(int w, int h);
     void EnsureOutputFBO(int w, int h);
     void Ensure3DFBO(int w, int h);
@@ -269,6 +279,8 @@ private:
     void CreateStreamVBO();
     void Draw3DCommands(const RenderCommandList& cmds, int fbo_w, int fbo_h);
     void DrawShadowPass(const RenderCommandList& cmds, const DirectionalLight& sun);
+    // CSM V2 的 shadow pass（独立路径；与 DrawShadowPass 二选一，见 Render）。
+    void DrawShadowPassV2(const RenderCommandList& cmds, const DirectionalLight& sun);
 
     // 拾取：color-ID pass。cmds.pick.enabled 时，把 picking_id>0 的物体用
     // 纯色 ID shader 画进离屏 pick FBO，glReadPixels 解码光标像素 → last_pick_。
@@ -456,8 +468,25 @@ private:
 
 public:
     // ---- 骨架（SkeletonManager）注册 / 取用 ----
-    // 注册一种骨架（SkeletonType + 一套 pose）→ skeleton_id。
-    // 内部持 skeleton_id → SkeletonManager（唯一针，资源在注册时构造/上传 GL）。
+    // 注册一种骨架（流式）：只申请显存 + 记 pose 总数，不接收 poses。
+    //   之后按 SkeletonUploadSliceCount() 逐片调 FillSkeletonManagerSlice；
+    //   未完整前引用它的 draw 被跳过（不报错、不 crash）。
+    //   thickness_scaling_config / partial_rotation_config 同旧 RegisterSkeleton。
+    // Pre-condition: Init() 已调用（GL context 激活）；type.Validate() 通过；pose_count > 0。
+    uint32_t RegisterUnfilledSkeletonManager(
+        const SkeletonType& type, int pose_count,
+        std::array<std::vector<int>, kNumThicknessGroup> thickness_scaling_config = {},
+        std::array<std::string, kNumPartialRotation> partial_rotation_config = {});
+    // FillSkeletonManagerSlice: 烘焙并上传第 slice_index 片（行带）。
+    //   poses 为全量 poses（size 必须 == 注册时 pose_count；只读本片 pose 区间）。
+    //   允许乱序、重复填；完整之后不能再填。
+    // Pre-condition: Init() 已调用；skeleton_id 为 RegisterUnfilledSkeletonManager 返回且未完整。
+    void FillSkeletonManagerSlice(uint32_t skeleton_id, int slice_index,
+                                  const std::vector<SkeletonPose>& poses);
+
+    // RegisterSkeleton: 一次性注册（SkeletonType + 一整包 pose）。
+    //   【安全检查附件】旧路径，新代码请用 RegisterUnfilledSkeletonManager + 逐片 Fill。
+    //   内部持 skeleton_id → SkeletonManager（唯一针，资源在注册时构造/上传 GL）。
     //   thickness_scaling_config: 骨架级「部位粗细」全局配置（至多 8 个关节组，每组一串关节
     //     index；空 = 该骨架不做粗细）。校验在 SkeletonManager ctor 里立即做（越界/一骨两组
     //     → FATAL）。几何表由 SkeletonManager 自己从骨架导出，不走本接口。
@@ -471,7 +500,7 @@ public:
     // 取 skeleton_id 对应的 SkeletonManager（无则 nullptr）。
     SkeletonManager* GetSkeleton(uint32_t skeleton_id);
 
-    // 释放 RegisterSkeleton 返回的骨架（析构 SkeletonManager，回收 GL 资源）；槽位回收复用。
+    // 释放骨架（析构 SkeletonManager，回收纹理；槽位回收复用）。
     // 未注册 / id 非法 → 静默忽略。释放后该 id 上再 DrawMeshWithSkeleton 会 LOG(FATAL)
     // （找不到 manager），故调用方需保证不再引用。
     void ReleaseSkeleton(uint32_t skeleton_id);
@@ -515,6 +544,10 @@ public:
     InstanceBuffer instanced_object_tint_enabled_buf_{instanced_object::kTintEnabledAttrSpec};
     // 骨架注册表：skeleton_id = vector 下标（M1 单骨架/无释放够用；后续再上 IdAllocator 复用）。
     std::vector<std::unique_ptr<SkeletonManager>> skeleton_managers_;
+
+private:
+    // 把已构造的 SkeletonManager 放入骨架槽（优先复用空槽）；返回 skeleton_id（≥1）。
+    uint32_t AddSkeletonManager(std::unique_ptr<SkeletonManager> mgr);
 };
 
 }  // namespace jpov

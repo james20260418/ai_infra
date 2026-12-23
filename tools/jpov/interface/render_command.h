@@ -33,6 +33,7 @@
 #include "tools/jpov/interface/geom.h"
 
 #include "tools/jpov/interface/camera.h"
+#include "tools/jpov/interface/csm_v2.h"
 #include "tools/jpov/interface/flipbook.h"
 #include "tools/jpov/interface/particle_types.h"
 #include "tools/jpov/interface/strip_types.h"
@@ -2834,6 +2835,13 @@ struct RenderCommandList {
     // 有值时 Renderer 额外做一次正交 shadow pass，PBR shader 采样阴影贴图
     // 并对直射光施加阴影因子。
     std::optional<DirectionalLight> sun;
+
+    // CSM V2 开关与参数（每帧可切）。
+    //   use_csm_v2 == false（默认）⇒ 完全走旧 CSM（ShadowConfig / shadow_fbos_），零回归；
+    //   use_csm_v2 == true  ⇒ 走 CSM V2（csm_v2 参数），旧 shadow pass 整条旁路。
+    // 两者互斥：V2 生效时旧 ShadowConfig / shadow_pcf 等一律不参与。
+    bool use_csm_v2 = false;
+    CsmV2Config csm_v2;
 
     // 阴影 PCF 采样核（每帧可切；不改变 shadow map 几何/FBO）。无 sun 时不生效。
     // 默认 = 黄金角螺旋 N=12 / R=2 纹素（见 ShadowPcfConfig；每个 tap 内部做 2×2

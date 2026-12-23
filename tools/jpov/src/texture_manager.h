@@ -168,6 +168,19 @@ public:
     void UploadTexture3DRegion(uint32_t id, int z_begin, int z_end,
                                const unsigned char* data);
 
+    // UploadTextureSubRect: 把一块 RGBA 子矩形写进 2D 纹理 level 0（已支持的 2D 格式）。
+    //
+    // 数据布局：每 texel 依 entry.format：kRGBA8 = 4 uchar；kRGBA16F = 4 half；
+    //   kRGBA32F = 4 float（行紧凑，无 padding）。
+    // 低层原语：供调用方按自己的切法（如骨架 pose atlas 的 512 KiB 行带）分段上传——
+    //   不走 CPUTexture / CPUTextureF32 的整图切片编号（两者切片规则本等价：2048 宽=16 行/片）。
+    // 允许乱序/重复写同一区域（后写覆盖先写）。
+    //
+    // Pre-condition: GL context 已激活；id 为本管理器拥有的 owned 2D 纹理；
+    //   0 <= x、x + width <= 纹理宽、0 <= y、y + height <= 纹理高；width/height > 0；pixels 非空。
+    void UploadTextureSubRect(uint32_t id, int x, int y, int width, int height,
+                              const void* pixels);
+
     // Register: 直接注册已有 GL 纹理。
     //
     // 调用者自行管理 GL 纹理生命周期（创建/释放）。

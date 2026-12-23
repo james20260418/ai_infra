@@ -443,7 +443,9 @@ void main() {
         //    + 本 tile 点光源（×相位）。──
         vec3 Llight = uAmbientColor * uAmbientIntensity;
         if (uHasSun != 0) {
-            float sh = CsmShadow(p, length(p - ro), uHasSun);
+            float sh = (uUseCsmV2 != 0)
+                ? Csm2ShadowOneTap(p, length(p - ro))
+                : CsmShadow(p, length(p - ro), uHasSun);
             Llight += uSunColor * uSunIntensity * SunPhase(rd) * sh;
         }
         for (int k2 = 0; k2 < nl; ++k2) {

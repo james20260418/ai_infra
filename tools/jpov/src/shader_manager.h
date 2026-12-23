@@ -31,6 +31,13 @@ struct ShaderSource {
     std::vector<std::string> defines;
 };
 
+// PBR 片元用的 GLSL 版本指令（运行期决定，**发版产物自带自适应**）：
+//   GL >= 4.0（含 llvmpipe 4.5）→ "#version 400 core"（CSM V2 可走 textureGather）；
+//   GL 3.3 驱动 → "#version 330 core"（CSM V2 chunk 的 `#if __VERSION__ >= 400` 自动
+//   退回 4×texelFetch，画面一致）。
+// 依据 glGetString(GL_VERSION) 主版本号；只读一次缓存。Pre-condition: 已建 GL context。
+const char* PbrShaderVersionDirective();
+
 class ShaderManager {
 public:
     ShaderManager() = default;

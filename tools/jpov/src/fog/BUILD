@@ -14,6 +14,7 @@ cc_library(
     ],
     visibility = ["//visibility:public"],
     deps = [
+        "//tools/jpov/src/csm_v2:csm_v2",
         ":convex_hull_tiles",
         "//tools/jpov/src:csm_shadow_glsl",
         "//tools/jpov/src:matrix_util",

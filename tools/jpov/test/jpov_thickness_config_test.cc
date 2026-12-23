@@ -1,8 +1,9 @@
 // JPOV 部位粗细（thickness scale）单测 —— 纯 CPU，不碰 GL。
 //
 // 被测（这套功能**只有两处接口**）：
-//   ① 骨架级配置：SkeletonManager(type, poses, thickness_scaling_config)
+//   ① 骨架级配置：SkeletonManager(type, poses, texture_mgr, thickness_scaling_config)
 //      —— 关节 index 分组的**合法性校验**（越界 / 一骨两组 → LOG(FATAL)）；
+//      （texture_mgr 传 nullptr：非法配置在碰 TextureManager 之前就 LOG(FATAL)）
 //   ② 实例级取值：SkinnedInstanceState::thickness_scales 的默认值（全 1.0）。
 // 对应设计：docs/jpov_crowd_body_shape_face_design.md §3。
 //
@@ -67,7 +68,7 @@ TEST(ThicknessConfigTest, JointIndexOutOfRangeIsFatal) {
     const SkeletonType t = ToySkeleton();
     std::array<std::vector<int>, kNumThicknessGroup> cfg{};
     cfg[0] = {2, 3};  // 3 骨骨架，index 3 越界（上界外一）
-    EXPECT_DEATH(SkeletonManager(t, OnePose(), cfg), "越界");
+    EXPECT_DEATH(SkeletonManager(t, OnePose(), nullptr, cfg), "越界");
 }
 
 // ── 3. 配置非法（负数 index）必须早崩 —— 反向（下界）方向 ──
@@ -75,7 +76,7 @@ TEST(ThicknessConfigTest, NegativeJointIndexIsFatal) {
     const SkeletonType t = ToySkeleton();
     std::array<std::vector<int>, kNumThicknessGroup> cfg{};
     cfg[1] = {-1};
-    EXPECT_DEATH(SkeletonManager(t, OnePose(), cfg), "负数关节 index");
+    EXPECT_DEATH(SkeletonManager(t, OnePose(), nullptr, cfg), "负数关节 index");
 }
 
 // ── 4. 同一关节进两个组 = 歧义（两个系数打架）必须早崩 ──
@@ -84,7 +85,7 @@ TEST(ThicknessConfigTest, JointInTwoGroupsIsFatal) {
     std::array<std::vector<int>, kNumThicknessGroup> cfg{};
     cfg[0] = {0, 1};
     cfg[2] = {1, 2};  // 关节 1 同时在组 0 与组 2
-    EXPECT_DEATH(SkeletonManager(t, OnePose(), cfg), "只能归一个组");
+    EXPECT_DEATH(SkeletonManager(t, OnePose(), nullptr, cfg), "只能归一个组");
 }
 
 }  // namespace

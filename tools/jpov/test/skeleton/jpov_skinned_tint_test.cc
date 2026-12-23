@@ -141,8 +141,13 @@ int main() {
     const jpov::SkeletonType sk = MakeOneBoneSkeleton();
     std::vector<jpov::SkeletonPose> poses = {
         jpov::SkeletonPose::Identity(sk.bone_count())};
-    app.skel_id = app.RegisterSkeleton(sk, poses);
+    app.skel_id = app.RegisterUnfilledSkeletonManager(sk, static_cast<int>(poses.size()));
     CHECK_NE(app.skel_id, 0u);
+    for (int i = 0; i < jpov::SkeletonUploadSliceCount(sk.bone_count(),
+                                                     static_cast<int>(poses.size()));
+         ++i) {
+        app.FillSkeletonManagerSlice(app.skel_id, i, poses);
+    }
 
     jpov::WindowInfo winfo;
     winfo.width = static_cast<float>(kResW);

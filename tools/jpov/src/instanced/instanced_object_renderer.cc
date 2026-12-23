@@ -5,6 +5,7 @@
 
 #define GL_GLEXT_PROTOTYPES
 
+#include "tools/jpov/src/csm_v2/csm_v2.h"
 #include "tools/jpov/src/instanced/instanced_object_renderer.h"
 
 #include "tools/jpov/src/texture_units.h"
@@ -251,8 +252,10 @@ void InstancedObjectRenderer::UploadSunData(
     const ShadowConfig& cfg,
     const ShadowPcfConfig& pcf,
     float depth_tol_gain,
-    const std::optional<DirectionalLight>& sun) {
+    const std::optional<DirectionalLight>& sun,
+    const CsmV2ShadowData* csm_v2) {
     const int cascade_count = sun.has_value() ? cfg.cascade_count : 0;
+    const bool use_v2 = (csm_v2 != nullptr) && csm_v2->valid;
 
     // PCF 采样核参数校验 + 黄金角螺旋采点偏移表（CPU 预算，见
     // ShadowPcfConfig::GoldenSpiralOffsets —— 公式真值在那边）。只算一次、两张 shader
@@ -271,6 +274,7 @@ void InstancedObjectRenderer::UploadSunData(
         glUseProgram(p);
         glUniform1i(shader_mgr.GetUniform(p, "uHasSun"), sun.has_value() ? 1 : 0);
         glUniform1i(shader_mgr.GetUniform(p, "uCascadeCount"), cascade_count);
+        UploadCsmV2ShadowUniforms(shader_mgr, p, use_v2 ? csm_v2 : nullptr, depth_tol_gain);
         if (!sun.has_value()) {
             // 无太阳：仅置 uHasSun=0 / uCascadeCount=0（防止上一帧残留直射光）。
             continue;
@@ -283,6 +287,10 @@ void InstancedObjectRenderer::UploadSunData(
         glUniform1f(shader_mgr.GetUniform(p, "uShadowDepthTolGain"), depth_tol_gain);
         // 光源角半径（弧度）：GGX 的带宽下限（见 shader 里 uSunAngularRadius）。
         glUniform1f(shader_mgr.GetUniform(p, "uSunAngularRadius"), sun->angular_radius);
+        if (use_v2) {
+            glActiveTexture(GL_TEXTURE0);
+            continue;   // CSM V2：v1 的级别联数据全部不参与
+        }
 
         // 各级联 far 距离 + 阴影淡出范围。
         CHECK_LE(cascade_count, ShadowConfig::kMaxCascades);
@@ -615,7 +623,7 @@ void InstancedObjectRenderer::DrawInstancedObjectShadow(const InstancedObjectCom
     glUseProgram(sp);
 
     if (cutout) {
-        glUniform1f(glGetUniformLocation(sp, "uAlphaCutoff"),
+        glUniform1f(shader_mgr.GetUniform(sp, "uAlphaCutoff"),
                     cmd.material.alpha_cutoff);
         if (cmd.material.base_color_tex != 0) {
             CHECK(MeshHasFlag(mesh->flags, MeshVertexFlags::kUV))
@@ -626,17 +634,17 @@ void InstancedObjectRenderer::DrawInstancedObjectShadow(const InstancedObjectCom
             const int u = kTexUnitMaterialBase + 0;
             glActiveTexture(GL_TEXTURE0 + u);
             glBindTexture(GL_TEXTURE_2D, gl_tex);
-            glUniform1i(glGetUniformLocation(sp, "uBaseColorTex"), u);
-            glUniform1i(glGetUniformLocation(sp, "uHasBaseColorTex"), 1);
+            glUniform1i(shader_mgr.GetUniform(sp, "uBaseColorTex"), u);
+            glUniform1i(shader_mgr.GetUniform(sp, "uHasBaseColorTex"), 1);
         } else {
-            glUniform1i(glGetUniformLocation(sp, "uHasBaseColorTex"), 0);
+            glUniform1i(shader_mgr.GetUniform(sp, "uHasBaseColorTex"), 0);
         }
     }
 
     // 摆放走 per-instance attribute，故只传光空间 VP（不含 model）。
-    glUniformMatrix4fv(glGetUniformLocation(sp, "uShadowViewProj"),
+    glUniformMatrix4fv(shader_mgr.GetUniform(sp, "uShadowViewProj"),
                        1, GL_FALSE, shadow_vp);
-    glUniformMatrix4fv(glGetUniformLocation(sp, "uShadowDepthViewProj"),
+    glUniformMatrix4fv(shader_mgr.GetUniform(sp, "uShadowDepthViewProj"),
                        1, GL_FALSE, depth_vp);
 
     const size_t n = cmd.instances.size();

@@ -70,6 +70,7 @@
 #include <vector>
 
 #include "tools/jpov/interface/camera.h"
+#include "tools/jpov/interface/csm_v2.h"
 #include "tools/jpov/interface/render_command.h"   // DirectionalLight / ShadowConfig / CascadeFBO（CSM 输入）
 #include "tools/jpov/interface/strip_types.h"
 #include "tools/jpov/src/shader_manager.h"
@@ -96,6 +97,8 @@ struct StripCsmShadow {
     float vp[ShadowConfig::kMaxCascades][16] = {};
     float depth_vp[ShadowConfig::kMaxCascades][16] = {};
     float texel_world[ShadowConfig::kMaxCascades] = {};
+    // CSM V2 快照（非空且 valid ⇒ 走 V2，上面 v1 字段不参与）。
+    const CsmV2ShadowData* csm_v2 = nullptr;
 
     // 可用 = 有太阳 + 有级联纹理。不可用时调用方传 nullptr 也等价。
     bool IsValid() const { return sun.has_value() && !fbos.empty(); }
@@ -531,7 +534,9 @@ vec3 SkyLightRadiance(vec3 N) {
     // （纯天光 / 入夜就是这条路径）。条件全是 uniform ⇒ 全屏一致，不会有 warp 分歧。
     // 条带是**单层片**，两面都受光 ⇒ 取 |N·L|（与 fresnel 用 |N·V| 同一理由）。
     if (uSunIntensity > 0.0) {
-        float shadow = CsmShadow(vWorld, length(uCamPos - vWorld), uHasCsm);
+        float shadow = (uUseCsmV2 != 0)
+            ? Csm2ShadowOneTap(vWorld, length(uCamPos - vWorld))
+            : CsmShadow(vWorld, length(uCamPos - vWorld), uHasCsm);
         sky += uSunColor * (abs(dot(n, uSunDir)) * uSunIntensity * shadow) * w_sun_atten;
     }
     return sky;
@@ -738,7 +743,8 @@ private:
     void QuerySmoothUniforms(unsigned int program, SmoothUniforms* out /*output*/);
 
     // 公共 uniform 的**上传**（唯一实现：改这里两个 pass 同时生效）。
-    void ApplyCommonUniforms(const CommonUniforms& uniforms, const BatchDrawContext& ctx);
+    void ApplyCommonUniforms(const CommonUniforms& uniforms, const BatchDrawContext& ctx,
+                             unsigned int program);
 
     ShaderManager* shader_mgr_ = nullptr;
     unsigned int prog_draw_ = 0;

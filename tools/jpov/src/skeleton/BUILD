@@ -7,6 +7,29 @@ load("@rules_cc//cc:defs.bzl", "cc_library")
 # 布局对齐其它 src 子渲染器（object3d/primitives3d/…）：gl 代码在 src/<name>/，其被
 # renderer 依赖。SkeletonManager 一个实例持一份骨架+骨骼纹理（多骨架=多实例，见头文件）。
 # ⚠️ 仅用可控 RGBA32F 纹理（glTexImage2D/glTexSubImage2D），不用 SSBO——跨 MinGW/Linux 不可移植。
+# 烘焙层（GL-free）：SkeletonType + SkeletonPose → pose atlas 行带（纯 CPU 数学）。
+# 与上传层分开：无 GL context 也能测；将来可整体搬进 worker 线程预烘。
+cc_library(
+    name = "skeleton_bake",
+    srcs = ["skeleton_bake.cc"],
+    hdrs = ["skeleton_bake.h"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "//tools/jpov/src:geom_bridge",
+
+        "//tools/jpov/interface:geom",
+
+        "//tools/jpov/interface:skeleton_types",
+        "//geom/common:vec",
+        "//geom/common:quaternion",
+        "//geom/math:dual_quat",
+        "//geom/math:mat4",
+        "@glog_static//:glog",
+    ],
+    copts = ["-std=c++20"],
+    linkstatic = 1,
+)
+
 cc_library(
     name = "skeleton",
     srcs = ["skeleton_manager.cc"],
@@ -17,22 +40,19 @@ cc_library(
     ],
     visibility = ["//visibility:public"],
     deps = [
+        ":skeleton_bake",
+
         "//tools/jpov/src:geom_bridge",
+        "//tools/jpov/src:texture_manager",
 
         "//tools/jpov/interface:geom",
 
         "//tools/jpov/interface:pbr_material",
         "//tools/jpov/interface:skeleton_types",
         "//geom/common:quaternion",
-        "//geom/math:dual_quat",
         "//geom/math:mat4",
         "@glog_static//:glog",
-    ] + select({
-        "@platforms//os:windows": [
-            "//third_party/gl_loader-mingw:gl_loader",
-        ],
-        "//conditions:default": [],
-    }),
+    ],
     copts = ["-std=c++20"],
     linkstatic = 1,
 )
@@ -46,6 +66,7 @@ cc_library(
     hdrs = ["skeleton_renderer.h"],
     visibility = ["//visibility:public"],
     deps = [
+        "//tools/jpov/src/csm_v2:csm_v2",
         "//tools/jpov/interface:geom",
 
         "//tools/jpov/src:instance_buffer",

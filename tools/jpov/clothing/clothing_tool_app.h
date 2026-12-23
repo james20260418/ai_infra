@@ -569,8 +569,15 @@ public:
         // 骨架注册表无释放接口）。
         if (has_body_skeleton_) {
             BakeMotionPoses();
-            body_skel_id_ = RegisterSkeleton(body_skeleton_, body_motion_poses_);
-            CHECK_NE(body_skel_id_, 0u) << "随机摆动测试：RegisterSkeleton 失败";
+            body_skel_id_ = RegisterUnfilledSkeletonManager(
+                body_skeleton_, static_cast<int>(body_motion_poses_.size()));
+            CHECK_NE(body_skel_id_, 0u) << "随机摆动测试：骨架注册失败";
+            for (int i = 0; i < jpov::SkeletonUploadSliceCount(
+                                    body_skeleton_.bone_count(),
+                                    static_cast<int>(body_motion_poses_.size()));
+                 ++i) {
+                FillSkeletonManagerSlice(body_skel_id_, i, body_motion_poses_);
+            }
             LOG(INFO) << "随机摆动测试：已注册骨架 skeleton_id=" << body_skel_id_
                       << "，预烘焙 pose " << body_motion_poses_.size() << " 帧（"
                       << kMotionAmplitudeLevels << " 幅度档 × " << kMotionPhasesPerCycle
@@ -1496,8 +1503,15 @@ private:
         }
         BakeMotionPoses();
         ReleaseSkeleton(body_skel_id_);
-        body_skel_id_ = RegisterSkeleton(body_skeleton_, body_motion_poses_);
-        CHECK_NE(body_skel_id_, 0u) << "随机摆动测试：RegisterSkeleton 失败";
+        body_skel_id_ = RegisterUnfilledSkeletonManager(
+            body_skeleton_, static_cast<int>(body_motion_poses_.size()));
+        CHECK_NE(body_skel_id_, 0u) << "随机摆动测试：骨架注册失败";
+        for (int i = 0; i < jpov::SkeletonUploadSliceCount(
+                                body_skeleton_.bone_count(),
+                                static_cast<int>(body_motion_poses_.size()));
+             ++i) {
+            FillSkeletonManagerSlice(body_skel_id_, i, body_motion_poses_);
+        }
         LOG(INFO) << "随机摆动测试：种子=" << motion_seed_ << "，重烘焙 pose "
                   << body_motion_poses_.size() << " 帧（skeleton_id=" << body_skel_id_
                   << "）";

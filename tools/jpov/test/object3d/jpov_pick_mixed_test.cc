@@ -133,7 +133,13 @@ int main() {
     CHECK(!skels.empty());
     std::vector<jpov::SkeletonPose> poses{
         jpov::SkeletonPose::Identity(skels[0].bone_count())};
-    app.skel_id_ = app.RegisterSkeleton(skels[0], poses);
+    app.skel_id_ = app.RegisterUnfilledSkeletonManager(skels[0],
+                                                      static_cast<int>(poses.size()));
+    for (int i = 0; i < jpov::SkeletonUploadSliceCount(skels[0].bone_count(),
+                                                     static_cast<int>(poses.size()));
+         ++i) {
+        app.FillSkeletonManagerSlice(app.skel_id_, i, poses);
+    }
     app.skinned_mesh_ = male_obj.primitives[0].mesh_id;
     app.skinned_mat_ = male_obj.primitives[0].material;
 

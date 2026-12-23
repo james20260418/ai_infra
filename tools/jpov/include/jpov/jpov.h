@@ -485,8 +485,33 @@ public:
     //   （每片只做 O(1) 长度检查，不重复做逐顶点校验）。
     void FillMeshSlice(uint32_t mesh_id, int slice_index, const jpov::MeshData& src);
 
-    // RegisterSkeleton: 将一种骨架（SkeletonType + 一整包 pose）注册为可蒙皮渲染的
+    // RegisterUnfilledSkeletonManager: 流式注册一种骨架（只申请显存 + 记 pose 总数）。
+    //
+    // 之后按 interface/skeleton_types.h 的 SkeletonUploadSliceCount(bone_count, pose_count)
+    // 的切片编号逐片调用 FillSkeletonManagerSlice；全部切片至少填过一遍后自动可绘制。
+    // 未完整前引用该骨架的 Draw 调用被跳过（不报错、不 crash）。
+    //
+    // type / pose_count / thickness_scaling_config / partial_rotation_config 语义同
+    // RegisterSkeleton（后者为旧的一次性接口，保留作安全检查附件）。
+    //
+    // Pre-condition: Init() 已调用；type.Validate() 通过；pose_count > 0。
+    uint32_t RegisterUnfilledSkeletonManager(
+        const jpov::SkeletonType& type, int pose_count,
+        std::array<std::vector<int>, jpov::kNumThicknessGroup> thickness_scaling_config = {},
+        std::array<std::string, jpov::kNumPartialRotation> partial_rotation_config = {});
+
+    // FillSkeletonManagerSlice: 烘焙并上传第 slice_index 个切片（512 KiB 行带）。
+    //   poses 传全部 poses（size 必须 == 注册时 pose_count；实现只读本片的 pose 区间）。
+    //   完整之前允许乱序、重复填；完整之后不能再填（LOG(FATAL)）。
+    // Pre-condition: Init() 已调用；skeleton_id 由 RegisterUnfilledSkeletonManager 返回
+    //   且未完整；0 <= slice_index < SkeletonUploadSliceCount(bone_count, pose_count)。
+    void FillSkeletonManagerSlice(uint32_t skeleton_id, int slice_index,
+                                  const std::vector<jpov::SkeletonPose>& poses);
+
+    // RegisterSkeleton: 一次性将一种骨架（SkeletonType + 一整包 pose）注册为可蒙皮渲染的
     // 骨架资源（SkeletonManager），返回 skeleton_id（非 0）。
+    //   【安全检查附件】保留的旧接口；新代码请用 RegisterUnfilledSkeletonManager +
+    //   逐片 FillSkeletonManagerSlice。内部等价于新接口的组合实现。
     //
     // type  : 骨架定义（joints 树 + rest_offset + bind_rotation，见 LoadGltfSkeleton /
     //         Mixamo23Skeleton 产出）。inverse_bind 是派生量，不再作为字段（需时 ComputeInverseBind）。
@@ -531,8 +556,8 @@ public:
     // Pre-condition: Init() 已调用
     void ReleaseMesh(uint32_t mesh_id);
 
-    // ReleaseSkeleton: 释放 RegisterSkeleton 返回的骨架资源（回收 pose atlas 等 GL 资源；
-    // 槽位回收，后续 RegisterSkeleton 复用）。
+    // ReleaseSkeleton: 释放骨架资源（回收 pose atlas 等纹理；槽位回收，后续注册复用）。
+    // skeleton_id 可来自 RegisterUnfilledSkeletonManager 或旧 RegisterSkeleton。
     //
     // skeleton_id 为 0 / 不存在 → 静默忽略；释放后该 id 不可再用于 DrawMeshWithSkeleton
     // （否则 LOG(FATAL)）。

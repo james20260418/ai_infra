@@ -324,6 +324,32 @@ void TextureManager::UploadTexture3DRegion(uint32_t id, int z_begin, int z_end,
         << "TextureManager: GL error after UploadTexture3DRegion, code=" << err;
 }
 
+void TextureManager::UploadTextureSubRect(uint32_t id, int x, int y, int width, int height,
+                                          const void* pixels) {
+    CHECK(pixels != nullptr) << "UploadTextureSubRect: pixels 为空";
+    CHECK_GT(width, 0);
+    CHECK_GT(height, 0);
+    auto it = entries_.find(id);
+    CHECK(it != entries_.end()) << "UploadTextureSubRect: 纹理 id 不存在: " << id;
+    Entry& entry = it->second;
+    CHECK(entry.owned) << "UploadTextureSubRect: 外部注册纹理不可填充: id=" << id;
+    CHECK(!entry.is_3d) << "UploadTextureSubRect: 不是 2D 纹理: id=" << id;
+    CHECK_GE(x, 0);
+    CHECK_GE(y, 0);
+    CHECK_LE(x, entry.width) << "UploadTextureSubRect: 子矩形越界（x）";
+    CHECK_LE(y, entry.height) << "UploadTextureSubRect: 子矩形越界（y）";
+    CHECK_LE(width, entry.width - x) << "UploadTextureSubRect: 子矩形越界（x+width）";
+    CHECK_LE(height, entry.height - y) << "UploadTextureSubRect: 子矩形越界（y+height）";
+
+    const GlFormatInfo info = ResolveGlFormat(entry.format);
+    glBindTexture(GL_TEXTURE_2D, entry.gl_tex);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, x, y, width, height, info.format, info.type, pixels);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    // 不逐片 glGetError（同 FillSubTexture）：逐片查可能强制同步。
+}
+
 void TextureManager::FillSubTexture(uint32_t id, int slice_index, const CPUTexture& src) {
     auto it = entries_.find(id);
     CHECK(it != entries_.end()) << "FillSubTexture: 纹理 id 不存在: " << id;

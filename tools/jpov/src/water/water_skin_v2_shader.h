@@ -880,7 +880,9 @@ void ShadeAboveV2(WaterSurfaceV2 s, out WaterShadeV2 o) {
     // 对级联选择没有影响）。
     vec3 csm_wp = vec3(s.pos_xz.x + uWaveOriginXZ.x, uWaterLevelY,
                        s.pos_xz.y + uWaveOriginXZ.y);
-    float sun_shadow = CsmShadow(csm_wp, s.t, uHasCsm);
+    float sun_shadow = (uUseCsmV2 != 0)
+        ? Csm2ShadowOneTap(csm_wp, s.t)
+        : CsmShadow(csm_wp, s.t, uHasCsm);
     float sparkle = 1.0;
     if (uM3On != 0) {
         float amp = clamp(1.6 * sqrt(max(lobe_a2, 0.0)), 0.0, 0.8);

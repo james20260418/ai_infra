@@ -164,8 +164,14 @@ inline bool RenderTintGold(Mode mode, bool tint_on, const std::string& out_png) 
         CHECK(!skels.empty()) << "tinted 裙子应自带 skin";
         std::vector<jpov::SkeletonPose> poses = {
             jpov::SkeletonPose::Identity(skels[0].bone_count())};
-        app.skel_id = app.RegisterSkeleton(skels[0], poses);
+        app.skel_id =
+            app.RegisterUnfilledSkeletonManager(skels[0], static_cast<int>(poses.size()));
         CHECK_NE(app.skel_id, 0u);
+        for (int i = 0; i < jpov::SkeletonUploadSliceCount(skels[0].bone_count(),
+                                                         static_cast<int>(poses.size()));
+             ++i) {
+            app.FillSkeletonManagerSlice(app.skel_id, i, poses);
+        }
     }
 
     jpov::WindowInfo winfo;
