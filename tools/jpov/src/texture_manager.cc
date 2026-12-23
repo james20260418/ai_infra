@@ -150,7 +150,11 @@ uint32_t TextureManager::RegisterUnfilledTexture(int width, int height,
     glBindTexture(GL_TEXTURE_2D, gl_tex);
 
     // level 0 先分配显存（内容未定义，下面立刻清零）。
-    glTexImage2D(GL_TEXTURE_2D, 0, info.internal_format, width, height, 0,
+    // 注意：kRGBA8 沿用历史未定尺寸内部格式 GL_RGBA（既有渲染链路 gold 以此为准）；
+    // 只有浮点格式用定尺寸内部格式（RGBA16F/32F）。
+    const GLint internal_format =
+        (format == TextureFormat::kRGBA8) ? GL_RGBA : info.internal_format;
+    glTexImage2D(GL_TEXTURE_2D, 0, internal_format, width, height, 0,
                  info.format, info.type, nullptr);
     {
         // 立即检查分配是否成功（尺寸超上限 / 显存不足）——否则下面的清零循环
