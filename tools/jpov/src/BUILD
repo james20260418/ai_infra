@@ -309,6 +309,7 @@ cc_library(
     visibility = ["//visibility:public"],
     deps = [
         ":texture_manager",
+        "//tools/jpov/interface:cloud_server",
         "//tools/jpov/interface:geom",
         "@glog_static//:glog",
     ],

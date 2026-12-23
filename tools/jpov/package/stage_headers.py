@@ -3,7 +3,7 @@
 
 布局 B（2026-12-07 Danis 拍板）:
   dist/include/jpov/jpov.h
-  dist/include/jpov/interface/<25 个公共头>
+  dist/include/jpov/interface/<公共头（由 jpov.h 闭包决定）>
 即**保留 interface 层级**，而不是把所有头拍平到 jpov/ 下。
 
 同时把仓库内包含路径 `#include "tools/jpov/interface/x.h"` 改写成
@@ -66,6 +66,7 @@ def main() -> None:
         ("interface/animation_sampler.h", "SampleClipPose"),
         ("interface/skeleton_retarget.h", "BodyRetargetPose"),
         ("interface/water_config.h", "WaterConfig / BuildWater"),
+        ("interface/cloud_server.h", "CloudServer / CloudServerConfig"),
     ]
     missing = [f"{rel}（{what}）" for rel, what in required if rel not in seen]
     if missing:
