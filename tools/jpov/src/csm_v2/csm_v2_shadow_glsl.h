@@ -16,10 +16,11 @@
 //   kCsmV2SingleTapGlsl —— 单次采样，fog / strip / water 用（不依赖 depth_error）
 //
 // ⚠️ 通道选择版 textureGather(sampler2D, vec2, int comp) 只在 **GLSL 4.00+** 提供
-//    （GLSL 330 的 ARB_texture_gather 只有 2 参版，只能取 .r 通道）→ 因此三份 PBR
-//    片元升到了 `#version 400 core`（GL 4.0 硬件门槛）；单次采样消费者（fog/strip/water）
-//    不需要 gather，留在 330。下面的 #if __VERSION__ >= 400 自动二选一：
-//    未到 400 则回退 4 × texelFetch（逐位等价）。
+//    （GLSL 330 的 ARB_texture_gather 只有 2 参版，只能取 .r 通道）→ 三份 PBR 片元的
+//    `#version` 头由 shader_manager.cc 的 PbrShaderVersionDirective() **运行期**决定：
+//    GL>=4.0 → 400 core（走下面的 gather 分支）；3.3 驱动 → 330 core（自动回退
+//    4×texelFetch，逐位等价）。发版产物自带两条路，不看编译期。fog/strip/water 不需要
+//    gather，固定 330。
 
 #ifndef JPOV_SRC_CSM_V2_CSM_V2_SHADOW_GLSL_H_
 #define JPOV_SRC_CSM_V2_CSM_V2_SHADOW_GLSL_H_

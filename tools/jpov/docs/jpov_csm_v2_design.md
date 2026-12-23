@@ -64,8 +64,11 @@ receiver-plane bias + `depth_error.h` 的 eps、无遮挡哨兵 `1e5`。
    翻回 `(d00,d10,d01,d11)` 要 `.wzxy`。错成 `.wzyx` 时会在有深度梯度的面上出现
    **棋盘格 acne**。
 4. **GLSL 330 只有 2 参 textureGather**（不能选通道，只能取 .r）——选通道版要 4.00。
-   故三份 PBR 片元升 `#version 400 core`（GL 4.0 门槛），fog/strip/water 仍 330
-   （它们只走单次采样，不需要 gather）。
+   处理：三份 PBR 片元的 `#version` 头**运行期决定**（`shader_manager.cc` 的
+   `PbrShaderVersionDirective()`：`glGetString(GL_VERSION)` 主版本 >=4 → `#version 400 core`
+   → 走 textureGather；否则 `#version 330 core` → chunk 的 `#if __VERSION__ >= 400` 自动
+   回退 4×texelFetch，两条路已验逐像素相等）。**发版产物自带两条路，3.3 驱动照常跑**，
+   不牺牲兼容性。fog/strip/water 固定 330（只走单次采样）。
 
 ## 4. 类与文件
 

@@ -1287,7 +1287,7 @@ unsigned int Renderer::Text3DProg() {
 // location 2/5 导致部分 GL 实现异常。所有材质通道走 uHas*Tex=0 常值 fallback。
 unsigned int Renderer::DrawObject3DProg() {
     return shader_mgr_.GetOrCreate("draw_object3d_pbr",
-        {Object3DRenderer::kMeshVs3dPBR, Object3DRenderer::kMeshFs3dPBR.c_str()});
+        {Object3DRenderer::kMeshVs3dPBR, Object3DRenderer::MeshFs3dPBR().c_str()});
 }
 
 // DrawObject3D PBR shader — 完整版（mesh 含 kUV+kTangent 时使用）。
@@ -1295,7 +1295,7 @@ unsigned int Renderer::DrawObject3DProg() {
 // 支持纹理采样（baseColor/metallic/roughness/emissive/AO）和 TBN 法线映射。
 unsigned int Renderer::DrawObject3DProgFull() {
     return shader_mgr_.GetOrCreate("draw_object3d_pbr_full",
-        {Object3DRenderer::kMeshVs3dPBRFull, Object3DRenderer::kMeshFs3dPBR.c_str()});
+        {Object3DRenderer::kMeshVs3dPBRFull, Object3DRenderer::MeshFs3dPBR().c_str()});
 }
 
 // alpha-test（cutout）变体：与上面两同源，仅多一个 JPOV_ALPHA_CUTOUT 宏（FS 里含 discard）。
@@ -1304,52 +1304,52 @@ unsigned int Renderer::DrawObject3DProgFull() {
 unsigned int Renderer::DrawObject3DProgCutout() {
     return shader_mgr_.GetOrCreate(
         "draw_object3d_pbr_cutout",
-        {Object3DRenderer::kMeshVs3dPBR, Object3DRenderer::kMeshFs3dPBR.c_str(),
+        {Object3DRenderer::kMeshVs3dPBR, Object3DRenderer::MeshFs3dPBR().c_str(),
          {"JPOV_ALPHA_CUTOUT"}});
 }
 
 unsigned int Renderer::DrawObject3DProgFullCutout() {
     return shader_mgr_.GetOrCreate(
         "draw_object3d_pbr_full_cutout",
-        {Object3DRenderer::kMeshVs3dPBRFull, Object3DRenderer::kMeshFs3dPBR.c_str(),
+        {Object3DRenderer::kMeshVs3dPBRFull, Object3DRenderer::MeshFs3dPBR().c_str(),
          {"JPOV_ALPHA_CUTOUT"}});
 }
 
 // 静态批量实例 program（摆放走 per-instance attribute，见 InstancedObjectRenderer::kMeshVs3dPBR*Instanced）。
 unsigned int Renderer::DrawInstancedObjectProg() {
     return shader_mgr_.GetOrCreate("draw_instanced_object_pbr",
-        {InstancedObjectRenderer::kMeshVs3dPBRInstanced.c_str(), InstancedObjectRenderer::kMeshFs3dPBR.c_str()});
+        {InstancedObjectRenderer::kMeshVs3dPBRInstanced.c_str(), InstancedObjectRenderer::MeshFs3dPBR().c_str()});
 }
 
 unsigned int Renderer::DrawInstancedObjectProgFull() {
     return shader_mgr_.GetOrCreate("draw_instanced_object_pbr_full",
-        {InstancedObjectRenderer::kMeshVs3dPBRFullInstanced.c_str(), InstancedObjectRenderer::kMeshFs3dPBR.c_str()});
+        {InstancedObjectRenderer::kMeshVs3dPBRFullInstanced.c_str(), InstancedObjectRenderer::MeshFs3dPBR().c_str()});
 }
 
 // alpha-test（cutout）实例变体：同源，仅多一个 JPOV_ALPHA_CUTOUT 宏（含 discard）。
 unsigned int Renderer::DrawInstancedObjectProgCutout() {
     return shader_mgr_.GetOrCreate("draw_instanced_object_pbr_cutout",
-        {InstancedObjectRenderer::kMeshVs3dPBRInstanced.c_str(), InstancedObjectRenderer::kMeshFs3dPBR.c_str(),
+        {InstancedObjectRenderer::kMeshVs3dPBRInstanced.c_str(), InstancedObjectRenderer::MeshFs3dPBR().c_str(),
          {"JPOV_ALPHA_CUTOUT"}});
 }
 
 unsigned int Renderer::DrawInstancedObjectProgFullCutout() {
     return shader_mgr_.GetOrCreate("draw_instanced_object_pbr_full_cutout",
-        {InstancedObjectRenderer::kMeshVs3dPBRFullInstanced.c_str(), InstancedObjectRenderer::kMeshFs3dPBR.c_str(),
+        {InstancedObjectRenderer::kMeshVs3dPBRFullInstanced.c_str(), InstancedObjectRenderer::MeshFs3dPBR().c_str(),
          {"JPOV_ALPHA_CUTOUT"}});
 }
 
 // 蒙皮渲染 program：蒙皮 VS(kSkinnedVs) + 复用 object3d PBR 片元(kMeshFs3dPBR，同光照)。
 unsigned int Renderer::SkinnedMeshProg() {
     return shader_mgr_.GetOrCreate("skinned_mesh",
-        {kSkinnedVs, SkeletonRenderer::kMeshFs3dPBR.c_str()});
+        {kSkinnedVs, SkeletonRenderer::MeshFs3dPBR().c_str()});
 }
 
 // alpha-test（cutout）蒙皮变体：与 SkinnedMeshProg 同源，仅多一个 JPOV_ALPHA_CUTOUT 宏
 //（FS 里含 discard）。与 object3d 同理单独成 program，避免不透明 program 含 discard 而降级 early-Z。
 unsigned int Renderer::SkinnedMeshProgCutout() {
     return shader_mgr_.GetOrCreate("skinned_mesh_cutout",
-        {kSkinnedVs, SkeletonRenderer::kMeshFs3dPBR.c_str(), {"JPOV_ALPHA_CUTOUT"}});
+        {kSkinnedVs, SkeletonRenderer::MeshFs3dPBR().c_str(), {"JPOV_ALPHA_CUTOUT"}});
 }
 
 // 蒙皮阴影 program：蒙皮阴影 VS(kSkinnedShadowVs) + 复用对象3D片元(kShadowFs，只写线性深度)。

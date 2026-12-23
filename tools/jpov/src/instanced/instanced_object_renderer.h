@@ -384,8 +384,10 @@ void main() {
     //      LIGHT_INDEX_SENTINEL）与下方 kTileSize16 等主机端常量一一对应，改任一处必须同改另一处。
     //   ⚠️ 类型是 std::string：源文由「字面量 + 共享片段 kEnvSpecularGlsl + 字面量」拼成
     //（环境镜面那段三份 PBR 片元共用，各自拷贝必然分叉，见 src/env_specular.h）。
-    inline static const std::string kMeshFs3dPBR = std::string(R"glsl(
-#version 400 core
+    // PBR 片元源码：首次调用时按运行期 GL 版本拼装（>=4.0 → #version 400 core 走
+    // textureGather；3.3 驱动 → #version 330 core，CSM V2 chunk 自动退回 4×texelFetch）。
+    static const std::string& MeshFs3dPBR() {
+        static const std::string src = std::string(PbrShaderVersionDirective()) + R"glsl(
 
 #define TILE_SIZE 16
 #define MAX_LIGHTS_PER_TILE 16
@@ -521,7 +523,7 @@ uniform vec3  uAmbientTricolor[3];
 
 const float PI = 3.14159265;
 
-)glsl") + JpovDepthErrorGlsl() + kCsmV2CommonGlsl + kCsmV2PcfGlsl + R"glsl(
+)glsl" + JpovDepthErrorGlsl() + kCsmV2CommonGlsl + kCsmV2PcfGlsl + R"glsl(
 // 阴影因子：对世界坐标在指定级联里采样深度贴图，返回 [0,1]，1=完全受照，0=完全在影子里。
 // shadow map 存的是**相对主视锥中心的原始线性深度**（米，见 kShadowVs）；
 // 主 pass 用 uShadowDepthVP[c]（DepthProj*view）把 world_pos 重投到同一线性深度，
@@ -1047,6 +1049,8 @@ void main() {
     FragSceneDepth = vec4(gl_FragCoord.z, 0.0, 0.0, 1.0);
 }
 )glsl";
+        return src;
+    }
 
     // ---- Tile culling 常量 ----
     // 与 kMeshFs3dPBR 的 GLSL #define 一一对应，改任一处必须同时改另一处。
