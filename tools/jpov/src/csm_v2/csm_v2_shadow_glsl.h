@@ -107,7 +107,7 @@ vec2 csm2ReceiverSlope(vec3 N, float texel_w) {
 // 采点偏移由同一公式在 CPU 算好后抄此处常量（i 顺序一致）：
 //   r_i = R·sqrt((i+0.5)/N)，θ_i = i·(2π/φ² ≈ 2.39996323)
 inline constexpr const char* kCsmV2PcfGlsl = R"glsl(
-// 级联间混合带宽度（占该级跨度比例；写死，与 interface/csm_v2.h 的 kCsmV2BlendFraction 同值）。
+// 级联间混合带宽度（占该级跨度比例；写死，不暴露配置）。
 const float kCsm2BlendFraction = 0.2;
 const vec2 kCsm2PcfOffsets[12] = vec2[12](
     vec2(0.408248, 0.000000),

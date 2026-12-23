@@ -18,8 +18,8 @@
 
 ```cpp
 struct CsmV2Config {              // interface/csm_v2.h
-    float first_distance = 24.0f; // 首级远端 = 整套阶梯的距离缩放因子
-    int   cascade_count  = 4;     // 1..8
+    float first_distance = 12.0f; // 首级远端 = 整套阶梯的距离缩放因子
+    int   cascade_count  = 6;     // 1..8
     int   resolution     = 2048;  // 每级纹素边长；RGBA32F 通道打包
     float fade_fraction  = 0.1f;  // 最后这一比例的距离上淡出；fade_start = far·(1−f)
 };
@@ -39,7 +39,7 @@ receiver-plane bias + `depth_error.h` 的 eps、无遮挡哨兵 `1e5`。
 
 推导量：`far = first_distance·3^(cascade_count−1)`、`fade_end = far`、`fade_start = far·(1−f)`。
 
-默认 4 级 / 首级 24 m ⇒ 覆盖 **0–648 m**（要 2000 m 用 N=5 → 1944 m）。
+默认 6 级 / 首级 12 m ⇒ 覆盖 **0–2916 m**（q=3 等比；2048 下 720p 屏足迹 C0 1.44px / 其余 1.08px，1080p ×1.5）。
 
 ## 3. 纹理布局（槽位 2）
 

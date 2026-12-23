@@ -27,14 +27,12 @@ namespace jpov {
 inline constexpr int kCsmV2MaxCascades = 8;
 // 级联带宽增长倍率（固定）：far_i = first_distance · 3^i。
 inline constexpr float kCsmV2CascadeRatio = 3.0f;
-// 级联间混合带宽度（占该级跨度的比例，固定）。
-inline constexpr float kCsmV2BlendFraction = 0.2f;
 // 无遮挡哨兵（与 v1 同一口径）：线性深度（米）的「最深」哨兵。
 inline constexpr float kCsmV2DepthClear = 1.0e5f;
 
 struct CsmV2Config {
-    float first_distance = 24.0f;  // 首级（最细一级）远端 = 整套阶梯的距离缩放因子（米）
-    int   cascade_count = 4;       // [1, kCsmV2MaxCascades]
+    float first_distance = 12.0f;  // 首级（最细一级）远端 = 整套阶梯的距离缩放因子（米）
+    int   cascade_count = 6;       // [1, kCsmV2MaxCascades]
     int   resolution = 2048;       // 每级纹理边长（像素）；级联共用（RGBA 通道打包）
     float fade_fraction = 0.1f;    // 最后这一比例的距离上淡出影子；fade_start = far·(1−f)
 

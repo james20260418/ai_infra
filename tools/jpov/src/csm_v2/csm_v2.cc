@@ -320,19 +320,20 @@ void CsmV2::BeginFrame(const CsmV2Config& cfg, const Camera& camera,
             BuildOrthoProj(-1.0f, 1.0f, -1.0f, 1.0f, 0.1f, 2.0f, vp);
             Mat4Mul(vp, view, data_.vp[c]);
             data_.texel_world[c] = 0.0f;
-            // 剔除盒同用最小盒（-1..1，op 也在同一坐标系，无平移）。
-            cull_x_axis_[c][0] = view[0];
-            cull_x_axis_[c][1] = view[4];
-            cull_x_axis_[c][2] = view[8];
-            cull_y_axis_[c][0] = view[1];
-            cull_y_axis_[c][1] = view[5];
-            cull_y_axis_[c][2] = view[9];
+            // 退化级联的剔除盒取"全通过"（±1e30）：这种级联 slice 近零，
+            // 宁可不剔也不能拿一个与正交盒不同坐标系的盒子误剔。
+            cull_x_axis_[c][0] = 1.0f;
+            cull_x_axis_[c][1] = 0.0f;
+            cull_x_axis_[c][2] = 0.0f;
+            cull_y_axis_[c][0] = 0.0f;
+            cull_y_axis_[c][1] = 1.0f;
+            cull_y_axis_[c][2] = 0.0f;
             cull_origin_[c][0] = 0.0f;
             cull_origin_[c][1] = 0.0f;
-            cull_min_[c][0] = -1.0f;
-            cull_min_[c][1] = -1.0f;
-            cull_max_[c][0] = 1.0f;
-            cull_max_[c][1] = 1.0f;
+            cull_min_[c][0] = -1e30f;
+            cull_min_[c][1] = -1e30f;
+            cull_max_[c][0] = 1e30f;
+            cull_max_[c][1] = 1e30f;
             prev_far = far_i;
             continue;
         }

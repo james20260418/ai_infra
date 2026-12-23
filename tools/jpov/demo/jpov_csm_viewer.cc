@@ -191,8 +191,8 @@ int main(int argc, char** argv) {
     std::string capture_out_dir;
     bool shadow_default = false;
     bool csm_v2 = false;
-    float csm_v2_n = 4.0f;
-    float csm_v2_first = 24.0f;
+    float csm_v2_n = 6.0f;
+    float csm_v2_first = 12.0f;
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--capture") == 0 && i + 1 < argc) {
             capture_out_dir = argv[i + 1];

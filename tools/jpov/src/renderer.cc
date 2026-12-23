@@ -1782,6 +1782,10 @@ void Renderer::Render(const RenderCommandList& cmds,
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 
+    // 本帧 CSM V2 快照先置空（valid=false ⇒ 消费端走旧路）；有 sun 且走 V2 时由
+    // DrawShadowPassV2 填。放在最前面：has_3d=false 的帧不会留下上一帧的陈旧快照。
+    csm_v2_data_ = CsmV2ShadowData{};
+
     // ---- per-pass 耗时统计：读回 2 帧前的 GPU 结果 + 重置本帧 active 标志 ----
     frame_timing_.ClearFlags();
     TimingReadback();
@@ -1865,7 +1869,6 @@ void Renderer::Render(const RenderCommandList& cmds,
         // 先渲染场景深度到阴影纹理，主 pass 的 PBR shader 才能采样做影子。
         // DrawShadowPass 内部会绑定 shadow FBO 并改变 GL 状态，放在 Ensure3DFBO/
         // EnsureHDRFBO 之前：后续 Ensure+FBO + bind + clear 会恢复正常 3D 状态。
-        csm_v2_data_ = CsmV2ShadowData{};
         if (eff_sun.has_value()) {
             ScopedPass shadow_timer(this, PassId::kShadow);
             if (cmds.use_csm_v2) {
@@ -3512,8 +3515,11 @@ void Renderer::DrawShadowPassV2(const RenderCommandList& cmds, const Directional
             }
             CasterSphere sp;
             bool keep = true;
-            if (ComputeCasterSphere(o.center, o.up, o.front, o.scale, *mesh,
-                                    /*radius_scale*/ 1.0f, &sp)) {
+            // 风位移可把顶点吹出 rest AABB（幅度是观感参数、量纲不一）→ 带 wind 的物体
+            // 不做包围球剔除，保守保留（宁可多画）。
+            if (!o.wind.has_value()
+                && ComputeCasterSphere(o.center, o.up, o.front, o.scale, *mesh,
+                                       /*radius_scale*/ 1.0f, &sp)) {
                 keep = csm_v2_->SphereIntersectsCascade(c, sp.cx, sp.cy, sp.cz, sp.r);
             }
             if (keep) {
@@ -3529,8 +3535,11 @@ void Renderer::DrawShadowPassV2(const RenderCommandList& cmds, const Directional
                 shadow_caster_instanced_idx_.push_back(i);
                 continue;
             }
-            bool keep = false;
+            bool keep = io.wind.has_value();   // 有风位移的批保守整批保留
             for (const InstanceState& inst : io.instances) {
+                if (keep) {
+                    break;
+                }
                 CasterSphere sp;
                 bool ok = ComputeCasterSphere(inst.transform.center, inst.transform.up,
                                               inst.transform.front, inst.transform.scale,

@@ -130,8 +130,8 @@ public:
 
     // ── CSM V2 开关与参数（每帧写进 cmds；Panel / CLI 控制）──
     bool csm_v2_on_ = false;
-    float csm_v2_cascades_ = 4.0f;     // 级联数 N [1, 8]（滑条用 float，提交时取整）
-    float csm_v2_first_ = 24.0f;       // first_distance（米）
+    float csm_v2_cascades_ = 6.0f;     // 级联数 N [1, 8]（滑条用 float，提交时取整）
+    float csm_v2_first_ = 12.0f;       // first_distance（米）
 
     // ── 面板状态 ──
     float pillar_thickness_ = 1.0f;  // 立柱薄厚倍率 [0.2, 2.0]
