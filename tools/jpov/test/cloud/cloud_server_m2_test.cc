@@ -174,15 +174,13 @@ TEST(CloudServerM2Test, BootBuildsNoiseAndLut) {
     ASSERT_EQ(noise_back.size(), noise.size());
     EXPECT_EQ(std::memcmp(noise_back.data(), noise.data(), noise.size()), 0);
 
-    // 读回 LUT：Tup 随深度（z 从 0=云顶到 d-1=云底）单调非增；Tup/Tsun ∈ [0,1]。
+    // 读回 LUT（RGBA32F，raw Tup/Tsun）：Tup 随深度单调非增；Tup/Tsun ∈ [0,1]。
     const int lw = cfg.lut_width;
     const int lh = cfg.lut_height;
     const int ld = cfg.lut_depth;
-    std::vector<unsigned char> lut(static_cast<size_t>(lw) * lh * ld * 2);
+    std::vector<float> lut(static_cast<size_t>(lw) * lh * ld * 4, 0.0f);
     glBindTexture(GL_TEXTURE_3D, tm.GetGLTexture(server.lut_texture_id()));
-    glPixelStorei(GL_PACK_ALIGNMENT, 1);
-    glGetTexImage(GL_TEXTURE_3D, 0, GL_RG, GL_UNSIGNED_BYTE, lut.data());
-    glPixelStorei(GL_PACK_ALIGNMENT, 4);
+    glGetTexImage(GL_TEXTURE_3D, 0, GL_RGBA, GL_FLOAT, lut.data());
     glBindTexture(GL_TEXTURE_3D, 0);
     EXPECT_EQ(glGetError(), static_cast<GLenum>(GL_NO_ERROR));
 
@@ -193,9 +191,9 @@ TEST(CloudServerM2Test, BootBuildsNoiseAndLut) {
         double sum = 0.0;
         for (int y = 0; y < lh; ++y) {
             for (int x = 0; x < lw; ++x) {
-                const size_t o = (static_cast<size_t>(z) * lh * lw + y * lw + x) * 2;
-                const double tup = lut[o + 0] / 255.0;
-                const double tsun = lut[o + 1] / 255.0;
+                const size_t o = (static_cast<size_t>(z) * lh * lw + y * lw + x) * 4;
+                const double tup = lut[o + 0];
+                const double tsun = lut[o + 1];
                 ASSERT_GE(tup, 0.0);
                 ASSERT_LE(tup, 1.0);
                 ASSERT_GE(tsun, 0.0);

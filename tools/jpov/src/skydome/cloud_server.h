@@ -24,7 +24,7 @@
 // 资源（细节与显存账见 docs/jpov_cloud_server_design.md §5）：
 //   Init() 向 TextureManager 一次性申请 7 张自有纹理（构造完成后显存不再变化）：
 //     · 3D 噪声 RGBA8 noise_resolution³（C2 4 通道噪声体；数据来自 config.noise_voxels）
-//     · 3D LUT   RG8 256x256x32（R = Tup，G = Tsun）
+//     · 3D LUT   RGBA32F 256x256x32（raw Tup/Tsun；采样后 **0.125）
 //     · equirect x5（2 ready + 2 ping-pong state = 4 ring 槽 + b_out 对外输出）
 //       默认 RGBA32F（精度优先）；RGBA16F 省显存版留 TODO 对比（设计文档 §11）
 //   另借用调用方的 2D 天气图（RG8: R=cover, G=type）纹理 id，不释放。

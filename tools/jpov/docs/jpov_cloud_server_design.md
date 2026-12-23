@@ -117,7 +117,7 @@
 | # | 资源 | 格式（默认） | 尺寸 | 显存 | 说明 |
 |---|---|---|---|---|---|
 | 1 | `noise_tex` | RGBA8 3D | noise_resolution³（C2 实验 256³） | 64 MiB @256³ | 周期 3D 噪声（C2 4 通道体；数据由 config.noise_voxels 提供，Init 拷贝、boot 按 z 带上传） |
-| 2 | `lut_tex` | RG8 3D | 256×256×32 | 4 MiB | R=Tup, G=Tsun |
+| 2 | `lut_tex` | RGBA32F 3D | 256×256×32 | 32 MiB | R=Tup, G=Tsun（raw，采样后 **0.125；RG8 精度不够） |
 | 3 | `ready0` | RGBA32F 2D | equirect | 32 MiB (@2048×1024) | ring：ready key |
 | 4 | `ready1` | RGBA32F 2D | equirect | 32 MiB | ring：ready key |
 | 5 | `state0` | RGBA32F 2D | equirect | 32 MiB | ping-pong 状态 A |
@@ -128,7 +128,7 @@
 > Tup 的跨层 cumsum 光深 τ 从上一层带到下一层（见 §7.2 / M2 实现）。约 2×1 MiB，
 > 不计入对外资源契约、也不随 equirect 分辨率变化。
 
-- 2048×1024 @32F：输出 5×32 = **160 MiB**，+ LUT 4 MiB，总计 **≈ 166 MiB**（256³ RGBA8 噪声体再 +64 MiB）。
+- 2048×1024 @32F：输出 5×32 = **160 MiB**，+ LUT 32 MiB，总计 **≈ 194 MiB**（256³ RGBA8 噪声体再 +64 MiB）。
 - 4096×2048 @32F：输出 5×128 = **640 MiB**，总计 **≈ 646 MiB**。
 - 若切 RGBA16F（TODO）：2048×1024 输出 80 MiB（总 ≈86 MiB）；4096×2048 输出
   320 MiB（总 ≈326 MiB）。

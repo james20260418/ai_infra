@@ -255,8 +255,9 @@ uint32_t TextureManager::CreateTexture3D(int width, int height, int depth,
     CHECK_GT(height, 0);
     CHECK_GT(depth, 0);
     CHECK(format == TextureFormat::kR8 || format == TextureFormat::kRG8 ||
-          format == TextureFormat::kRGBA8)
-        << "CreateTexture3D: 只支持 kR8 / kRG8 / kRGBA8";
+          format == TextureFormat::kRGBA8 || format == TextureFormat::kRGBA16F ||
+          format == TextureFormat::kRGBA32F)
+        << "CreateTexture3D: 只支持 kR8 / kRG8 / kRGBA8 / kRGBA16F / kRGBA32F";
     const GlFormatInfo info = ResolveGlFormat(format);
 
     GLuint gl_tex = 0;

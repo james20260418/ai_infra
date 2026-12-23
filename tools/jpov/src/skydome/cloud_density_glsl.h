@@ -10,7 +10,8 @@
 //   SIGMA_EXT*k 的 factors=0.125）；march 细节侵蚀在标定前作用于未缩放密度。
 //
 // LUT 层索引约定：layer 0 = 云顶（h = 1 − (layer+0.5)/uLutD），向下递减到云底；
-// Tup 的跨层 cumsum 用 carry 乒乓传递。R=Tup=exp(−τ)，G=Tsun=exp(−σ·∫D ds)。
+// Tup 的跨层 cumsum 用 carry 乒乓传递。LUT 为 RGBA32F：R=Tup=exp(−τ)，G=Tsun=exp(−σ·∫D ds)
+// 均存**原始值**；march 采样后再按 C1 口径取 **0.125（先采样再幂，精度用 32F）。
 // LUT 的 xz 采样需周期（repeat），高度 w 在 shader 里 clamp 到层中心。
 //
 // equirect 约定（输出纹理 & 采样统一）：2:1 整球；u=(col+0.5)/W,
@@ -154,7 +155,9 @@ void main() {
     float h = 1.0 - (float(uLayer) + 0.5) / float(uLutD);  // layer 0 = 云顶
     vec3 p = vec3(uv.x * uPeriodM, uBaseM + h * (uTopM - uBaseM), uv.y * uPeriodM);
 
-    float d = cloudBaseDensity(p) * kDensityCalibration;
+    // LUT 存原始 Tup/Tsun（未乘 0.125）；积分时再按 C1 口径 **k（见 march main）。
+    // 不能在 LUT 里预乘 0.125：0.125 次幂在采样后做 vs 插值后做不等价（强非线性）。
+    float d = cloudBaseDensity(p);
     float dy = (uTopM - uBaseM) / float(uLutD);
     float tau = texelFetch(uCarryIn, px, 0).r + d * uSigmaExt * dy;
     float tup = exp(-tau);
@@ -163,7 +166,7 @@ void main() {
     for (int i = 0; i < uSunTaps; ++i) {
         vec3 q = p + uSunDir * (uSunTapStep * (float(i) + 0.5));
         if (q.y > uBaseM && q.y < uTopM) {
-            acc += cloudBaseDensity(q) * kDensityCalibration * uSunTapStep;
+            acc += cloudBaseDensity(q) * uSunTapStep;
         }
     }
     float tsun = exp(-uSigmaExt * acc);
@@ -256,18 +259,19 @@ void main() {
         float hh = clamp((p.y - uBaseM) / (uTopM - uBaseM), 0.0, 1.0);
         float lut_w = clamp(1.0 - hh, 0.5 / lut_d, 1.0 - 0.5 / lut_d);
         vec2 lut_rg = texture(uLut, vec3(p.x / uPeriodM, p.z / uPeriodM, lut_w)).rg;
-        float Tup = clamp(lut_rg.r, 0.0, 1.0);
-        float Tsun = clamp(lut_rg.g, 0.0, 1.0);
+        // C1 口径：先三线性采样原始 Tup/Tsun，再取 **k（不要预先烘成 ^k）。
+        float tupk = pow(clamp(lut_rg.r, 0.0, 1.0), kDensityCalibration);
+        float Tk = pow(clamp(lut_rg.g, 0.0, 1.0), kDensityCalibration);
 
         float cos_sun = dot(dir, sun_dir);
         float ph0 = 0.7 * hgPhase(cos_sun, 0.70) + 0.3 * hgPhase(cos_sun, -0.25);
         float ph1 = 0.7 * hgPhase(cos_sun * 0.5, 0.70) + 0.3 * hgPhase(cos_sun * 0.5, -0.25);
         float ph2 = 0.7 * hgPhase(cos_sun * 0.25, 0.70) + 0.3 * hgPhase(cos_sun * 0.25, -0.25);
-        vec3 sun_L = uSunColor * (ph0 * Tsun + 0.35 * ph1 * sqrt(Tsun) +
-                                  0.15 * ph2 * pow(Tsun, 0.25));
+        vec3 sun_L = uSunColor * (ph0 * Tk + 0.35 * ph1 * sqrt(Tk) +
+                                  0.15 * ph2 * pow(Tk, 0.25));
         vec3 ambc = mix(uSkyAmbHorizon, uSkyAmbTop, hh);
-        vec3 skyamb = ambc * (0.30 + 0.70 * Tup) * uAmbGain;
-        vec3 bounce = uGroundColor * ((1.0 - 0.6 * Tup) * uBounceGain);
+        vec3 skyamb = ambc * (0.30 + 0.70 * tupk) * uAmbGain;
+        vec3 bounce = uGroundColor * ((1.0 - 0.6 * tupk) * uBounceGain);
         vec3 L = sun_L + skyamb + bounce;
 
         float fade = clamp((uMaxDistM - t) / fade_width, 0.0, 1.0);

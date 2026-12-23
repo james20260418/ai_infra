@@ -347,8 +347,10 @@ void CloudServerImpl::Init(TextureManager& texture_manager, ShaderManager& shade
     noise_texture_id_ = texture_manager.CreateTexture3D(
         nr, nr, nr, TextureFormat::kRGBA8, TextureWrap::kRepeat);
     // LUT 的 xz 周期采样用 repeat；w（高度）在 shader 里 clamp 到层中心。
+    // LUT 用 RGBA32F：C1 口径是先采样原始 Tup/Tsun 再 **0.125；raw T 在阴影里可低到
+    // 1e-5 量级，RG8 / 16F 都保不住精度（阴影发黑），32F 才与 C1 float 数组一致。
     lut_texture_id_ = texture_manager.CreateTexture3D(
-        config_.lut_width, config_.lut_height, config_.lut_depth, TextureFormat::kRG8,
+        config_.lut_width, config_.lut_height, config_.lut_depth, TextureFormat::kRGBA32F,
         TextureWrap::kRepeat);
     carry_texture_ids_[0] = texture_manager.CreateRenderTarget2D(
         config_.lut_width, config_.lut_height, TextureFormat::kRGBA32F);
