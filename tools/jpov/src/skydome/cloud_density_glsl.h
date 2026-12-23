@@ -190,6 +190,7 @@ uniform vec3  uSunDir;
 uniform vec3  uSunColor;
 uniform vec3  uSkyAmbTop;
 uniform vec3  uSkyAmbHorizon;
+uniform vec3  uSkyHorizon;
 uniform vec3  uGroundColor;
 uniform float uAmbGain;
 uniform float uBounceGain;
@@ -272,7 +273,7 @@ void main() {
         float fade = clamp((uMaxDistM - t) / fade_width, 0.0, 1.0);
         float a = (1.0 - exp(-uSigmaExt * Deff * dsc)) * fade;
         float haze = 1.0 - exp(-t / max(uHazeScaleM, 1e-3));
-        L = L * (1.0 - haze) + uSkyAmbHorizon * haze;
+        L = L * (1.0 - haze) + uSkyHorizon * haze;
         S += T * a * L;
         T *= (1.0 - a);
     }

@@ -594,6 +594,8 @@ void CloudServerImpl::RenderMarchSlice(int ray_begin, int ray_end, bool init_sta
                 in.sky_amb_top.z());
     glUniform3f(loc("uSkyAmbHorizon"), in.sky_amb_horizon.x(), in.sky_amb_horizon.y(),
                 in.sky_amb_horizon.z());
+    glUniform3f(loc("uSkyHorizon"), in.sky_horizon.x(), in.sky_horizon.y(),
+                in.sky_horizon.z());
     glUniform3f(loc("uGroundColor"), in.ground_color.x(), in.ground_color.y(),
                 in.ground_color.z());
     glUniform1f(loc("uAmbGain"), in.amb_gain);

@@ -63,12 +63,15 @@ jpov::CloudInput MakeC1SunsetInput() {
     const float amb_hor_b[3] = {0.62f, 0.52f, 0.42f};
     const float bounce_a[3] = {0.45f, 0.28f, 0.16f};
     const float bounce_b[3] = {0.50f, 0.40f, 0.30f};
+    const float sky_hor_a[3] = {0.95f, 0.48f, 0.20f};
+    const float sky_hor_b[3] = {0.95f, 0.72f, 0.45f};
 
     jpov::CloudInput in;
     in.sun_dir = jpov::Vec3f(sun_dir[0], sun_dir[1], sun_dir[2]).Unit();
     in.sun_color = Mix3(sun_a, sun_b, t);
     in.sky_amb_top = Mix3(amb_top_a, amb_top_b, t);
     in.sky_amb_horizon = Mix3(amb_hor_a, amb_hor_b, t);
+    in.sky_horizon = Mix3(sky_hor_a, sky_hor_b, t);
     in.ground_color = Mix3(bounce_a, bounce_b, t);
     in.observer_pos = jpov::Vec3f(0.0f, 1.7f, 0.0f);
     in.time_s = 0.0;
@@ -175,11 +178,6 @@ int main(int argc, char** argv) {
     CHECK(server.Output().has_value()) << "boot 完成但没有 Output";
     const uint32_t out_id = *server.Output();
     CHECK_EQ(out_id, server.output_texture_id());
-    int dbg_w = 0;
-    int dbg_h = 0;
-    CHECK(tm.GetSize(out_id, &dbg_w, &dbg_h));
-    LOG(INFO) << "output tex size " << dbg_w << "x" << dbg_h << " eq " << eq_w << "x" << eq_h;
-
     glBindTexture(GL_TEXTURE_2D, tm.GetGLTexture(out_id));
     std::vector<float> pixels(static_cast<size_t>(eq_w) * eq_h * 4, 0.0f);
     glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_FLOAT, pixels.data());

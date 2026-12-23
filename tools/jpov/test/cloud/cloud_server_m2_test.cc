@@ -101,6 +101,7 @@ jpov::CloudInput MakeInput() {
     in.sun_color = jpov::Vec3f(1.0f, 1.0f, 1.0f);
     in.sky_amb_top = jpov::Vec3f(0.2f, 0.3f, 0.5f);
     in.sky_amb_horizon = jpov::Vec3f(0.5f, 0.5f, 0.6f);
+    in.sky_horizon = jpov::Vec3f(0.8f, 0.5f, 0.3f);
     in.ground_color = jpov::Vec3f(0.3f, 0.3f, 0.3f);
     in.observer_pos = jpov::Vec3f(0.0f, 1.7f, 0.0f);
     in.time_s = 0.0;

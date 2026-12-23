@@ -104,6 +104,7 @@ struct CloudInput {
     Vec3f sun_color;        // 太阳辐亮度（线性 HDR RGB）
     Vec3f sky_amb_top;      // 天光天顶色（线性 HDR RGB）
     Vec3f sky_amb_horizon;  // 天光地平色（线性 HDR RGB）
+    Vec3f sky_horizon;      // 天空地平线色（haze / 背景用；C1 scene sky_horizon）
     Vec3f ground_color;     // 地色 / 地面反弹色（线性 HDR RGB）
     Vec3f observer_pos;     // 观测点世界坐标（米，y 向上；云层按 xz 周期平铺）
     double time_s = 0.0;    // 云自身演化时间（秒；宿主授时，不是墙钟）
