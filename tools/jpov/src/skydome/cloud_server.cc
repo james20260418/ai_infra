@@ -26,6 +26,7 @@
 #include <algorithm>
 #include <cmath>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include <glog/logging.h>
@@ -409,6 +410,7 @@ CloudServerImpl::CloudServerImpl(const Config& config)
     CHECK_GT(config_.period_m, 0.0f);
     CHECK_GT(config_.cloud_top_m, config_.cloud_base_m);
     CHECK_GT(config_.sigma_ext_per_m, 0.0f);
+    CHECK_GT(config_.max_dist_m, 0.0f);
     CHECK_GT(config_.max_march_steps, 0);
     CHECK_GT(config_.lut_width, 0);
     CHECK_GT(config_.lut_height, 0);
@@ -439,9 +441,10 @@ void CloudServerImpl::Init(TextureManager& texture_manager, ShaderManager& shade
     const int nr = config_.noise_resolution;
     noise_texture_id_ = texture_manager.CreateTexture3D(
         nr, nr, nr, TextureFormat::kR8, TextureWrap::kRepeat);
+    // LUT 的 xz 周期采样用 repeat；w（高度）在 shader 里 clamp 到层中心。
     lut_texture_id_ = texture_manager.CreateTexture3D(
         config_.lut_width, config_.lut_height, config_.lut_depth, TextureFormat::kRG8,
-        TextureWrap::kClampToEdge);
+        TextureWrap::kRepeat);
     carry_texture_ids_[0] = texture_manager.CreateRenderTarget2D(
         config_.lut_width, config_.lut_height, TextureFormat::kRGBA32F);
     carry_texture_ids_[1] = texture_manager.CreateRenderTarget2D(
@@ -452,7 +455,16 @@ void CloudServerImpl::Init(TextureManager& texture_manager, ShaderManager& shade
     state_texture_ids_[1] = texture_manager.CreateRenderTarget2D(eq_w, eq_h, TextureFormat::kRGBA32F);
     output_texture_id_ = texture_manager.CreateRenderTarget2D(eq_w, eq_h, TextureFormat::kRGBA32F);
 
-    lut_program_ = shader_manager.GetOrCreate("cloud_lut", {kCloudLutVs, kCloudLutFs});
+    const std::string lut_fs =
+        std::string("#version 330 core\n") + kCloudDensityGlsl + kCloudLutMainGlsl;
+    lut_program_ = shader_manager.GetOrCreate(
+        "cloud_lut", {kCloudFullscreenVs, lut_fs.c_str()});
+    const std::string march_fs =
+        std::string("#version 330 core\n") + kCloudDensityGlsl + kCloudMarchMainGlsl;
+    march_program_ = shader_manager.GetOrCreate(
+        "cloud_march", {kCloudFullscreenVs, march_fs.c_str()});
+    blend_program_ = shader_manager.GetOrCreate(
+        "cloud_blend", {kCloudFullscreenVs, kCloudBlendFs});
     u_weather_ = shader_manager.GetUniform(lut_program_, "uWeather");
     u_noise_ = shader_manager.GetUniform(lut_program_, "uNoise");
     u_carry_in_ = shader_manager.GetUniform(lut_program_, "uCarryIn");
@@ -468,13 +480,19 @@ void CloudServerImpl::Init(TextureManager& texture_manager, ShaderManager& shade
     u_lut_d_ = shader_manager.GetUniform(lut_program_, "uLutD");
     u_layer_ = shader_manager.GetUniform(lut_program_, "uLayer");
 
-    glGenFramebuffers(1, &lut_fbo_);
-    CHECK_NE(lut_fbo_, 0u);
+    glGenFramebuffers(1, &work_fbo_);
+    CHECK_NE(work_fbo_, 0u);
 
     scheduler_.Reset();
     build_completed_units_ = 0;
     lut_build_active_ = false;
     carry_src_ = 0;
+    snapshot_ = CloudInput{};
+    ready_count_ = 0;
+    ready_oldest_ = 0;
+    march_src_ = -1;
+    key_steps_done_ = 0;
+    output_ready_ = false;
     initialized_ = true;
 }
 
@@ -527,12 +545,13 @@ void CloudServerImpl::BeginLutBake(const CloudInput& input) {
     sun_dir_ = input.sun_dir.Unit();
 
     // 清空两张 carry（光深 τ 从 0 开始），carry_src_ = 0 作为第一个读源。
-    glBindFramebuffer(GL_FRAMEBUFFER, lut_fbo_);
+    glBindFramebuffer(GL_FRAMEBUFFER, work_fbo_);
     glDisable(GL_BLEND);
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_SCISSOR_TEST);
     glDisable(GL_CULL_FACE);
     glViewport(0, 0, config_.lut_width, config_.lut_height);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, GL_TEXTURE_2D, 0, 0);
     glDrawBuffer(GL_COLOR_ATTACHMENT0);
     glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
     for (uint32_t id : carry_texture_ids_) {
@@ -575,7 +594,7 @@ void CloudServerImpl::BakeLutBand(int z_begin, int z_end) {
     glUniform1i(u_lut_h_, config_.lut_height);
     glUniform1i(u_lut_d_, config_.lut_depth);
 
-    glBindFramebuffer(GL_FRAMEBUFFER, lut_fbo_);
+    glBindFramebuffer(GL_FRAMEBUFFER, work_fbo_);
     glViewport(0, 0, config_.lut_width, config_.lut_height);
     glDisable(GL_BLEND);
     glDisable(GL_DEPTH_TEST);
@@ -614,6 +633,172 @@ void CloudServerImpl::BakeLutBand(int z_begin, int z_end) {
     CHECK_EQ(err, GL_NO_ERROR) << "CloudServer: GL error after BakeLutBand, code=" << err;
 }
 
+void CloudServerImpl::RenderMarchSlice(int ray_begin, int ray_end, bool init_state) {
+    CHECK(texture_manager_ != nullptr);
+    CHECK(shader_manager_ != nullptr);
+    CHECK_NE(march_program_, 0u);
+    const int out_idx = (init_state || march_src_ < 0) ? 0 : (1 - march_src_);
+    const int in_idx = 1 - out_idx;
+    const unsigned int out_gl =
+        texture_manager_->GetGLTexture(state_texture_ids_[out_idx]);
+    const unsigned int in_gl = texture_manager_->GetGLTexture(state_texture_ids_[in_idx]);
+    const unsigned int weather_gl =
+        texture_manager_->GetGLTexture(config_.weather_tex_id);
+    const unsigned int noise_gl = texture_manager_->GetGLTexture(noise_texture_id_);
+    const unsigned int lut_gl = texture_manager_->GetGLTexture(lut_texture_id_);
+    CHECK_NE(out_gl, 0u);
+    CHECK_NE(in_gl, 0u);
+    CHECK_NE(weather_gl, 0u);
+    CHECK_NE(noise_gl, 0u);
+    CHECK_NE(lut_gl, 0u);
+
+    ShaderManager& sm = *shader_manager_;
+    const auto loc = [&](const char* name) { return sm.GetUniform(march_program_, name); };
+    glUseProgram(march_program_);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, in_gl);
+    glUniform1i(loc("uStateIn"), 0);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, weather_gl);
+    glUniform1i(loc("uWeather"), 1);
+    glActiveTexture(GL_TEXTURE2);
+    glBindTexture(GL_TEXTURE_3D, noise_gl);
+    glUniform1i(loc("uNoise"), 2);
+    glActiveTexture(GL_TEXTURE3);
+    glBindTexture(GL_TEXTURE_3D, lut_gl);
+    glUniform1i(loc("uLut"), 3);
+
+    const CloudInput& in = snapshot_;
+    const Vec3f sun = in.sun_dir.Unit();
+    glUniform3f(loc("uObserver"), in.observer_pos.x(), in.observer_pos.y(),
+                in.observer_pos.z());
+    glUniform1i(loc("uEqW"), config_.equirect_width);
+    glUniform1i(loc("uEqH"), config_.equirect_height);
+    glUniform1i(loc("uMaxSteps"), config_.max_march_steps);
+    glUniform1i(loc("uRayBegin"), ray_begin);
+    glUniform1i(loc("uRayEnd"), ray_end);
+    glUniform1i(loc("uInit"), init_state ? 1 : 0);
+    glUniform1f(loc("uMaxDistM"), config_.max_dist_m);
+    glUniform3f(loc("uSunDir"), sun.x(), sun.y(), sun.z());
+    glUniform3f(loc("uSunColor"), in.sun_color.x(), in.sun_color.y(), in.sun_color.z());
+    glUniform3f(loc("uSkyAmbTop"), in.sky_amb_top.x(), in.sky_amb_top.y(),
+                in.sky_amb_top.z());
+    glUniform3f(loc("uSkyAmbHorizon"), in.sky_amb_horizon.x(), in.sky_amb_horizon.y(),
+                in.sky_amb_horizon.z());
+    glUniform3f(loc("uGroundColor"), in.ground_color.x(), in.ground_color.y(),
+                in.ground_color.z());
+    glUniform1f(loc("uAmbGain"), in.amb_gain);
+    glUniform1f(loc("uBounceGain"), in.bounce_gain);
+    glUniform1f(loc("uHazeScaleM"), in.haze_scale_m);
+    glUniform1f(loc("uPeriodM"), config_.period_m);
+    glUniform1f(loc("uBaseM"), config_.cloud_base_m);
+    glUniform1f(loc("uTopM"), config_.cloud_top_m);
+    glUniform1f(loc("uSigmaExt"), config_.sigma_ext_per_m);
+
+    glBindFramebuffer(GL_FRAMEBUFFER, work_fbo_);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, out_gl, 0);
+    // 显式解绑 attachment1：LUT 阶段遗留的 carry 是 256×256，llvmpipe 会把有效渲染区
+    // 裁到所有已挂附件的交集尺寸（不同附件尺寸会缩成 256×256）。
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, GL_TEXTURE_2D, 0, 0);
+    const GLenum buf = GL_COLOR_ATTACHMENT0;
+    glDrawBuffers(1, &buf);
+    CHECK_EQ(glCheckFramebufferStatus(GL_FRAMEBUFFER), GL_FRAMEBUFFER_COMPLETE)
+        << "CloudServer march FBO 不完整";
+    glViewport(0, 0, config_.equirect_width, config_.equirect_height);
+    glDisable(GL_BLEND);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_SCISSOR_TEST);
+    glDisable(GL_CULL_FACE);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+
+    glActiveTexture(GL_TEXTURE3);
+    glBindTexture(GL_TEXTURE_3D, 0);
+    glActiveTexture(GL_TEXTURE2);
+    glBindTexture(GL_TEXTURE_3D, 0);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glUseProgram(0);
+
+    GLenum err = glGetError();
+    CHECK_EQ(err, GL_NO_ERROR) << "CloudServer: GL error after RenderMarchSlice, code=" << err;
+    march_src_ = out_idx;
+}
+
+void CloudServerImpl::UpdateBlendOutput(float alpha, bool two_ready) {
+    CHECK(ready_count_ >= 1);
+    CHECK(texture_manager_ != nullptr);
+    CHECK(shader_manager_ != nullptr);
+    CHECK_NE(blend_program_, 0u);
+    const uint32_t a_id = ready_texture_ids_[ready_oldest_];
+    const uint32_t b_id = ready_texture_ids_[ready_oldest_ ^ 1];
+    const unsigned int a_gl = texture_manager_->GetGLTexture(a_id);
+    const unsigned int b_gl = texture_manager_->GetGLTexture(b_id);
+    const unsigned int out_gl = texture_manager_->GetGLTexture(output_texture_id_);
+    CHECK_NE(a_gl, 0u);
+    CHECK_NE(b_gl, 0u);
+    CHECK_NE(out_gl, 0u);
+
+    ShaderManager& sm = *shader_manager_;
+    const auto loc = [&](const char* name) { return sm.GetUniform(blend_program_, name); };
+    glUseProgram(blend_program_);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, a_gl);
+    glUniform1i(loc("uA"), 0);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, b_gl);
+    glUniform1i(loc("uB"), 1);
+    glUniform1f(loc("uAlpha"), alpha);
+    glUniform1i(loc("uTwo"), two_ready ? 1 : 0);
+
+    glBindFramebuffer(GL_FRAMEBUFFER, work_fbo_);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, out_gl, 0);
+    // 同 march：解绑 LUT 遗留的 attachment1（尺寸不同会裁渲染区）。
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, GL_TEXTURE_2D, 0, 0);
+    const GLenum buf = GL_COLOR_ATTACHMENT0;
+    glDrawBuffers(1, &buf);
+    CHECK_EQ(glCheckFramebufferStatus(GL_FRAMEBUFFER), GL_FRAMEBUFFER_COMPLETE)
+        << "CloudServer blend FBO 不完整";
+    glViewport(0, 0, config_.equirect_width, config_.equirect_height);
+    glDisable(GL_BLEND);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_SCISSOR_TEST);
+    glDisable(GL_CULL_FACE);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glUseProgram(0);
+
+    GLenum err = glGetError();
+    CHECK_EQ(err, GL_NO_ERROR) << "CloudServer: GL error after UpdateBlendOutput, code=" << err;
+}
+
+void CloudServerImpl::FinishKey() {
+    CHECK_GE(march_src_, 0);
+    CHECK_LT(march_src_, 2);
+    const int src = march_src_;
+    if (ready_count_ == 0) {
+        std::swap(state_texture_ids_[src], ready_texture_ids_[0]);
+        ready_count_ = 1;
+        ready_oldest_ = 0;
+    } else if (ready_count_ == 1) {
+        std::swap(state_texture_ids_[src], ready_texture_ids_[1]);
+        ready_count_ = 2;
+        // ready_oldest_ 仍为 0：K0 较旧、K1 较新。
+    } else {
+        const int slot = ready_oldest_;
+        std::swap(state_texture_ids_[src], ready_texture_ids_[slot]);
+        ready_oldest_ = 1 - ready_oldest_;
+    }
+    march_src_ = -1;
+}
+
 void CloudServerImpl::Step(const CloudInput& input) {
     CHECK(initialized_) << "CloudServer::Step: 需先 Init()";
     CHECK_GT(input.sun_dir.Norm(), 0.0f)
@@ -624,35 +809,59 @@ void CloudServerImpl::Step(const CloudInput& input) {
     CHECK_GE(input.amb_gain, 0.0f) << "CloudServer::Step: amb_gain 不能为负";
     CHECK_GE(input.bounce_gain, 0.0f) << "CloudServer::Step: bounce_gain 不能为负";
 
-    // M2：只推进 boot（噪声上传 + 初始 LUT 烘焙）；首个 key 积分 / 稳态见 M3。
-    if (scheduler_.OutputReady()) {
-        return;
-    }
     GlStateGuard gl_state;
-    const CloudStepPlan plan = scheduler_.Advance(/*lut_dirty=*/false);
+    // M3：LUT 暂按每个 key 都 dirty（最坏预算）执行；太阳量化懒更新留后续优化。
+    const CloudStepPlan plan = scheduler_.Advance(/*lut_dirty=*/true);
+    if (plan.key_begin) {
+        snapshot_ = input;
+        key_steps_done_ = 0;
+    }
+
     switch (plan.task) {
         case CloudStepPlan::Task::kUploadNoise:
             UploadNoiseBand(plan.band_begin, plan.band_end);
-            build_completed_units_ += plan.work_units;
             break;
         case CloudStepPlan::Task::kBakeLut:
             if (plan.key_begin) {
-                BeginLutBake(input);
+                BeginLutBake(snapshot_);
             }
             BakeLutBand(plan.band_begin, plan.band_end);
-            build_completed_units_ += plan.work_units;
             break;
         case CloudStepPlan::Task::kMarch:
-            // M3：首个 key 的沿射线积分。
+            RenderMarchSlice(plan.band_begin, plan.band_end, plan.band_begin == 0);
             break;
         case CloudStepPlan::Task::kNone:
             break;
     }
+
+    if (plan.is_boot) {
+        build_completed_units_ += plan.work_units;
+        if (plan.key_end) {
+            FinishKey();  // K0 -> ready[0]
+            output_ready_ = true;
+            UpdateBlendOutput(0.0f, /*two_ready=*/false);
+        }
+        return;
+    }
+
+    // 稳态：每步按当前 key 进度更新 b_out；key 完成后再轮转 ready。
+    ++key_steps_done_;
+    if (ready_count_ >= 1) {
+        const float alpha = std::clamp(
+            static_cast<float>(key_steps_done_) / static_cast<float>(config_.steps_per_key),
+            0.0f, 1.0f);
+        UpdateBlendOutput(alpha, /*two_ready=*/ready_count_ >= 2);
+    }
+    if (plan.key_end) {
+        FinishKey();
+    }
 }
 
 std::optional<uint32_t> CloudServerImpl::Output() const {
-    // M2：尚无可用输出（首个 key 积分未实现，M3 落地后返回 b_out 纹理 id）。
-    return std::nullopt;
+    if (!initialized_ || !output_ready_) {
+        return std::nullopt;
+    }
+    return output_texture_id_;
 }
 
 CloudBuildProgress CloudServerImpl::BuildProgress() const {
@@ -668,15 +877,20 @@ void CloudServerImpl::Invalidate() {
     build_completed_units_ = 0;
     lut_build_active_ = false;
     carry_src_ = 0;
+    ready_count_ = 0;
+    ready_oldest_ = 0;
+    march_src_ = -1;
+    key_steps_done_ = 0;
+    output_ready_ = false;
 }
 
 void CloudServerImpl::Finalize() {
     if (!initialized_) {
         return;
     }
-    if (lut_fbo_ != 0) {
-        glDeleteFramebuffers(1, &lut_fbo_);
-        lut_fbo_ = 0;
+    if (work_fbo_ != 0) {
+        glDeleteFramebuffers(1, &work_fbo_);
+        work_fbo_ = 0;
     }
     ReleaseOwnedTextures();
     shader_manager_ = nullptr;
@@ -685,6 +899,11 @@ void CloudServerImpl::Finalize() {
     build_completed_units_ = 0;
     lut_build_active_ = false;
     carry_src_ = 0;
+    ready_count_ = 0;
+    ready_oldest_ = 0;
+    march_src_ = -1;
+    key_steps_done_ = 0;
+    output_ready_ = false;
     initialized_ = false;
 }
 

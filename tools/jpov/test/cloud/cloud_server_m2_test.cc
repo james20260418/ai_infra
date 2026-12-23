@@ -1,4 +1,4 @@
-// CloudServerImpl M2 构造期 GPU 测试（headless GL / llvmpipe）。
+// CloudServerImpl M2/M3 构造期 + 稳态 GPU 测试（headless GL / llvmpipe）。
 //
 // 验证：
 //   ① Init 一次性申请 7 张自有纹理 + 2 张 carry scratch + 借用 weather；
@@ -121,11 +121,35 @@ TEST(CloudServerM2Test, BootBuildsNoiseAndLut) {
     }
     EXPECT_EQ(glGetError(), static_cast<GLenum>(GL_NO_ERROR));
 
-    // boot 末：upload + LUT 已执行，march（首个 key）未实现 → completed < total。
+    // boot 末：upload + LUT + 首个 key 积分全部完成 → completed == total，Output 非空。
     const jpov::CloudBuildProgress progress = server.BuildProgress();
     EXPECT_EQ(progress.total_units, units.boot_total);
-    EXPECT_EQ(progress.completed_units, units.upload + units.lut);
-    EXPECT_LT(progress.completed_units, progress.total_units);
+    EXPECT_EQ(progress.completed_units, units.boot_total);
+    ASSERT_TRUE(server.Output().has_value());
+    EXPECT_EQ(*server.Output(), server.output_texture_id());
+
+    // 读回输出 equirect：S/T 值域与内容非空（至少存在遮挡/散射）。
+    const int eq_w = cfg.equirect_width;
+    const int eq_h = cfg.equirect_height;
+    glBindTexture(GL_TEXTURE_2D, tm.GetGLTexture(server.output_texture_id()));
+    std::vector<float> eq(static_cast<size_t>(eq_w) * eq_h * 4, 0.0f);
+    glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_FLOAT, eq.data());
+    glBindTexture(GL_TEXTURE_2D, 0);
+    EXPECT_EQ(glGetError(), static_cast<GLenum>(GL_NO_ERROR));
+    bool any_cloud = false;
+    for (size_t i = 0; i < eq.size(); i += 4) {
+        ASSERT_TRUE(std::isfinite(eq[i + 0]));
+        ASSERT_TRUE(std::isfinite(eq[i + 1]));
+        ASSERT_TRUE(std::isfinite(eq[i + 2]));
+        ASSERT_TRUE(std::isfinite(eq[i + 3]));
+        ASSERT_GE(eq[i + 3], -1e-6f);
+        ASSERT_LE(eq[i + 3], 1.0f + 1e-6f);
+        ASSERT_GE(eq[i + 0], -1e-6f);
+        if (eq[i + 3] < 0.999f) {
+            any_cloud = true;
+        }
+    }
+    EXPECT_TRUE(any_cloud) << "输出 equirect 应至少有云遮挡（T<1）";
 
     // 读回噪声：值域正确、非恒定。
     glBindTexture(GL_TEXTURE_3D, tm.GetGLTexture(server.noise_texture_id()));
@@ -207,6 +231,7 @@ TEST(CloudServerM2Test, InvalidateResetsAndReboots) {
     server.Invalidate();
     EXPECT_EQ(server.BuildProgress().completed_units, 0u);
     EXPECT_EQ(server.BuildProgress().total_units, units.boot_total);
+    EXPECT_FALSE(server.Output().has_value());
 
     // 重新 boot 到同一进度点，GL 无错误。
     for (int i = 0; i < cfg.boot_up_steps; ++i) {
@@ -218,6 +243,39 @@ TEST(CloudServerM2Test, InvalidateResetsAndReboots) {
     server.Finalize();
     EXPECT_EQ(server.BuildProgress().completed_units, 0u);
     EXPECT_EQ(server.BuildProgress().total_units, 0u);
+    EXPECT_FALSE(server.Output().has_value());
+}
+
+TEST(CloudServerM2Test, SteadyKeysKeepOutputAndProgress) {
+    EnsureGlContext();
+    jpov::TextureManager tm;
+    jpov::ShaderManager sm;
+    const uint32_t weather_id = RegisterWeatherRg8(tm, 8, 8);
+    jpov::CloudServerConfig cfg = MakeSmallConfig(weather_id);
+    const jpov::CloudWorkUnits units = jpov::ComputeCloudWorkUnits(cfg);
+
+    jpov::CloudServerImpl server(cfg);
+    server.Init(tm, sm);
+    const jpov::CloudInput input = MakeInput();
+    for (int i = 0; i < cfg.boot_up_steps; ++i) {
+        server.Step(input);
+    }
+    ASSERT_TRUE(server.Output().has_value());
+    const uint32_t output_id = *server.Output();
+    EXPECT_EQ(server.BuildProgress().completed_units, units.boot_total);
+
+    // 再走两个稳态 key：Output 保持可用（id 不变），进度不再变化，无 GL 错误。
+    for (int key = 0; key < 2; ++key) {
+        for (int i = 0; i < cfg.steps_per_key; ++i) {
+            server.Step(input);
+            ASSERT_TRUE(server.Output().has_value());
+            EXPECT_EQ(*server.Output(), output_id);
+        }
+        EXPECT_EQ(server.BuildProgress().completed_units, units.boot_total);
+        EXPECT_EQ(server.BuildProgress().total_units, units.boot_total);
+        EXPECT_EQ(glGetError(), static_cast<GLenum>(GL_NO_ERROR));
+    }
+    server.Finalize();
 }
 
 }  // namespace

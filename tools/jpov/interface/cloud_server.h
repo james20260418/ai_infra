@@ -36,7 +36,7 @@ class ShaderManager;
 // 96 步上限、LUT 256x256x32 / Tsun 16 tap x 400 m），仅供省略时使用；
 // 真正要跑 C2 时建议显式填写。
 struct CloudServerConfig {
-    // ---- 输出 equirect（必须 2:1）----
+    // ---- 输出 equirect（必须 2:1；纹理坐标 v=0 = 天顶，u=0.5 → +X）----
     int equirect_width = 2048;
     int equirect_height = 1024;
 
@@ -69,7 +69,7 @@ struct CloudServerConfig {
     int boot_up_steps = 10;
 
     // ---- 借用的输入资源 ----
-    // 2D 天气图纹理 id：RG8（R = cover，G = type）。由调用方通过 JPOV::RegisterTexture
+    // 2D 天气图纹理 id：RG8（或 RGBA8，只采样 .rg；R = cover，G = type）。由调用方通过 JPOV::RegisterTexture
     // 注册（需周期平铺：TextureOptions.repeat = true）；Server 只借用，不在 Finalize 里释放。
     // 0 = 未提供（创建时 CHECK 失败）。
     uint32_t weather_tex_id = 0;
@@ -80,6 +80,7 @@ struct CloudServerConfig {
     float cloud_base_m = 3000.0f;           // 云底高度（世界 y，米）
     float cloud_top_m = 5000.0f;            // 云顶高度（世界 y，米）
     float sigma_ext_per_m = 0.018f;         // 体消光系数（1/m）
+    float max_dist_m = 60000.0f;            // 视线最远距离（米；超过截断，末 20% 渐隐）
     int max_march_steps = 96;               // 每输出 texel 沿视线的积分步数上限
 
     // ---- 3D LUT（RG8：R = Tup，G = Tsun）----
@@ -119,8 +120,8 @@ struct CloudBuildProgress {
 // **同一个 GL context 的渲染线程**调用（不跨线程、不跨 context）；Step 只提交命令，
 // 不读回、不 glFinish/sync；JPOV（及其 GL context）必须比本对象活得久。
 //
-// 实现进度：M2 已落 Init 纹理申请 + 构造期噪声上传 / LUT 逐层烘焙；首个 key 积分与
-// b_out 插值在 M3，当前 Step 只推进 boot、Output 仍恒 nullopt。
+// 实现进度：M2 纹理申请 / 噪声上传 / LUT 烘焙；M3 已落首个 key 积分、稳态 key 状态续算
+// 与 b_out 插值（Output() 在 boot 完成后返回 RGBA32F equirect：RGB=S, A=T）。
 class CloudServer {
 public:
     using Config = CloudServerConfig;

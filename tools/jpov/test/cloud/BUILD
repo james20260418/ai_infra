@@ -18,3 +18,22 @@ cc_test(
     linkopts = ["-lGL"],
     target_compatible_with = ["@platforms//os:linux", "@platforms//cpu:x86_64"],
 )
+
+# M4 离线 equirect 导出工具（headless）：用 C1 同款 weather + sunset 场景跑 CloudServer，
+# 把 Output() 的 RGBA32F equirect（RGB=S, A=T）落盘给 Python 对比脚本用。
+cc_binary(
+    name = "cloud_server_equirect_dump",
+    srcs = ["cloud_server_equirect_dump.cc"],
+    deps = [
+        "//tools/jpov/include/jpov:jpov",
+        "//tools/jpov/interface:cpu_texture",
+        "//tools/jpov/src:cloud_server",
+        "//tools/jpov/src:shader_manager",
+        "//tools/jpov/src:texture_manager",
+        "@glog_static//:glog",
+    ],
+    copts = ["-std=c++20"],
+    linkstatic = 1,
+    linkopts = ["-lGL"],
+    target_compatible_with = ["@platforms//os:linux", "@platforms//cpu:x86_64"],
+)

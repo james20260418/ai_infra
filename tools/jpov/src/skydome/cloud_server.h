@@ -1,5 +1,5 @@
 // JPOV CloudServer 内部实现 —— CloudServerImpl（用户可见类见 interface/cloud_server.h）
-// + CPU 调度器（M1，无 GL）
+// + CPU 调度器（M1，无 GL）+ 构造期 LUT 烘焙（M2）+ key 积分 / b_out 插值（M3）
 //
 // 定位：把「C1 体积云海」拆成固定步数额度的增量任务，持续产出一张**视图无关**的
 // equirect 云纹理，供天球 pass 采样。C2 目标是「效果同 C1、每步开销固定、
@@ -209,6 +209,9 @@ private:
     void UploadNoiseBand(int z_begin, int z_end);
     void BeginLutBake(const CloudInput& input);
     void BakeLutBand(int z_begin, int z_end);
+    void RenderMarchSlice(int ray_begin, int ray_end, bool init_state);
+    void UpdateBlendOutput(float alpha, bool two_ready);
+    void FinishKey();
 
     Config config_;
 
@@ -232,9 +235,11 @@ private:
     // LUT 烘焙内部 scratch：2× RGBA32F 2D（乒乓 carry，存累积光深 τ）
     uint32_t carry_texture_ids_[2] = {0, 0};
 
-    // ---- LUT 烘焙 GL 资源（GL 名用 unsigned int，避免把 GL 头拖进本头文件）----
+    // ---- GL 资源（GL 名用 unsigned int，避免把 GL 头拖进本头文件）----
     unsigned int lut_program_ = 0;
-    unsigned int lut_fbo_ = 0;
+    unsigned int march_program_ = 0;
+    unsigned int blend_program_ = 0;
+    unsigned int work_fbo_ = 0;   // LUT / 积分 / 混合共用（每次重挂附件）
     // uniform 位置（-1 = 未找到；GLSL 优化掉的变量不会上传）
     int u_weather_ = -1;
     int u_noise_ = -1;
@@ -254,6 +259,14 @@ private:
     int carry_src_ = 0;
     bool lut_build_active_ = false;
     Vec3f sun_dir_{0.0f, 1.0f, 0.0f};
+
+    // ---- M3 稳态状态机 ----
+    CloudInput snapshot_{};        // key 边界锁存的输入（LUT + 积分都只读它）
+    int ready_count_ = 0;          // 0/1/2 个已发布的 key
+    int ready_oldest_ = 0;         // ready_ids_ 中较旧 key 的下标（count==2 时有效）
+    int march_src_ = -1;           // 当前 key 状态所在 state 槽下标；-1 = 下一片为首片
+    int key_steps_done_ = 0;       // 当前 key 已走步数（算 b_out alpha）
+    bool output_ready_ = false;    // 首个 key 已完成（Output() 非空）
 };
 
 }  // namespace jpov

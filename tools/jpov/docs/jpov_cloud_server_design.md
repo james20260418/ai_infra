@@ -133,7 +133,7 @@
   320 MiB（总 ≈326 MiB）。
 - 形式（与状态布局一致）：`RGB = 预乘内散射 S`，`A = transmittance T`；输出可直接
   供天球做 `S + T * sky`（输出通道固定为 T/transmittance，不用 opacity）。
-- 采样：equirect clamp + linear、无 mip；LUT clamp + linear；noise repeat + linear。
+- 采样：equirect clamp + linear、无 mip；LUT xz repeat、高度（w）在 shader 里 clamp 到层中心 + linear；noise repeat + linear。
 
 ### 借用（调用方注册，Server 不申请也不释放）
 
@@ -371,6 +371,9 @@ cadence 的代价；替代方案（dirty key 变长，延迟上界随 `W_key` �
   槽与另一 state 槽组成下一 key 的 ping-pong 对；正在写的槽永不被采样。
 - `Invalidate()`：复位到 Init 刚完成的初始状态（所有 ready/state/LUT/上传进度全清），
   `Output()` 回 `nullopt`、BuildProgress 回 `{0,total}`，需重新走 boot。
+- **equirect 约定**（输出纹理与采样统一）：2:1 整球；`u=(col+0.5)/W`、`φ=(u−0.5)·2π`
+  （u=0.5 → +X）；纹理 `v=(row+0.5)/H`、`elev=(0.5−v)·π`（v=0 = 天顶、v=1 = 天底）；
+  `dir=(cos(elev)·cosφ, sin(elev), cos(elev)·sinφ)`。GL 纹理 row0 = 天顶（FBO 底行）。
 
 ## 9. TextureManager 需要补的原语（✅ M2 已实现）
 
@@ -390,14 +393,19 @@ cadence 的代价；替代方案（dirty key 变长，延迟上界随 `W_key` �
 - ✅ **M0**（PR #325）：设计文档 + 头文件/框架（构造校验 / Init / Finalize 幂等骨架）。
 - ✅ **M1**：CPU 调度器（`CloudWorkUnits` / `CloudStepPlan` / `CloudScheduler`，纯 CPU、无 GL）
   + 单测 `tools/jpov/test/cloud_scheduler_test.cc`。
-- ✅ **M2（本阶段）**：TextureManager 原语（3D R8/RG8 + RGBA16F/32F 渲染目标 + 3D 层带上传）
+- ✅ **M2**：TextureManager 原语（3D R8/RG8 + RGBA16F/32F 渲染目标 + 3D 层带上传）
   + CloudServerImpl 自有纹理申请 + 噪声上传切片 + LUT 逐层烘焙（Tup carry 乒乓）+ 测试
   `tools/jpov/test/texture/texture_3d_rt_test.cc`、`tools/jpov/test/cloud/cloud_server_m2_test.cc`。
+- ✅ **M3（本 PR）**：首个 key 视线积分（equirect 全屏 per-slice 推进）、稳态 key 状态续算
+  （state 乒乓 + ready 轮转）、b_out 按步数进度对 S/T lerp、Output() 首个 key 后返回 RGBA32F
+  equirect（RGB=S, A=T）、`KeySnapshot` 在 key 边界锁存。
+- ✅ **M4（本 PR）**：离线 equirect 导出工具 `test/cloud/cloud_server_equirect_dump` +
+  `output/cloud_server_m4/` 对比脚本；用 C1 同款 weather + sunset(el=2.6°) 场景与
+  `C1_config_sunset.png` 做相机投影对比（布局/颜色/太阳位置一致；细节为临时密度/单 R8 噪声）。
+  密度标定 `cloudDensity * 0.125` 与 C1 `factors=0.125` 对齐；新增 `CloudServerConfig::max_dist_m`
+  （默认 60000，与 C1 一致）。
 - 后续阶段（分步实施）：
-  1. **M3**：稳态 key 状态续算 + b_out 插值（接线仍不接天球）。
-  2. **M4**：离线同款图验证：固定机位/参数出 **v8 同款图片**，与 reference 对比；
-     图片差不多再进下一步（交互 viewer 前先看静态图，效率高）。
-  3. **M5**：交互式 viewer / 天球采样接入。
+  1. **M5**：交互式 viewer / 天球采样接入。
 - 验收按阶段：M1 单测；M4 图像对比（32F vs 16F 也在此阶段 TODO 对比）。
 
 ## 11. 待拍板（本草案的开放项）
