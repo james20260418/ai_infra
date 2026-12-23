@@ -86,6 +86,15 @@ cc_library(
     copts = ["-std=c++20"],
 )
 
+# CloudServer — 用户可见的 C2 云海切片服务（Config / Input / Progress + CloudServer 类声明）。
+cc_library(
+    name = "cloud_server",
+    hdrs = ["cloud_server.h"],
+    visibility = ["//visibility:public"],
+    deps = [":geom"],
+    copts = ["-std=c++20"],
+)
+
 cc_library(
     name = "id_allocator",
     srcs = ["id_allocator.cc"],
@@ -757,6 +766,7 @@ cc_library(
         "animation_clip.h",
         "animation_sampler.h",
         "text3d_util.h",
+        "cloud_server.h",
     ],
     visibility = ["//visibility:public"],
     deps = [
@@ -778,6 +788,7 @@ cc_library(
         ":animation_clip",
         ":animation_sampler",
         ":text3d_util",
+        ":cloud_server",
     ],
 )
 

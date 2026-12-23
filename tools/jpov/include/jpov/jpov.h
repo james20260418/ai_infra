@@ -57,6 +57,10 @@ struct GLFWwindow;
 // 的唯一入口 —— 没有这个头，dist 消费者只能手搓低层 WaterWaves。
 #include "tools/jpov/interface/water_config.h"
 
+// CloudServer —— C2 体积云海切片服务（用户可见类：CloudServerConfig / CloudInput /
+// CloudBuildProgress / CloudServer）。通过 JPOV::CreateCloudServer() 创建。
+#include "tools/jpov/interface/cloud_server.h"
+
 namespace jpov {
 // Renderer 是纯实现细节（src/renderer.h）。JPOV 以 unique_ptr 持有它，析构函数
 // 在 jpov.cc 里定义，因此这里只需要前置声明 —— 公开头文件不应把后端实现目录
@@ -517,6 +521,18 @@ public:
     // （否则 LOG(FATAL)）。
     // Pre-condition: Init() 已调用
     void ReleaseSkeleton(uint32_t skeleton_id);
+
+    // ---- CloudServer（C2 体积云海切片服务）----
+
+    // CreateCloudServer: 创建并初始化一个 CloudServer（一次性申请 7 张自有纹理，
+    // 借用 config.weather_tex_id 指向的天气纹理）。
+    //
+    // 返回对象由调用方以 unique_ptr 持有，生命周期内 JPOV 必须存活、同一 GL context
+    // 的渲染线程调用；析构时自动 Finalize（归还自有纹理，不释放 weather 纹理）。
+    // 用法与契约见 interface/cloud_server.h。
+    // Pre-condition: Init() 已调用；config.weather_tex_id 已通过 RegisterTexture 注册。
+    std::unique_ptr<jpov::CloudServer> CreateCloudServer(
+        const jpov::CloudServerConfig& config);
 
     // ---- glTF 模型加载 ----
 

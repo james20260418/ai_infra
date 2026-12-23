@@ -1,7 +1,8 @@
 # JPOV CloudServer 设计（C2 体积云切片服务）
 
-> 2026-12-22。对应头文件/框架：`src/skydome/cloud_server.h`、`src/skydome/cloud_server.cc`。
-> 状态：**接口草案 + 框架**（本 PR 不含 GL/shader 实现，编号 M1 起在后续 PR 落）。
+> 2026-12-22。用户可见接口：`interface/cloud_server.h`（Config / Input / Progress / `CloudServer` 类）；
+> 内部实现：`src/skydome/cloud_server.h`、`src/skydome/cloud_server.cc`（`CloudServerImpl` + 调度器）。
+> 状态：**M0 接口 + M1 CPU 调度器已落**（本阶段无 GL/shader 实现；M2 起在后续 PR 落）。
 > C1/C2 预实验结论与参数见 2026-12-21 的云方案预实验记录。
 
 ## 1. 定位
@@ -45,11 +46,11 @@
 | LUT 单元数 | 256×256×32 = 2.1M |
 | Tsun 密度采样 | 2.1M × 16 tap ≈ **34M** |
 | Tup | 按列 cumsum，量级可忽略（同一份密度） |
-| 720p 半分辨率（640×360）× 96 步 | ≈ **22M** 采样/次 |
+| 720p 半分辨率（640×320）× 96 步 | ≈ **20M** 采样/次 |
 | 2048×1024 全分辨率 × 96 步 | ≈ **201M** 采样/次 |
 
 ⇒ 低分辨率档下**重建一次 LUT 与积分一整张 equirect 同量级（甚至更贵）**：
-640×360×96 时 34M vs 22M（约 1.5×）；2048×1024 时 34M vs 201M（约 17%）；
+640×320×96 时 36M vs 20M（约 1.8×）；2048×1024 时 36M vs 201M（约 18%）；
 4096×2048 时只占约 4%。这决定了切片不能「LUT 摊到每步固定几分之一」。
 
 ## 3. 调用范式：step 域契约（不是墙钟）
@@ -57,8 +58,8 @@
 宿主在 `OneIteration` 里每帧调一次 `Step(input)`（也可 0 次 / 多次）：
 
 - 每次 `Step` 推进一个固定整数 work unit 预算：稳态 key 用
-  `U_key = ceil(W_worst / B)`（W_worst = W_lut + W_march）；启动构造期用
-  `U_boot = ceil(W_boot / boot_up_steps)`（W_boot ≈ W_lut + W_march），由
+  `U_key = ceil(W_key / B)`（W_key = W_lut + W_march）；启动构造期用
+  `U_boot = ceil(W_boot / boot_up_steps)`（W_boot = W_upload + W_lut + W_march），由
   `Config::boot_up_steps` 控制启动阶段每帧有多重；
 - 稳态下一个 **key** 固定占 `B` 步（`B = steps_per_key`，默认 10）完成一次 equirect 更新；
   边界由 Server 决定，**用户不知道也不关心某一步是不是边界**；边界处对最近一次
@@ -185,10 +186,10 @@ CloudServer cfg  ──构造──▶ (纯 CPU 校验，无 GL)
 ### 7.1 工作单位
 
 - 统一 `work unit = 1 次等效 3D 密度采样`（整数、确定性；不用实测耗时定阈值）。
-- 稳态每步预算 **U_key = ceil(W_worst / B)**（W_worst = W_lut + W_march），由 Server
+- 稳态每步预算 **U_key = ceil(W_key / B)**（W_key = W_lut + W_march），由 Server
   从配置确定性算出；启动阶段单独用 `U_boot = ceil(W_boot / boot_up_steps)`，
   用户只需说「启动打算用多少步」就能控制启动每帧成本；都不是耗时阈值；
-- **稳态 key 固定占用 B 步**（到第 B 步边界发布；工作没做完=配置错了，不是“再等一等”）。
+- **稳态 key 固定占用 B 步**（到第 B 步边界发布；工作没做完=配置错了，不是“再等一等”；B ≥ 2、boot 的 N ≥ 3，见 §7.4）。
   这样 `b_out` 的插值 `α` 可以严格用「当前 key 已走步数 / B」，与跳帧无关。
   步内工作按 §7.3 的分配公式切给 LUT 层带与 ray slices。
 
@@ -259,58 +260,85 @@ Step 调度（key 内，固定 B 步）：
 
 ```
 W_lut = lut_w*lut_h*lut_d*(1+sun_taps)      W_march = w*h*max_march_steps
-dirty LUT: b_lut = ceil(B * W_lut / (W_lut + W_march))，b_march = B - b_lut
+dirty LUT: b_lut 在 [1, B-1] 中取使单步峰值最小（见 §7.4），b_march = B - b_lut
 clean LUT: b_lut = 0，b_march = B
 第 i 个 march 步：ray_begin = floor(i*S/b_march)，ray_end = floor((i+1)*S/b_march)
 ```
 
 `b_out` 插值的 alpha 仍按「当前 key 已走步数 / B」；boot 期按
-`W_upload / W_lut / W_march` 比例把 `boot_up_steps` 分给 upload / LUT / 首 key。
+`W_upload / W_lut / W_march` 比例把 `boot_up_steps` 分给 upload / LUT / 首 key
+（每阶段至少 1 步，完整取整公式见 §7.4）。
 
-### 7.4 自动划分公式（不做相位–步对齐）
+### 7.4 自动划分公式（按阶段取步，平摊单步峰值）
 
-**标准：没有“LUT 占一步 / Tup 占一步”这种相位绑定；只有一个统一的整数预算池，所有子任务都只是队列里带权重的 item，步边界按预算自动切。**
-
-权重模型（确定性整数，来自配置；不需要实测耗时）：
+权重模型（确定性整数，只由配置决定；不需要实测耗时）：
 
 ```
 w_cell   = 1 + sun_taps          // LUT 单元：1 次节点密度 + Tsun 各 tap（Tup 复用同一列，≈0）
 w_texel  = max_march_steps       // 输出 texel：96 步（LUT 查表/着色折算进等效密度采样）
 
-W_lut    = lut_w * lut_h * lut_d * w_cell                    // 2K 配置 ≈ 2.1M×17 ≈ 35.7M
-W_march  = equirect_w * equirect_h * max_march_steps         // 2K 配置 ≈ 2.1M×96 ≈ 201M
-W_upload = 噪声上传等效工作量（很小，可忽略）
+W_upload = noise_resolution^3                                // 128^3 = 2.1M
+W_lut    = lut_w * lut_h * lut_d * w_cell                    // 2K 配置 = 2.1M×17 = 35.7M
+W_march  = equirect_w * equirect_h * max_march_steps         // 2K 配置 = 2.1M×96 = 201M
+W_boot   = W_upload + W_lut + W_march
+W_key    = W_lut + W_march
 
-U_boot   = ceil((W_upload + W_lut + W_march) / boot_up_steps)
-U_key    = ceil((W_lut + W_march) / steps_per_key)           // 按最坏 key 算
+U_boot   = ceil(W_boot / boot_up_steps)
+U_key    = ceil(W_key  / steps_per_key)                      // 按最坏 key（脏 LUT）算
 ```
 
-步执行规则：按依赖顺序（脏则先 LUT cell，后 equirect texel）从队列前端取 item，
-累计到 `≥ U` 时结束本步（最后一项可略超 U，超出量 ≤ 单项权重；队列空则提前结束）。
-按此规则总步数不会超过预算步数。
+阶段步数（整数步；每个阶段至少 1 步，因此 `boot_up_steps >= 3`、`steps_per_key >= 2`）：
 
-结果（2K、B=10）：LUT 35.7M ≈ **1.5 步**（跨步），积分 201M ≈ **8.5 步**；
-Tup 就在每个 cell 里顺带 cumsum，**不单独占步**。所以「LUT 占一步 / Tup 占一步 /
-合并一步」这些选择都不需要做：配置一变（分辨率、sun_taps、B）分割点自动变。
+```
+boot（N = boot_up_steps）：
+  b_upload = clamp(ceil(N * W_upload / W_boot), 1, N - 2)
+  b_lut    = clamp(ceil((N - b_upload) * W_lut / W_key), 1, N - b_upload - 1)
+  b_march  = N - b_upload - b_lut
+
+稳态 dirty key（B = steps_per_key）：
+  w_lut_layer = lut_w * lut_h * (1 + sun_taps)     // 单个 LUT z 层
+  w_march_ray = equirect_w * equirect_h            // 单条射线
+  b_lut = argmin_{1 <= b <= B-1} max(
+      ceil(lut_depth / b)         * w_lut_layer,
+      ceil(max_march_steps / (B-b)) * w_march_ray)
+  b_march = B - b_lut
+  // 平局取较小的 b_lut；用 ceil 是因为 floor 划分下每步最多 ceil(len/steps) 条带
+
+稳态 clean key：
+  b_lut = 0，b_march = B
+```
+
+阶段内第 i 步（0 ≤ i < b）的带区间（len = 噪声 z 层数 / LUT z 层数 / max_march_steps）：
+
+```
+band_begin = floor(i * len / b)，band_end = floor((i + 1) * len / b)
+```
+
+每条带互不重叠且覆盖 `[0, len)`；`len < b` 时会出现空带（该步仍然计入步数）。
+按此规则总步数恰为 N（boot）/ B（稳态 key），没有相位绑定、配置一变分割点自动跟着变。
+
+`U_boot` / `U_key` 是每步预算的参考值（按最坏情况均摊）；因为阶段步数要取整，单步实际
+工作量会在 U 附近小幅波动（2K、B=10 的 dirty key：LUT 2 步各 ≈17.8M，积分 8 步各
+≈25.2M，参考 `U_key ≈ 23.7M`）。`b_out` 插值的 alpha 仍按「当前 key 已走步数 / B」。
 
 ### 7.5 示例与配参指南（B = 10）
 
 量级估算（1 unit ≈ 1 次等效密度采样）：
 
 ```
-W_march ≈ equirect_w × equirect_h × max_march_steps
-W_lut   ≈ lut_w × lut_h × lut_d × sun_taps      （Tsun；Tup 按列 cumsum 可忽略）
-W_boot  ≈ W_march + W_lut（噪声上传占很小头，忽略）
-U_key   = ceil(W_worst / B)
-U_boot  = ceil(W_boot  / boot_up_steps)
+W_march = equirect_w × equirect_h × max_march_steps
+W_lut   = lut_w × lut_h × lut_d × (1 + sun_taps)
+W_boot  = W_upload + W_lut + W_march
+U_key   = ceil(W_key / B)       （W_key = W_lut + W_march）
+U_boot  = ceil(W_boot / boot_up_steps)
 ```
 
 | 档位 | W_march | W_lut | W_boot | U_key（B=10） | U_boot（boot=10） | U_boot（boot=60） |
 |---|---|---|---|---|---|---|
-| 720p 半分辨率（640×360） | ~22M | 34M | ~56M | ~5.6M/步 | ~5.6M/步 | ~0.94M/步 |
-| 1024×512 | ~50M | 34M | ~84M | ~8.4M/步 | ~8.4M/步 | ~1.4M/步 |
-| 2048×1024 | ~201M | 34M | ~235M | ~23.5M/步 | ~23.5M/步 | ~3.9M/步 |
-| 4096×2048 | ~805M | 34M | ~839M | ~84M/步 | ~84M/步 | ~14M/步 |
+| 720p 半分辨率（640×320） | ~19.7M | 35.7M | ~57.4M | ~5.5M/步 | ~5.7M/步 | ~0.96M/步 |
+| 1024×512 | ~50.3M | 35.7M | ~88.1M | ~8.6M/步 | ~8.8M/步 | ~1.5M/步 |
+| 2048×1024 | ~201.3M | 35.7M | ~239.1M | ~23.7M/步 | ~23.9M/步 | ~4.0M/步 |
+| 4096×2048 | ~805.3M | 35.7M | ~843.1M | ~84.1M/步 | ~84.3M/步 | ~14.1M/步 |
 
 配参口径（假设健康 60fps、每帧调 1 次 Step；跳帧则墙钟线性变长）：
 
@@ -318,12 +346,12 @@ U_boot  = ceil(W_boot  / boot_up_steps)
   启动墙钟 = `boot_up_steps / 60` s（10 步 → 0.17 s；60 步 → 1 s）。
 - **不想启动卡 / 要进度条顺滑**：`boot_up_steps` 取 `2B~6B`（如 2K 档 20~60 步，
   每步 4M~12M 采样，启动 0.33~1 s）。
-- **想秒开**：`boot_up_steps` 取 `B/2` 左右（每步成本 ×2，启动 ~0.08 s@2K）。
+- **想秒开**：`boot_up_steps` 取 `B/2` 左右、最低 3（每步成本 ×2，启动 ~0.08 s@2K）。
 - 表里的 unit 只是相对配比；LUT 查表/着色与密度采样成本不完全相同，真实耗时以本地
   实测为准（但预算本身是确定性的，不会因机器快慢改变切片点）。
 
-未 dirty 的 key 只用掉 `B×U_key` 的一小部分，这是固定 cadence 的代价；替代方案
-（dirty key 变长，延迟上界随 `W_key` 走）见 §11.2。
+未 dirty 的 key 比 worst key 少掉 `W_lut`（2K 下约 15%，低分辨率占比更高），这是固定
+cadence 的代价；替代方案（dirty key 变长，延迟上界随 `W_key` 走）见 §11.2。
 
 ## 8. 输出与 ring 状态机（草案）
 
@@ -350,22 +378,19 @@ U_boot  = ceil(W_boot  / boot_up_steps)
 4. `Entry` 需要记 `format` / `depth` / 维度（现在只有 width/height）。
 5. 渲染到 TM 纹理：CloudServer 用 `tm.GetGLTexture(id)` 取 GL 名挂 FBO；不新增 TM 渲染 API。
 
-## 10. 本 PR 范围
+## 10. 实施路线
 
-- ✅ 新增 `src/skydome/cloud_server.h`（完整接口 + 契约注释）、`cloud_server.cc`
-  （构造校验 / Init / Finalize 幂等骨架）、BUILD target。
-- ✅ 新增本设计文档。
-- ❌ 不实现 shader、FBO、纹理上传、LUT 烘焙、96 步积分；不接线 renderer/天球；
-  不修改现有 CloudRenderer/CloudCommand。
+- ✅ **M0**（PR #325）：设计文档 + 头文件/框架（构造校验 / Init / Finalize 幂等骨架）。
+- ✅ **M1（本阶段）**：CPU 调度器（`CloudWorkUnits` / `CloudStepPlan` / `CloudScheduler`，
+  纯 CPU、无 GL）+ 单测 `tools/jpov/test/cloud_scheduler_test.cc`：按配置算 W/U、
+  boot / key 步数契约、带区间无缺口/无重叠、BuildProgress 与 Output 同步、Reset。
+  本阶段不实现 shader / FBO / 纹理上传 / LUT 烘焙 / 96 步积分；不接线 renderer / 天球。
 - 后续阶段（分步实施）：
-  1. **M0（本 PR）**：设计文档 + 头文件/框架。
-  2. **M1**：CPU 链路调度单测（先做，无 GL）：按配置算 W/U、Step 拆分表、Progress、
-     ray slice 无缺口/重叠、key 恰 B 步。
-  3. **M2**：补 TextureManager 原语（3D / RGBA32F），构造期上传 + LUT 烘焙切片。
-  4. **M3**：稳态 key 状态续算 + b_out 插值（接线仍不接天球）。
-  5. **M4**：离线同款图验证：固定机位/参数出 **v8 同款图片**，与 reference 对比；
+  1. **M2**：补 TextureManager 原语（3D / RGBA32F），构造期上传 + LUT 烘焙切片。
+  2. **M3**：稳态 key 状态续算 + b_out 插值（接线仍不接天球）。
+  3. **M4**：离线同款图验证：固定机位/参数出 **v8 同款图片**，与 reference 对比；
      图片差不多再进下一步（交互 viewer 前先看静态图，效率高）。
-  6. **M5**：交互式 viewer / 天球采样接入。
+  4. **M5**：交互式 viewer / 天球采样接入。
 - 验收按阶段：M1 单测；M4 图像对比（32F vs 16F 也在此阶段 TODO 对比）。
 
 ## 11. 待拍板（本草案的开放项）
@@ -384,26 +409,29 @@ U_boot  = ceil(W_boot  / boot_up_steps)
 7. C2 的实际默认档位（equirect 尺寸 / 半分辨率 / 步数 / 预算），对应「≤ 一个 SSR」
    的验收口径。
 
-## 12. 接口速览（与头文件一致）
+## 12. 用户可见接口速览（`interface/cloud_server.h` + `jpov.h`）
 
 ```cpp
-CloudServer server(cfg);          // 纯 CPU 校验，不碰 GL
-server.Init(texture_manager);     // 一次：向 TM 申请 7 张空纹理（+ 借用 weather id）
+// 在 JPOV::Init() 之后创建一次（unique_ptr 持有；析构自动 Finalize）：
+auto cloud = CreateCloudServer(cfg);   // JPOV::CreateCloudServer：申请 7 张自有纹理 + 借用 weather
 
 // 每帧 OneIteration 内：
-server.Step(input);               // 1 个 step；0/1/N 次均合法
-std::optional<uint32_t> out = server.Output();
+cloud->Step(input);                    // 1 个 step；0/1/N 次均合法
+std::optional<uint32_t> out = cloud->Output();
 if (out) {
     // 把 *out 交给天球 pass 采样（默认 RGBA32F equirect）
 } else {
     // 加载/启动画面可用进度条：
-    CloudServer::Progress p = server.BuildProgress();
+    jpov::CloudBuildProgress p = cloud->BuildProgress();
     // 进度 = 100 * p.completed_units / p.total_units（total_units > 0 时分母有效）
 }
 
 // 参数跳变：
-server.Invalidate();              // 复位到 boot 起点；Output() 回 nullopt，BuildProgress=0
+cloud->Invalidate();                   // 复位到 boot 起点；Output() 回 nullopt，BuildProgress=0
 
 // 销毁（析构也会调）：
-server.Finalize();                // tm.Release 7 张自有纹理；TM 必须仍存活
+cloud->Finalize();                     // 归还 7 张自有纹理；weather 纹理不释放
 ```
+
+内部实现类 `CloudServerImpl`（`src/skydome/`）不对外；`CloudServer` 只做 pimpl 转发。
+`CloudServerConfig` / `CloudInput` / `CloudBuildProgress` 定义都在 `interface/cloud_server.h`。
