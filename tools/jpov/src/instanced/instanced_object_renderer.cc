@@ -623,7 +623,7 @@ void InstancedObjectRenderer::DrawInstancedObjectShadow(const InstancedObjectCom
     glUseProgram(sp);
 
     if (cutout) {
-        glUniform1f(glGetUniformLocation(sp, "uAlphaCutoff"),
+        glUniform1f(shader_mgr.GetUniform(sp, "uAlphaCutoff"),
                     cmd.material.alpha_cutoff);
         if (cmd.material.base_color_tex != 0) {
             CHECK(MeshHasFlag(mesh->flags, MeshVertexFlags::kUV))
@@ -634,17 +634,17 @@ void InstancedObjectRenderer::DrawInstancedObjectShadow(const InstancedObjectCom
             const int u = kTexUnitMaterialBase + 0;
             glActiveTexture(GL_TEXTURE0 + u);
             glBindTexture(GL_TEXTURE_2D, gl_tex);
-            glUniform1i(glGetUniformLocation(sp, "uBaseColorTex"), u);
-            glUniform1i(glGetUniformLocation(sp, "uHasBaseColorTex"), 1);
+            glUniform1i(shader_mgr.GetUniform(sp, "uBaseColorTex"), u);
+            glUniform1i(shader_mgr.GetUniform(sp, "uHasBaseColorTex"), 1);
         } else {
-            glUniform1i(glGetUniformLocation(sp, "uHasBaseColorTex"), 0);
+            glUniform1i(shader_mgr.GetUniform(sp, "uHasBaseColorTex"), 0);
         }
     }
 
     // 摆放走 per-instance attribute，故只传光空间 VP（不含 model）。
-    glUniformMatrix4fv(glGetUniformLocation(sp, "uShadowViewProj"),
+    glUniformMatrix4fv(shader_mgr.GetUniform(sp, "uShadowViewProj"),
                        1, GL_FALSE, shadow_vp);
-    glUniformMatrix4fv(glGetUniformLocation(sp, "uShadowDepthViewProj"),
+    glUniformMatrix4fv(shader_mgr.GetUniform(sp, "uShadowDepthViewProj"),
                        1, GL_FALSE, depth_vp);
 
     const size_t n = cmd.instances.size();

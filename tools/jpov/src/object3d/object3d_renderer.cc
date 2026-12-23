@@ -922,7 +922,7 @@ void Object3DRenderer::DrawObject3DShadow(const Object3DCommand& cmd,
 
     // cutout：上传阈值 + 绑 baseColor 贴图（同主 pass 的 unit 分配，见 texture_units.h）。
     if (cutout) {
-        glUniform1f(glGetUniformLocation(sp, "uAlphaCutoff"),
+        glUniform1f(shader_mgr.GetUniform(sp, "uAlphaCutoff"),
                     cmd.material.alpha_cutoff);
         if (cmd.material.base_color_tex != 0) {
             CHECK(MeshHasFlag(mesh->flags, MeshVertexFlags::kUV))
@@ -935,10 +935,10 @@ void Object3DRenderer::DrawObject3DShadow(const Object3DCommand& cmd,
             const int u = kTexUnitMaterialBase + 0;
             glActiveTexture(GL_TEXTURE0 + u);
             glBindTexture(GL_TEXTURE_2D, gl_tex);
-            glUniform1i(glGetUniformLocation(sp, "uBaseColorTex"), u);
-            glUniform1i(glGetUniformLocation(sp, "uHasBaseColorTex"), 1);
+            glUniform1i(shader_mgr.GetUniform(sp, "uBaseColorTex"), u);
+            glUniform1i(shader_mgr.GetUniform(sp, "uHasBaseColorTex"), 1);
         } else {
-            glUniform1i(glGetUniformLocation(sp, "uHasBaseColorTex"), 0);
+            glUniform1i(shader_mgr.GetUniform(sp, "uHasBaseColorTex"), 0);
         }
     }
 
@@ -949,9 +949,9 @@ void Object3DRenderer::DrawObject3DShadow(const Object3DCommand& cmd,
     Mat4Mul(shadow_vp, model, shadow_mvp);
     Mat4Mul(depth_vp, model, depth_mvp);
 
-    glUniformMatrix4fv(glGetUniformLocation(sp, "uShadowMVP"),
+    glUniformMatrix4fv(shader_mgr.GetUniform(sp, "uShadowMVP"),
                        1, GL_FALSE, shadow_mvp);
-    glUniformMatrix4fv(glGetUniformLocation(sp, "uShadowDepthMVP"),
+    glUniformMatrix4fv(shader_mgr.GetUniform(sp, "uShadowDepthMVP"),
                        1, GL_FALSE, depth_mvp);
 
     // 植被风：与主 pass 同步位移（否则树动、影不动）。逐物体参数见 Object3DCommand::wind。

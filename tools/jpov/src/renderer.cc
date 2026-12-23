@@ -3429,8 +3429,67 @@ void Renderer::DrawShadowPass(const RenderCommandList& cmds, const DirectionalLi
     glEnable(GL_BLEND);   // 恢复 Render() 入口的混合状态
 }
 
+namespace {
+
+// 世界系包围球（逐级联剔除用）。
+struct CasterSphere {
+    float cx = 0.0f;
+    float cy = 0.0f;
+    float cz = 0.0f;
+    float r = 0.0f;
+};
+
+// 由 mesh 局部 AABB + 摆放（与 BuildModelMatrix 同一约定：up/front 归一 → right=up×front，
+// 列向量乘 scale，先缩后转再加 center）算世界系包围球。返回 false = 摆放退化（up/front
+// 为零/平行），调用方应**保守保留**该 caster（别剔）。
+// radius_scale：蒙皮等可能超出 rest AABB 的路径可给 >1 的裕度（只会少剔、不会误剔）。
+bool ComputeCasterSphere(const Vec3f& center, const Vec3f& up, const Vec3f& front,
+                         float scale, const GPUMesh& mesh, float radius_scale,
+                         CasterSphere* out /*output*/) {
+    float u_len = std::sqrt(up.x() * up.x() + up.y() * up.y() + up.z() * up.z());
+    float f_len = std::sqrt(front.x() * front.x() + front.y() * front.y()
+                            + front.z() * front.z());
+    if (u_len < 1e-8f || f_len < 1e-8f) {
+        return false;
+    }
+    const float ux = up.x() / u_len;
+    const float uy = up.y() / u_len;
+    const float uz = up.z() / u_len;
+    const float fx = front.x() / f_len;
+    const float fy = front.y() / f_len;
+    const float fz = front.z() / f_len;
+    // right = up × front（与 BuildModelMatrix 逐字一致）。
+    float rx = uy * fz - uz * fy;
+    float ry = uz * fx - ux * fz;
+    float rz = ux * fy - uy * fx;
+    const float r_len = std::sqrt(rx * rx + ry * ry + rz * rz);
+    if (r_len < 1e-8f) {
+        return false;
+    }
+    rx /= r_len;
+    ry /= r_len;
+    rz /= r_len;
+
+    const float lcx = 0.5f * (mesh.bounds_min[0] + mesh.bounds_max[0]);
+    const float lcy = 0.5f * (mesh.bounds_min[1] + mesh.bounds_max[1]);
+    const float lcz = 0.5f * (mesh.bounds_min[2] + mesh.bounds_max[2]);
+    const float hx = 0.5f * (mesh.bounds_max[0] - mesh.bounds_min[0]);
+    const float hy = 0.5f * (mesh.bounds_max[1] - mesh.bounds_min[1]);
+    const float hz = 0.5f * (mesh.bounds_max[2] - mesh.bounds_min[2]);
+
+    out->cx = center.x() + scale * (rx * lcx + ux * lcy + fx * lcz);
+    out->cy = center.y() + scale * (ry * lcx + uy * lcy + fy * lcz);
+    out->cz = center.z() + scale * (rz * lcx + uz * lcy + fz * lcz);
+    out->r = scale * std::sqrt(hx * hx + hy * hy + hz * hz) * radius_scale;
+    return true;
+}
+
+}  // namespace
+
 // CSM V2 shadow pass：与 DrawShadowPass 相同的 caster 遍历，但级联几何/资源全部由 CsmV2
 // 持有（N 级、RGBA32F 通道打包）。消费端 uniform 由 csm_v2_data_ 快照上传。
+// Part 2：逐级联剔除——每个 caster 先测「包围球 vs 该级联的光空间正交盒」，不相交就不画；
+// 命中下标写进跨帧复用的下标表（不改用户的 RenderCommandList，不复制命令）。
 void Renderer::DrawShadowPassV2(const RenderCommandList& cmds, const DirectionalLight& sun) {
     if (!csm_v2_) {
         csm_v2_ = std::make_unique<CsmV2>();
@@ -3440,24 +3499,97 @@ void Renderer::DrawShadowPassV2(const RenderCommandList& cmds, const Directional
     const unsigned int shadow_prog = ShadowProg();
     const unsigned int shadow_prog_cutout = ShadowProgCutout();
     for (int c = 0; c < n; ++c) {
-        csm_v2_->BeginCascade(c);
-        const float* vp = csm_v2_->vp(c);
-        const float* dvp = csm_v2_->depth_vp();
-        for (const auto& o : cmds.object3d) {
+        // ── 先算逐级联命中下标表（剔除），全都空 ⇒ 该级联整趟跳过（不绑 FBO、不清深度）──
+        shadow_caster_object_idx_.clear();
+        for (uint32_t i = 0; i < cmds.object3d.size(); ++i) {
+            const Object3DCommand& o = cmds.object3d[i];
             if (!o.casts_shadow) {
                 continue;
             }
-            Object3DRenderer::DrawObject3DShadow(o, mesh_mgr_, texture_mgr_, shader_mgr_,
-                                                 vp, dvp, shadow_prog, shadow_prog_cutout);
+            const GPUMesh* mesh = mesh_mgr_.GetMesh(o.mesh_id);
+            if (mesh == nullptr || !mesh->complete) {
+                continue;   // 与 DrawObject3DShadow 的跳过条件一致（未完整不画）
+            }
+            CasterSphere sp;
+            bool keep = true;
+            if (ComputeCasterSphere(o.center, o.up, o.front, o.scale, *mesh,
+                                    /*radius_scale*/ 1.0f, &sp)) {
+                keep = csm_v2_->SphereIntersectsCascade(c, sp.cx, sp.cy, sp.cz, sp.r);
+            }
+            if (keep) {
+                shadow_caster_object_idx_.push_back(i);
+            }
         }
-        for (const auto& io : cmds.instanced_object) {
+
+        shadow_caster_instanced_idx_.clear();
+        for (uint32_t i = 0; i < cmds.instanced_object.size(); ++i) {
+            const InstancedObjectCommand& io = cmds.instanced_object[i];
+            const GPUMesh* mesh = mesh_mgr_.GetMesh(io.mesh_id);
+            if (mesh == nullptr) {
+                shadow_caster_instanced_idx_.push_back(i);
+                continue;
+            }
+            bool keep = false;
+            for (const InstanceState& inst : io.instances) {
+                CasterSphere sp;
+                bool ok = ComputeCasterSphere(inst.transform.center, inst.transform.up,
+                                              inst.transform.front, inst.transform.scale,
+                                              *mesh, /*radius_scale*/ 1.0f, &sp);
+                if (!ok || csm_v2_->SphereIntersectsCascade(c, sp.cx, sp.cy, sp.cz, sp.r)) {
+                    keep = true;
+                    break;
+                }
+            }
+            if (keep) {
+                shadow_caster_instanced_idx_.push_back(i);
+            }
+        }
+
+        shadow_caster_skinned_idx_.clear();
+        for (uint32_t i = 0; i < cmds.skinned_mesh.size(); ++i) {
+            const SkinnedMeshCommand& s = cmds.skinned_mesh[i];
+            const GPUMesh* mesh = mesh_mgr_.GetMesh(s.mesh_id);
+            bool keep = mesh == nullptr;
+            if (!keep) {
+                for (const SkinnedInstanceState& inst : s.instances) {
+                    CasterSphere sp;
+                    bool ok = ComputeCasterSphere(inst.transform.center, inst.transform.up,
+                                                  inst.transform.front, inst.transform.scale,
+                                                  *mesh, /*radius_scale*/ 1.25f, &sp);
+                    if (!ok || csm_v2_->SphereIntersectsCascade(c, sp.cx, sp.cy, sp.cz, sp.r)) {
+                        keep = true;
+                        break;
+                    }
+                }
+            }
+            if (keep) {
+                shadow_caster_skinned_idx_.push_back(i);
+            }
+        }
+
+        if (shadow_caster_object_idx_.empty() && shadow_caster_instanced_idx_.empty()
+            && shadow_caster_skinned_idx_.empty()) {
+            continue;   // 空级联：通道已由 BeginFrame 清成哨兵，深度不用清
+        }
+
+        csm_v2_->BeginCascade(c);
+        const float* vp = csm_v2_->vp(c);
+        const float* dvp = csm_v2_->depth_vp();
+
+        for (uint32_t i : shadow_caster_object_idx_) {
+            Object3DRenderer::DrawObject3DShadow(cmds.object3d[i], mesh_mgr_, texture_mgr_,
+                                                 shader_mgr_, vp, dvp, shadow_prog,
+                                                 shadow_prog_cutout);
+        }
+        for (uint32_t i : shadow_caster_instanced_idx_) {
             InstancedObjectRenderer::DrawInstancedObjectShadow(
-                io, mesh_mgr_, texture_mgr_, shader_mgr_, vp, dvp,
+                cmds.instanced_object[i], mesh_mgr_, texture_mgr_, shader_mgr_, vp, dvp,
                 InstancedShadowProg(), InstancedShadowProgCutout(),
                 instanced_object_model_buf_, instanced_object_wind_dir_blow_buf_,
                 instanced_object_wind_params_buf_);
         }
-        for (const auto& s : cmds.skinned_mesh) {
+        for (uint32_t i : shadow_caster_skinned_idx_) {
+            const SkinnedMeshCommand& s = cmds.skinned_mesh[i];
             SkeletonManager* skel = GetSkeleton(s.skeleton_id);
             CHECK(skel != nullptr) << "CSM V2 阴影 pass: skeleton_id " << s.skeleton_id
                                    << " 未注册";

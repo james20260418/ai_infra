@@ -55,6 +55,12 @@ public:
     const float* depth_vp() const;
 
     int cascade_count() const { return data_.cascade_count; }
+
+    // 该级联的阴影正交盒（光空间 x/y 矩形）是否与一个世界空间球相交（保守，含盒的
+    // texel 扩边）。用于逐级联 caster 剔除：盒**不是**相机视锥，所以视锥外但影子会
+    // 落进级联的 caster 不会被误剔。Pre-condition: BeginFrame 已调用；cascade 合法。
+    bool SphereIntersectsCascade(int cascade, float cx, float cy, float cz,
+                                 float radius) const;
     const CsmV2ShadowData& shadow_data() const { return data_; }
 
     // 释放 GL 资源（Renderer::Finalize / 析构调用）。
@@ -71,6 +77,14 @@ private:
     unsigned int fbo_[2] = {0, 0};
     unsigned int depth_rb_[2] = {0, 0};
     CsmV2ShadowData data_{};
+
+    // 逐级联的剔除盒（BeginFrame 里从光 view 基向量 + 正交盒写入）：
+    // 条件 dot(axis, p) + origin ∈ [lo - r, hi + r]。
+    float cull_x_axis_[kCsmV2MaxCascades][3] = {};
+    float cull_y_axis_[kCsmV2MaxCascades][3] = {};
+    float cull_origin_[kCsmV2MaxCascades][2] = {};
+    float cull_min_[kCsmV2MaxCascades][2] = {};   // [0]=x(left) [1]=y(bottom)
+    float cull_max_[kCsmV2MaxCascades][2] = {};   // [0]=x(right) [1]=y(top)
 };
 
 // 把 CSM V2 的 shadow uniform 上传到 prog。

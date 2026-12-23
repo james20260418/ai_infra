@@ -99,3 +99,44 @@ receiver-plane bias + `depth_error.h` 的 eps、无遮挡哨兵 `1e5`。
 - PCF 循环不变量上提（`pos/size/eps` 等）；`uShadowDepthVP` → 点积形式。
 - fog/strip/water 与 PBR 的级联混合宽度一致性：V2 里 PBR 用混合带 0.2，单次采样端
   无混合（与旧口径一致，原样保留）。
+
+---
+
+## Part 2：逐级联剔除（2026-12-23）
+
+目标：去掉 shadow pass 现在「N 个级联 × 全量 caster」的重复绘制。**全部 no-op**（只跳过对
+某级联不可见的 caster，不改画面），用 `tools/jpov/test/csm_v2:jpov_csm_v2_gold_test`
+（5 张多尺度 gold：near/far/coarse/smallres/topdown）做逐像素回归（每张 diff 必须 0）。
+
+### 内容
+
+1. **逐级联光空间盒剔除**（`DrawShadowPassV2`）
+   - 每个 caster 算一个世界系包围球：`GPUMesh::bounds_min/max`（局部 AABB）经摆放矩阵变换
+     （与 `BuildModelMatrix` 同一约定：`up/front` 归一、`right=up×front`、先缩后转再加
+     `center`），半径 = 局部半对角 × scale（蒙皮额外 ×1.25 留姿势裕度）。摆放退化时
+     **保守保留**（不剔）。
+   - 判据是**该级联的光空间正交盒**（`CsmV2::SphereIntersectsCascade`：`x=dot(side,p)+view[12]`、
+     `y=dot(up,p)+view[13]` 落在 `[left,right]×[bottom,top]` 的球-盒测试），**不是相机
+     视锥**——视锥外但影子会落进级联的 caster 不会被误剔（gold 里专门放了「相机身后/
+     侧方的高柱」）。
+   - instanced / skinned：整批里只要有**一个实例**命中该级联就画整批（保守）；三份命中
+     下标表独立（`shadow_caster_{object,instanced,skinned}_idx_`），跨帧复用、只存下标，
+     **不改用户的 RenderCommandList、不复制命令**。
+   - **空级联跳过**：某级联三张表都空时连 `BeginCascade` 都不做（通道已由 BeginFrame 清哨兵，
+     深度不用清）。
+   - 实测（csm viewer 03 柱阵掠射，N=6）：每帧 shadow draw 240 → 168（**−30%**）；
+     N=4：160 → 88（**−45%**）；近级联 c0 只剩 1/40。
+2. **uniform location 缓存**
+   - 三个 shadow draw（`DrawObject3DShadow` / `DrawInstancedObjectShadow` /
+     `DrawSkinnedMeshShadow`）里的 `glGetUniformLocation(sp, ...)`（逐物体逐级联按字符串查）
+     换成 `shader_mgr.GetUniform(sp, ...)`（ShaderManager 内已按 program 缓存）。
+3. **不做**：纹素尺寸剔除（AABB 小于 texelW 跳过）——会改变阴影贴图内容（非 no-op），
+   属可选优化，需放宽 gold / 视觉验收，留后续；级联内按 program 排序暂未做（draw 顺序对
+   深度测试结果无关，GL 驱动本身缓存同 program 切换）。
+
+### 测试
+
+- `//tools/jpov/test/csm_v2:jpov_csm_v2_gold_generator` 出 5 张 gold（scene 自包含：地面 +
+  7 排立柱 10..2800m + 跨级联大墙 + 近处小方块簇 + instanced 批 + 相机后方高柱）。
+- `//tools/jpov/test/csm_v2:jpov_csm_v2_gold_test`：逐张 strict 比较（逐像素差>2 的像素
+  占比 ≤1e-6、8×8 ROI 均值差 ≤2）；剔除前后全 0。

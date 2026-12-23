@@ -320,6 +320,19 @@ void CsmV2::BeginFrame(const CsmV2Config& cfg, const Camera& camera,
             BuildOrthoProj(-1.0f, 1.0f, -1.0f, 1.0f, 0.1f, 2.0f, vp);
             Mat4Mul(vp, view, data_.vp[c]);
             data_.texel_world[c] = 0.0f;
+            // 剔除盒同用最小盒（-1..1，op 也在同一坐标系，无平移）。
+            cull_x_axis_[c][0] = view[0];
+            cull_x_axis_[c][1] = view[4];
+            cull_x_axis_[c][2] = view[8];
+            cull_y_axis_[c][0] = view[1];
+            cull_y_axis_[c][1] = view[5];
+            cull_y_axis_[c][2] = view[9];
+            cull_origin_[c][0] = 0.0f;
+            cull_origin_[c][1] = 0.0f;
+            cull_min_[c][0] = -1.0f;
+            cull_min_[c][1] = -1.0f;
+            cull_max_[c][0] = 1.0f;
+            cull_max_[c][1] = 1.0f;
             prev_far = far_i;
             continue;
         }
@@ -341,6 +354,21 @@ void CsmV2::BeginFrame(const CsmV2Config& cfg, const Camera& camera,
         const float top = bottom_wp + 2.0f * box_r + view[13];
         const float near_dist = 0.0f;
         const float far_dist = 2.0f * kLightDist;
+
+        // 剔除盒（光空间 x/y 矩形 + 坐标轴与平移）：x = dot(side, p) + view[12]，
+        // y = dot(upv, p) + view[13]（与上面 left/right/bottom/top 同坐标系）。
+        cull_x_axis_[c][0] = view[0];
+        cull_x_axis_[c][1] = view[4];
+        cull_x_axis_[c][2] = view[8];
+        cull_y_axis_[c][0] = view[1];
+        cull_y_axis_[c][1] = view[5];
+        cull_y_axis_[c][2] = view[9];
+        cull_origin_[c][0] = view[12];
+        cull_origin_[c][1] = view[13];
+        cull_min_[c][0] = left;
+        cull_min_[c][1] = bottom;
+        cull_max_[c][0] = right;
+        cull_max_[c][1] = top;
 
         float proj[16];
         BuildOrthoProj(left, right, bottom, top, near_dist, far_dist, proj);
@@ -396,6 +424,20 @@ void CsmV2::EndFrame() {
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     glActiveTexture(GL_TEXTURE0);
     glPopAttrib();
+}
+
+bool CsmV2::SphereIntersectsCascade(int cascade, float cx, float cy, float cz,
+                                    float radius) const {
+    CHECK_GE(cascade, 0) << "SphereIntersectsCascade: 级联号越界";
+    CHECK_LT(cascade, data_.cascade_count) << "SphereIntersectsCascade: 级联号越界";
+    const float px = cull_x_axis_[cascade][0] * cx + cull_x_axis_[cascade][1] * cy
+                   + cull_x_axis_[cascade][2] * cz + cull_origin_[cascade][0];
+    const float py = cull_y_axis_[cascade][0] * cx + cull_y_axis_[cascade][1] * cy
+                   + cull_y_axis_[cascade][2] * cz + cull_origin_[cascade][1];
+    return px + radius >= cull_min_[cascade][0]
+        && px - radius <= cull_max_[cascade][0]
+        && py + radius >= cull_min_[cascade][1]
+        && py - radius <= cull_max_[cascade][1];
 }
 
 const float* CsmV2::vp(int cascade) const {

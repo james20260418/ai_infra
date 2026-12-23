@@ -242,6 +242,10 @@ private:
     // 旧 shadow_fbos_/shadow_vp_/... 在 V2 生效时一律不参与；消费端读 csm_v2_data_。
     std::unique_ptr<CsmV2> csm_v2_;
     CsmV2ShadowData csm_v2_data_;           // 本帧快照（valid=false ⇒ 消费端走旧路径）
+    // 逐级联剔除的命中下标表（跨帧复用，只存下标、不复制命令）。
+    std::vector<uint32_t> shadow_caster_object_idx_;
+    std::vector<uint32_t> shadow_caster_instanced_idx_;
+    std::vector<uint32_t> shadow_caster_skinned_idx_;
 
     void EnsureFBO(int w, int h);
     void EnsureOutputFBO(int w, int h);
