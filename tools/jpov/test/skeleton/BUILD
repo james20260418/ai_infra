@@ -5,6 +5,35 @@
 # generator(cc_binary) 写仓库 gold PNG；test(cc_test) 渲一帧与 gold 逐像素 diff。
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_test")
 
+# 烘焙层纯 CPU 单测（GL-free）：分片烘焙 ≡ 整块烘焙 / 单骨根平移对偶四元数精确值。
+cc_test(
+    name = "skeleton_bake_test",
+    srcs = ["skeleton_bake_test.cc"],
+    deps = [
+        "//tools/jpov/interface:skeleton_types",
+        "//tools/jpov/src/skeleton:skeleton_bake",
+        "@gtest//:gtest_main",
+    ],
+    copts = ["-std=c++20"],
+    linkstatic = 1,
+    target_compatible_with = ["@platforms//os:linux", "@platforms//cpu:x86_64"],
+)
+
+# 骨架分片上传接口（GPU，headless JPOV）：切片结果 ≡ 一次性；未完整跳过。
+cc_test(
+    name = "skeleton_slice_upload_test",
+    srcs = ["skeleton_slice_upload_test.cc"],
+    deps = [
+        "//tools/jpov/include/jpov:jpov",
+        "//tools/jpov/interface:mixamo23_skeleton",
+        "//tools/jpov/interface:skeleton_mannequin",
+        "@gtest//:gtest_main",
+    ],
+    copts = ["-std=c++20"],
+    linkstatic = 1,
+    target_compatible_with = ["@platforms//os:linux", "@platforms//cpu:x86_64"],
+)
+
 cc_binary(
     name = "jpov_skeleton_gold_generator",
     srcs = [

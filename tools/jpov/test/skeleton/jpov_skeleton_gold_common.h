@@ -424,7 +424,14 @@ inline void BuildScene(SkeletonGoldApp* app, const std::string& scene_assets_dir
     //   identity pose 下 jointWorld == JW_bind，×自算 inverse_bind = I。）
     // 第 1..N 帧给若干骨明显旋转，供多帧一致性测试覆盖 atlas 多行。
     app->poses_ = MakeMultiPoses(skels[0].bone_count());
-    app->skel_id_ = app->RegisterSkeleton(skels[0], app->poses_);
+    app->skel_id_ = app->RegisterUnfilledSkeletonManager(
+        skels[0], static_cast<int>(app->poses_.size()));
+    for (int i = 0; i < jpov::SkeletonUploadSliceCount(
+                            skels[0].bone_count(),
+                            static_cast<int>(app->poses_.size()));
+         ++i) {
+        app->FillSkeletonManagerSlice(app->skel_id_, i, app->poses_);
+    }
     app->raw_skel_ = skels[0];
     app->mesh_id_ = male.primitives[0].mesh_id;
     app->mat_ = male.primitives[0].material;

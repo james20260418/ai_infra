@@ -1364,17 +1364,9 @@ unsigned int Renderer::SkinnedShadowProgCutout() {
         {kSkinnedShadowVs, SkeletonRenderer::kShadowFs, {"JPOV_ALPHA_CUTOUT"}});
 }
 
-// 注册一种骨架（SkeletonType + 一整包 pose）→ skeleton_id（非 0，= vector 下标 + 1）。
-// SkeletonManager 构造即把 pose 烘焙成 pose atlas 上传 GL（需 GL context，Init 后）。
+// 把已构造的 SkeletonManager 放入骨架槽（优先复用 ReleaseSkeleton 释放出的空槽）→ id。
 // id 从 1 起：DrawMeshWithSkeleton 要求 skeleton_id > 0（0 = 无效，见 render_command.cc）。
-// 槽位复用：优先复用 ReleaseSkeleton 释放出的空槽（否则每注册一次就只增不减、泄漏 GL 资源）。
-uint32_t Renderer::RegisterSkeleton(
-    const SkeletonType& type, std::vector<SkeletonPose> poses,
-    std::array<std::vector<int>, kNumThicknessGroup> thickness_scaling_config,
-    std::array<std::string, kNumPartialRotation> partial_rotation_config) {
-    auto mgr = std::make_unique<SkeletonManager>(type, std::move(poses),
-                                                 std::move(thickness_scaling_config),
-                                                 std::move(partial_rotation_config));
+uint32_t Renderer::AddSkeletonManager(std::unique_ptr<SkeletonManager> mgr) {
     for (size_t i = 0; i < skeleton_managers_.size(); ++i) {
         if (skeleton_managers_[i] == nullptr) {
             skeleton_managers_[i] = std::move(mgr);
@@ -1384,6 +1376,37 @@ uint32_t Renderer::RegisterSkeleton(
     const uint32_t id = static_cast<uint32_t>(skeleton_managers_.size()) + 1;
     skeleton_managers_.push_back(std::move(mgr));
     return id;
+}
+
+// 流式注册：只申请显存 + 记 pose 总数（需 GL context，Init 后）。
+uint32_t Renderer::RegisterUnfilledSkeletonManager(
+    const SkeletonType& type, int pose_count,
+    std::array<std::vector<int>, kNumThicknessGroup> thickness_scaling_config,
+    std::array<std::string, kNumPartialRotation> partial_rotation_config) {
+    auto mgr = std::make_unique<SkeletonManager>(type, pose_count, &texture_mgr_,
+                                                 std::move(thickness_scaling_config),
+                                                 std::move(partial_rotation_config));
+    return AddSkeletonManager(std::move(mgr));
+}
+
+void Renderer::FillSkeletonManagerSlice(uint32_t skeleton_id, int slice_index,
+                                        const std::vector<SkeletonPose>& poses) {
+    SkeletonManager* skel = GetSkeleton(skeleton_id);
+    CHECK(skel != nullptr) << "FillSkeletonManagerSlice: skeleton_id " << skeleton_id
+                           << " 未注册（需先 RegisterUnfilledSkeletonManager）";
+    skel->FillPoseSlice(slice_index, poses);
+}
+
+// 一次性注册（安全检查附件，新代码请用流式接口）：
+// SkeletonManager 构造即把 pose 烘焙成 pose atlas 上传 GL。
+uint32_t Renderer::RegisterSkeleton(
+    const SkeletonType& type, std::vector<SkeletonPose> poses,
+    std::array<std::vector<int>, kNumThicknessGroup> thickness_scaling_config,
+    std::array<std::string, kNumPartialRotation> partial_rotation_config) {
+    auto mgr = std::make_unique<SkeletonManager>(type, std::move(poses), &texture_mgr_,
+                                                 std::move(thickness_scaling_config),
+                                                 std::move(partial_rotation_config));
+    return AddSkeletonManager(std::move(mgr));
 }
 
 // 释放一种骨架（析构 SkeletonManager → 回收 pose atlas / 逆绑定等 GL 资源），槽位置空
@@ -1407,7 +1430,10 @@ void Renderer::DrawSkinnedMeshCommand(const SkinnedMeshCommand& cmd,
     // 光照/tile/材质纹理绑定/Object3d 校验一致，避免 renderer 手写一套导致渲染不对）。
     SkeletonManager* skel = GetSkeleton(cmd.skeleton_id);
     CHECK(skel != nullptr) << "DrawSkinnedMeshCommand: skeleton_id "
-                           << cmd.skeleton_id << " 未注册（需先 RegisterSkeleton）";
+                           << cmd.skeleton_id << " 未注册（需先 RegisterUnfilledSkeletonManager）";
+    if (!skel->complete()) {
+        return;  // 骨架分片未填完：跳过绘制（同 GPUMesh.complete 语义）
+    }
     SkeletonRenderer::DrawSkinnedMesh(
         cmd, cmds, mesh_mgr_, texture_mgr_, shader_mgr_, mvp_,
         SkinnedMeshProg(), SkinnedMeshProgCutout(),
@@ -3391,6 +3417,9 @@ void Renderer::DrawShadowPass(const RenderCommandList& cmds, const DirectionalLi
             SkeletonManager* skel = GetSkeleton(s.skeleton_id);
             CHECK(skel != nullptr) << "阴影 pass: skeleton_id " << s.skeleton_id
                                    << " 未注册";
+            if (!skel->complete()) {
+                continue;
+            }
             SkeletonRenderer::DrawSkinnedMeshShadow(
                 s, mesh_mgr_, texture_mgr_, shader_mgr_, skel->gpu_handles(),
                 skel->pose_count(),
@@ -3594,6 +3623,9 @@ bool Renderer::DrawSsrAttrPass(const RenderCommandList& cmds, int w, int h,
             SkeletonManager* skel = GetSkeleton(sm.skeleton_id);
             CHECK(skel != nullptr) << "SSR 属性 pass: skeleton_id " << sm.skeleton_id
                                    << " 未注册";
+            if (!skel->complete()) {
+                continue;
+            }
             glUniform1f(loc_sk_reflector, 1.0f);
             glUniform3f(loc_sk_base_color, sm.material.base_color.r, sm.material.base_color.g,
                         sm.material.base_color.b);
@@ -3727,7 +3759,10 @@ void Renderer::DrawPickingPass(const RenderCommandList& cmds, int fbo_w, int fbo
         if (!any_pickable) continue;
         SkeletonManager* skel = GetSkeleton(s.skeleton_id);
         CHECK(skel != nullptr) << "DrawPickingPass: skeleton_id " << s.skeleton_id
-                               << " 未注册（需先 RegisterSkeleton）";
+                               << " 未注册（需先 RegisterUnfilledSkeletonManager）";
+        if (!skel->complete()) {
+            continue;
+        }
         SkeletonRenderer::DrawSkinnedMeshSelected(
             s, mesh_mgr_, texture_mgr_, mvp,
             PickSkinnedProg(), PickSkinnedCutoutProg(),
@@ -3945,7 +3980,10 @@ unsigned int Renderer::DrawHighlightPass(const RenderCommandList& cmds,
         if (!s.highlight) continue;
         SkeletonManager* skel = GetSkeleton(s.skeleton_id);
         CHECK(skel != nullptr) << "DrawHighlightPass: skeleton_id " << s.skeleton_id
-                               << " 未注册（需先 RegisterSkeleton）";
+                               << " 未注册（需先 RegisterUnfilledSkeletonManager）";
+        if (!skel->complete()) {
+            continue;
+        }
         SkeletonRenderer::DrawSkinnedMeshSelected(
             s, mesh_mgr_, texture_mgr_, mvp,
             HighlightSkinnedProg(), HighlightSkinnedCutoutProg(),

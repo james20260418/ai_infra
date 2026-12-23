@@ -89,8 +89,13 @@ void InstallPerson(jpov_csm::CsmApp& app) {
         << "LoadGltfSkeleton 失败或无 skin: " << skel_path;
     jpov::SkeletonType type = skins[0];
     type.Validate();
-    app.person_skeleton_id_ = app.RegisterSkeleton(
-        type, {jpov::SkeletonPose::Identity(type.bone_count())});
+    const std::vector<jpov::SkeletonPose> poses = {
+        jpov::SkeletonPose::Identity(type.bone_count())};
+    const int pose_count = static_cast<int>(poses.size());
+    app.person_skeleton_id_ = app.RegisterUnfilledSkeletonManager(type, pose_count);
+    for (int i = 0; i < jpov::SkeletonUploadSliceCount(type.bone_count(), pose_count); ++i) {
+        app.FillSkeletonManagerSlice(app.person_skeleton_id_, i, poses);
+    }
 
     app.person_instances_.clear();
     app.person_instances_.reserve(3);
