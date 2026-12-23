@@ -32,6 +32,8 @@
 #endif
 
 #include "tools/jpov/src/water/water_medium_shader.h"   // kWaterInterfaceUniformsGlsl + kWaterMediumUniformsGlsl + kWaterMediumGlsl
+#include "tools/jpov/src/csm_v2/csm_v2.h"
+#include "tools/jpov/src/csm_v2/csm_v2_shadow_glsl.h"
 #include "tools/jpov/src/csm_shadow_glsl.h"           // kCsmSingleTapGlsl（与 fog/strip 同一份）
 #include "tools/jpov/src/water/water_skin_shader.h"       // kWaterSkinVs（全屏三角形，与 V1 同一份）
 #include "tools/jpov/src/water/water_skin_v2_shader.h"
@@ -79,11 +81,14 @@ void WaterSkinV2Renderer::Init(ShaderManager* shader_mgr) {
     //   水上：接口 uniform + 波浪 + GGX + 公共 + 水上着色；不含介质（无 MediumAt）。
     //   水下：接口 uniform + 介质 uniform + 介质函数 + 波浪 + 公共 + 水下着色；不含 GGX/太阳。
     std::string above_fs = "#version 330 core\n";
+    above_fs += "#extension GL_ARB_texture_gather : enable\n";
     above_fs += water::kWaterInterfaceUniformsGlsl;
     above_fs += water::kWaterWaveGlsl;
     above_fs += lighting::kGgxSpecularGlsl;
     // CSM（阴影只作用在太阳的像上；实现是 csm_shadow_glsl.h 的唯一一份）。
     above_fs += kCsmSingleTapGlsl;
+    above_fs += kCsmV2CommonGlsl;
+    above_fs += kCsmV2SingleTapGlsl;
     above_fs += water::kWaterSkinV2CommonGlsl;
     above_fs += water::kWaterSkinV2WboOutputsGlsl;
     above_fs += water::kWaterSkinV2SsrGlsl;
@@ -271,9 +276,12 @@ void WaterSkinV2Renderer::UploadCommonUniforms(unsigned int prog, const Inputs& 
 
     // ── CSM 阴影（只影响太阳的像；环境反射不吃阴影）──
     // 级联纹理绑到 8..12 号单元（0 场景深度 / 1 天光探针 / 2 flow map 已被占用）。
-    const bool has_csm = (csm != nullptr) && csm->IsValid();
+    const bool has_v2 = (csm != nullptr) && csm->csm_v2 != nullptr
+                     && csm->csm_v2->valid;
+    const bool has_csm = has_v2 || ((csm != nullptr) && csm->IsValid());
     glUniform1i(shader_mgr_->GetUniform(prog, "uHasCsm"), has_csm ? 1 : 0);
-    if (has_csm) {
+    UploadCsmV2ShadowUniforms(*shader_mgr_, prog, has_v2 ? csm->csm_v2 : nullptr, 1.0f);
+    if (has_csm && !has_v2) {
         const int n = std::min(csm->cfg.cascade_count, ShadowConfig::kMaxCascades);
         CHECK_GT(n, 0) << "WaterCsmShadow: cascade_count 必须 > 0（没有级联就别传 csm）";
         CHECK_EQ(static_cast<int>(csm->fbos.size()), n)

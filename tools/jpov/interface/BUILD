@@ -178,6 +178,14 @@ cc_library(
     copts = ["-std=c++20"],
 )
 
+# CSM V2 — 配置与消费端快照（header-only、GL-free）。
+cc_library(
+    name = "csm_v2",
+    hdrs = ["csm_v2.h"],
+    visibility = ["//visibility:public"],
+    copts = ["-std=c++20"],
+)
+
 # RenderCommand — 帧级渲染指令输出
 cc_library(
     name = "render_command",
@@ -196,6 +204,7 @@ cc_library(
         ":particle_types",
         ":skeleton_types",
         ":strip_types",
+        ":csm_v2",
         ":log",
     ],
 )

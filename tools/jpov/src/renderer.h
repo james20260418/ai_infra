@@ -27,6 +27,7 @@
 #include "tools/jpov/src/strip/strip_renderer.h"
 #include "tools/jpov/src/smaa/smaa_renderer.h"
 #include "tools/jpov/src/ao/ao_renderer.h"
+#include "tools/jpov/src/csm_v2/csm_v2.h"
 #include "tools/jpov/src/outlier_lut/outlier_lut_renderer.h"
 #include "tools/jpov/src/ssr/ssr_opaque_reflection.h"
 #include "tools/jpov/src/font2d/font_renderer.h"
@@ -237,6 +238,11 @@ private:
     float shadow_texel_world_[ShadowConfig::kMaxCascades] = {0.0f};
     ShadowConfig shadow_cfg_;               // 当前生效的阴影配置（Init 传入）
 
+    // CSM V2（RenderCommandList::use_csm_v2 为真时使用；懒初始化，与 v1 互斥）。
+    // 旧 shadow_fbos_/shadow_vp_/... 在 V2 生效时一律不参与；消费端读 csm_v2_data_。
+    std::unique_ptr<CsmV2> csm_v2_;
+    CsmV2ShadowData csm_v2_data_;           // 本帧快照（valid=false ⇒ 消费端走旧路径）
+
     void EnsureFBO(int w, int h);
     void EnsureOutputFBO(int w, int h);
     void Ensure3DFBO(int w, int h);
@@ -267,6 +273,8 @@ private:
     void CreateStreamVBO();
     void Draw3DCommands(const RenderCommandList& cmds, int fbo_w, int fbo_h);
     void DrawShadowPass(const RenderCommandList& cmds, const DirectionalLight& sun);
+    // CSM V2 的 shadow pass（独立路径；与 DrawShadowPass 二选一，见 Render）。
+    void DrawShadowPassV2(const RenderCommandList& cmds, const DirectionalLight& sun);
 
     // 拾取：color-ID pass。cmds.pick.enabled 时，把 picking_id>0 的物体用
     // 纯色 ID shader 画进离屏 pick FBO，glReadPixels 解码光标像素 → last_pick_。

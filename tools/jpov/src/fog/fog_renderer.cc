@@ -42,6 +42,8 @@
 #include <glog/logging.h>
 
 #include "tools/jpov/src/fog/fog_lower.h"
+#include "tools/jpov/src/csm_v2/csm_v2.h"
+#include "tools/jpov/src/csm_v2/csm_v2_shadow_glsl.h"
 #include "tools/jpov/src/csm_shadow_glsl.h"
 #include "tools/jpov/src/matrix_util.h"
 #include "tools/jpov/src/texture_units.h"
@@ -69,8 +71,11 @@ int TexUnitsTouched() {
 // 组装一趟的 FS 源码（#version 330 core + 公共前置 + 趟体）。
 std::string AssembleFragmentShader(const char* body) {
     std::string s = "#version 330 core\n";
+    s += "#extension GL_ARB_texture_gather : enable\n";
     s += jpov::kFogCommonGlsl;
     s += jpov::kCsmSingleTapGlsl;   // CSM 采样唯一一份实现（与 strip 共用）
+    s += jpov::kCsmV2CommonGlsl;    // CSM V2（与 PBR / strip / water 共用同一份）
+    s += jpov::kCsmV2SingleTapGlsl;
     s += body;
     return s;
 }
@@ -643,7 +648,8 @@ void FogRenderer::Build(const std::vector<PointFog>& fogs,
         glUniform3f(shader_mgr_->GetUniform(prog_inject_, "uSunDir"), 0.0f, -1.0f, 0.0f);
     }
     glUniform1i(shader_mgr_->GetUniform(prog_inject_, "uCascadeCount"), cascade_count);
-    if (cascade_count > 0) {
+    UploadCsmV2ShadowUniforms(*shader_mgr_, prog_inject_, light.csm_v2, 1.0f);
+    if (cascade_count > 0 && !(light.csm_v2 != nullptr && light.csm_v2->valid)) {
         CHECK_EQ(light.shadow_fbos.size(), static_cast<size_t>(cascade_count))
             << "Fog: shadow_fbos 与 cascade_count 不一致";
         const ShadowConfig& sc = light.shadow_cfg;

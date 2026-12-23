@@ -44,6 +44,8 @@
 #include "tools/jpov/interface/render_command.h"
 #include "tools/jpov/interface/camera.h"
 #include "tools/jpov/src/env_specular.h"
+#include "tools/jpov/interface/csm_v2.h"
+#include "tools/jpov/src/csm_v2/csm_v2_shadow_glsl.h"
 #include "tools/jpov/src/depth_error.h"
 #include "tools/jpov/src/water/water_underwater_shading.h"
 #include "tools/jpov/src/instance_buffer.h"
@@ -372,7 +374,9 @@ void main() {
         discard;
     }
 #endif
-    FragColor = vec4(vShadowDepth, 0.0, 0.0, 1.0);
+    // 深度写进全部四个通道：旧 v1 只读 .r；CSM V2 用 glColorMask 按通道写入
+    // （4 个级联打包进 RGBA32F），掩码只放行目标通道时由同一输出 vec4 供值。
+    FragColor = vec4(vShadowDepth);
 }
 )glsl";
     // kMeshFs3dPBR: 统一 GGX PBR 片元（含 16×16 tile culling，拷贝自 Object3DRenderer）。
@@ -381,7 +385,7 @@ void main() {
     //   ⚠️ 类型是 std::string：源文由「字面量 + 共享片段 kEnvSpecularGlsl + 字面量」拼成
     //（环境镜面那段三份 PBR 片元共用，各自拷贝必然分叉，见 src/env_specular.h）。
     inline static const std::string kMeshFs3dPBR = std::string(R"glsl(
-#version 330 core
+#version 400 core
 
 #define TILE_SIZE 16
 #define MAX_LIGHTS_PER_TILE 16
@@ -517,7 +521,7 @@ uniform vec3  uAmbientTricolor[3];
 
 const float PI = 3.14159265;
 
-)glsl") + JpovDepthErrorGlsl() + R"glsl(
+)glsl") + JpovDepthErrorGlsl() + kCsmV2CommonGlsl + kCsmV2PcfGlsl + R"glsl(
 // 阴影因子：对世界坐标在指定级联里采样深度贴图，返回 [0,1]，1=完全受照，0=完全在影子里。
 // shadow map 存的是**相对主视锥中心的原始线性深度**（米，见 kShadowVs）；
 // 主 pass 用 uShadowDepthVP[c]（DepthProj*view）把 world_pos 重投到同一线性深度，
@@ -689,7 +693,9 @@ void shadowFactorC4(vec3 world_pos, vec3 N, vec3 L, out float shadow, out float 
 // 边界处不会出现“影子消失的细缝”。uv 越界（covered=0）的级联不贡献，由覆盖
 // 它的其他级联供影（避免 shadow map 边缘被硬裁成无影）。
 float computeSunShadow(vec3 world_pos, vec3 N, vec3 L, float frag_dist) {
-    if (uCascadeCount <= 0 || uHasSun == 0) return 1.0;
+    if (uHasSun == 0) return 1.0;
+    if (uUseCsmV2 != 0) return Csm2ShadowPcf(world_pos, N, frag_dist);
+    if (uCascadeCount <= 0) return 1.0;
     if (frag_dist >= uShadowFadeEnd) return 1.0;   // 淡出结束无影子
 
     float cNear[5]; cNear[0] = uCameraNear;
@@ -1072,7 +1078,8 @@ void main() {
         const ShadowConfig& cfg,
         const ShadowPcfConfig& pcf,
         float depth_tol_gain,
-        const std::optional<DirectionalLight>& sun);
+        const std::optional<DirectionalLight>& sun,
+        const CsmV2ShadowData* csm_v2);
 
     // ---- DrawInstancedObject ----
     // 把一个 InstancedObjectCommand（同 mesh + N 份摆放）用 **instanced draw** 一次画完。

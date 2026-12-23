@@ -17,6 +17,7 @@
 #ifndef JPOV_SRC_WATER_WATER_SKIN_V2_RENDERER_H_
 #define JPOV_SRC_WATER_WATER_SKIN_V2_RENDERER_H_
 
+#include "tools/jpov/interface/csm_v2.h"
 #include "tools/jpov/src/water/water_skin_renderer.h"   // Inputs（共享输入契约）
 #include "tools/jpov/src/shader_manager.h"
 #include "tools/jpov/src/transparent_layer.h"
@@ -37,6 +38,8 @@ struct WaterCsmShadow {
     float vp[ShadowConfig::kMaxCascades][16] = {};
     float depth_vp[ShadowConfig::kMaxCascades][16] = {};
     float texel_world[ShadowConfig::kMaxCascades] = {};
+    // CSM V2 快照（非空且 valid ⇒ 走 V2，上面 v1 字段不参与）。
+    const CsmV2ShadowData* csm_v2 = nullptr;
 
     bool IsValid() const { return sun.has_value() && !fbos.empty(); }
 };

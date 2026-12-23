@@ -128,6 +128,11 @@ public:
     bool water_derived_dirty_ = true;
     jpov::SsrConfig water_ssr_ = jpov::DefaultWaterSsrConfig();
 
+    // ── CSM V2 开关与参数（每帧写进 cmds；Panel / CLI 控制）──
+    bool csm_v2_on_ = false;
+    float csm_v2_cascades_ = 4.0f;     // 级联数 N [1, 8]（滑条用 float，提交时取整）
+    float csm_v2_first_ = 24.0f;       // first_distance（米）
+
     // ── 面板状态 ──
     float pillar_thickness_ = 1.0f;  // 立柱薄厚倍率 [0.2, 2.0]
     int preset_sel_ = 0;
@@ -271,6 +276,15 @@ public:
         cmds->tone_mapping = true;
         cmds->exposure = 1.0f;
         cmds->shadow_depth_tol_gain = shadow_gain_;
+        // CSM V2（与旧 CSM 二选一；v1 的 ShadowConfig 来自 Config::shadow，v2 参数面板可调）。
+        cmds->use_csm_v2 = csm_v2_on_;
+        if (csm_v2_on_) {
+            cmds->csm_v2.cascade_count =
+                std::max(1, std::min(8, static_cast<int>(csm_v2_cascades_ + 0.5f)));
+            cmds->csm_v2.first_distance = csm_v2_first_;
+            cmds->csm_v2.resolution = 2048;
+            cmds->csm_v2.fade_fraction = 0.1f;
+        }
 
         // 环境镜面（金属方块验收 + 水皮反射必须有它）。
         jpov::EnvSpecular es;
@@ -377,7 +391,7 @@ private:
         const float kRowH = 24.0f;
         const float kSpacing = 5.0f;
         const float kBottom = 16.0f;
-        constexpr int kRows = 8;
+        constexpr int kRows = 11;
         const float top = h - kBottom
                         - (static_cast<float>(kRows) * kRowH
                            + static_cast<float>(kRows - 1) * kSpacing);
@@ -433,6 +447,16 @@ private:
         ui_.SliderFloat("蓝人容差增益 ×", &person_tol_gain_, row(7),
                         /*min*/ 1.0f, /*max*/ 8.0f,
                         /*decimal_places*/ 1);
+        // 行 8：CSM V2 开关（与旧 CSM 二选一）。
+        ui_.Checkbox("CSM V2", &csm_v2_on_, row(8));
+        // 行 9：V2 级联数 N（1..8；加大 = 外扩一档，各级清晰度不变）。
+        ui_.SliderFloat("V2 级联数 N", &csm_v2_cascades_, row(9),
+                        /*min*/ 1.0f, /*max*/ 8.0f,
+                        /*decimal_places*/ 0);
+        // 行 10：V2 first_distance（整套阶梯的距离缩放因子，米）。
+        ui_.SliderFloat("V2 首级距离 m", &csm_v2_first_, row(10),
+                        /*min*/ 4.0f, /*max*/ 128.0f,
+                        /*decimal_places*/ 0);
     }
 
     jpov::Ui ui_;
