@@ -241,6 +241,44 @@ TEST(Texture3DTest, RenderTarget2DRgba16fClearReadback) {
     }
 }
 
+TEST(Texture3DTest, Rgba32fSliceUploadRoundTrip) {
+    EnsureGlContext();
+    jpov::TextureManager tm;
+    const int w = 1024;
+    const int h = 70;
+    jpov::CPUTextureF32 cpu = jpov::CPUTextureF32::Create(w, h);
+    float* p = cpu.data();
+    for (int y = 0; y < h; ++y) {
+        for (int x = 0; x < w; ++x) {
+            const size_t o = (static_cast<size_t>(y) * w + x) * 4;
+            p[o + 0] = static_cast<float>(x) * 0.25f;
+            p[o + 1] = static_cast<float>(y) * 3.0f;
+            p[o + 2] = -static_cast<float>(x) - static_cast<float>(y) * 0.5f;
+            p[o + 3] = 1.0f;
+        }
+    }
+    ASSERT_EQ(cpu.slice_count(), 3);
+
+    const uint32_t id = tm.RegisterUnfilledTexture(w, h, jpov::TextureFormat::kRGBA32F);
+    ASSERT_NE(id, 0u);
+    // 乱序填 3 片。
+    for (int i = cpu.slice_count() - 1; i >= 0; --i) {
+        tm.FillSubTexture(id, i, cpu);
+    }
+    EXPECT_EQ(glGetError(), static_cast<GLenum>(GL_NO_ERROR));
+
+    glBindTexture(GL_TEXTURE_2D, tm.GetGLTexture(id));
+    std::vector<float> back(static_cast<size_t>(w) * h * 4, 0.0f);
+    glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_FLOAT, back.data());
+    glBindTexture(GL_TEXTURE_2D, 0);
+    EXPECT_EQ(glGetError(), static_cast<GLenum>(GL_NO_ERROR));
+    ASSERT_EQ(back.size(), static_cast<size_t>(w) * h * 4);
+    for (size_t i = 0; i < back.size(); ++i) {
+        ASSERT_EQ(back[i], cpu.data()[i]) << "pixel float index " << i;
+    }
+    tm.Release(id);
+}
+
 TEST(Texture3DTest, InvalidInputsCrash) {
     EnsureGlContext();
     jpov::TextureManager tm;

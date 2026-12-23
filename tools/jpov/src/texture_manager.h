@@ -108,6 +108,13 @@ public:
     uint32_t RegisterUnfilledTexture(int width, int height,
                                      const TextureOptions& opts = {});
 
+    // RegisterUnfilledTexture（格式版本）：支持 2D 的 kRGBA8 / kRGBA16F / kRGBA32F。
+    // 切片规则与 RGBA8 相同（512 KiB 行带；RGBA16F 8B/px、RGBA32F 16B/px）。
+    // Pre-condition: GL context 已激活；width/height > 0；
+    //   format ∈ {kRGBA8, kRGBA16F, kRGBA32F}；alpha_coverage 仅 kRGBA8。
+    uint32_t RegisterUnfilledTexture(int width, int height, TextureFormat format,
+                                     const TextureOptions& opts = {});
+
     // FillSubTexture: 按 CPUTexture 的切片编号，把一片行带写入纹理 level 0。
     //
     // 切片编号/region 完全由 src.slice(slice_index) 决定（512 KiB 行带，见 cpu_texture.h）。
@@ -116,6 +123,11 @@ public:
     // Pre-condition: GL context 已激活；id 为本管理器拥有的纹理；
     //   src.width()/height() 与注册时一致；0 <= slice_index < src.slice_count()。
     void FillSubTexture(uint32_t id, int slice_index, const CPUTexture& src);
+
+    // FillSubTexture（RGBA32F 版本）：按 CPUTextureF32 的切片编号写入 level 0 一片。
+    // Pre-condition: id 为 RegisterUnfilledTexture(..., kRGBA32F) 返回的纹理；
+    //   src.width()/height() 与注册一致；0 <= slice_index < src.slice_count()。
+    void FillSubTexture(uint32_t id, int slice_index, const CPUTextureF32& src);
 
     // GenerateMipMap: 由 level 0 生成完整 mip 链（填完所有切片后再调）。
     //

@@ -99,6 +99,53 @@ private:
     int height_ = 0;
 };
 
+// CPUTextureF32 —— CPU 侧的 RGBA32F 纹理（4 float/像素 = 16 字节/像素）。
+//
+// 切片规则与 CPUTexture 完全一致（同一 kGpuUploadSliceBytes 行带；见 upload_unit.h），
+// 只是 bytes_per_pixel = 16。供需要 CPU 准备 float 像素、再按片上传的纹理使用。
+class CPUTextureF32 {
+public:
+    static constexpr int kUploadSliceBytes = kGpuUploadSliceBytes;
+
+    struct Slice {
+        int x = 0;
+        int y = 0;
+        int width = 0;
+        int height = 0;
+        const float* rgba = nullptr;  // 指向第一行像素（tight rows，stride = width * 4）
+    };
+
+    CPUTextureF32() = default;
+    CPUTextureF32(const CPUTextureF32&) = default;
+    CPUTextureF32& operator=(const CPUTextureF32&) = default;
+    CPUTextureF32(CPUTextureF32&& other) noexcept;
+    CPUTextureF32& operator=(CPUTextureF32&& other) noexcept;
+
+    // Create: 新建一张全 0 的 RGBA32F 纹理。
+    // Pre-condition: width > 0；height > 0。
+    static CPUTextureF32 Create(int width, int height);
+
+    // View: 借用调用方的 RGBA32F 像素内存（不拷贝、不拥有；只读）。
+    // Pre-condition: rgba != nullptr；width > 0；height > 0。
+    static CPUTextureF32 View(const float* rgba, int width, int height);
+
+    int width() const { return width_; }
+    int height() const { return height_; }
+
+    const float* data() const;
+    float* data();
+
+    int slice_count() const;
+    // Pre-condition: 0 <= index < slice_count()。
+    Slice slice(int index) const;
+
+private:
+    std::vector<float> owned_;
+    const float* view_ = nullptr;
+    int width_ = 0;
+    int height_ = 0;
+};
+
 }  // namespace jpov
 
 #endif  // JPOV_INTERFACE_CPU_TEXTURE_H_

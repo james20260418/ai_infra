@@ -974,6 +974,26 @@ void JPOV::FillSubTexture(uint32_t texture_id, int slice_index,
     renderer_->GetTextureManager().FillSubTexture(texture_id, slice_index, src);
 }
 
+uint32_t JPOV::RegisterUnfilledTextureF32(int width, int height,
+                                           const jpov::TextureOptions& opts) {
+    CHECK(initialized_) << "JPOV not initialized. Call Init() first.";
+    CHECK_GT(width, 0);
+    CHECK_GT(height, 0);
+    CHECK(!opts.alpha_coverage.enabled)
+        << "RegisterUnfilledTextureF32: alpha_coverage 不支持 RGBA32F";
+    CHECK(renderer_ != nullptr);
+    return renderer_->GetTextureManager().RegisterUnfilledTexture(
+        width, height, jpov::TextureFormat::kRGBA32F, opts);
+}
+
+void JPOV::FillSubTexture(uint32_t texture_id, int slice_index,
+                          const jpov::CPUTextureF32& src) {
+    CHECK(initialized_) << "JPOV not initialized. Call Init() first.";
+    CHECK_GT(texture_id, 0u);
+    CHECK(renderer_ != nullptr);
+    renderer_->GetTextureManager().FillSubTexture(texture_id, slice_index, src);
+}
+
 void JPOV::GenerateMipMap(uint32_t texture_id) {
     CHECK(initialized_) << "JPOV not initialized. Call Init() first.";
     CHECK_GT(texture_id, 0u);
