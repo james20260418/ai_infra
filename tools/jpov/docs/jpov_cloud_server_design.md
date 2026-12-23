@@ -45,11 +45,11 @@
 | LUT 单元数 | 256×256×32 = 2.1M |
 | Tsun 密度采样 | 2.1M × 16 tap ≈ **34M** |
 | Tup | 按列 cumsum，量级可忽略（同一份密度） |
-| 720p 半分辨率（640×360）× 96 步 | ≈ **22M** 采样/次 |
+| 720p 半分辨率（640×320）× 96 步 | ≈ **20M** 采样/次 |
 | 2048×1024 全分辨率 × 96 步 | ≈ **201M** 采样/次 |
 
 ⇒ 低分辨率档下**重建一次 LUT 与积分一整张 equirect 同量级（甚至更贵）**：
-640×360×96 时 34M vs 22M（约 1.5×）；2048×1024 时 34M vs 201M（约 17%）；
+640×320×96 时 36M vs 20M（约 1.8×）；2048×1024 时 36M vs 201M（约 18%）；
 4096×2048 时只占约 4%。这决定了切片不能「LUT 摊到每步固定几分之一」。
 
 ## 3. 调用范式：step 域契约（不是墙钟）
@@ -57,8 +57,8 @@
 宿主在 `OneIteration` 里每帧调一次 `Step(input)`（也可 0 次 / 多次）：
 
 - 每次 `Step` 推进一个固定整数 work unit 预算：稳态 key 用
-  `U_key = ceil(W_worst / B)`（W_worst = W_lut + W_march）；启动构造期用
-  `U_boot = ceil(W_boot / boot_up_steps)`（W_boot ≈ W_lut + W_march），由
+  `U_key = ceil(W_key / B)`（W_key = W_lut + W_march）；启动构造期用
+  `U_boot = ceil(W_boot / boot_up_steps)`（W_boot = W_upload + W_lut + W_march），由
   `Config::boot_up_steps` 控制启动阶段每帧有多重；
 - 稳态下一个 **key** 固定占 `B` 步（`B = steps_per_key`，默认 10）完成一次 equirect 更新；
   边界由 Server 决定，**用户不知道也不关心某一步是不是边界**；边界处对最近一次
@@ -185,10 +185,10 @@ CloudServer cfg  ──构造──▶ (纯 CPU 校验，无 GL)
 ### 7.1 工作单位
 
 - 统一 `work unit = 1 次等效 3D 密度采样`（整数、确定性；不用实测耗时定阈值）。
-- 稳态每步预算 **U_key = ceil(W_worst / B)**（W_worst = W_lut + W_march），由 Server
+- 稳态每步预算 **U_key = ceil(W_key / B)**（W_key = W_lut + W_march），由 Server
   从配置确定性算出；启动阶段单独用 `U_boot = ceil(W_boot / boot_up_steps)`，
   用户只需说「启动打算用多少步」就能控制启动每帧成本；都不是耗时阈值；
-- **稳态 key 固定占用 B 步**（到第 B 步边界发布；工作没做完=配置错了，不是“再等一等”）。
+- **稳态 key 固定占用 B 步**（到第 B 步边界发布；工作没做完=配置错了，不是“再等一等”；B ≥ 2、boot 的 N ≥ 3，见 §7.4）。
   这样 `b_out` 的插值 `α` 可以严格用「当前 key 已走步数 / B」，与跳帧无关。
   步内工作按 §7.3 的分配公式切给 LUT 层带与 ray slices。
 
@@ -259,15 +259,16 @@ Step 调度（key 内，固定 B 步）：
 
 ```
 W_lut = lut_w*lut_h*lut_d*(1+sun_taps)      W_march = w*h*max_march_steps
-dirty LUT: b_lut = ceil(B * W_lut / (W_lut + W_march))，b_march = B - b_lut
+dirty LUT: b_lut 在 [1, B-1] 中取使单步峰值最小（见 §7.4），b_march = B - b_lut
 clean LUT: b_lut = 0，b_march = B
 第 i 个 march 步：ray_begin = floor(i*S/b_march)，ray_end = floor((i+1)*S/b_march)
 ```
 
 `b_out` 插值的 alpha 仍按「当前 key 已走步数 / B」；boot 期按
-`W_upload / W_lut / W_march` 比例把 `boot_up_steps` 分给 upload / LUT / 首 key。
+`W_upload / W_lut / W_march` 比例把 `boot_up_steps` 分给 upload / LUT / 首 key
+（每阶段至少 1 步，完整取整公式见 §7.4）。
 
-### 7.4 自动划分公式（按阶段比例取步）
+### 7.4 自动划分公式（按阶段取步，平摊单步峰值）
 
 权重模型（确定性整数，只由配置决定；不需要实测耗时）：
 
@@ -294,8 +295,13 @@ boot（N = boot_up_steps）：
   b_march  = N - b_upload - b_lut
 
 稳态 dirty key（B = steps_per_key）：
-  b_lut    = clamp(ceil(B * W_lut / W_key), 1, B - 1)
-  b_march  = B - b_lut
+  w_lut_layer = lut_w * lut_h * (1 + sun_taps)     // 单个 LUT z 层
+  w_march_ray = equirect_w * equirect_h            // 单条射线
+  b_lut = argmin_{1 <= b <= B-1} max(
+      ceil(lut_depth / b)         * w_lut_layer,
+      ceil(max_march_steps / (B-b)) * w_march_ray)
+  b_march = B - b_lut
+  // 平局取较小的 b_lut；用 ceil 是因为 floor 划分下每步最多 ceil(len/steps) 条带
 
 稳态 clean key：
   b_lut = 0，b_march = B
@@ -319,19 +325,19 @@ band_begin = floor(i * len / b)，band_end = floor((i + 1) * len / b)
 量级估算（1 unit ≈ 1 次等效密度采样）：
 
 ```
-W_march ≈ equirect_w × equirect_h × max_march_steps
-W_lut   ≈ lut_w × lut_h × lut_d × sun_taps      （Tsun；Tup 按列 cumsum 可忽略）
-W_boot  ≈ W_march + W_lut（噪声上传占很小头，忽略）
-U_key   = ceil(W_worst / B)
-U_boot  = ceil(W_boot  / boot_up_steps)
+W_march = equirect_w × equirect_h × max_march_steps
+W_lut   = lut_w × lut_h × lut_d × (1 + sun_taps)
+W_boot  = W_upload + W_lut + W_march
+U_key   = ceil(W_key / B)       （W_key = W_lut + W_march）
+U_boot  = ceil(W_boot / boot_up_steps)
 ```
 
 | 档位 | W_march | W_lut | W_boot | U_key（B=10） | U_boot（boot=10） | U_boot（boot=60） |
 |---|---|---|---|---|---|---|
-| 720p 半分辨率（640×360） | ~22M | 34M | ~56M | ~5.6M/步 | ~5.6M/步 | ~0.94M/步 |
-| 1024×512 | ~50M | 34M | ~84M | ~8.4M/步 | ~8.4M/步 | ~1.4M/步 |
-| 2048×1024 | ~201M | 34M | ~235M | ~23.5M/步 | ~23.5M/步 | ~3.9M/步 |
-| 4096×2048 | ~805M | 34M | ~839M | ~84M/步 | ~84M/步 | ~14M/步 |
+| 720p 半分辨率（640×320） | ~19.7M | 35.7M | ~57.4M | ~5.5M/步 | ~5.7M/步 | ~0.96M/步 |
+| 1024×512 | ~50.3M | 35.7M | ~88.1M | ~8.6M/步 | ~8.8M/步 | ~1.5M/步 |
+| 2048×1024 | ~201.3M | 35.7M | ~239.1M | ~23.7M/步 | ~23.9M/步 | ~4.0M/步 |
+| 4096×2048 | ~805.3M | 35.7M | ~843.1M | ~84.1M/步 | ~84.3M/步 | ~14.1M/步 |
 
 配参口径（假设健康 60fps、每帧调 1 次 Step；跳帧则墙钟线性变长）：
 
@@ -339,12 +345,12 @@ U_boot  = ceil(W_boot  / boot_up_steps)
   启动墙钟 = `boot_up_steps / 60` s（10 步 → 0.17 s；60 步 → 1 s）。
 - **不想启动卡 / 要进度条顺滑**：`boot_up_steps` 取 `2B~6B`（如 2K 档 20~60 步，
   每步 4M~12M 采样，启动 0.33~1 s）。
-- **想秒开**：`boot_up_steps` 取 `B/2` 左右（每步成本 ×2，启动 ~0.08 s@2K）。
+- **想秒开**：`boot_up_steps` 取 `B/2` 左右、最低 3（每步成本 ×2，启动 ~0.08 s@2K）。
 - 表里的 unit 只是相对配比；LUT 查表/着色与密度采样成本不完全相同，真实耗时以本地
   实测为准（但预算本身是确定性的，不会因机器快慢改变切片点）。
 
-未 dirty 的 key 只用掉 `B×U_key` 的一小部分，这是固定 cadence 的代价；替代方案
-（dirty key 变长，延迟上界随 `W_key` 走）见 §11.2。
+未 dirty 的 key 比 worst key 少掉 `W_lut`（2K 下约 15%，低分辨率占比更高），这是固定
+cadence 的代价；替代方案（dirty key 变长，延迟上界随 `W_key` 走）见 §11.2。
 
 ## 8. 输出与 ring 状态机（草案）
 

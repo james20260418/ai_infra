@@ -242,7 +242,6 @@ cc_test(
     srcs = ["cloud_scheduler_test.cc"],
     deps = [
         "//tools/jpov/src:cloud_server",
-        "@glog_static//:glog",
         "@gtest//:gtest_main",
     ],
     copts = ["-std=c++20"],

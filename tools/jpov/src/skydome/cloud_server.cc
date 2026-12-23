@@ -1,6 +1,7 @@
-// JPOV CloudServer 成员函数实现（框架脚手架）
+// JPOV CloudServer 成员函数实现 + CPU 调度器（M1）
 //
-// 本 PR 只落接口与生命周期骨架（配置校验 / Init / Finalize 的幂等约定）。
+// M0：接口与生命周期骨架（配置校验 / Init / Finalize 的幂等约定）。
+// M1：CPU 调度器（CloudWorkUnits / CloudScheduler，纯 CPU 无 GL）。
 // 纹理申请、切片、LUT 烘焙与 96 步积分见
 // tools/jpov/docs/jpov_cloud_server_design.md（§6 生命周期、§7 切片）。
 
@@ -39,6 +40,36 @@ Band ComputeBand(int total, int steps, int index) {
     band.begin = static_cast<int>(static_cast<int64_t>(index) * total / steps);
     band.end = static_cast<int>(static_cast<int64_t>(index + 1) * total / steps);
     return band;
+}
+
+// 选 dirty key 的 LUT 步数 b ∈ [1, B-1]，使「单步峰值工作量」最小。
+// 带宽按 ComputeBand 的 floor 划分，所以每步最多 ceil(len / steps) 条带；
+// 平局取较小的 b（确定性）。
+int ChooseDirtyLutSteps(const CloudServerConfig& config) {
+    const int steps = config.steps_per_key;
+    CHECK_GE(steps, 2);
+    const uint64_t lut_layer_work =
+        static_cast<uint64_t>(config.lut_width) * config.lut_height *
+        static_cast<uint64_t>(1 + config.sun_taps);
+    const uint64_t march_ray_work =
+        static_cast<uint64_t>(config.equirect_width) * config.equirect_height;
+
+    int best_lut_steps = 1;
+    uint64_t best_peak = 0;
+    for (int lut_steps = 1; lut_steps < steps; ++lut_steps) {
+        const int march_steps = steps - lut_steps;
+        const uint64_t lut_layers_max =
+            CeilDiv(static_cast<uint64_t>(config.lut_depth), static_cast<uint64_t>(lut_steps));
+        const uint64_t march_rays_max = CeilDiv(
+            static_cast<uint64_t>(config.max_march_steps), static_cast<uint64_t>(march_steps));
+        const uint64_t peak = std::max(lut_layers_max * lut_layer_work,
+                                       march_rays_max * march_ray_work);
+        if (lut_steps == 1 || peak < best_peak) {
+            best_lut_steps = lut_steps;
+            best_peak = peak;
+        }
+    }
+    return best_lut_steps;
 }
 
 }  // namespace
@@ -158,10 +189,7 @@ CloudStepPlan CloudScheduler::Advance(bool lut_dirty) {
     if (key_step_ == 0) {
         key_lut_dirty_ = lut_dirty;
         if (key_lut_dirty_) {
-            int lut_steps = static_cast<int>(CeilDiv(
-                static_cast<uint64_t>(config_.steps_per_key) * units_.lut, units_.key_worst));
-            lut_steps = std::clamp(lut_steps, 1, config_.steps_per_key - 1);
-            key_lut_steps_ = lut_steps;
+            key_lut_steps_ = ChooseDirtyLutSteps(config_);
         } else {
             key_lut_steps_ = 0;
         }
@@ -200,8 +228,8 @@ bool CloudScheduler::OutputReady() const {
     return output_ready_;
 }
 
-CloudScheduler::Progress CloudScheduler::BuildProgress() const {
-    Progress progress;
+CloudBuildProgress CloudScheduler::BuildProgress() const {
+    CloudBuildProgress progress;
     progress.completed_units = completed_units_;
     progress.total_units = units_.boot_total;
     return progress;
@@ -210,7 +238,8 @@ CloudScheduler::Progress CloudScheduler::BuildProgress() const {
 CloudServer::CloudServer(const Config& config) : config_(config) {
     CHECK_GT(config_.equirect_width, 0);
     CHECK_GT(config_.equirect_height, 0);
-    CHECK_EQ(config_.equirect_width, 2 * config_.equirect_height)
+    CHECK_EQ(static_cast<int64_t>(config_.equirect_width),
+             2LL * config_.equirect_height)
         << "CloudServer: equirect 必须 2:1";
     CHECK_GE(config_.steps_per_key, 2)
         << "CloudServer: steps_per_key 至少为 2（dirty key 需 1 步 LUT + 1 步积分）";
@@ -263,7 +292,7 @@ void CloudServer::Step(const CloudInput& input) {
     CHECK_GE(input.bounce_gain, 0.0f) << "CloudServer::Step: bounce_gain 不能为负";
     // M2 / M3：按 CloudScheduler 的计划推进一个 step：
     //   构造期 → 噪声 3D 上传切片 / 初始 LUT 烘焙切片；
-    //   稳态期 → 当前 key 的工作清单（LUT 脏则先 LUT，后 equirect 像素带积分），
+    //   稳态期 → 当前 key 的工作清单（LUT 脏则先 LUT，后 equirect 射线带积分），
     //            并更新 b_out 的跨 key 插值。
     (void)input;
 }

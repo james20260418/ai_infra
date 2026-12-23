@@ -58,8 +58,9 @@ struct CloudServerConfig {
     // ---- step 域契约（整数 work unit；1 unit = 1 次等效 3D 密度采样）----
     // 一个稳态 key 固定占用的步数 B（输出延迟上限 = 2B 步、恒定输入 settle = 3B 步）。
     // 必须 >= 2：dirty key 至少要 1 步烘 LUT + 1 步积分。
-    // 步切分按阶段比例取整分步（见 CloudScheduler、设计文档 §7.4）：
-    //   dirty key 前 b_lut 步烘 LUT、后 B-b_lut 步积分；clean key 全 B 步积分。
+    // 步切分（见 CloudScheduler、设计文档 §7.4）：dirty key 先在 [1, B-1] 里选使
+    // 单步峰值工作量最小的 b_lut（前 b_lut 步烘 LUT、后 B-b_lut 步积分）；
+    // clean key 全 B 步积分。
     // 每步预算由 Server 从「最坏 key 工作量 / steps_per_key」确定性导出；
     // 不接受耗时阈值（跳帧时 Step 次数才是可靠时钟）。
     //
@@ -74,7 +75,7 @@ struct CloudServerConfig {
 
     // 初始构造期在多少步内完成（噪声上传 + 初始 LUT 烘焙 + 首个 key）。
     // 必须 >= 3：噪声上传 / 初始 LUT / 首个 key 三个阶段各至少 1 步，按比例分配步数。
-    // 用户用它控制启动阶段每帧成本（W_boot ≈ W_march + W_lut）：
+    // 用户用它控制启动阶段每帧成本（W_boot = W_upload + W_lut + W_march）：
     //   每步成本 ≈ W_boot / boot_up_steps。
     //   · boot_up_steps = steps_per_key（默认）：启动每帧成本 ≈ 稳态每帧成本；
     //   · 不想启动卡 / 进度条要顺滑 → 调大（如 2×~6×B；60fps 下 boot 0.33~1s，
@@ -150,6 +151,12 @@ struct CloudWorkUnits {
 // 计算工作量估计（纯函数，无 GL）。
 CloudWorkUnits ComputeCloudWorkUnits(const CloudServerConfig& config);
 
+// 构建进度（确定性 work unit；契约见 CloudServer::BuildProgress）。
+struct CloudBuildProgress {
+    uint64_t completed_units = 0;
+    uint64_t total_units = 0;
+};
+
 // 一个 Step 的计划：本步只做一段带（或空带）。
 struct CloudStepPlan {
     enum class Task {
@@ -162,7 +169,7 @@ struct CloudStepPlan {
     Task task = Task::kNone;
     int band_begin = 0;
     int band_end = 0;        // 半开区间 [band_begin, band_end)
-    uint64_t work_units = 0; // 本步完成的 work unit（累加到 BuildProgress）
+    uint64_t work_units = 0; // 本步完成的 work unit（boot 期累加到 BuildProgress）
 
     bool is_boot = false;    // boot 期（含首个 key 的 LUT / 积分）
     bool key_begin = false;  // 本步是当前 key 的第 1 步（lut_dirty 在此步锁存）
@@ -190,11 +197,7 @@ public:
     bool OutputReady() const;
 
     // 构建进度（只覆盖 boot；进入稳态后保持 {total, total}）。
-    struct Progress {
-        uint64_t completed_units = 0;
-        uint64_t total_units = 0;
-    };
-    Progress BuildProgress() const;
+    CloudBuildProgress BuildProgress() const;
 
 private:
     CloudServerConfig config_;
@@ -259,10 +262,7 @@ public:
     //   - completed_units == total_units ⇔ Output() 非空（同一步到达；共 boot_up_steps 步）；
     //   - 未 Init / 已 Finalize → {0, 0}；Invalidate() 后从 0 重新计到下一次可用输出；
     //   - 进度只随 Step 推进（每步固定预算），跳帧只会变慢，不会倒退或依赖墙钟。
-    struct Progress {
-        uint64_t completed_units = 0;
-        uint64_t total_units = 0;
-    };
+    using Progress = CloudBuildProgress;
     Progress BuildProgress() const;
 
     // Invalidate：把 Server 复位到「Init 刚完成」的初始状态（= boot 起点）。

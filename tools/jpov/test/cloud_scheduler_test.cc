@@ -7,10 +7,10 @@
 //   · 每阶段内的带区间无缺口、无重叠，覆盖 [0, len)；
 //   · Reset() 回到 boot 起点。
 
+#include <algorithm>
 #include <cstdint>
 #include <vector>
 
-#include <glog/logging.h>
 #include <gtest/gtest.h>
 
 #include "tools/jpov/src/skydome/cloud_server.h"
@@ -223,6 +223,41 @@ TEST(CloudSchedulerTest, DirtyKeyTakesExactlyBSteps) {
     EXPECT_EQ(plans[2].task, Task::kMarch);
 }
 
+TEST(CloudSchedulerTest, DirtyKeyBalancesActualBandPeak) {
+    // W_lut = lut_depth * w_lut_layer = 2 * 2 = 4；W_march = 5 * 2 = 10；B = 4。
+    // 纯比例 ceil 会给 b_lut=2（LUT 2 步、积分 2 步：峰值 ceil(5/2)*2 = 6），
+    // 但按实际带取整，b_lut=1（LUT 1 步 4、积分 3 步峰值 ceil(5/3)*2 = 4）更平摊。
+    CloudServerConfig cfg;
+    cfg.equirect_width = 2;
+    cfg.equirect_height = 1;
+    cfg.noise_resolution = 2;
+    cfg.lut_width = 1;
+    cfg.lut_height = 1;
+    cfg.lut_depth = 2;
+    cfg.sun_taps = 1;
+    cfg.max_march_steps = 5;
+    cfg.steps_per_key = 4;
+    cfg.boot_up_steps = 3;
+    CloudScheduler scheduler(cfg);
+    RunBoot(&scheduler, cfg.boot_up_steps);
+
+    int lut_steps = 0;
+    int march_steps = 0;
+    uint64_t peak_step_work = 0;
+    for (int i = 0; i < cfg.steps_per_key; ++i) {
+        const CloudStepPlan plan = scheduler.Advance(i == 0);
+        if (plan.task == Task::kBakeLut) {
+            ++lut_steps;
+        } else if (plan.task == Task::kMarch) {
+            ++march_steps;
+        }
+        peak_step_work = std::max(peak_step_work, plan.work_units);
+    }
+    EXPECT_EQ(lut_steps, 1);
+    EXPECT_EQ(march_steps, 3);
+    EXPECT_EQ(peak_step_work, 4ull);
+}
+
 TEST(CloudSchedulerTest, CleanKeyTakesExactlyBSteps) {
     const CloudServerConfig cfg;
     CloudScheduler scheduler(cfg);
@@ -344,6 +379,36 @@ TEST(CloudSchedulerTest, ArbitraryConfigsKeepStepContracts) {
         c.steps_per_key = 5;
         c.boot_up_steps = 3;
         cases.push_back({"tiny_with_empty_bands", c});
+    }
+    // upload 主导 + boot 只有 3 步：触发 b_upload 的上限 clamp（剩余阶段仍各 1 步）。
+    {
+        CloudServerConfig c;
+        c.equirect_width = 2;
+        c.equirect_height = 1;
+        c.noise_resolution = 16;
+        c.lut_width = 1;
+        c.lut_height = 1;
+        c.lut_depth = 1;
+        c.sun_taps = 1;
+        c.max_march_steps = 1;
+        c.steps_per_key = 2;
+        c.boot_up_steps = 3;
+        cases.push_back({"upload_dominant_boot3", c});
+    }
+    // boot 步数多到超过各维度：三个阶段都出现空带。
+    {
+        CloudServerConfig c;
+        c.equirect_width = 8;
+        c.equirect_height = 4;
+        c.noise_resolution = 5;
+        c.lut_width = 3;
+        c.lut_height = 3;
+        c.lut_depth = 4;
+        c.sun_taps = 2;
+        c.max_march_steps = 3;
+        c.steps_per_key = 5;
+        c.boot_up_steps = 20;
+        cases.push_back({"tiny_boot20_many_empty_bands", c});
     }
     // boot 步数较大 + 720p 半分辨率（W_lut 占比高）。
     {
