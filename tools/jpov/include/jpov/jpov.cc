@@ -1065,6 +1065,15 @@ void JPOV::ReleaseSkeleton(uint32_t skeleton_id) {
 
 // ========== glTF 模型加载 ==========
 
+std::unique_ptr<jpov::CloudServer> JPOV::CreateCloudServer(
+    const jpov::CloudServerConfig& config) {
+    CHECK(initialized_) << "JPOV not initialized. Call Init() first.";
+    CHECK(renderer_ != nullptr);
+    std::unique_ptr<jpov::CloudServer> server(new jpov::CloudServer(config));
+    server->Init(renderer_->GetTextureManager());
+    return server;
+}
+
 jpov::GltfObject JPOV::LoadGltf(const std::string& path,
                                 const jpov::GltfLoadOptions& options) {
     CHECK(initialized_) << "JPOV not initialized. Call Init() first.";

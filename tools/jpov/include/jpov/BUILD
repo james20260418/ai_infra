@@ -34,6 +34,10 @@ cc_library(
         # 海面配置（2026-12-09 进 dist）：jpov.h include water_config.h，
         # 不加这条 Bazel 会按「未声明的头」直接报错。
         "//tools/jpov/interface:water_config",
+        # CloudServer 用户可见接口（2026-12-23）：jpov.h include cloud_server.h；
+        # 同时链接其实现（CloudServer 构造/Init/方法体在 src/skydome/cloud_server.cc）。
+        "//tools/jpov/interface:cloud_server",
+        "//tools/jpov/src:cloud_server",
     ] + select({
         "@platforms//os:windows": ["@glfw_mingw//:glfw"],
         "//conditions:default": ["@glfw_static//:glfw"],

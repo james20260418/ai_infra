@@ -1,6 +1,7 @@
 # JPOV CloudServer 设计（C2 体积云切片服务）
 
-> 2026-12-22。对应头文件/框架：`src/skydome/cloud_server.h`、`src/skydome/cloud_server.cc`。
+> 2026-12-22。用户可见接口：`interface/cloud_server.h`（Config / Input / Progress / `CloudServer` 类）；
+> 内部实现：`src/skydome/cloud_server.h`、`src/skydome/cloud_server.cc`（`CloudServerImpl` + 调度器）。
 > 状态：**M0 接口 + M1 CPU 调度器已落**（本阶段无 GL/shader 实现；M2 起在后续 PR 落）。
 > C1/C2 预实验结论与参数见 2026-12-21 的云方案预实验记录。
 
@@ -408,26 +409,29 @@ cadence 的代价；替代方案（dirty key 变长，延迟上界随 `W_key` �
 7. C2 的实际默认档位（equirect 尺寸 / 半分辨率 / 步数 / 预算），对应「≤ 一个 SSR」
    的验收口径。
 
-## 12. 接口速览（与头文件一致）
+## 12. 用户可见接口速览（`interface/cloud_server.h` + `jpov.h`）
 
 ```cpp
-CloudServer server(cfg);          // 纯 CPU 校验，不碰 GL
-server.Init(texture_manager);     // 一次：向 TM 申请 7 张空纹理（+ 借用 weather id）
+// 在 JPOV::Init() 之后创建一次（unique_ptr 持有；析构自动 Finalize）：
+auto cloud = CreateCloudServer(cfg);   // JPOV::CreateCloudServer：申请 7 张自有纹理 + 借用 weather
 
 // 每帧 OneIteration 内：
-server.Step(input);               // 1 个 step；0/1/N 次均合法
-std::optional<uint32_t> out = server.Output();
+cloud->Step(input);                    // 1 个 step；0/1/N 次均合法
+std::optional<uint32_t> out = cloud->Output();
 if (out) {
     // 把 *out 交给天球 pass 采样（默认 RGBA32F equirect）
 } else {
     // 加载/启动画面可用进度条：
-    CloudServer::Progress p = server.BuildProgress();
+    jpov::CloudBuildProgress p = cloud->BuildProgress();
     // 进度 = 100 * p.completed_units / p.total_units（total_units > 0 时分母有效）
 }
 
 // 参数跳变：
-server.Invalidate();              // 复位到 boot 起点；Output() 回 nullopt，BuildProgress=0
+cloud->Invalidate();                   // 复位到 boot 起点；Output() 回 nullopt，BuildProgress=0
 
 // 销毁（析构也会调）：
-server.Finalize();                // tm.Release 7 张自有纹理；TM 必须仍存活
+cloud->Finalize();                     // 归还 7 张自有纹理；weather 纹理不释放
 ```
+
+内部实现类 `CloudServerImpl`（`src/skydome/`）不对外；`CloudServer` 只做 pimpl 转发。
+`CloudServerConfig` / `CloudInput` / `CloudBuildProgress` 定义都在 `interface/cloud_server.h`。

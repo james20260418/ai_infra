@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
 #include <glog/logging.h>
 
 namespace jpov {
@@ -235,7 +236,7 @@ CloudBuildProgress CloudScheduler::BuildProgress() const {
     return progress;
 }
 
-CloudServer::CloudServer(const Config& config) : config_(config) {
+CloudServerImpl::CloudServerImpl(const Config& config) : config_(config) {
     CHECK_GT(config_.equirect_width, 0);
     CHECK_GT(config_.equirect_height, 0);
     CHECK_EQ(static_cast<int64_t>(config_.equirect_width),
@@ -257,11 +258,11 @@ CloudServer::CloudServer(const Config& config) : config_(config) {
     CHECK_GT(config_.sun_tap_step_m, 0.0f);
 }
 
-CloudServer::~CloudServer() {
+CloudServerImpl::~CloudServerImpl() {
     Finalize();
 }
 
-void CloudServer::Init(TextureManager& texture_manager) {
+void CloudServerImpl::Init(TextureManager& texture_manager) {
     CHECK(!initialized_) << "CloudServer::Init: 只能调用一次";
     CHECK_NE(config_.weather_tex_id, 0u)
         << "CloudServer::Init: weather_tex_id 未设置（0 不是合法纹理 id）";
@@ -281,7 +282,7 @@ void CloudServer::Init(TextureManager& texture_manager) {
     //   并校验 weather_tex_id 已注册；随后由 Step() 切片推进数据上传与烘焙。
 }
 
-void CloudServer::Step(const CloudInput& input) {
+void CloudServerImpl::Step(const CloudInput& input) {
     CHECK(initialized_) << "CloudServer::Step: 需先 Init()";
     CHECK_GT(input.sun_dir.Norm(), 0.0f)
         << "CloudServer::Step: sun_dir 不能为零向量";
@@ -297,7 +298,7 @@ void CloudServer::Step(const CloudInput& input) {
     (void)input;
 }
 
-std::optional<uint32_t> CloudServer::Output() const {
+std::optional<uint32_t> CloudServerImpl::Output() const {
     if (!initialized_) {
         return std::nullopt;
     }
@@ -305,21 +306,21 @@ std::optional<uint32_t> CloudServer::Output() const {
     return std::nullopt;
 }
 
-CloudServer::Progress CloudServer::BuildProgress() const {
+CloudBuildProgress CloudServerImpl::BuildProgress() const {
     if (!initialized_) {
-        return Progress{};
+        return CloudBuildProgress{};
     }
     // M2：按 work unit 统计构建期（噪声上传 + 初始 LUT 烘培 + 首个 key）的
     // completed_units / total_units；第一个 key 发布时 completed_units == total_units。
-    return Progress{};
+    return CloudBuildProgress{};
 }
 
-void CloudServer::Invalidate() {
+void CloudServerImpl::Invalidate() {
     CHECK(initialized_) << "CloudServer::Invalidate: 需先 Init()";
     // M2：丢弃全部 ready key / 进行中的写缓冲，Output() 回到 nullopt。
 }
 
-void CloudServer::Finalize() {
+void CloudServerImpl::Finalize() {
     if (!initialized_) {
         return;
     }
@@ -327,6 +328,54 @@ void CloudServer::Finalize() {
     //   不释放借用的 weather 纹理。
     texture_manager_ = nullptr;
     initialized_ = false;
+}
+
+
+// ---- 用户可见的 CloudServer（interface/cloud_server.h）：pimpl 转发到 CloudServerImpl ----
+
+class CloudServer::Impl final : public CloudServerImpl {
+public:
+    using CloudServerImpl::CloudServerImpl;
+};
+
+CloudServer::CloudServer(const CloudServerConfig& config)
+    : impl_(std::make_unique<Impl>(config)) {}
+
+CloudServer::~CloudServer() = default;
+
+void CloudServer::Init(TextureManager& texture_manager) {
+    CHECK(impl_ != nullptr);
+    impl_->Init(texture_manager);
+}
+
+void CloudServer::Step(const CloudInput& input) {
+    CHECK(impl_ != nullptr);
+    impl_->Step(input);
+}
+
+std::optional<uint32_t> CloudServer::Output() const {
+    if (impl_ == nullptr) {
+        return std::nullopt;
+    }
+    return impl_->Output();
+}
+
+CloudBuildProgress CloudServer::BuildProgress() const {
+    if (impl_ == nullptr) {
+        return CloudBuildProgress{};
+    }
+    return impl_->BuildProgress();
+}
+
+void CloudServer::Invalidate() {
+    CHECK(impl_ != nullptr);
+    impl_->Invalidate();
+}
+
+void CloudServer::Finalize() {
+    if (impl_ != nullptr) {
+        impl_->Finalize();
+    }
 }
 
 }  // namespace jpov
