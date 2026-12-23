@@ -1,5 +1,5 @@
 // JPOV CloudServer 内部实现 —— CloudServerImpl（用户可见类见 interface/cloud_server.h）
-// + CPU 调度器（M1，无 GL）
+// + CPU 调度器（M1，无 GL）+ 构造期 LUT 烘焙（M2）+ key 积分 / b_out 插值（M3）
 //
 // 定位：把「C1 体积云海」拆成固定步数额度的增量任务，持续产出一张**视图无关**的
 // equirect 云纹理，供天球 pass 采样。C2 目标是「效果同 C1、每步开销固定、
@@ -23,8 +23,8 @@
 //
 // 资源（细节与显存账见 docs/jpov_cloud_server_design.md §5）：
 //   Init() 向 TextureManager 一次性申请 7 张自有纹理（构造完成后显存不再变化）：
-//     · 3D 噪声 R8   128x128x128
-//     · 3D LUT   RG8 256x256x32（R = Tup，G = Tsun）
+//     · 3D 噪声 RGBA8 noise_resolution³（C2 4 通道噪声体；数据来自 config.noise_voxels）
+//     · 3D LUT   RGBA32F 256x256x32（raw Tup/Tsun；采样后 **0.125）
 //     · equirect x5（2 ready + 2 ping-pong state = 4 ring 槽 + b_out 对外输出）
 //       默认 RGBA32F（精度优先）；RGBA16F 省显存版留 TODO 对比（设计文档 §11）
 //   另借用调用方的 2D 天气图（RG8: R=cover, G=type）纹理 id，不释放。
@@ -41,6 +41,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <vector>
 
 #include "tools/jpov/interface/cloud_server.h"
 #include "tools/jpov/src/shader_manager.h"
@@ -154,7 +155,7 @@ public:
     CloudServerImpl& operator=(const CloudServerImpl&) = delete;
 
     // Init：绑定 TextureManager 并**一次性**向它申请全部自有纹理（空存储，不含数据）：
-    //   1x 3D R8 噪声、1x 3D RG8 LUT、5x 2D equirect（2 ready + 2 ping-pong state + b_out；
+    //   1x 3D RGBA8 噪声、1x 3D RGBA32F LUT、5x 2D equirect（2 ready + 2 ping-pong state + b_out；
     //   默认 RGBA32F，16F 待对比见设计文档 §11）。
     // 只调用一次；重复调用 → LOG(FATAL)。不在这里上传数据 / 烘焙 / 画任何东西——
     // 构造进度由 Step() 在每步工作量预算下推进（见设计文档 §6）。
@@ -207,8 +208,11 @@ public:
 private:
     void ReleaseOwnedTextures();
     void UploadNoiseBand(int z_begin, int z_end);
-    void BeginLutBake(const CloudInput& input);
+    void BeginLutBake();
     void BakeLutBand(int z_begin, int z_end);
+    void RenderMarchSlice(int ray_begin, int ray_end, bool init_state);
+    void UpdateBlendOutput(float alpha, bool two_ready);
+    void FinishKey();
 
     Config config_;
 
@@ -221,7 +225,10 @@ private:
     // ---- M1 调度 ----
     CloudScheduler scheduler_;
     CloudWorkUnits units_;
-    uint64_t build_completed_units_ = 0;  // 已实际执行（upload/LUT）的 work unit
+    uint64_t build_completed_units_ = 0;  // 已实际执行（upload/LUT/march）的 work unit
+
+    // C2 3D 噪声体数据（RGBA8，Init 从 config.noise_voxels 拷贝；boot 按 z 带上传）
+    std::vector<unsigned char> noise_voxels_;
 
     // ---- 自有纹理（Init 申请、Finalize 释放）----
     uint32_t noise_texture_id_ = 0;
@@ -232,9 +239,11 @@ private:
     // LUT 烘焙内部 scratch：2× RGBA32F 2D（乒乓 carry，存累积光深 τ）
     uint32_t carry_texture_ids_[2] = {0, 0};
 
-    // ---- LUT 烘焙 GL 资源（GL 名用 unsigned int，避免把 GL 头拖进本头文件）----
+    // ---- GL 资源（GL 名用 unsigned int，避免把 GL 头拖进本头文件）----
     unsigned int lut_program_ = 0;
-    unsigned int lut_fbo_ = 0;
+    unsigned int march_program_ = 0;
+    unsigned int blend_program_ = 0;
+    unsigned int work_fbo_ = 0;   // LUT / 积分 / 混合共用（每次重挂附件）
     // uniform 位置（-1 = 未找到；GLSL 优化掉的变量不会上传）
     int u_weather_ = -1;
     int u_noise_ = -1;
@@ -243,6 +252,8 @@ private:
     int u_base_m_ = -1;
     int u_top_m_ = -1;
     int u_sigma_ext_ = -1;
+    int u_inv_period_m_ = -1;
+    int u_inv_cloud_height_ = -1;
     int u_sun_dir_ = -1;
     int u_sun_tap_step_ = -1;
     int u_sun_taps_ = -1;
@@ -254,6 +265,14 @@ private:
     int carry_src_ = 0;
     bool lut_build_active_ = false;
     Vec3f sun_dir_{0.0f, 1.0f, 0.0f};
+
+    // ---- M3 稳态状态机 ----
+    CloudInput snapshot_{};        // key 边界锁存的输入（LUT + 积分都只读它）
+    int ready_count_ = 0;          // 0/1/2 个已发布的 key
+    int ready_oldest_ = 0;         // ready_ids_ 中较旧 key 的下标（count==2 时有效）
+    int march_src_ = -1;           // 当前 key 状态所在 state 槽下标；-1 = 下一片为首片
+    int key_steps_done_ = 0;       // 当前 key 已走步数（算 b_out alpha）
+    bool output_ready_ = false;    // 首个 key 已完成（Output() 非空）
 };
 
 }  // namespace jpov

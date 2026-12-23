@@ -254,8 +254,10 @@ uint32_t TextureManager::CreateTexture3D(int width, int height, int depth,
     CHECK_GT(width, 0);
     CHECK_GT(height, 0);
     CHECK_GT(depth, 0);
-    CHECK(format == TextureFormat::kR8 || format == TextureFormat::kRG8)
-        << "CreateTexture3D: 只支持 kR8 / kRG8";
+    CHECK(format == TextureFormat::kR8 || format == TextureFormat::kRG8 ||
+          format == TextureFormat::kRGBA8 || format == TextureFormat::kRGBA16F ||
+          format == TextureFormat::kRGBA32F)
+        << "CreateTexture3D: 只支持 kR8 / kRG8 / kRGBA8 / kRGBA16F / kRGBA32F";
     const GlFormatInfo info = ResolveGlFormat(format);
 
     GLuint gl_tex = 0;
@@ -302,8 +304,9 @@ void TextureManager::UploadTexture3DRegion(uint32_t id, int z_begin, int z_end,
     Entry& entry = it->second;
     CHECK(entry.is_3d) << "UploadTexture3DRegion: 不是 3D 纹理: id=" << id;
     CHECK(entry.owned) << "UploadTexture3DRegion: 外部注册纹理不可填充: id=" << id;
-    CHECK(entry.format == TextureFormat::kR8 || entry.format == TextureFormat::kRG8)
-        << "UploadTexture3DRegion: 仅支持 kR8 / kRG8";
+    CHECK(entry.format == TextureFormat::kR8 || entry.format == TextureFormat::kRG8 ||
+          entry.format == TextureFormat::kRGBA8)
+        << "UploadTexture3DRegion: 仅支持 kR8 / kRG8 / kRGBA8";
     CHECK_GE(z_begin, 0) << "UploadTexture3DRegion: z_begin 越界: " << z_begin;
     CHECK_GT(z_end, z_begin) << "UploadTexture3DRegion: z 区间为空";
     CHECK_LE(z_end, entry.depth) << "UploadTexture3DRegion: z_end 越界: " << z_end;

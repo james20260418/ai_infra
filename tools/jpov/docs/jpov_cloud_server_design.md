@@ -18,18 +18,20 @@
 ## 2. 计算管线（C1 回顾）与成本账
 
 ```
-输入（构造期锁定）:  2D weather RG8 (R=cover, G=type)
-                    高度剖面（解析）、3D 噪声 R8（128^3）
+输入（构造期锁定，参考素材见 tools/jpov/assets/cloud_server/）:
+                    2D weather RG8 (R=cover, G=type；C2 实验 tex_cover/tex_type)
+                    高度剖面（解析）、3D 噪声 RGBA8 体（C2 实验 noise_vol：R/G=Perlin-Worley LF/HF，
+                    B/A=Worley LF/HF；M4 对比用 256³）
 每步输入（高频）:    太阳方向/颜色、天光（顶/地平）、地色、观测点（地理坐标）、时间
                      + 着色常数 amb_gain / bounce_gain / haze_scale_m（走 CloudInput）
                          │
    ┌─────────────────────┴──────────────────────┐
    │ Stage L（LUT 烘焙）                         │
-   │   3D RG8 256x256x32：                       │
+   │   3D RGBA32F 256x256x32（raw Tup/Tsun）：    │
    │     R = Tup  （垂直累积透过率，与太阳无关）    │
    │     G = Tsun （沿太阳方向 16 tap x 400 m）    │
    └─────────────────────┬──────────────────────┘
-                         │ 被 Stage M 采样（每 sample 一次 RG8 查表）
+                         │ 被 Stage M 采样（每 sample 一次 RG 查表，之后 **0.125）
    ┌─────────────────────┴──────────────────────┐
    │ Stage M（equirect 积分）                    │
    │   每 texel 沿视线 96 步：密度 + LUT + HG/    │
@@ -97,7 +99,7 @@
 - 跨 snapshot 时只呈现为「旧」（被允许的滞后），不会呈现为「错」。
 - 复用 LUT（省重烘）时：对太阳/密度做量化后共享同一 LUT 句柄（引用计数，最后一个 key
   用完再重用/释放）；切换快照时在两个已发布 output 之间 lerp，两边仍各自内部一致。
-- **Tup/Tsun 可分开脏**：Tup 只随密度/roll 变，Tsun 随太阳/密度变。RG8 可只重烘 G 通道
+- **Tup/Tsun 可分开脏**：Tup 只随密度/roll 变，Tsun 随太阳/密度变。R/G 通道可分开重烘
   （省约一半常见开销），密度变才 R/G 一起。
 - **LUT 懒更新 + 太阳量化**：key 的 snapshot 用**量化后的 sun**（例如 0.25°/0.5° 格），
   LUT 绑定同一量化 sun；同一格内的多个 key 直接复用 LUT，跨格才重建。收益：步数契约
@@ -115,8 +117,8 @@
 
 | # | 资源 | 格式（默认） | 尺寸 | 显存 | 说明 |
 |---|---|---|---|---|---|
-| 1 | `noise_tex` | R8 3D | 128×128×128 | 2 MiB | 周期 3D 噪声 |
-| 2 | `lut_tex` | RG8 3D | 256×256×32 | 4 MiB | R=Tup, G=Tsun |
+| 1 | `noise_tex` | RGBA8 3D | noise_resolution³（C2 实验 256³） | 64 MiB @256³ | 周期 3D 噪声（C2 4 通道体；数据由 config.noise_voxels 提供，Init 拷贝、boot 按 z 带上传） |
+| 2 | `lut_tex` | RGBA32F 3D | 256×256×32 | 32 MiB | R=Tup, G=Tsun（raw，采样后 **0.125；RG8 精度不够） |
 | 3 | `ready0` | RGBA32F 2D | equirect | 32 MiB (@2048×1024) | ring：ready key |
 | 4 | `ready1` | RGBA32F 2D | equirect | 32 MiB | ring：ready key |
 | 5 | `state0` | RGBA32F 2D | equirect | 32 MiB | ping-pong 状态 A |
@@ -127,13 +129,13 @@
 > Tup 的跨层 cumsum 光深 τ 从上一层带到下一层（见 §7.2 / M2 实现）。约 2×1 MiB，
 > 不计入对外资源契约、也不随 equirect 分辨率变化。
 
-- 2048×1024 @32F：输出 5×32 = **160 MiB**，总计 **≈ 166 MiB**。
+- 2048×1024 @32F：输出 5×32 = **160 MiB**，+ LUT 32 MiB，总计 **≈ 194 MiB**（256³ RGBA8 噪声体再 +64 MiB）。
 - 4096×2048 @32F：输出 5×128 = **640 MiB**，总计 **≈ 646 MiB**。
 - 若切 RGBA16F（TODO）：2048×1024 输出 80 MiB（总 ≈86 MiB）；4096×2048 输出
   320 MiB（总 ≈326 MiB）。
 - 形式（与状态布局一致）：`RGB = 预乘内散射 S`，`A = transmittance T`；输出可直接
   供天球做 `S + T * sky`（输出通道固定为 T/transmittance，不用 opacity）。
-- 采样：equirect clamp + linear、无 mip；LUT clamp + linear；noise repeat + linear。
+- 采样：equirect clamp + linear、无 mip；LUT xz repeat、高度（w）在 shader 里 clamp 到层中心 + linear；noise repeat + linear。
 
 ### 借用（调用方注册，Server 不申请也不释放）
 
@@ -371,6 +373,9 @@ cadence 的代价；替代方案（dirty key 变长，延迟上界随 `W_key` �
   槽与另一 state 槽组成下一 key 的 ping-pong 对；正在写的槽永不被采样。
 - `Invalidate()`：复位到 Init 刚完成的初始状态（所有 ready/state/LUT/上传进度全清），
   `Output()` 回 `nullopt`、BuildProgress 回 `{0,total}`，需重新走 boot。
+- **equirect 约定**（输出纹理与采样统一）：2:1 整球；`u=(col+0.5)/W`、`φ=(u−0.5)·2π`
+  （u=0.5 → +X）；纹理 `v=(row+0.5)/H`、`elev=(0.5−v)·π`（v=0 = 天顶、v=1 = 天底）；
+  `dir=(cos(elev)·cosφ, sin(elev), cos(elev)·sinφ)`。GL 纹理 row0 = 天顶（FBO 底行）。
 
 ## 9. TextureManager 需要补的原语（✅ M2 已实现）
 
@@ -378,7 +383,7 @@ cadence 的代价；替代方案（dirty key 变长，延迟上界随 `W_key` �
 
 1. **自有 2D 渲染目标**：`CreateRenderTarget2D(w, h, 格式)`（RGBA32F / RGBA16F），返回 id，TM
    `owned=true`、`Release` 时 `glDeleteTextures`；采样参数固定 clamp/linear/无 mip；✅
-2. **自有 3D 纹理**：`CreateTexture3D(w, h, d, 格式)`（R8 / RG8），空存储返回 id；✅
+2. **自有 3D 纹理**：`CreateTexture3D(w, h, d, 格式)`（R8 / RG8 / RGBA8 / RGBA16F / RGBA32F），空存储返回 id；✅
 3. **3D 切片上传**：`UploadTexture3DRegion(id, z_begin, z_end, data)`（噪声按 z 层带上传；
    LUT 在 GPU 上烘，不需要 CPU 上传）；✅
 4. `Entry` 记录 `format` / `depth` / `is_3d` / 维度。✅
@@ -390,14 +395,20 @@ cadence 的代价；替代方案（dirty key 变长，延迟上界随 `W_key` �
 - ✅ **M0**（PR #325）：设计文档 + 头文件/框架（构造校验 / Init / Finalize 幂等骨架）。
 - ✅ **M1**：CPU 调度器（`CloudWorkUnits` / `CloudStepPlan` / `CloudScheduler`，纯 CPU、无 GL）
   + 单测 `tools/jpov/test/cloud_scheduler_test.cc`。
-- ✅ **M2（本阶段）**：TextureManager 原语（3D R8/RG8 + RGBA16F/32F 渲染目标 + 3D 层带上传）
+- ✅ **M2**：TextureManager 原语（3D R8/RG8 + RGBA16F/32F 渲染目标 + 3D 层带上传）
   + CloudServerImpl 自有纹理申请 + 噪声上传切片 + LUT 逐层烘焙（Tup carry 乒乓）+ 测试
-  `tools/jpov/test/texture/texture_3d_rt_test.cc`、`tools/jpov/test/cloud/cloud_server_m2_test.cc`。
+  `tools/jpov/test/texture/texture_3d_rt_test.cc`、`tools/jpov/test/cloud/cloud_server_test.cc`。
+- ✅ **M3（本 PR）**：首个 key 视线积分（equirect 全屏 per-slice 推进）、稳态 key 状态续算
+  （state 乒乓 + ready 轮转）、b_out 按步数进度对 S/T lerp、Output() 首个 key 后返回 RGBA32F
+  equirect（RGB=S, A=T）、`KeySnapshot` 在 key 边界锁存。
+- ✅ **M4（本 PR）**：离线 equirect 导出工具 `test/cloud/cloud_server_equirect_dump` +
+  `output/cloud_server_m4/` 对比脚本；**改用 C2 预实验原版密度公式 + C2 4 通道 3D 噪声体**
+  （`noise_vol` 256³ RGBA8）+ 原版 weather（tex_cover/tex_type），对齐 `C1_config_sunset_4k_s96.png`
+  做 4K 相机投影对比（形状/透明度/颜色一致）。密度标定 `cloudBaseDensity * 0.125` 与 C1
+  `factors=0.125` 对齐；新增 `CloudServerConfig::max_dist_m`（默认 60000）与
+  `noise_voxels`（RGBA8 体数据，Init 拷贝、boot 按 z 带上传）。
 - 后续阶段（分步实施）：
-  1. **M3**：稳态 key 状态续算 + b_out 插值（接线仍不接天球）。
-  2. **M4**：离线同款图验证：固定机位/参数出 **v8 同款图片**，与 reference 对比；
-     图片差不多再进下一步（交互 viewer 前先看静态图，效率高）。
-  3. **M5**：交互式 viewer / 天球采样接入。
+  1. **M5**：交互式 viewer / 天球采样接入。
 - 验收按阶段：M1 单测；M4 图像对比（32F vs 16F 也在此阶段 TODO 对比）。
 
 ## 11. 待拍板（本草案的开放项）

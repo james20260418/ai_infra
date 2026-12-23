@@ -16,6 +16,7 @@
 #ifndef JPOV_INTERFACE_CLOUD_SERVER_H_
 #define JPOV_INTERFACE_CLOUD_SERVER_H_
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -36,7 +37,7 @@ class ShaderManager;
 // 96 步上限、LUT 256x256x32 / Tsun 16 tap x 400 m），仅供省略时使用；
 // 真正要跑 C2 时建议显式填写。
 struct CloudServerConfig {
-    // ---- 输出 equirect（必须 2:1）----
+    // ---- 输出 equirect（必须 2:1；纹理坐标 v=0 = 天顶，u=0.5 → +X）----
     int equirect_width = 2048;
     int equirect_height = 1024;
 
@@ -69,20 +70,30 @@ struct CloudServerConfig {
     int boot_up_steps = 10;
 
     // ---- 借用的输入资源 ----
-    // 2D 天气图纹理 id：RG8（R = cover，G = type）。由调用方通过 JPOV::RegisterTexture
+    // 2D 天气图纹理 id：RG8（或 RGBA8，只采样 .rg；R = cover，G = type）。由调用方通过 JPOV::RegisterTexture
     // 注册（需周期平铺：TextureOptions.repeat = true）；Server 只借用，不在 Finalize 里释放。
     // 0 = 未提供（创建时 CHECK 失败）。
     uint32_t weather_tex_id = 0;
 
     // ---- 密度场 ----
-    int noise_resolution = 128;             // 3D 噪声立方边长（周期 R8）
+    int noise_resolution = 128;             // 3D 噪声立方边长（周期 RGBA8；C2 对比用 256）
+    // C2 预实验 3D 噪声体数据（RGBA8：R=LF Perlin-Worley, G=HF Perlin-Worley,
+    // B=LF Worley, A=HF Worley；周期）。分辨率 noise_resolution^3，布局与
+    // UploadTexture3DRegion 一致（z 切片连续，每片 y 行 × x 列 × RGBA）。
+    // 由调用方提供；Server 在 Init 拷贝一份（256³ 约 64 MiB），boot 期间按 z 层带上传。
+    // 参考素材：tools/jpov/assets/cloud_server/（C1 预实验 tex_cover/tex_type + 噪声 atlas）。
+    // Pre-condition: noise_voxels 非空且 noise_voxels_bytes == noise_resolution³ × 4
+    //   （创建时 CHECK 失败）。
+    const unsigned char* noise_voxels = nullptr;
+    size_t noise_voxels_bytes = 0;
     float period_m = 48000.0f;              // 世界 xz 平铺周期（米）
     float cloud_base_m = 3000.0f;           // 云底高度（世界 y，米）
     float cloud_top_m = 5000.0f;            // 云顶高度（世界 y，米）
     float sigma_ext_per_m = 0.018f;         // 体消光系数（1/m）
+    float max_dist_m = 60000.0f;            // 视线最远距离（米；超过截断，末 20% 渐隐）
     int max_march_steps = 96;               // 每输出 texel 沿视线的积分步数上限
 
-    // ---- 3D LUT（RG8：R = Tup，G = Tsun）----
+    // ---- 3D LUT（RGBA32F：raw Tup / Tsun，采样后 **0.125）----
     int lut_width = 256;
     int lut_height = 256;
     int lut_depth = 32;
@@ -97,6 +108,7 @@ struct CloudInput {
     Vec3f sun_color;        // 太阳辐亮度（线性 HDR RGB）
     Vec3f sky_amb_top;      // 天光天顶色（线性 HDR RGB）
     Vec3f sky_amb_horizon;  // 天光地平色（线性 HDR RGB）
+    Vec3f sky_horizon;      // 天空地平线色（haze / 背景用；C1 scene sky_horizon）
     Vec3f ground_color;     // 地色 / 地面反弹色（线性 HDR RGB）
     Vec3f observer_pos;     // 观测点世界坐标（米，y 向上；云层按 xz 周期平铺）
     double time_s = 0.0;    // 云自身演化时间（秒；宿主授时，不是墙钟）
@@ -119,8 +131,8 @@ struct CloudBuildProgress {
 // **同一个 GL context 的渲染线程**调用（不跨线程、不跨 context）；Step 只提交命令，
 // 不读回、不 glFinish/sync；JPOV（及其 GL context）必须比本对象活得久。
 //
-// 实现进度：M2 已落 Init 纹理申请 + 构造期噪声上传 / LUT 逐层烘焙；首个 key 积分与
-// b_out 插值在 M3，当前 Step 只推进 boot、Output 仍恒 nullopt。
+// 实现进度：M2 纹理申请 / 噪声上传 / LUT 烘焙；M3 已落首个 key 积分、稳态 key 状态续算
+// 与 b_out 插值（Output() 在 boot 完成后返回 RGBA32F equirect：RGB=S, A=T）。
 class CloudServer {
 public:
     using Config = CloudServerConfig;
