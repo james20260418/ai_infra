@@ -305,9 +305,13 @@ cc_library(
 cc_library(
     name = "cloud_server",
     srcs = ["skydome/cloud_server.cc"],
-    hdrs = ["skydome/cloud_server.h"],
+    hdrs = [
+        "skydome/cloud_server.h",
+        "skydome/cloud_density_glsl.h",
+    ],
     visibility = ["//visibility:public"],
     deps = [
+        ":shader_manager",
         ":texture_manager",
         "//tools/jpov/interface:cloud_server",
         "//tools/jpov/interface:geom",

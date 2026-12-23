@@ -68,6 +68,7 @@ int gl_loader_init(void) {
     LOAD_FUNC(gl_DeleteFramebuffers,     "glDeleteFramebuffers");
     LOAD_FUNC(gl_BindFramebuffer,        "glBindFramebuffer");
     LOAD_FUNC(gl_FramebufferTexture2D,   "glFramebufferTexture2D");
+    LOAD_FUNC(gl_FramebufferTexture3D,   "glFramebufferTexture3D");
     LOAD_FUNC(gl_CheckFramebufferStatus, "glCheckFramebufferStatus");
     LOAD_FUNC(gl_GenRenderbuffers,        "glGenRenderbuffers");
     LOAD_FUNC(gl_DeleteRenderbuffers,     "glDeleteRenderbuffers");
@@ -155,6 +156,7 @@ DEFINE_PTR(GL_GenFramebuffers,        gl_GenFramebuffers);
 DEFINE_PTR(GL_DeleteFramebuffers,     gl_DeleteFramebuffers);
 DEFINE_PTR(GL_BindFramebuffer,        gl_BindFramebuffer);
 DEFINE_PTR(GL_FramebufferTexture2D,   gl_FramebufferTexture2D);
+DEFINE_PTR(GL_FramebufferTexture3D,   gl_FramebufferTexture3D);
 DEFINE_PTR(GL_CheckFramebufferStatus, gl_CheckFramebufferStatus);
 DEFINE_PTR(GL_GenRenderbuffers,        gl_GenRenderbuffers);
 DEFINE_PTR(GL_DeleteRenderbuffers,     gl_DeleteRenderbuffers);

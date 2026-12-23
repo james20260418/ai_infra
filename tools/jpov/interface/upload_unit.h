@@ -14,6 +14,21 @@ namespace jpov {
 // JPOV 全局统一的 GPU 上传切片单元（字节）。
 constexpr int kGpuUploadSliceBytes = 512 * 1024;
 
+// 纹理行带切片规则（CPUTexture / CPUTextureF32 / TextureManager 共用）：
+//   每片行数 = max(1, kGpuUploadSliceBytes / (width * bytes_per_pixel))；
+//   切片数   = ceil(height / 每片行数)。
+// Pre-condition: width > 0；height > 0；bytes_per_pixel > 0。
+inline int TextureUploadRowsPerSlice(int width, int bytes_per_pixel) {
+    const long long row_bytes = static_cast<long long>(width) * bytes_per_pixel;
+    const long long rows = kGpuUploadSliceBytes / row_bytes;
+    return rows < 1 ? 1 : static_cast<int>(rows);
+}
+
+inline int TextureUploadSliceCount(int width, int height, int bytes_per_pixel) {
+    const long long rows = TextureUploadRowsPerSlice(width, bytes_per_pixel);
+    return static_cast<int>((static_cast<long long>(height) + rows - 1) / rows);
+}
+
 }  // namespace jpov
 
 #endif  // JPOV_INTERFACE_UPLOAD_UNIT_H_
