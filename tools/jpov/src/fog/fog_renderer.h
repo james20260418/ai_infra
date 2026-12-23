@@ -48,6 +48,7 @@
 
 #include "tools/jpov/interface/camera.h"
 #include "tools/jpov/interface/render_command.h"
+#include "tools/jpov/interface/csm_v2.h"
 #include "tools/jpov/src/fog/fog_body.h"
 #include "tools/jpov/src/shader_manager.h"
 
@@ -70,6 +71,8 @@ struct FogLighting {
     float shadow_vp[ShadowConfig::kMaxCascades][16] = {};
     float shadow_depth_vp[ShadowConfig::kMaxCascades][16] = {};
     float shadow_texel_world[ShadowConfig::kMaxCascades] = {};
+    // CSM V2 快照（非空且 valid ⇒ 走 V2，上面 v1 字段全部不参与；nullptr ⇒ 旧路径）。
+    const CsmV2ShadowData* csm_v2 = nullptr;
 };
 
 // froxel 雾场：FogRenderer::Build 的产出，FogCompositeRenderer 的输入。

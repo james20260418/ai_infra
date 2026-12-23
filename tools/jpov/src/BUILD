@@ -402,6 +402,7 @@ cc_library(
     data = ["//tools/jpov/fonts:all_fonts"],
     visibility = ["//visibility:public"],
     deps = [
+        "//tools/jpov/src/csm_v2:csm_v2",
         "//tools/jpov/interface:geom",
 
         "//tools/jpov/src/water:water_underwater_shading",
@@ -492,6 +493,7 @@ cc_library(
     hdrs = ["object3d/object3d_renderer.h"],
     visibility = ["//visibility:public"],
     deps = [
+        "//tools/jpov/src/csm_v2:csm_v2",
         ":mesh_manager",
         ":shader_manager",
         ":texture_manager",
@@ -533,6 +535,7 @@ cc_library(
     hdrs = ["instanced/instanced_object_renderer.h"],
     visibility = ["//visibility:public"],
     deps = [
+        "//tools/jpov/src/csm_v2:csm_v2",
         ":instance_buffer",
         ":mesh_manager",
         ":shader_manager",

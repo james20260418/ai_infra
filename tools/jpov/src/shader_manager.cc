@@ -205,4 +205,17 @@ int ShaderManager::GetUniform(unsigned int program,
     return loc;
 }
 
+const char* PbrShaderVersionDirective() {
+    static const std::string directive = []() -> std::string {
+        const char* ver = reinterpret_cast<const char*>(glGetString(GL_VERSION));
+        const int major = (ver != nullptr && ver[0] >= '0' && ver[0] <= '9')
+            ? (ver[0] - '0') : 3;
+        if (major >= 4) {
+            return "#version 400 core\n";
+        }
+        return "#version 330 core\n";
+    }();
+    return directive.c_str();
+}
+
 }  // namespace jpov

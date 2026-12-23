@@ -34,6 +34,12 @@ inline constexpr int kMaterialTexUnitCount = 6;   // baseColor/metallic/roughnes
 inline constexpr int kTexUnitShadowMapBase = 7;
 inline constexpr int kMaxShadowCascades = 5;      // == ShadowConfig::kMaxCascades
 
+// CSM V2 阴影纹理（RGBA32F 通道打包）：2 张纹理 = 2 个单元，复用旧 shadow map 的
+// 前两个槽（7/8）。旧 CSM(v1) 与 V2 **每帧二选一**（RenderCommandList::use_csm_v2），
+// 不会同时绑定，故同号共用安全。
+inline constexpr int kTexUnitCsmV2Map0 = 7;       // 级联 0..3
+inline constexpr int kTexUnitCsmV2Map1 = 8;       // 级联 4..7
+
 // 骨骼 pose atlas（蒙皮；主 pass 与 shadow pass **同号共用**，因为两 pass 不同时活跃）。
 inline constexpr int kTexUnitPoseAtlas = 12;
 
@@ -74,6 +80,8 @@ static_assert(kTexUnitMaterialBase + kMaterialTexUnitCount <= kTexUnitShadowMapB
               "材质纹理单元区间与 shadow map 区间重叠");
 static_assert(kTexUnitShadowMapBase + kMaxShadowCascades <= kTexUnitPoseAtlas,
               "shadow map 区间与 pose atlas 单元重叠");
+static_assert(kTexUnitCsmV2Map1 < kTexUnitPoseAtlas,
+              "CSM V2 阴影单元与 pose atlas 单元重叠");
 static_assert(kTexUnitPoseAtlas < kTexUnitThicknessBind,
               "pose atlas 与粗细绑定表单元重叠");
 static_assert(kTexUnitThicknessBind < kTexUnitPartialRotationBind,

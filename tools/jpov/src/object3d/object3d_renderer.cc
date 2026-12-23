@@ -4,6 +4,7 @@
 
 #define GL_GLEXT_PROTOTYPES
 
+#include "tools/jpov/src/csm_v2/csm_v2.h"
 #include "tools/jpov/src/object3d/object3d_renderer.h"
 
 #include "tools/jpov/src/texture_units.h"
@@ -921,7 +922,7 @@ void Object3DRenderer::DrawObject3DShadow(const Object3DCommand& cmd,
 
     // cutout：上传阈值 + 绑 baseColor 贴图（同主 pass 的 unit 分配，见 texture_units.h）。
     if (cutout) {
-        glUniform1f(glGetUniformLocation(sp, "uAlphaCutoff"),
+        glUniform1f(shader_mgr.GetUniform(sp, "uAlphaCutoff"),
                     cmd.material.alpha_cutoff);
         if (cmd.material.base_color_tex != 0) {
             CHECK(MeshHasFlag(mesh->flags, MeshVertexFlags::kUV))
@@ -934,10 +935,10 @@ void Object3DRenderer::DrawObject3DShadow(const Object3DCommand& cmd,
             const int u = kTexUnitMaterialBase + 0;
             glActiveTexture(GL_TEXTURE0 + u);
             glBindTexture(GL_TEXTURE_2D, gl_tex);
-            glUniform1i(glGetUniformLocation(sp, "uBaseColorTex"), u);
-            glUniform1i(glGetUniformLocation(sp, "uHasBaseColorTex"), 1);
+            glUniform1i(shader_mgr.GetUniform(sp, "uBaseColorTex"), u);
+            glUniform1i(shader_mgr.GetUniform(sp, "uHasBaseColorTex"), 1);
         } else {
-            glUniform1i(glGetUniformLocation(sp, "uHasBaseColorTex"), 0);
+            glUniform1i(shader_mgr.GetUniform(sp, "uHasBaseColorTex"), 0);
         }
     }
 
@@ -948,9 +949,9 @@ void Object3DRenderer::DrawObject3DShadow(const Object3DCommand& cmd,
     Mat4Mul(shadow_vp, model, shadow_mvp);
     Mat4Mul(depth_vp, model, depth_mvp);
 
-    glUniformMatrix4fv(glGetUniformLocation(sp, "uShadowMVP"),
+    glUniformMatrix4fv(shader_mgr.GetUniform(sp, "uShadowMVP"),
                        1, GL_FALSE, shadow_mvp);
-    glUniformMatrix4fv(glGetUniformLocation(sp, "uShadowDepthMVP"),
+    glUniformMatrix4fv(shader_mgr.GetUniform(sp, "uShadowDepthMVP"),
                        1, GL_FALSE, depth_mvp);
 
     // 植被风：与主 pass 同步位移（否则树动、影不动）。逐物体参数见 Object3DCommand::wind。
@@ -1056,8 +1057,10 @@ void Object3DRenderer::UploadSunData(
     const ShadowConfig& cfg,
     const ShadowPcfConfig& pcf,
     float depth_tol_gain,
-    const std::optional<DirectionalLight>& sun) {
+    const std::optional<DirectionalLight>& sun,
+    const CsmV2ShadowData* csm_v2) {
     const int cascade_count = sun.has_value() ? cfg.cascade_count : 0;
+    const bool use_v2 = (csm_v2 != nullptr) && csm_v2->valid;
 
     // PCF 采样核参数校验 + 黄金角螺旋采点偏移表（CPU 预算，见
     // ShadowPcfConfig::GoldenSpiralOffsets —— 公式真值在那边）。只算一次、两张 shader
@@ -1076,6 +1079,7 @@ void Object3DRenderer::UploadSunData(
         glUseProgram(p);
         glUniform1i(shader_mgr.GetUniform(p, "uHasSun"), sun.has_value() ? 1 : 0);
         glUniform1i(shader_mgr.GetUniform(p, "uCascadeCount"), cascade_count);
+        UploadCsmV2ShadowUniforms(shader_mgr, p, use_v2 ? csm_v2 : nullptr, depth_tol_gain);
         if (!sun.has_value()) {
             // 无太阳：仅置 uHasSun=0 / uCascadeCount=0（防止上一帧残留直射光）。
             continue;
@@ -1089,6 +1093,10 @@ void Object3DRenderer::UploadSunData(
         // 光源角半径（弧度）：GGX 的带宽下限，见 shader 里 uSunAngularRadius 的注释。
         // interface 已 CHECK_GT(angular_radius, 0)，这里只做上传。
         glUniform1f(shader_mgr.GetUniform(p, "uSunAngularRadius"), sun->angular_radius);
+        if (use_v2) {
+            glActiveTexture(GL_TEXTURE0);
+            continue;   // CSM V2：v1 的级别联数据全部不参与
+        }
 
         // 各级联 far 距离 + 阴影淡出范围。
         CHECK_LE(cascade_count, ShadowConfig::kMaxCascades);

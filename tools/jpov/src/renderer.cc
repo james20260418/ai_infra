@@ -675,6 +675,7 @@ Renderer::~Renderer() {
     Destroy3DFBO();
     DestroyHDRFBO();
     DestroyShadowFBO();
+    if (csm_v2_) { csm_v2_->Finalize(); csm_v2_.reset(); }
     DestroyHighlightFBO();
     DestroyBloomChain();
     DestroySkyEnvCube();
@@ -1286,7 +1287,7 @@ unsigned int Renderer::Text3DProg() {
 // location 2/5 导致部分 GL 实现异常。所有材质通道走 uHas*Tex=0 常值 fallback。
 unsigned int Renderer::DrawObject3DProg() {
     return shader_mgr_.GetOrCreate("draw_object3d_pbr",
-        {Object3DRenderer::kMeshVs3dPBR, Object3DRenderer::kMeshFs3dPBR.c_str()});
+        {Object3DRenderer::kMeshVs3dPBR, Object3DRenderer::MeshFs3dPBR().c_str()});
 }
 
 // DrawObject3D PBR shader — 完整版（mesh 含 kUV+kTangent 时使用）。
@@ -1294,7 +1295,7 @@ unsigned int Renderer::DrawObject3DProg() {
 // 支持纹理采样（baseColor/metallic/roughness/emissive/AO）和 TBN 法线映射。
 unsigned int Renderer::DrawObject3DProgFull() {
     return shader_mgr_.GetOrCreate("draw_object3d_pbr_full",
-        {Object3DRenderer::kMeshVs3dPBRFull, Object3DRenderer::kMeshFs3dPBR.c_str()});
+        {Object3DRenderer::kMeshVs3dPBRFull, Object3DRenderer::MeshFs3dPBR().c_str()});
 }
 
 // alpha-test（cutout）变体：与上面两同源，仅多一个 JPOV_ALPHA_CUTOUT 宏（FS 里含 discard）。
@@ -1303,52 +1304,52 @@ unsigned int Renderer::DrawObject3DProgFull() {
 unsigned int Renderer::DrawObject3DProgCutout() {
     return shader_mgr_.GetOrCreate(
         "draw_object3d_pbr_cutout",
-        {Object3DRenderer::kMeshVs3dPBR, Object3DRenderer::kMeshFs3dPBR.c_str(),
+        {Object3DRenderer::kMeshVs3dPBR, Object3DRenderer::MeshFs3dPBR().c_str(),
          {"JPOV_ALPHA_CUTOUT"}});
 }
 
 unsigned int Renderer::DrawObject3DProgFullCutout() {
     return shader_mgr_.GetOrCreate(
         "draw_object3d_pbr_full_cutout",
-        {Object3DRenderer::kMeshVs3dPBRFull, Object3DRenderer::kMeshFs3dPBR.c_str(),
+        {Object3DRenderer::kMeshVs3dPBRFull, Object3DRenderer::MeshFs3dPBR().c_str(),
          {"JPOV_ALPHA_CUTOUT"}});
 }
 
 // 静态批量实例 program（摆放走 per-instance attribute，见 InstancedObjectRenderer::kMeshVs3dPBR*Instanced）。
 unsigned int Renderer::DrawInstancedObjectProg() {
     return shader_mgr_.GetOrCreate("draw_instanced_object_pbr",
-        {InstancedObjectRenderer::kMeshVs3dPBRInstanced.c_str(), InstancedObjectRenderer::kMeshFs3dPBR.c_str()});
+        {InstancedObjectRenderer::kMeshVs3dPBRInstanced.c_str(), InstancedObjectRenderer::MeshFs3dPBR().c_str()});
 }
 
 unsigned int Renderer::DrawInstancedObjectProgFull() {
     return shader_mgr_.GetOrCreate("draw_instanced_object_pbr_full",
-        {InstancedObjectRenderer::kMeshVs3dPBRFullInstanced.c_str(), InstancedObjectRenderer::kMeshFs3dPBR.c_str()});
+        {InstancedObjectRenderer::kMeshVs3dPBRFullInstanced.c_str(), InstancedObjectRenderer::MeshFs3dPBR().c_str()});
 }
 
 // alpha-test（cutout）实例变体：同源，仅多一个 JPOV_ALPHA_CUTOUT 宏（含 discard）。
 unsigned int Renderer::DrawInstancedObjectProgCutout() {
     return shader_mgr_.GetOrCreate("draw_instanced_object_pbr_cutout",
-        {InstancedObjectRenderer::kMeshVs3dPBRInstanced.c_str(), InstancedObjectRenderer::kMeshFs3dPBR.c_str(),
+        {InstancedObjectRenderer::kMeshVs3dPBRInstanced.c_str(), InstancedObjectRenderer::MeshFs3dPBR().c_str(),
          {"JPOV_ALPHA_CUTOUT"}});
 }
 
 unsigned int Renderer::DrawInstancedObjectProgFullCutout() {
     return shader_mgr_.GetOrCreate("draw_instanced_object_pbr_full_cutout",
-        {InstancedObjectRenderer::kMeshVs3dPBRFullInstanced.c_str(), InstancedObjectRenderer::kMeshFs3dPBR.c_str(),
+        {InstancedObjectRenderer::kMeshVs3dPBRFullInstanced.c_str(), InstancedObjectRenderer::MeshFs3dPBR().c_str(),
          {"JPOV_ALPHA_CUTOUT"}});
 }
 
 // 蒙皮渲染 program：蒙皮 VS(kSkinnedVs) + 复用 object3d PBR 片元(kMeshFs3dPBR，同光照)。
 unsigned int Renderer::SkinnedMeshProg() {
     return shader_mgr_.GetOrCreate("skinned_mesh",
-        {kSkinnedVs, SkeletonRenderer::kMeshFs3dPBR.c_str()});
+        {kSkinnedVs, SkeletonRenderer::MeshFs3dPBR().c_str()});
 }
 
 // alpha-test（cutout）蒙皮变体：与 SkinnedMeshProg 同源，仅多一个 JPOV_ALPHA_CUTOUT 宏
 //（FS 里含 discard）。与 object3d 同理单独成 program，避免不透明 program 含 discard 而降级 early-Z。
 unsigned int Renderer::SkinnedMeshProgCutout() {
     return shader_mgr_.GetOrCreate("skinned_mesh_cutout",
-        {kSkinnedVs, SkeletonRenderer::kMeshFs3dPBR.c_str(), {"JPOV_ALPHA_CUTOUT"}});
+        {kSkinnedVs, SkeletonRenderer::MeshFs3dPBR().c_str(), {"JPOV_ALPHA_CUTOUT"}});
 }
 
 // 蒙皮阴影 program：蒙皮阴影 VS(kSkinnedShadowVs) + 复用对象3D片元(kShadowFs，只写线性深度)。
@@ -1807,6 +1808,10 @@ void Renderer::Render(const RenderCommandList& cmds,
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 
+    // 本帧 CSM V2 快照先置空（valid=false ⇒ 消费端走旧路）；有 sun 且走 V2 时由
+    // DrawShadowPassV2 填。放在最前面：has_3d=false 的帧不会留下上一帧的陈旧快照。
+    csm_v2_data_ = CsmV2ShadowData{};
+
     // ---- per-pass 耗时统计：读回 2 帧前的 GPU 结果 + 重置本帧 active 标志 ----
     frame_timing_.ClearFlags();
     TimingReadback();
@@ -1891,9 +1896,13 @@ void Renderer::Render(const RenderCommandList& cmds,
         // DrawShadowPass 内部会绑定 shadow FBO 并改变 GL 状态，放在 Ensure3DFBO/
         // EnsureHDRFBO 之前：后续 Ensure+FBO + bind + clear 会恢复正常 3D 状态。
         if (eff_sun.has_value()) {
-            EnsureShadowFBO(shadow_cfg_);
             ScopedPass shadow_timer(this, PassId::kShadow);
-            DrawShadowPass(cmds, *eff_sun);
+            if (cmds.use_csm_v2) {
+                DrawShadowPassV2(cmds, *eff_sun);
+            } else {
+                EnsureShadowFBO(shadow_cfg_);
+                DrawShadowPass(cmds, *eff_sun);
+            }
         }
 
         // ---- 第一步：选渲染目标 FBO 并绘制所有 3D 指令 ----
@@ -2167,33 +2176,39 @@ void Renderer::Render(const RenderCommandList& cmds,
             Object3DRenderer::UploadSunData(shader_mgr_,
                 DrawObject3DProg(), DrawObject3DProgFull(),
                 shadow_fbos_, shadow_vp_, shadow_depth_vp_,
-                shadow_texel_world_, shadow_cfg_, cmds.shadow_pcf, cmds.shadow_depth_tol_gain, eff_sun);
+                shadow_texel_world_, shadow_cfg_, cmds.shadow_pcf, cmds.shadow_depth_tol_gain,
+                eff_sun, csm_v2_data_.valid ? &csm_v2_data_ : nullptr);
             // cutout 变体 program 同源，也需 sun/阴影 uniform。
             Object3DRenderer::UploadSunData(shader_mgr_,
                 DrawObject3DProgCutout(), DrawObject3DProgFullCutout(),
                 shadow_fbos_, shadow_vp_, shadow_depth_vp_,
-                shadow_texel_world_, shadow_cfg_, cmds.shadow_pcf, cmds.shadow_depth_tol_gain, eff_sun);
+                shadow_texel_world_, shadow_cfg_, cmds.shadow_pcf, cmds.shadow_depth_tol_gain,
+                eff_sun, csm_v2_data_.valid ? &csm_v2_data_ : nullptr);
             // 实例 program 同源，也需 sun/阴影 uniform。
             InstancedObjectRenderer::UploadSunData(shader_mgr_,
                 DrawInstancedObjectProg(), DrawInstancedObjectProgFull(),
                 shadow_fbos_, shadow_vp_, shadow_depth_vp_,
-                shadow_texel_world_, shadow_cfg_, cmds.shadow_pcf, cmds.shadow_depth_tol_gain, eff_sun);
+                shadow_texel_world_, shadow_cfg_, cmds.shadow_pcf, cmds.shadow_depth_tol_gain,
+                eff_sun, csm_v2_data_.valid ? &csm_v2_data_ : nullptr);
             InstancedObjectRenderer::UploadSunData(shader_mgr_,
                 DrawInstancedObjectProgCutout(), DrawInstancedObjectProgFullCutout(),
                 shadow_fbos_, shadow_vp_, shadow_depth_vp_,
-                shadow_texel_world_, shadow_cfg_, cmds.shadow_pcf, cmds.shadow_depth_tol_gain, eff_sun);
+                shadow_texel_world_, shadow_cfg_, cmds.shadow_pcf, cmds.shadow_depth_tol_gain,
+                eff_sun, csm_v2_data_.valid ? &csm_v2_data_ : nullptr);
             // 蒙皮 program 也要 sun/ambient（若这批里带骨物体）—— 蒙皮走
             // SkeletonRenderer::DrawSkinnedMesh，其本身不上传光照。
             if (!cmds.skinned_mesh.empty()) {
                 SkeletonRenderer::UploadSunData(shader_mgr_,
                     SkinnedMeshProg(),
                     shadow_fbos_, shadow_vp_, shadow_depth_vp_,
-                    shadow_texel_world_, shadow_cfg_, cmds.shadow_pcf, cmds.shadow_depth_tol_gain, eff_sun);
+                    shadow_texel_world_, shadow_cfg_, cmds.shadow_pcf, cmds.shadow_depth_tol_gain,
+                    eff_sun, csm_v2_data_.valid ? &csm_v2_data_ : nullptr);
                 // cutout 变体同源，也需 sun/阴影 uniform。
                 SkeletonRenderer::UploadSunData(shader_mgr_,
                     SkinnedMeshProgCutout(),
                     shadow_fbos_, shadow_vp_, shadow_depth_vp_,
-                    shadow_texel_world_, shadow_cfg_, cmds.shadow_pcf, cmds.shadow_depth_tol_gain, eff_sun);
+                    shadow_texel_world_, shadow_cfg_, cmds.shadow_pcf, cmds.shadow_depth_tol_gain,
+                    eff_sun, csm_v2_data_.valid ? &csm_v2_data_ : nullptr);
             }
         }
 
@@ -2458,10 +2473,12 @@ void Renderer::Render(const RenderCommandList& cmds,
                 strip_renderer_.SetUnderwaterAttenuation(water_atten_ptr);
                 const bool strips_need_csm = StripBatchesNeedCsm(cmds);
                 StripCsmShadow strips_csm;
-                if (strips_need_csm && cmds.sun.has_value() && !shadow_fbos_.empty()) {
+                if (strips_need_csm && cmds.sun.has_value()
+                    && (!shadow_fbos_.empty() || csm_v2_data_.valid)) {
                     strips_csm.sun = cmds.sun;
                     strips_csm.cfg = shadow_cfg_;
                     strips_csm.fbos = shadow_fbos_;
+                    strips_csm.csm_v2 = csm_v2_data_.valid ? &csm_v2_data_ : nullptr;
                     for (int c = 0; c < ShadowConfig::kMaxCascades; ++c) {
                         std::memcpy(strips_csm.vp[c], shadow_vp_[c], sizeof(strips_csm.vp[c]));
                         std::memcpy(strips_csm.depth_vp[c], shadow_depth_vp_[c],
@@ -2594,10 +2611,12 @@ void Renderer::Render(const RenderCommandList& cmds,
                     const int samples = cmds.water->waves.v2_sample_count;
                     // CSM：与 strip 同一套填法（阴影 pass 属于主链路，水皮只是消费者）。
                     WaterCsmShadow water_csm;
-                    if (eff_sun.has_value() && !shadow_fbos_.empty()) {
+                    if (eff_sun.has_value()
+                        && (!shadow_fbos_.empty() || csm_v2_data_.valid)) {
                         water_csm.sun = eff_sun;
                         water_csm.cfg = shadow_cfg_;
                         water_csm.fbos = shadow_fbos_;
+                        water_csm.csm_v2 = csm_v2_data_.valid ? &csm_v2_data_ : nullptr;
                         for (int c = 0; c < ShadowConfig::kMaxCascades; ++c) {
                             std::memcpy(water_csm.vp[c], shadow_vp_[c],
                                         sizeof(water_csm.vp[c]));
@@ -2801,6 +2820,7 @@ void Renderer::Render(const RenderCommandList& cmds,
                     ff_light.sun = eff_sun;
                     ff_light.shadow_cfg = shadow_cfg_;
                     if (eff_sun.has_value()) {
+                        ff_light.csm_v2 = csm_v2_data_.valid ? &csm_v2_data_ : nullptr;
                         ff_light.shadow_fbos = shadow_fbos_;
                         std::memcpy(ff_light.shadow_vp, shadow_vp_, sizeof(shadow_vp_));
                         std::memcpy(ff_light.shadow_depth_vp, shadow_depth_vp_,
@@ -3264,6 +3284,10 @@ void Renderer::DrawShadowPass(const RenderCommandList& cmds, const DirectionalLi
     const unsigned int shadow_prog = ShadowProg();
     const unsigned int shadow_prog_cutout = ShadowProgCutout();
 
+    // 阴影 pass 写的是裸线性深度（四个通道都是），不能带混合：Render() 入口开着
+    // GL_BLEND（SRC_ALPHA/ONE_MINUS_SRC_ALPHA），会按深度当 alpha 把值混坏。
+    glDisable(GL_BLEND);
+
     // 相机透视投影参数：fov + aspect（用于展开视锥角点）、near（首段）、
     // 各级联 far（cascade_ranges）。
     const float aspect = static_cast<float>(cmds.camera.fbo_3d_width_ > 0
@@ -3434,6 +3458,189 @@ void Renderer::DrawShadowPass(const RenderCommandList& cmds, const DirectionalLi
 
     glDisable(GL_CULL_FACE);
     glDisable(GL_DEPTH_TEST);
+    glEnable(GL_BLEND);   // 恢复 Render() 入口的混合状态
+}
+
+namespace {
+
+// 世界系包围球（逐级联剔除用）。
+struct CasterSphere {
+    float cx = 0.0f;
+    float cy = 0.0f;
+    float cz = 0.0f;
+    float r = 0.0f;
+};
+
+// 由 mesh 局部 AABB + 摆放（与 BuildModelMatrix 同一约定：up/front 归一 → right=up×front，
+// 列向量乘 scale，先缩后转再加 center）算世界系包围球。返回 false = 摆放退化（up/front
+// 为零/平行），调用方应**保守保留**该 caster（别剔）。
+// radius_scale：蒙皮等可能超出 rest AABB 的路径可给 >1 的裕度（只会少剔、不会误剔）。
+bool ComputeCasterSphere(const Vec3f& center, const Vec3f& up, const Vec3f& front,
+                         float scale, const GPUMesh& mesh, float radius_scale,
+                         CasterSphere* out /*output*/) {
+    float u_len = std::sqrt(up.x() * up.x() + up.y() * up.y() + up.z() * up.z());
+    float f_len = std::sqrt(front.x() * front.x() + front.y() * front.y()
+                            + front.z() * front.z());
+    if (u_len < 1e-8f || f_len < 1e-8f) {
+        return false;
+    }
+    const float ux = up.x() / u_len;
+    const float uy = up.y() / u_len;
+    const float uz = up.z() / u_len;
+    const float fx = front.x() / f_len;
+    const float fy = front.y() / f_len;
+    const float fz = front.z() / f_len;
+    // right = up × front（与 BuildModelMatrix 逐字一致）。
+    float rx = uy * fz - uz * fy;
+    float ry = uz * fx - ux * fz;
+    float rz = ux * fy - uy * fx;
+    const float r_len = std::sqrt(rx * rx + ry * ry + rz * rz);
+    if (r_len < 1e-8f) {
+        return false;
+    }
+    rx /= r_len;
+    ry /= r_len;
+    rz /= r_len;
+
+    const float lcx = 0.5f * (mesh.bounds_min[0] + mesh.bounds_max[0]);
+    const float lcy = 0.5f * (mesh.bounds_min[1] + mesh.bounds_max[1]);
+    const float lcz = 0.5f * (mesh.bounds_min[2] + mesh.bounds_max[2]);
+    const float hx = 0.5f * (mesh.bounds_max[0] - mesh.bounds_min[0]);
+    const float hy = 0.5f * (mesh.bounds_max[1] - mesh.bounds_min[1]);
+    const float hz = 0.5f * (mesh.bounds_max[2] - mesh.bounds_min[2]);
+
+    out->cx = center.x() + scale * (rx * lcx + ux * lcy + fx * lcz);
+    out->cy = center.y() + scale * (ry * lcx + uy * lcy + fy * lcz);
+    out->cz = center.z() + scale * (rz * lcx + uz * lcy + fz * lcz);
+    out->r = scale * std::sqrt(hx * hx + hy * hy + hz * hz) * radius_scale;
+    return true;
+}
+
+}  // namespace
+
+// CSM V2 shadow pass：与 DrawShadowPass 相同的 caster 遍历，但级联几何/资源全部由 CsmV2
+// 持有（N 级、RGBA32F 通道打包）。消费端 uniform 由 csm_v2_data_ 快照上传。
+// Part 2：逐级联剔除——每个 caster 先测「包围球 vs 该级联的光空间正交盒」，不相交就不画；
+// 命中下标写进跨帧复用的下标表（不改用户的 RenderCommandList，不复制命令）。
+void Renderer::DrawShadowPassV2(const RenderCommandList& cmds, const DirectionalLight& sun) {
+    if (!csm_v2_) {
+        csm_v2_ = std::make_unique<CsmV2>();
+    }
+    csm_v2_->BeginFrame(cmds.csm_v2, cmds.camera, sun);
+    const int n = csm_v2_->cascade_count();
+    const unsigned int shadow_prog = ShadowProg();
+    const unsigned int shadow_prog_cutout = ShadowProgCutout();
+    for (int c = 0; c < n; ++c) {
+        // ── 先算逐级联命中下标表（剔除），全都空 ⇒ 该级联整趟跳过（不绑 FBO、不清深度）──
+        shadow_caster_object_idx_.clear();
+        for (uint32_t i = 0; i < cmds.object3d.size(); ++i) {
+            const Object3DCommand& o = cmds.object3d[i];
+            if (!o.casts_shadow) {
+                continue;
+            }
+            const GPUMesh* mesh = mesh_mgr_.GetMesh(o.mesh_id);
+            if (mesh == nullptr || !mesh->complete) {
+                continue;   // 与 DrawObject3DShadow 的跳过条件一致（未完整不画）
+            }
+            CasterSphere sp;
+            bool keep = true;
+            // 风位移可把顶点吹出 rest AABB（幅度是观感参数、量纲不一）→ 带 wind 的物体
+            // 不做包围球剔除，保守保留（宁可多画）。
+            if (!o.wind.has_value()
+                && ComputeCasterSphere(o.center, o.up, o.front, o.scale, *mesh,
+                                       /*radius_scale*/ 1.0f, &sp)) {
+                keep = csm_v2_->SphereIntersectsCascade(c, sp.cx, sp.cy, sp.cz, sp.r);
+            }
+            if (keep) {
+                shadow_caster_object_idx_.push_back(i);
+            }
+        }
+
+        shadow_caster_instanced_idx_.clear();
+        for (uint32_t i = 0; i < cmds.instanced_object.size(); ++i) {
+            const InstancedObjectCommand& io = cmds.instanced_object[i];
+            const GPUMesh* mesh = mesh_mgr_.GetMesh(io.mesh_id);
+            if (mesh == nullptr) {
+                shadow_caster_instanced_idx_.push_back(i);
+                continue;
+            }
+            bool keep = io.wind.has_value();   // 有风位移的批保守整批保留
+            for (const InstanceState& inst : io.instances) {
+                if (keep) {
+                    break;
+                }
+                CasterSphere sp;
+                bool ok = ComputeCasterSphere(inst.transform.center, inst.transform.up,
+                                              inst.transform.front, inst.transform.scale,
+                                              *mesh, /*radius_scale*/ 1.0f, &sp);
+                if (!ok || csm_v2_->SphereIntersectsCascade(c, sp.cx, sp.cy, sp.cz, sp.r)) {
+                    keep = true;
+                    break;
+                }
+            }
+            if (keep) {
+                shadow_caster_instanced_idx_.push_back(i);
+            }
+        }
+
+        shadow_caster_skinned_idx_.clear();
+        for (uint32_t i = 0; i < cmds.skinned_mesh.size(); ++i) {
+            const SkinnedMeshCommand& s = cmds.skinned_mesh[i];
+            const GPUMesh* mesh = mesh_mgr_.GetMesh(s.mesh_id);
+            bool keep = mesh == nullptr;
+            if (!keep) {
+                for (const SkinnedInstanceState& inst : s.instances) {
+                    CasterSphere sp;
+                    bool ok = ComputeCasterSphere(inst.transform.center, inst.transform.up,
+                                                  inst.transform.front, inst.transform.scale,
+                                                  *mesh, /*radius_scale*/ 1.25f, &sp);
+                    if (!ok || csm_v2_->SphereIntersectsCascade(c, sp.cx, sp.cy, sp.cz, sp.r)) {
+                        keep = true;
+                        break;
+                    }
+                }
+            }
+            if (keep) {
+                shadow_caster_skinned_idx_.push_back(i);
+            }
+        }
+
+        if (shadow_caster_object_idx_.empty() && shadow_caster_instanced_idx_.empty()
+            && shadow_caster_skinned_idx_.empty()) {
+            continue;   // 空级联：通道已由 BeginFrame 清成哨兵，深度不用清
+        }
+
+        csm_v2_->BeginCascade(c);
+        const float* vp = csm_v2_->vp(c);
+        const float* dvp = csm_v2_->depth_vp();
+
+        for (uint32_t i : shadow_caster_object_idx_) {
+            Object3DRenderer::DrawObject3DShadow(cmds.object3d[i], mesh_mgr_, texture_mgr_,
+                                                 shader_mgr_, vp, dvp, shadow_prog,
+                                                 shadow_prog_cutout);
+        }
+        for (uint32_t i : shadow_caster_instanced_idx_) {
+            InstancedObjectRenderer::DrawInstancedObjectShadow(
+                cmds.instanced_object[i], mesh_mgr_, texture_mgr_, shader_mgr_, vp, dvp,
+                InstancedShadowProg(), InstancedShadowProgCutout(),
+                instanced_object_model_buf_, instanced_object_wind_dir_blow_buf_,
+                instanced_object_wind_params_buf_);
+        }
+        for (uint32_t i : shadow_caster_skinned_idx_) {
+            const SkinnedMeshCommand& s = cmds.skinned_mesh[i];
+            SkeletonManager* skel = GetSkeleton(s.skeleton_id);
+            CHECK(skel != nullptr) << "CSM V2 阴影 pass: skeleton_id " << s.skeleton_id
+                                   << " 未注册";
+            SkeletonRenderer::DrawSkinnedMeshShadow(
+                s, mesh_mgr_, texture_mgr_, shader_mgr_, skel->gpu_handles(),
+                skel->pose_count(), vp, dvp, SkinnedShadowProg(),
+                SkinnedShadowProgCutout(),
+                instance_model_buf_, instance_pose_ids_buf_, instance_misc_buf_,
+                instance_partial_buf_, instance_partial_lag_buf_, instance_pos_lag_buf_);
+        }
+    }
+    csm_v2_->EndFrame();
+    csm_v2_data_ = csm_v2_->shadow_data();
 }
 
 // 拾取（color-ID）pass。cmds.pick.enabled 时调用：把所有 picking_id>0 的物体

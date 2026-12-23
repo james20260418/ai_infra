@@ -23,6 +23,7 @@ cc_library(
     hdrs = ["strip_renderer.h"],
     visibility = ["//visibility:public"],
     deps = [
+        "//tools/jpov/src/csm_v2:csm_v2",
         ":strip_geometry",
         "//geom/math:mat4",
         "//geom/math:piecewise_linear_function",
