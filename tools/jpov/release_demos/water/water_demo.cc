@@ -762,8 +762,14 @@ private:
             !types.empty()) {
             jpov::SkeletonType type = types[0];
             type.Validate();
-            man_skel_ = RegisterSkeleton(
-                type, {jpov::SkeletonPose::Identity(type.bone_count())});
+            const std::vector<jpov::SkeletonPose> poses = {
+                jpov::SkeletonPose::Identity(type.bone_count())};
+            const int pose_count = static_cast<int>(poses.size());
+            man_skel_ = RegisterUnfilledSkeletonManager(type, pose_count);
+            for (int i = 0; i < jpov::SkeletonUploadSliceCount(type.bone_count(), pose_count);
+                 ++i) {
+                FillSkeletonManagerSlice(man_skel_, i, poses);
+            }
         }
     }
 

@@ -334,7 +334,7 @@ void RenderCommandList::DrawMeshWithSkeleton(
     bool highlight, bool ssr_reflector, float shadow_depth_tol_gain) {
     JPOV_CHECK_GT(mesh_id, 0u) << "DrawMeshWithSkeleton: mesh_id 必须 > 0";
     JPOV_CHECK_GT(skeleton_id, 0u) << "DrawMeshWithSkeleton: skeleton_id 必须 > 0"
-        << "（先经 JPOV::RegisterSkeleton(SkeletonType, poses) 创建骨架拿到 id）";
+        << "（先经 JPOV::RegisterUnfilledSkeletonManager + 逐片 FillSkeletonManagerSlice 创建骨架拿到 id）";
     JPOV_CHECK(!instances.empty()) << "DrawMeshWithSkeleton: instances 不能为空";
     int idx = static_cast<int>(skinned_mesh.size());
     SkinnedMeshCommand cmd;

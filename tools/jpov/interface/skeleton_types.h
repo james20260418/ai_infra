@@ -34,6 +34,7 @@
 #ifndef JPOV_INTERFACE_SKELETON_TYPES_H_
 #define JPOV_INTERFACE_SKELETON_TYPES_H_
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <string>
@@ -43,6 +44,7 @@
 
 #include "tools/jpov/interface/log.h"
 #include "tools/jpov/interface/geom.h"
+#include "tools/jpov/interface/upload_unit.h"  // kGpuUploadSliceBytes（切片单元单一来源）
 
 namespace jpov {
 
@@ -120,8 +122,8 @@ struct SkeletonJoint {
 // ==================== 骨架定义（SkeletonType） ====================
 
 // 一份有根骨架(人形/马形…)的 CPU 描述，定义“一种骨架”。它是骨架资源在 CPU 侧的类型：
-// SkeletonManager 构造时绑定一个 SkeletonType + 一整套 pose，上传成可渲染资源
-// （逆绑定 constant、骨骼动画纹理）。
+// SkeletonManager 绑定一个 SkeletonType + 一整套 pose（流式分片传入，旧一次性构造也可），
+// 上传成可渲染资源（逆绑定 constant、骨骼动画纹理）。
 // 人/马是各自的 SkeletonType → 各自的 SkeletonManager；骨架与物种无关是关键（见顶部注释，
 // 以及 src/skeleton/skeleton_manager.h）。
 //
@@ -170,15 +172,15 @@ struct SkeletonType {
 // ==================== 骨骼姿态关键帧（单个 Pose） ====================
 
 // 一份骨架的**单个静态位姿关键帧**（pose）：对骨架每根骨的一个姿态。本类型是“关键帧”的
-// 最小原子 —— 用户在构造 SkeletonManager 时把【一整套】pose 一并传入（见 skeleton_manager.h），
-// SkeletonManager 据此把每 pose 解算、烘焙成骨骼动画纹理的一行（pose 在 vector 的下标即它的
-// atlas 行 / 运行时 pose_a/pose_b 引用）。一段“动作”仅是用户自选的一组 pose 的数组（见文件头），
+// 最小原子 —— 用户把【一整套】poses 以切片形式逐片传给 SkeletonManager（见 skeleton_manager.h），
+// SkeletonManager 据此把每 pose 解算、烘焙进骨骼动画纹理（pose 在 vector 的下标即它的
+// atlas 平坦起点 / 运行时 pose_a/pose_b 引用）。一段“动作”仅是用户自选的一组 pose 的数组（见文件头），
 // JPOV 不在此表达“哪几帧连成一个动作”。
 //
 // ⚠️ 渲染端插值/蒙皮的只是“同一种骨架”内两个 pose 的蒙皮变换（见文件头铁律）。
 //   pose 与骨架**强绑定**：一个 pose 严格属于某一种骨架（骨数量/树拓扑一致），否则无法解算
-//   也不能插值。因此 pose 从不单独注册/分发：它只作为构造时整包的一部分落在那一份
-//   SkeletonManager 里，天然不跨骨架。归属见 skeleton_manager.h。
+//   也不能插值。因此 pose 从不单独注册/分发：它只作为该 SkeletonManager 的整包 poses
+//   的一部分（按切片传入），天然不跨骨架。归属见 skeleton_manager.h。
 //
 // 数据表示取舍（定稿 2026-09-08）：SkeletonPose 是**用户资产层**（要可读、可手写、可 retarget），
 //   因此收**每关节旋转（四元素，相对父）**，由 CPU 烘焙端沿骨架树解算出相对根 JointMatrix、
@@ -223,6 +225,82 @@ struct SkeletonPose {
     // 用途：Mixamo23Skeleton 的配套静态姿势（T-pose）；也是蒙皮"静态退化门"的基准 pose。
     static SkeletonPose Identity(int bone_count);
 };
+
+// ==================== pose atlas 上传切片（512 KiB 行带） ====================
+//
+// pose atlas 是一张 2048×2048 RGBA32F 的 2D 纹理：整张 pose 序列按行优先平铺
+// （pose p 从平坦 texel 起点 p * 2*bone_count 开始，每骨 2 texel 存对偶四元数）。
+// 切片规则（**唯一真值在这里**，SkeletonManager 的 FillPoseSlice 与用户数片数共用）：
+//   - 按**行带**切：每片 rows = max(1, kGpuUploadSliceBytes / 一行字节数) 行
+//     （一行 = kSkeletonPoseAtlasDim texel × 16 B = 32 KiB ⇒ 16 行/片）。
+//   - 最后一片可能不满；行序覆盖 [0, full_rows)。
+//   - 跨行的 pose 不必截成两半：一片给出**与该行带相交的全部 pose 区间**
+//     [pose_begin, pose_end)，烘焙端逐 texel 判行、只写落在本带内的 texel；
+//     相邻两片都含这个 pose（各烘一次，无状态、允许重复）。
+// 用法（与 CPUTexture::slice_count / MeshData::UploadSliceCount 对应）：
+//   const int n = SkeletonUploadSliceCount(type.bone_count(), pose_count);
+//   for (int i = 0; i < n; ++i) FillSkeletonManagerSlice(id, i, poses);
+
+// pose atlas 边长（texel）：布局契约，勿改（skinning shader / manager / 测试共用）。
+inline constexpr int kSkeletonPoseAtlasDim = 2048;
+
+// 一个上传切片：行带 [row_begin, row_end) + 本片需要烘焙的 pose 区间 [pose_begin, pose_end)。
+struct SkeletonUploadSlice {
+    int row_begin = 0;   // 含（atlas 行号）
+    int row_end = 0;     // 不含
+    int pose_begin = 0;  // 含（与行带相交的第一个 pose）
+    int pose_end = 0;    // 不含
+};
+
+// SkeletonUploadSliceCount: 切片总数（按行带）。
+// Pre-condition: bone_count > 0；pose_count > 0；一行能放下一个 pose（2*bone_count <= 2048）；
+//   pose 总量不超过 atlas 容量（超 → JPOV_LOG_FATAL()）。
+inline int SkeletonUploadSliceCount(int bone_count, int pose_count) {
+    JPOV_CHECK_GT(bone_count, 0) << "SkeletonUploadSliceCount: bone_count 必须 > 0";
+    JPOV_CHECK_GT(pose_count, 0) << "SkeletonUploadSliceCount: pose_count 必须 > 0";
+    const int pose_tex_w = bone_count * 2;
+    JPOV_CHECK_LE(pose_tex_w, kSkeletonPoseAtlasDim)
+        << "SkeletonUploadSliceCount: 一行放不下一个 pose（bone_count=" << bone_count << "）";
+    const int64_t flat = static_cast<int64_t>(pose_count) * pose_tex_w;
+    const int64_t full_rows =
+        (flat + kSkeletonPoseAtlasDim - 1) / kSkeletonPoseAtlasDim;
+    JPOV_CHECK_LE(full_rows, static_cast<int64_t>(kSkeletonPoseAtlasDim))
+        << "SkeletonUploadSliceCount: pose_count=" << pose_count << " bone_count="
+        << bone_count << " 超出 atlas 容量";
+    const int row_bytes = kSkeletonPoseAtlasDim * 4 * static_cast<int>(sizeof(float));
+    const int rows_per_slice = std::max(1, kGpuUploadSliceBytes / row_bytes);
+    const int64_t slices = (full_rows + rows_per_slice - 1) / rows_per_slice;
+    JPOV_CHECK_LE(slices, static_cast<int64_t>(kSkeletonPoseAtlasDim))
+        << "SkeletonUploadSliceCount: 切片数量溢出";
+    return static_cast<int>(slices);
+}
+
+// SkeletonUploadSliceAt: 取第 index 个切片（行带 + 相交 pose 区间）。
+// Pre-condition: index ∈ [0, SkeletonUploadSliceCount(bone_count, pose_count))。
+inline SkeletonUploadSlice SkeletonUploadSliceAt(int bone_count, int pose_count,
+                                                 int index) {
+    const int slice_count = SkeletonUploadSliceCount(bone_count, pose_count);
+    JPOV_CHECK_GE(index, 0) << "SkeletonUploadSliceAt: index 越界: " << index;
+    JPOV_CHECK_LT(index, slice_count) << "SkeletonUploadSliceAt: index 越界: " << index;
+
+    const int pose_tex_w = bone_count * 2;
+    const int64_t flat = static_cast<int64_t>(pose_count) * pose_tex_w;
+    const int64_t full_rows =
+        (flat + kSkeletonPoseAtlasDim - 1) / kSkeletonPoseAtlasDim;
+    const int row_bytes = kSkeletonPoseAtlasDim * 4 * static_cast<int>(sizeof(float));
+    const int rows_per_slice = std::max(1, kGpuUploadSliceBytes / row_bytes);
+
+    SkeletonUploadSlice slice;
+    slice.row_begin = index * rows_per_slice;
+    slice.row_end = static_cast<int>(
+        std::min<int64_t>(slice.row_begin + rows_per_slice, full_rows));
+    const int64_t flat_lo = static_cast<int64_t>(slice.row_begin) * kSkeletonPoseAtlasDim;
+    const int64_t flat_hi = static_cast<int64_t>(slice.row_end) * kSkeletonPoseAtlasDim;
+    slice.pose_begin = static_cast<int>(flat_lo / pose_tex_w);
+    slice.pose_end = static_cast<int>(
+        std::min<int64_t>(pose_count, (flat_hi + pose_tex_w - 1) / pose_tex_w));
+    return slice;
+}
 
 // ==================== 运行时实例状态 ====================
 

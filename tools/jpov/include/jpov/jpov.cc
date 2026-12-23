@@ -1048,6 +1048,25 @@ void JPOV::FillMeshSlice(uint32_t mesh_id, int slice_index,
     renderer_->GetMeshManager().FillMeshSlice(mesh_id, slice_index, src);
 }
 
+uint32_t JPOV::RegisterUnfilledSkeletonManager(
+    const jpov::SkeletonType& type, int pose_count,
+    std::array<std::vector<int>, jpov::kNumThicknessGroup> thickness_scaling_config,
+    std::array<std::string, jpov::kNumPartialRotation> partial_rotation_config) {
+    CHECK(initialized_) << "JPOV not initialized. Call Init() first.";
+    CHECK(renderer_ != nullptr);
+    return renderer_->RegisterUnfilledSkeletonManager(
+        type, pose_count, std::move(thickness_scaling_config),
+        std::move(partial_rotation_config));
+}
+
+void JPOV::FillSkeletonManagerSlice(uint32_t skeleton_id, int slice_index,
+                                    const std::vector<jpov::SkeletonPose>& poses) {
+    CHECK(initialized_) << "JPOV not initialized. Call Init() first.";
+    CHECK_GT(skeleton_id, 0u);
+    CHECK(renderer_ != nullptr);
+    renderer_->FillSkeletonManagerSlice(skeleton_id, slice_index, poses);
+}
+
 uint32_t JPOV::RegisterSkeleton(
     const jpov::SkeletonType& type, std::vector<jpov::SkeletonPose> poses,
     std::array<std::vector<int>, jpov::kNumThicknessGroup> thickness_scaling_config,

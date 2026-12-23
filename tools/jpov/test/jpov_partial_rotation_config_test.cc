@@ -1,8 +1,9 @@
 // JPOV 部位额外旋转（partial rotation）单测 —— 纯 CPU，不碰 GL。
 //
 // 被测（这套功能**只有两处接口**，与 thickness 同构）：
-//   ① 骨架级配置：SkeletonManager(type, poses, thickness, partial_rotation_config)
+//   ① 骨架级配置：SkeletonManager(type, poses, texture_mgr, thickness, partial_rotation_config)
 //      —— 两个**关节名**的**合法性校验**（查不到 / 出现多次 / 两通道同指一骨 → LOG(FATAL)）；
+//      （texture_mgr 传 nullptr：非法配置在碰 TextureManager 之前就 LOG(FATAL)）
 //   ② 实例级取值：SkinnedInstanceState::partial_rotations 的默认值（全恒等）。
 // 对应设计：interface/skeleton_types.h「部位额外旋转」+ docs/jpov_partial_rotation_design.md。
 //
@@ -70,14 +71,14 @@ TEST(PartialRotationConfigTest, InstanceRotationsDefaultToIdentity) {
 TEST(PartialRotationConfigTest, UnknownJointNameIsFatal) {
     const SkeletonType t = ToySkeleton();
     PartialCfg cfg = {"mixamorig:NoSuchJoint", ""};
-    EXPECT_DEATH(SkeletonManager(t, OnePose(), {}, cfg), "不在骨架里");
+    EXPECT_DEATH(SkeletonManager(t, OnePose(), nullptr, {}, cfg), "不在骨架里");
 }
 
 // ── 3. 两条通道指向同一根关节 = 歧义（两个旋转打架）必须早崩 ──
 TEST(PartialRotationConfigTest, TwoChannelsSameJointIsFatal) {
     const SkeletonType t = ToySkeleton();
     PartialCfg cfg = {"mixamorig:Spine", "mixamorig:Spine"};
-    EXPECT_DEATH(SkeletonManager(t, OnePose(), {}, cfg), "同一根关节");
+    EXPECT_DEATH(SkeletonManager(t, OnePose(), nullptr, {}, cfg), "同一根关节");
 }
 
 // ── 4. 骨架里骨名重复（无法唯一定位通道）必须早崩 ──
@@ -92,7 +93,7 @@ TEST(PartialRotationConfigTest, DuplicateJointNameIsFatal) {
     t.bind_rotation.push_back(jpov::Quaternion<float>::Identity());
     t.Validate();
     PartialCfg cfg = {"mixamorig:Spine", ""};
-    EXPECT_DEATH(SkeletonManager(t, OnePose(), {}, cfg), "出现多次");
+    EXPECT_DEATH(SkeletonManager(t, OnePose(), nullptr, {}, cfg), "出现多次");
 }
 
 }  // namespace

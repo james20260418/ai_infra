@@ -265,8 +265,14 @@ void Install(PickHighlightApp& app) {
         CHECK(!skels.empty());
         jpov::SkeletonType type = skels[0];
         type.Validate();
-        app.man_skel_ = app.RegisterSkeleton(
-            type, {jpov::SkeletonPose::Identity(type.bone_count())});
+        const std::vector<jpov::SkeletonPose> poses = {
+            jpov::SkeletonPose::Identity(type.bone_count())};
+        const int pose_count = static_cast<int>(poses.size());
+        app.man_skel_ = app.RegisterUnfilledSkeletonManager(type, pose_count);
+        for (int i = 0; i < jpov::SkeletonUploadSliceCount(type.bone_count(), pose_count);
+             ++i) {
+            app.FillSkeletonManagerSlice(app.man_skel_, i, poses);
+        }
         for (int i = 0; i < 5; ++i) {
             jpov::SkinnedInstanceState inst;
             const float x = -4.0f + static_cast<float>(i) * 2.0f;

@@ -468,8 +468,25 @@ private:
 
 public:
     // ---- 骨架（SkeletonManager）注册 / 取用 ----
-    // 注册一种骨架（SkeletonType + 一套 pose）→ skeleton_id。
-    // 内部持 skeleton_id → SkeletonManager（唯一针，资源在注册时构造/上传 GL）。
+    // 注册一种骨架（流式）：只申请显存 + 记 pose 总数，不接收 poses。
+    //   之后按 SkeletonUploadSliceCount() 逐片调 FillSkeletonManagerSlice；
+    //   未完整前引用它的 draw 被跳过（不报错、不 crash）。
+    //   thickness_scaling_config / partial_rotation_config 同旧 RegisterSkeleton。
+    // Pre-condition: Init() 已调用（GL context 激活）；type.Validate() 通过；pose_count > 0。
+    uint32_t RegisterUnfilledSkeletonManager(
+        const SkeletonType& type, int pose_count,
+        std::array<std::vector<int>, kNumThicknessGroup> thickness_scaling_config = {},
+        std::array<std::string, kNumPartialRotation> partial_rotation_config = {});
+    // FillSkeletonManagerSlice: 烘焙并上传第 slice_index 片（行带）。
+    //   poses 为全量 poses（size 必须 == 注册时 pose_count；只读本片 pose 区间）。
+    //   允许乱序、重复填；完整之后不能再填。
+    // Pre-condition: Init() 已调用；skeleton_id 为 RegisterUnfilledSkeletonManager 返回且未完整。
+    void FillSkeletonManagerSlice(uint32_t skeleton_id, int slice_index,
+                                  const std::vector<SkeletonPose>& poses);
+
+    // RegisterSkeleton: 一次性注册（SkeletonType + 一整包 pose）。
+    //   【安全检查附件】旧路径，新代码请用 RegisterUnfilledSkeletonManager + 逐片 Fill。
+    //   内部持 skeleton_id → SkeletonManager（唯一针，资源在注册时构造/上传 GL）。
     //   thickness_scaling_config: 骨架级「部位粗细」全局配置（至多 8 个关节组，每组一串关节
     //     index；空 = 该骨架不做粗细）。校验在 SkeletonManager ctor 里立即做（越界/一骨两组
     //     → FATAL）。几何表由 SkeletonManager 自己从骨架导出，不走本接口。
@@ -483,7 +500,7 @@ public:
     // 取 skeleton_id 对应的 SkeletonManager（无则 nullptr）。
     SkeletonManager* GetSkeleton(uint32_t skeleton_id);
 
-    // 释放 RegisterSkeleton 返回的骨架（析构 SkeletonManager，回收 GL 资源）；槽位回收复用。
+    // 释放骨架（析构 SkeletonManager，回收纹理；槽位回收复用）。
     // 未注册 / id 非法 → 静默忽略。释放后该 id 上再 DrawMeshWithSkeleton 会 LOG(FATAL)
     // （找不到 manager），故调用方需保证不再引用。
     void ReleaseSkeleton(uint32_t skeleton_id);
@@ -527,6 +544,10 @@ public:
     InstanceBuffer instanced_object_tint_enabled_buf_{instanced_object::kTintEnabledAttrSpec};
     // 骨架注册表：skeleton_id = vector 下标（M1 单骨架/无释放够用；后续再上 IdAllocator 复用）。
     std::vector<std::unique_ptr<SkeletonManager>> skeleton_managers_;
+
+private:
+    // 把已构造的 SkeletonManager 放入骨架槽（优先复用空槽）；返回 skeleton_id（≥1）。
+    uint32_t AddSkeletonManager(std::unique_ptr<SkeletonManager> mgr);
 };
 
 }  // namespace jpov

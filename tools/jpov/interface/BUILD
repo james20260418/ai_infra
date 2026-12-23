@@ -258,8 +258,22 @@ cc_library(
         # BaseTint（逐实例调色板）定义在 pbr_material.h。
         ":pbr_material",
         ":log",
+        # pose atlas 切片单元（kGpuUploadSliceBytes）。
+        ":upload_unit",
     ],
     copts = ["-std=c++20"],
+)
+
+# pose atlas 上传切片公式纯 CPU 单测（GL-free）。
+cc_test(
+    name = "skeleton_upload_slice_test",
+    srcs = ["skeleton_upload_slice_test.cc"],
+    deps = [
+        ":skeleton_types",
+        "@gtest//:gtest_main",
+    ],
+    copts = ["-std=c++20"],
+    linkstatic = 1,
 )
 
 # SkeletonMotionLag — 动作延迟（LAG 副运动）CPU 工具（GL-free, header-only）：

@@ -782,8 +782,15 @@ private:
                     if (jpov::LoadGltfSkeleton(person_path, &skins) && !skins.empty()) {
                         jpov::SkeletonType type = skins[0];
                         type.Validate();
-                        person_skeleton_ = RegisterSkeleton(
-                            type, {jpov::SkeletonPose::Identity(type.bone_count())});
+                        const std::vector<jpov::SkeletonPose> poses = {
+                            jpov::SkeletonPose::Identity(type.bone_count())};
+                        const int pose_count = static_cast<int>(poses.size());
+                        person_skeleton_ = RegisterUnfilledSkeletonManager(type, pose_count);
+                        for (int i = 0; i < jpov::SkeletonUploadSliceCount(
+                                                type.bone_count(), pose_count);
+                             ++i) {
+                            FillSkeletonManagerSlice(person_skeleton_, i, poses);
+                        }
                     }
                 }
             }

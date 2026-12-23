@@ -1160,7 +1160,16 @@ inline bool FbxViewerApp::LoadFbx(const std::string& path) {
         }
         mannequin_rest_pose_index_ = static_cast<int>(mannequin_poses_.size());
         mannequin_poses_.push_back(jpov::SkeletonPose::Identity(target_bones));
-        mannequin_skel_id_ = RegisterSkeleton(mannequin_skeleton_, mannequin_poses_);
+        {
+            const int pose_count = static_cast<int>(mannequin_poses_.size());
+            mannequin_skel_id_ =
+                RegisterUnfilledSkeletonManager(mannequin_skeleton_, pose_count);
+            const int slice_count = jpov::SkeletonUploadSliceCount(
+                mannequin_skeleton_.bone_count(), pose_count);
+            for (int i = 0; i < slice_count; ++i) {
+                FillSkeletonManagerSlice(mannequin_skel_id_, i, mannequin_poses_);
+            }
+        }
         mannequin_ready_ = true;
 
         // 没给 glb 时，并列间距按「红骨人 + 蓝模特」算，保证 kBothMannequin 也能对称摆放。
@@ -1270,9 +1279,17 @@ inline bool FbxViewerApp::LoadGlbSkeleton(const std::string& path) {
                 jpov::SkeletonPose::Identity(glb_skeleton_.bone_count()));
             // 部位粗细：把「腿 / 手臂」两组（骨名 → index）作为骨架级配置交给 SkeletonManager
             //   （校验 + 绑定表纹理都在它内部完成）；本工具只负责滑条值 → 实例系数。
-            glb_skin_skel_id_ = RegisterSkeleton(glb_skeleton_, glb_skin_poses_,
-                                                 MakeGlbThicknessConfig(glb_skeleton_),
-                                                 MakeGlbPartialRotationConfig(glb_skeleton_));
+            {
+                const int pose_count = static_cast<int>(glb_skin_poses_.size());
+                glb_skin_skel_id_ = RegisterUnfilledSkeletonManager(
+                    glb_skeleton_, pose_count, MakeGlbThicknessConfig(glb_skeleton_),
+                    MakeGlbPartialRotationConfig(glb_skeleton_));
+                const int slice_count = jpov::SkeletonUploadSliceCount(
+                    glb_skeleton_.bone_count(), pose_count);
+                for (int i = 0; i < slice_count; ++i) {
+                    FillSkeletonManagerSlice(glb_skin_skel_id_, i, glb_skin_poses_);
+                }
+            }
             glb_skin_frame_count_ = nframes;
             glb_skin_ready_ = true;
             LOG(INFO) << "蓝侧带皮网格装配完成: mesh_id=" << glb_skin_mesh_id_

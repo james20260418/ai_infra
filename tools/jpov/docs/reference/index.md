@@ -253,7 +253,8 @@
 - `RegisterMesh` / `ReleaseMesh`
 - `RegisterUnfilledMesh` / `FillMeshSlice`（分片上传：顶点带 + 索引带，未完整时自动跳过绘制）
 - `LoadGltf` / `ReleaseGltf`
-- `RegisterSkeleton` / `ReleaseSkeleton`
+- `RegisterUnfilledSkeletonManager` / `FillSkeletonManagerSlice` / `SkeletonUploadSliceCount` + `ReleaseSkeleton`（骨架 pose atlas 切片上传：512 KiB 行带，未完整时自动跳过绘制）
+- `RegisterSkeleton`（一次性注册，安全检查附件，新代码请用上面的流式接口）
 - ID 生命周期、帧边界、重复注册去重规则、失败时的行为（CHECK / LOG(FATAL)）
 
 #### 4.8 命令速查表与默认值
