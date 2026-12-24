@@ -142,6 +142,7 @@ struct AudioStats {
     uint32_t active_voices = 0;    // 当前存活 voice 数（全部通道）
     uint64_t played = 0;           // 成功创建 voice 的次数
     uint64_t dropped_limit = 0;    // 因通道槽位满被 top-k 拒掉
+    uint64_t dropped_queue = 0;    // 因内部请求队列满被丢（不静默：应调大队列或降频）
 };
 
 // ==================== Audio ====================

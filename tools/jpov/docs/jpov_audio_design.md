@@ -61,7 +61,7 @@ Channel {
   Slot slots[max_voices]          // 定长数组（不是 hash 表）
   float gain; bool muted, paused;
   OverflowPolicy overflow;        // kKeepLoudest | kDropNewest
-  Stats { dropped_limit }
+  Stats { dropped_limit, dropped_queue }
 }
 ```
 
@@ -363,6 +363,62 @@ class AudioMixer {
 
 **分层收束**：`Audio`（门面/线程/资源） → `AudioMixer`（确定性多帧混音） → 纯数据（voice 槽 / 通道 / 命令）。
 每一层都能单独构造测试，用户业务（3D 枪声合并）接在 `Audio` 外面当纯函数。
+
+### 12.3 `Audio`（门面）↔ `AudioMixer` 的配合机制
+
+两条路径穿过门面/Mixer 边界，**全都定长、无分配、音频线程无锁**：
+
+| 路径 | 内容 | 谁写 | 谁读 | 复杂度 |
+|---|---|---|---|---|
+| **事件环**（MPSC，预分配） | 只有 `Play` 命令（POD：ch / clip / params / seq） | 任意线程 `Audio::Play` | 音频线程在 block 边界一次性弹空 | O(1) push/pop；满了丢并计 `dropped_queue` |
+| **通道信箱**（每通道几个 atomic 字段） | `gain_target` / `fade_frames` / `muted` / `paused` / `stop_epoch` | 任意线程 `Set*` / `StopChannel` | 音频线程每个 block 边界采样并与本地镜像 diff | O(max_channels)；后写覆盖前写，天然合并 |
+
+- **控制不排队用**：`SetChannelGain` 调 100 次只是 100 次写同一个 atomic，block 边界只读一次 → 不可能堆栈/×
+  不存在「控制命令把事件环挤爆」。`StopChannel` = `stop_epoch++`；音频线程发现 epoch 变化就拉一个
+  `stop_mult` 1→0 的淡出，淡完释放该通道全部 voice；**不动**用户 gain/mute/pause。
+- **Clip 生命周期**：`LoadClip/UnloadClip` 在非音频线程；voice 持有 clip 的原子引用；
+  音频线程最后一个引用释放时**不释放内存**，只把 clip 放进 retire 表，由非音频线程回收
+  （音频线程零 free）。
+- **`null_device` 与真机走同一条路**：真机是设备回调里 `BeginBlock + ProcessBlock`；
+  `AdvanceFrames(n)` 就是循环调它（n 帧按 `block_frames` 切片，最后一片可小于 block）。
+
+**一个 block 里发生的事（顺序固定）**：
+
+```
+BeginBlock(cmds):
+  1. 弹空事件环（按到达 seq 排序），O(n)
+  2. 逐通道读信箱 diff，更新本地目标/淡出状态，O(C)
+  3. 逐通道接纳：
+     · 一次性：k = 空槽数；n <= k 全接；n > k → 按 (gain, seq) 取 top-k
+       （小顶堆 / nth_element，O(n log k)，k <= 64；**不是全排序**）
+     · 常驻：每通道最多 1 个；新请求 → 旧的进淡出槽、新的淡入；
+       max_voices == 1 时进 pending（只留最新一个）
+ProcessBlock(out, frames):
+  4. 逐通道、逐槽位（**固定下标顺序**）累加 float32：
+     读 pos → 线性插值(pitch) → loop 回绕（比较+减法，不用 %）→ 逐样本线性 ramp（voice fade × channel gain × mute × stop × pause 门）
+  5. 释放结束的槽位（O(1) 回 free list）；更新 stats
+```
+
+**复杂度上界**（V = 当前存活 voice 数 ≤ Σ max_voices，C ≤ 16）：
+
+- 每个 block：O(n log k + C + V × frames)，每样本每 voice 约 10 flops。
+- 内层循环**无分配、无锁、无 hash、无除法**（`1/fade_frames`、`1/sample_rate` 在 block 外预计算），
+  只有乘加、比较、加减。
+- V 是构造期定死的（无全局池、不动态扩容）→ 最坏情况早已知；n 有事件环容量上界，丢了也有计数。
+
+**容易出坑的地方（已逐一堵上）**：
+
+1. **top-k**：不做全排序（n 大时 n log n 不可控）→ 小顶堆 O(n log k)，k 小；tie-break 用 seq 保确定性。
+2. **控制命令膨胀**：不排队，用通道信箱合并（上表）。
+3. **loop 回绕的 %**：内层循环不能有除法 → 比较减；pitch 上限小，最多 while 两次。
+4. **音频线程里 free**：Clip 退役走 retire 表（非音频线程回收）；voice 槽位预分配不 free。
+5. **淡入淡出用 exp/pow 平滑**：库函数随实现/平台变 → 用**逐样本线性 ramp**（纯四则），既确定又不 click。
+6. **暂停语义**：暂停 = 时间轴冻结 + 输出门控到 0（带 ramp），不是「重复输出当前样本」；恢复后位置接着走。
+7. **流式（kStream）**：单独解码线程 + 每流一个环形缓冲；音频线程只负责「下一帧从哪拉」，
+   欠载就出静音 + 置标志（不阻塞不等待）——混音器本身完全不感知解码。
+8. **跨淡替换**：重槽最多 2 个（old fade-out / new fade-in），1 槽通道用一个 pending 槽（后来者覆盖）。
+
+---
 
 ---
 
