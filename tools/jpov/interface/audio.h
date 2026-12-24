@@ -30,7 +30,8 @@
 //
 // 单位：增益 = 线性 [0, 1]（不是 dB）；时间 = 秒；坐标 = 世界坐标（右手系，同 JPOV）。
 //
-// 线程/初始化安全：Audio 由 JPOV::CreateAudio() 创建（unique_ptr 持有），析构自动 Shutdown。
+// 线程/初始化安全：Audio 由 JPOV::CreateAudio() 创建（unique_ptr 持有；M1 接入 jpov.h），
+//   析构自动 Shutdown。
 
 #ifndef JPOV_INTERFACE_AUDIO_H_
 #define JPOV_INTERFACE_AUDIO_H_
@@ -55,7 +56,8 @@ inline constexpr AudioChannelId kInvalidAudioChannel = 0;
 
 // ==================== 配置 ====================
 
-// 构造期锁定的配置（此后不可变）。
+// 构造期锁定的配置（此后不可变）。非法值（如 sample_rate / block_frames = 0）
+// 在 CreateAudio 时 CHECK 失败。
 struct AudioConfig {
     // 内部采样率；所有 clip 解码后重采样到它。设备不是这个值时在设备端重采样（不改数据）。
     uint32_t sample_rate = 48000;
@@ -98,9 +100,10 @@ enum class AudioOverflow : uint8_t {
 
 struct AudioChannelDesc {
     // 并发槽位数：[1, 64]。音乐 1~2；枪声 16；脚步 8~12。
+    // 越界在 CreateChannel 时 CHECK 失败。
     int max_voices = 1;
 
-    // 通道增益（线性）。
+    // 通道初始增益（线性，clamp 到 [0, 1]，同 SetChannelGain）。
     float gain = 1.0f;
 
     // 槽位满时的接纳策略。
@@ -111,13 +114,14 @@ struct AudioChannelDesc {
 
 struct AudioOneShotParams {
     float gain = 1.0f;     // 线性 [0, 1]
-    float pitch = 1.0f;    // 1.0 = 原速
+    float pitch = 1.0f;    // 1.0 = 原速；必须 > 0（<= 0 CHECK 失败）
     bool spatial = false;  // true = 按 position 做距离衰减（clip 必须单声道，否则 CHECK 失败）
     Vec3f position{};      // spatial = true 时有效（世界坐标，米）
     // 衰减后增益 < min_gain 时**不创建 voice**（计入 Stats.dropped_inaudible）。
     // 默认 0.003 ≈ -50 dB；<= 0 表示不裁剪。
     float min_gain = 0.003f;
-    // 同帧同 clip 错开（pitch ±5% / gain ±2 dB / 起播偏移 0-20 ms），避免相位叠加。
+    // 同帧同 clip 错开（pitch ±5% / gain ±2 dB（折算为线性增益）/ 起播偏移 0-20 ms），
+    // 避免相位叠加。
     bool jitter = true;
 };
 
@@ -182,7 +186,8 @@ public:
     void SetChannelMuted(AudioChannelId ch, bool muted, float fade_seconds = 0.05f);
 
     // SetChannelPaused：暂停 / 恢复（时间轴冻结；资源不动）。
-    //   与静音不同：暂停后恢复，播放位置接着走。立即生效（内部 ~5 ms 平滑）。
+    //   与静音不同：暂停后恢复，播放位置接着走。下一个 block 边界生效
+    //   （内部 ~5 ms 增益平滑，不产生 click）。
     void SetChannelPaused(AudioChannelId ch, bool paused);
 
     // ResetChannel：释放该通道上**全部** voice（含 pin 住的 channel voice），
@@ -200,7 +205,7 @@ public:
     //   · 同 block 到达的多个请求按「批量 top-k」接纳（不是先到先得）。
     //   · jitter = true 时引擎自动错开（同 clip 同帧多份）。
     //   · spatial 且衰减后增益 < params.min_gain → 不创建（dropped_inaudible）。
-    // 任意线程可调；预条件：ch / clip 有效且 clip 是 kPreload。
+    // 任意线程可调；预条件：ch / clip 有效且 clip 是 kPreload（否则 CHECK 失败）。
     void PlayOneShot(AudioChannelId ch, AudioClipId clip,
                      const AudioOneShotParams& params = AudioOneShotParams{});
 

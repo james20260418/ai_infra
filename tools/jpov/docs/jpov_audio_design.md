@@ -120,7 +120,7 @@ void PlayChannelVoice(AudioChannelId ch, AudioClipId clip, const AudioChannelVoi
    - tie-break 固定为到达序号 `seq` → 保证确定性
    - 优先级不设独立字段（v1）：要「谁更该响」就分通道（枪声 / 脚步各自一个 channel）
 7. **同帧同 clip 叠加要错开**：同一 block 到达的多份会**同一样本起播** → 相位叠加（+6dB、发空）。
-   引擎提供**可选 jitter**：pitch ±5%、gain ±2dB、起始偏移 0–20ms；自有 PRNG + `random_seed`，
+   引擎提供**可选 jitter**：pitch ±5%、gain ±2dB（折算为线性增益）、起始偏移 0–20ms；自有 PRNG + `random_seed`，
    默认开、可关。
 8. **可听性裁剪**：3D 请求先算衰减后增益，`< min_gain`（默认 0.003 ≈ −50dB）**不创建 voice**，
    计入 `dropped_inaudible`（与 `dropped_limit` 分开统计）。
@@ -166,7 +166,7 @@ void PlayChannelVoice(AudioChannelId ch, AudioClipId clip, const AudioChannelVoi
 
 ## 8. 接口
 
-**已落头文件**：`tools/jpov/interface/audio.h`（v0 设计，M0）。
+**已落头文件**：`tools/jpov/interface/audio.h`（v0 设计，M0；`JPOV::CreateAudio` 随 M1 接入 `jpov.h`）。
 
 要点：
 
@@ -189,7 +189,8 @@ void PlayChannelVoice(AudioChannelId ch, AudioClipId clip, const AudioChannelVoi
 ## 9. 与 JPOV 的集成
 
 - 位置：`tools/jpov/interface/audio.h`（独立 `cc_library` `audio`）+ `tools/jpov/src/audio/`。
-- `jpov.h` 暴露：`std::unique_ptr<jpov::Audio> CreateAudio(const AudioConfig&)`（同 `CreateCloudServer` 模式）。
+- `jpov.h` 暴露（**M1 接入**，M0 只有 `interface/audio.h` 头文件）：
+  `std::unique_ptr<jpov::Audio> CreateAudio(const AudioConfig&)`（同 `CreateCloudServer` 模式）。
 - 宿主**每帧不需要 tick audio**（音频线程自走）；要跟帧对齐查 `ChannelPosition()` 或本帧发请求。
 - **无设备后端**（`null_device`）：按 block 推进样本时钟、**真跑混音** → headless/CI 可测，
   可出 gold（master 输出写 WAV，比 RMS / 峰值 / dropped 计数）。这是 JPOV「可自测」哲学的直接要求。
