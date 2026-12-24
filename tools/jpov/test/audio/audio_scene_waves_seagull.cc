@@ -69,7 +69,7 @@ int main() {
 
     uint64_t rng = 0xC0FFEEULL;
     double next_wave_time = 0.6;
-    double next_gull_time = 1.4;
+    double next_gull_time = 2.5;
     int waves_played = 0;
     int gulls_played = 0;
     int rendered = 0;
@@ -89,17 +89,17 @@ int main() {
         }
         while (next_gull_time < now + static_cast<double>(block_frames) / kSampleRate) {
             jpov::AudioPlayParams p;
-            p.gain = Uniform(&rng, 0.25f, 0.55f);
+            p.gain = Uniform(&rng, 0.12f, 0.30f);
             p.loop_count = 1;
             p.fade_in_seconds = 0.01f;
             p.jitter = false;
             CHECK(mixer.Play(ch_wave, &gull, p));
             ++gulls_played;
-            next_gull_time += Uniform(&rng, 1.2f, 3.8f);
-            if (Uniform(&rng, 0.0f, 1.0f) < 0.25f) {
+            next_gull_time += Uniform(&rng, 3.0f, 7.5f);
+            if (Uniform(&rng, 0.0f, 1.0f) < 0.15f) {
                 // 偶发两声连叫。
                 jpov::AudioPlayParams q = p;
-                q.gain = p.gain * 0.7f;
+                q.gain = p.gain * 0.8f;
                 CHECK(mixer.Play(ch_wave, &gull, q));
                 ++gulls_played;
             }
