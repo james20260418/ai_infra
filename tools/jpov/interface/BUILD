@@ -36,6 +36,15 @@ cc_library(
     visibility = ["//visibility:public"],
 )
 
+# JPOVAudio —— 播放/混音/通道级控制（M0：接口头，设计见 docs/jpov_audio_design.md）。
+# 无外部依赖；miniaudio 是实现细节，不进这个头。
+cc_library(
+    name = "audio",
+    hdrs = ["audio.h"],
+    visibility = ["//visibility:public"],
+    copts = ["-std=c++20"],
+)
+
 # CPUTexture — CPU 侧 RGBA8 纹理（解码/创建/切片/保存 PNG；纯 CPU、GL-free）。
 # 切片方式（512 KiB 行带）的唯一真值在这里，TextureManager 的 FillSubTexture 复用。
 cc_test(
@@ -790,6 +799,7 @@ cc_library(
         "animation_sampler.h",
         "text3d_util.h",
         "cloud_server.h",
+        "audio.h",
     ],
     visibility = ["//visibility:public"],
     deps = [
@@ -812,6 +822,7 @@ cc_library(
         ":animation_sampler",
         ":text3d_util",
         ":cloud_server",
+        ":audio",
     ],
 )
 
