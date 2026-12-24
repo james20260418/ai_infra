@@ -313,6 +313,57 @@ block mixer 就写在 `src/audio/` 里（接口不变，§3 的槽位模型本�
 - 实现注意：固定累加顺序（逐槽位、float32）保确定性；pitch 插值公式写死（先线性，质量不够再换固定 4-tap cubic）；
   fade 到 0 时开 FTZ / 加极小值防 denormal；不需要 SIMD（真要加也是后面的事）。
 
+### 12.1 输出音频格式（gold 用什么存）
+
+**gold 存裸 float32 PCM（`.f32`，小端，头文件无）**，不要拿 WAV/OGG/16-bit 做 gold：
+
+- 裸 float32 = mixer 的原样输出：可直接 `memcmp` / 逐样本求最大误差，不用解析容器。
+- WAV （哪怕 32-bit float WAV）：容器头会随写法、`fmt` 扩展、padding 变；只作为**人听/调试**的导出格式。
+- 16-bit PCM：量化会丢精度，还引入舍入/dither 选择（gold 变脆），只用于最终出货/设备。
+- 不要 OGG/MP3/FLAC：有损、编解码器版本相关，压根不可做逐样本 gold。
+- 不用 `.npy`：拉 numpy/平台字节序变数；裸 little-endian f32 最简单。
+
+约定：
+
+- 文件：`<name>.f32`（interleaved float32，声道数由 sidecar 定；单测首选 **mono**，减少格式变数），
+  旁边 `<name>.json` 记 `sample_rate / channels / frames / seed / script（或 script 的 hash）`。
+- gold 文件小而少（0.1–0.5 s/例，只留最关键的几个情形），不要往仓库塞几 MB 音频。
+- 比对：主判 **逐样本容差**（`max|a-b| <= eps`，eps 固定写成常量，如 1e-5；同机应能 bit-exact，容差只是防编译器 FMA / 平台差）
+  + 关键指标（峰值、RMS、dropped 计数、事件时刻）。测试失败时先比峰值/RMS 定位大致错在哪段，再拉波形。
+- 人听用导出：同一个 f32 buffer 再包一层 WAV（32-bit float 或 16-bit）写 `output/`，不参与断言。
+
+### 12.2 类的划分：Mixer 是独立的多帧生命周期对象
+
+**是** —— 「多帧持久状态」正好是 Mixer 的本体，不是一个函数能能装下的：
+
+```cpp
+// src/audio/mixer.{h,cc}（无 GL、无 miniaudio、单线程、无分配）
+class AudioMixer {
+ public:
+  AudioMixer(int sample_rate, int channels, uint64_t seed);
+
+  // 每个 block 边界调用一次：应用本 block 到达的命令（由 Audio 从队列弹出或测试直接喂）
+  void BeginBlock(std::span<const AudioCommand> cmds);
+  // 推进一个 block，写出 interleaved float32（channels × frames）
+  void ProcessBlock(float* out, int frames);
+
+  const AudioStats& stats() const;
+  const MixerState& state() const;
+};
+```
+
+- **持久状态全在这里**：槽位表/free list、每 voice 的播放位置 / `loop_count` 剩余 / fade 当前值 / 替换中旧 voice、
+  每通道 gain / muted / paused / 停淡出中、PRNG 状态（jitter）、统计。
+- **无时间参数**：每次 `ProcessBlock(frames)` 就推进一个 block（确定性时钟）；`null_device` 就是循环调它，
+  真机是设备回调调它。
+- **`Audio`（门面）不碰 DSP**：`jpov::Audio` 只做 id / ClipStore / 线程安全命令队列 / 设备
+  （`Audio` 拥有一个 `AudioMixer`，在 block 边界把队列弹空调 `BeginBlock`，再 `ProcessBlock`）。
+- 所以单测可以**完全不碰 `Audio` 门面和 miniaudio**：直接 `AudioMixer` + 脚本化的命令时间轴
+  → 输出 f32 → 对 gold。`Audio` 门面自己只测「队列/ID/生命周期耦合」（可用 null_device）。
+
+**分层收束**：`Audio`（门面/线程/资源） → `AudioMixer`（确定性多帧混音） → 纯数据（voice 槽 / 通道 / 命令）。
+每一层都能单独构造测试，用户业务（3D 枪声合并）接在 `Audio` 外面当纯函数。
+
 ---
 
 ## 13. 待拍板（本草案的开放项）
