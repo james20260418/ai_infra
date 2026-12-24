@@ -61,6 +61,10 @@ struct GLFWwindow;
 // CloudBuildProgress / CloudServer）。通过 JPOV::CreateCloudServer() 创建。
 #include "tools/jpov/interface/cloud_server.h"
 
+// JPOVAudio —— 播放/混音/通道级控制（用户可见类）。通过 JPOV::CreateAudio() 创建
+// （也可直接 jpov::Audio(config) 构造，GL-free）。
+#include "tools/jpov/interface/audio.h"
+
 namespace jpov {
 // Renderer 是纯实现细节（src/renderer.h）。JPOV 以 unique_ptr 持有它，析构函数
 // 在 jpov.cc 里定义，因此这里只需要前置声明 —— 公开头文件不应把后端实现目录
@@ -575,6 +579,12 @@ public:
     // Pre-condition: Init() 已调用；config.weather_tex_id 已通过 RegisterTexture 注册。
     std::unique_ptr<jpov::CloudServer> CreateCloudServer(
         const jpov::CloudServerConfig& config);
+
+    // ---- JPOVAudio ----
+
+    // CreateAudio: 创建 Audio（M1 仅 null_device 后端）。返回对象由调用方 unique_ptr 持有；
+    // 析构自动 Shutdown。契约见 interface/audio.h。
+    std::unique_ptr<jpov::Audio> CreateAudio(const jpov::AudioConfig& config);
 
     // ---- glTF 模型加载 ----
 

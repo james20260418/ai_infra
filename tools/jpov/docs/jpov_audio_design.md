@@ -36,8 +36,10 @@
 - 代码：
   - 用户头文件 `tools/jpov/interface/audio.h`，类 **`jpov::Audio`**，配置 `AudioConfig`，
     句柄 `AudioClipId` / `AudioChannelId`，参数 `AudioPlayParams` 等（jpov 命名空间，类型带 `Audio` 前缀）。
-  - 实现 `tools/jpov/src/audio/`（无 GL 依赖）。
-  - 由 `JPOV::CreateAudio(config)` 创建，`std::unique_ptr<jpov::Audio>` 持有（同 CloudServer 模式）。
+  - 实现 `tools/jpov/src/audio/`（无 GL 依赖）：`audio_clip.h` / `wav_io.{h,cc}` /
+    `mixer.{h,cc}`（`AudioMixer` 合成器核心）/ `audio.cc`（`jpov::Audio` 门面）。
+  - 由 `JPOV::CreateAudio(config)` 创建，`std::unique_ptr<jpov::Audio>` 持有（同 CloudServer 模式）；
+    也可直接 `jpov::Audio audio(config)` 构造（GL-free，单测/无窗口宿主）。
   - 文档：本文件 `docs/jpov_audio_design.md`。
 - 不分拆命名（不用 `JPOA`）：仓库现有模块全是功能名（`skydome` / `particles` / `volume_fire` / `csm_v2`），
   没有 "XxxInitial" 式品牌缩写；"Point of Audio" 在英文里也不成立（POV 是"视角"）。
@@ -204,8 +206,8 @@ void Play(AudioChannelId ch, AudioClipId clip,
 ## 9. 与 JPOV 的集成
 
 - 位置：`tools/jpov/interface/audio.h`（独立 `cc_library` `audio`）+ `tools/jpov/src/audio/`。
-- `jpov.h` 暴露（**M1 接入**，M0 只有 `interface/audio.h` 头文件）：
-  `std::unique_ptr<jpov::Audio> CreateAudio(const AudioConfig&)`（同 `CreateCloudServer` 模式）。
+- `jpov.h` 暴露（M1 已接入）：`std::unique_ptr<jpov::Audio> CreateAudio(const AudioConfig&)`
+  （同 `CreateCloudServer` 模式）。
 - 宿主**每帧不需要 tick audio**（音频线程自走）；要跟帧对齐查 `ChannelPosition()` 或本帧发请求。
 - **无设备后端**（`null_device`）：按 block 推进样本时钟、**真跑混音** → headless/CI 可测，
   可出 gold（master 输出写 WAV，比 RMS / 峰值 / dropped 计数）。这是 JPOV「可自测」哲学的直接要求。
@@ -258,10 +260,10 @@ block mixer 就写在 `src/audio/` 里（接口不变，§3 的槽位模型本�
 | 期 | 内容 |
 |---|---|
 | M0 | 本文 + `interface/audio.h`（✅ 本 PR） |
-| M1 | miniaudio vendoring + `ma_device` 设备 I/O + 解码器；**自己的 block mixer** + Clip(Preload) + Channel + one-shot 求和 + 通道增益/fade |
+| M1 | **核心 + null_device 已实现（2026-12-24 本 PR）**：WAV 解码、`AudioMixer`（槽位/闸门/fade/loop/pause/stop/jitter/替换）、`jpov::Audio` 门面（事件环 + 通道信箱 + `AdvanceFrames`）。**未做**：miniaudio `ma_device` 真机后端、`kStream` 流式 |
 | M2 | 槽位闸门 + top-k + stats；`loop_count`（N / -1）+ 替换/交叉淡化 + Stop/Pause + 静音三态 |
 | M3 | jitter（同 block 同 clip 错开）；距离衰减已移出引擎（用户算 gain） |
-| M4 | Stream（ogg）常驻 voice + 替换/交叉淡化 |
+| M4 | Stream（ogg 解码 + 流式 voice） |
 | M5 | null_device 后端 + 单测 + gold |
 
 ---

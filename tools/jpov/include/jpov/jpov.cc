@@ -1113,6 +1113,11 @@ std::unique_ptr<jpov::CloudServer> JPOV::CreateCloudServer(
     return server;
 }
 
+std::unique_ptr<jpov::Audio> JPOV::CreateAudio(const jpov::AudioConfig& config) {
+    CHECK(initialized_) << "JPOV not initialized. Call Init() first.";
+    return std::unique_ptr<jpov::Audio>(new jpov::Audio(config));
+}
+
 jpov::GltfObject JPOV::LoadGltf(const std::string& path,
                                 const jpov::GltfLoadOptions& options) {
     CHECK(initialized_) << "JPOV not initialized. Call Init() first.";
