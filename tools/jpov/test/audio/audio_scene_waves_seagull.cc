@@ -33,6 +33,29 @@ float Uniform(uint64_t* state, float lo, float hi) {
     return lo + (hi - lo) * u;
 }
 
+// 线性重采样做音高变体（rate > 1 = 更短更高；< 1 = 更长更低）。
+jpov::audio::AudioClipData PitchVariant(const jpov::audio::AudioClipData& src,
+                                        double rate) {
+    jpov::audio::AudioClipData out;
+    out.sample_rate = src.sample_rate;
+    out.channels = src.channels;
+    const int dst_frames =
+        static_cast<int>(static_cast<double>(src.frame_count()) / rate);
+    out.samples.resize(static_cast<size_t>(dst_frames) * src.channels);
+    for (int i = 0; i < dst_frames; ++i) {
+        const double pos = i * rate;
+        const int i0 = static_cast<int>(pos);
+        const int i1 = std::min(i0 + 1, src.frame_count() - 1);
+        const float frac = static_cast<float>(pos - i0);
+        for (int c = 0; c < src.channels; ++c) {
+            const float a = src.samples[static_cast<size_t>(i0) * src.channels + c];
+            const float b = src.samples[static_cast<size_t>(i1) * src.channels + c];
+            out.samples[static_cast<size_t>(i) * src.channels + c] = a + (b - a) * frac;
+        }
+    }
+    return out;
+}
+
 }  // namespace
 
 int main() {
@@ -47,13 +70,22 @@ int main() {
     CHECK(jpov::audio::LoadWavFile(assets + "/wind_loop_15s.wav", kSampleRate, &wind))
         << "load wind failed";
 
+    // 变体：海浪 3 个音高版本；海鸥 4 个音高版本（模拟不同个体/位置）。
+    const jpov::audio::AudioClipData wave_variants[3] = {
+        PitchVariant(wave, 0.94), wave, PitchVariant(wave, 1.07),
+    };
+    const jpov::audio::AudioClipData gull_variants[4] = {
+        PitchVariant(gull, 0.90), PitchVariant(gull, 0.97),
+        PitchVariant(gull, 1.03), PitchVariant(gull, 1.10),
+    };
+
     jpov::audio::AudioMixer mixer(
         jpov::audio::MixerConfig{kSampleRate, /*channels=*/2, /*seed=*/20261224});
     const int ch_wave = mixer.CreateChannel(
         jpov::AudioChannelDesc{/*max_voices=*/8, /*gain=*/1.0f,
                                jpov::AudioOverflow::kKeepLoudest});
     const int ch_wind = mixer.CreateChannel(
-        jpov::AudioChannelDesc{/*max_voices=*/1, /*gain=*/0.55f,
+        jpov::AudioChannelDesc{/*max_voices=*/1, /*gain=*/0.28f,
                                jpov::AudioOverflow::kKeepLoudest});
 
     // 通道 2：持续风声（无限循环，0.5s 淡入起步）。
@@ -80,27 +112,35 @@ int main() {
         while (next_wave_time < now + static_cast<double>(block_frames) / kSampleRate) {
             jpov::AudioPlayParams p;
             p.gain = 0.9f + Uniform(&rng, -0.05f, 0.05f);
+            p.pitch = 1.0f + Uniform(&rng, -0.02f, 0.02f);
             p.loop_count = 1;
             p.fade_in_seconds = 0.02f;
             p.jitter = false;
-            CHECK(mixer.Play(ch_wave, &wave, p));
+            const jpov::audio::AudioClipData& wclip =
+                wave_variants[NextRandom(&rng) % 3u];
+            CHECK(mixer.Play(ch_wave, &wclip, p));
             ++waves_played;
             next_wave_time += 5.0;
         }
         while (next_gull_time < now + static_cast<double>(block_frames) / kSampleRate) {
             jpov::AudioPlayParams p;
             p.gain = Uniform(&rng, 0.12f, 0.30f);
+            p.pitch = 1.0f + Uniform(&rng, -0.02f, 0.02f);
             p.loop_count = 1;
             p.fade_in_seconds = 0.01f;
             p.jitter = false;
-            CHECK(mixer.Play(ch_wave, &gull, p));
+            const jpov::audio::AudioClipData& g1 =
+                gull_variants[NextRandom(&rng) % 4u];
+            CHECK(mixer.Play(ch_wave, &g1, p));
             ++gulls_played;
             next_gull_time += Uniform(&rng, 3.0f, 7.5f);
             if (Uniform(&rng, 0.0f, 1.0f) < 0.15f) {
-                // 偶发两声连叫。
+                // 偶发两声连叫（换一个音高变体）。
                 jpov::AudioPlayParams q = p;
                 q.gain = p.gain * 0.8f;
-                CHECK(mixer.Play(ch_wave, &gull, q));
+                const jpov::audio::AudioClipData& g2 =
+                    gull_variants[(NextRandom(&rng) + 2) % 4u];
+                CHECK(mixer.Play(ch_wave, &g2, q));
                 ++gulls_played;
             }
         }

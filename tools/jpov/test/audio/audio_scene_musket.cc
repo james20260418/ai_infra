@@ -118,7 +118,7 @@ int main() {
         jpov::AudioChannelDesc{/*max_voices=*/16, /*gain=*/1.0f,
                                jpov::AudioOverflow::kKeepLoudest});
     const int ch_wind = mixer.CreateChannel(
-        jpov::AudioChannelDesc{/*max_voices=*/1, /*gain=*/0.16f,
+        jpov::AudioChannelDesc{/*max_voices=*/1, /*gain=*/0.07f,
                                jpov::AudioOverflow::kKeepLoudest});
 
     jpov::AudioPlayParams wind_params;
