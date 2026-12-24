@@ -300,6 +300,19 @@ block mixer 就写在 `src/audio/` 里（接口不变，§3 的槽位模型本�
 **为什么不用第三方输出做 gold**：miniaudio 的 pitch/重采样/求和随版本、SIMD、平台变；
 跨平台比波形必炸，同平台同版本也只是偶然。自己 mixer 数学固定（插值/累加顺序写死），gold 才站得住。
 
+**算力预算（自持 mixer 吃不吃紧）**：
+
+- 一个 voice 一个 block（256 帧，48k 下 5.33 ms）：采样取值 + 线性插值（pitch）+ 乘 gain + 累加
+  ≈ 256 × ~10 flops ≈ **3k flops**。
+- 满配 64 voice：≈ 200k flops/block ≈ **37 MFLOP/s**（单核标量 2–10 GFLOP/s → 约 0.5–1% 一个核）；
+  内存读 ≈ 64 × 48k × 4 B ≈ 12 MB/s。升到 4-tap cubic（更好 pitch 质量）也只是倍量级。
+- fade/gain 平滑：每 block 一次（或每样本一个乘加），忽略不计。
+- 结论：**算力不是瓶颈，也不是需要专业第三方算法的环节**——求和 + 增益斜坡 + 插值重采样都是教科书 DSP，
+  自己写几十行；真正该交第三方的只有 **解码器**（ogg/vorbis）与 **设备 I/O / 设备端采样率转换**
+  （miniaudio 的 `ma_device` + `ma_resampler`）。
+- 实现注意：固定累加顺序（逐槽位、float32）保确定性；pitch 插值公式写死（先线性，质量不够再换固定 4-tap cubic）；
+  fade 到 0 时开 FTZ / 加极小值防 denormal；不需要 SIMD（真要加也是后面的事）。
+
 ---
 
 ## 13. 待拍板（本草案的开放项）
