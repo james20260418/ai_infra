@@ -619,3 +619,26 @@ cc_library(
     copts = ["-std=c++20"],
     linkstatic = 1,
 )
+
+# JPOVAudio 合成器核心 + 门面（M1：GL-free；空设备后端）
+# 设计见 docs/jpov_audio_design.md；接口在 interface/audio.h。
+cc_library(
+    name = "audio",
+    srcs = [
+        "audio/audio.cc",
+        "audio/mixer.cc",
+        "audio/wav_io.cc",
+    ],
+    hdrs = [
+        "audio/audio_clip.h",
+        "audio/mixer.h",
+        "audio/wav_io.h",
+    ],
+    visibility = ["//visibility:public"],
+    deps = [
+        "//tools/jpov/interface:audio",
+        "@glog_static//:glog",
+    ],
+    copts = ["-std=c++20"],
+    linkstatic = 1,
+)

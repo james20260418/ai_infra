@@ -15,7 +15,8 @@
 //   LoadClip / UnloadClip 可能阻塞，放加载期调。
 // 单位：gain 线性 [0,1]；时间秒。
 //
-// 由 JPOV::CreateAudio(config) 创建（unique_ptr 持有；M1 接入 jpov.h），析构自动 Shutdown。
+// 可直接 Audio(config) 构造（GL-free），或由 JPOV::CreateAudio(config) 创建；析构自动 Shutdown。
+// M1 仅 null_device 后端（设备后端后续接入）；kStream 尚未实现。
 
 #ifndef JPOV_INTERFACE_AUDIO_H_
 #define JPOV_INTERFACE_AUDIO_H_
@@ -24,7 +25,6 @@
 #include <memory>
 #include <string>
 
-class JPOV;
 
 namespace jpov {
 
@@ -71,7 +71,7 @@ struct AudioChannelDesc {
 
 struct AudioPlayParams {
     float gain = 1.0f;        // 线性 [0,1]
-    float pitch = 1.0f;       // >0；1.0 = 原速
+    float pitch = 1.0f;       // (0, 8]；1.0 = 原速
     int loop_count = 1;       // 1 一次性；N>1 播 N 遍；-1 无限循环
     float fade_in_seconds = 0.0f;  // 起播淡入；替换时也用作旧 voice 淡出时长
     bool jitter = true;       // 仅一次性（loop_count==1 且 kPreload）：同 block 同 clip 错开起播
@@ -90,6 +90,8 @@ struct AudioStats {
 
 class Audio {
 public:
+    // Pre-condition: sample_rate / block_frames / max_channels > 0；M1 要求 null_device = true。
+    explicit Audio(const AudioConfig& config);
     ~Audio();
 
     Audio(const Audio&) = delete;
@@ -156,9 +158,7 @@ public:
     void Shutdown();
 
 private:
-    friend class ::JPOV;
-
-    explicit Audio(const AudioConfig& config);
+    int ChannelIndex(AudioChannelId ch) const;
 
     class Impl;
     std::unique_ptr<Impl> impl_;

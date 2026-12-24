@@ -38,6 +38,9 @@ cc_library(
         # 同时链接其实现（CloudServer 构造/Init/方法体在 src/skydome/cloud_server.cc）。
         "//tools/jpov/interface:cloud_server",
         "//tools/jpov/src:cloud_server",
+        # JPOVAudio（2026-12-24）：jpov.h include audio.h；实现链接 src:audio。
+        "//tools/jpov/interface:audio",
+        "//tools/jpov/src:audio",
     ] + select({
         "@platforms//os:windows": ["@glfw_mingw//:glfw"],
         "//conditions:default": ["@glfw_static//:glfw"],
