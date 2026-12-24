@@ -7,6 +7,9 @@
 > 4. PCF 每 tap 2×2 compare-then-filter（对 visibility 双线性）+ per-draw 容差增益。
 >
 > 相关：`jpov_depth_precision_design.md`（reversed-Z / D32F / MRT#1，PR #323）。
+>
+> 状态（2026-12-24）：Danis 验收「CSM 基本稳定」；known_issue 原 §1.1 / §1.2 / §1.4
+> 已移入 §14「已解决（归档）」。
 
 ## 1. CSM P0
 
@@ -213,5 +216,6 @@ Linux(llvmpipe) 的亚像素/插值实现不同，所以同机位精确。
 
 - 统一 `CsmSingleTap` 旧路径（fog / strip / water 仍是单 tap + 旧 bias + 径向 dist）——
   独立 TODO（非本 PR）。
-- 级联剔除性能优化（每帧 5 级全场景重画）——独立性能 TODO，见 known_issue §1.4。
+- 级联剔除性能优化（每帧 N 级全场景重画）——已由 CSM V2 Part 2 完成（见
+  `jpov_csm_v2_design.md` Part 2）；v1 默认链路（`use_csm_v2=false`）仍未做，待 V2 切默认。
 - 2×2 邻域预存 pack（把每像素 2×2 邻域写进 RGBA，省 4× TF）——暂不做。

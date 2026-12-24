@@ -422,7 +422,7 @@ viewer --shape ... --bark out/bark --leaf out/leaf.png --leaf2 out/leaf_flip.png
 | `--wind-amp-scale <f>` / `--wind-freq-scale <f>` | 逐实例摆幅倍数 / 频率倍数（统一值，面板也有滑条） |
 | `--wind-gust-phase <f>` / `--wind-dir-jitter <deg>` | 逐实例阵风相位偏移（周期比例）/ 风向抖动 ±（度） |
 | `--forest-grid <N>` | 森林边长 N×N（默认 5 = 25 棵；1..9，卡顿时先降到 3） |
-| `--shadow-cascades <1..5>` | CSM 级联数（默认 5）。**每一级都要把场景重画一遍**，是这类场景第一性能旋钮（见 `known_issue.md` 1.4） |
+| `--shadow-cascades <1..5>` | CSM 级联数（默认 5）。**v1 每一级都要把场景重画一遍**，是这类场景第一性能旋钮（见 `known_issue.md` §14.3；CSM V2 已做逐级联剔除） |
 | `--ground-y <f>` | 地面平面高度（米，默认 0） |
 
 > **森林模式是逐实例属性的验收场景**：单株上无论如何都看不出"锁相"，

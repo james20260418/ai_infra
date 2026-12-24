@@ -2,29 +2,15 @@
 
 > 用途：记录**已知、但暂时没时间修 / 有意推迟**的问题，避免重复踩坑、重复调查。
 > 每条格式：**现象 → 根因 → 现状 → 可能的修法 → 来源**。
-> 修掉后请把条目移到「已解决」或删除，别让文件变成垃圾堆。
+> 修掉后请把条目移到 §14「已解决（归档）」或删除，别让文件变成垃圾堆。
 > 日期均按 Asia/Hong_Kong。
 
 ---
 
 ## 1. 渲染
 
-### 1.1 CSM 阴影贴图过滤是 `GL_LINEAR` —— ✅ 已修（2026-12-22 CSM 整合 PR）
-- **现象**：阴影里暗粒之间沿**光空间 texel 网格**出现「亮缝」（屏幕上随相机旋转）。
-- **根因**：阴影贴图是 **RGBA32F 颜色纹理**（`.r` 存线性深度，当年为绕开 llvmpipe 下 depth 纹理采样不可靠）；「无遮挡」texel 存 clear 哨兵 **`1e16`**。过滤误设成 **`GL_LINEAR`**（`EnsureShadowFBO`，MIN+MAG）。PCF 本应按整数 texel 偏移逐 tap 采样，LINEAR 却把每个 tap 变成对 4 texel 的双线性插值 → 沾到 `1e16` 就判受光 → 亮从受光格渗出 ~1 texel。
-- **旁证**：引擎其它 depth 纹理（`depth_tex_3d_` / `depth_tex_hdr_` / `scene_depth_tex_hdr_`）都是 `GL_NEAREST`，只有阴影这张是 LINEAR。
-- **现状（2026-12-22）**：**已修**（CSM 整合 PR）：`GL_NEAREST` + 有限哨兵 `1e5` + 逐 tap 接收面（receiver-plane）深度外推 bias（几何法线 `Ng`）+ 深度误差容差 eps + PCF 每 tap 2×2 compare-then-filter。联动处理了当初「去掉 LINEAR 就露 acne」的耦合；详见 `docs/jpov_csm_precision_design.md`。
-- **历史（2026-10-09）**：曾试改 MIN/MAG → `GL_NEAREST`（本地 commit `f2fb92e`），**Danis 在 sky light viewer 看到人体 body 露出 acne** → 当时判定「不敢妄动」→ **已回退，main 保持 `GL_LINEAR`**。
-- **🔑 关键认知**：`GL_LINEAR` 一直在**顺手扮演「阴影图模糊」**，把本来就有的 acne 糊掉了；去掉它就露出 acne + bias 不足。**所以「过滤」不是孤立 bug，它和 acne / bias 耦合** —— 要正确解决必须**连同 bias/acne 一起设计**，属单独一件事。
-- **教训**：过滤不是孤立 bug，它和 acne / bias / 深度误差容差强耦合 —— 必须一起设计，不能只改一个参数。
-- **🔗 海洋侧的 §1.6 已于 2026-12-18 打假更正：不是 CSM，是环境探针 cubemap 面接缝（已修）；与本条无关。**
-- **来源**：`memory/2026-10-09.md`。
-
-### 1.2 CSM 阴影 —— sky light viewer 里「蓝人」肩膀可见漏光
-- **现象**：在 sky light viewer 场景里，参考人体（「蓝人」）**肩膀处可见漏光** —— 本该被自身遮挡/压在阴影里的地方透进光。
-- **根因**：待查。**疑似与 1.1 同源**（阴影贴图过滤 + acne/bias 耦合），也可能与自遮挡 / 掠射角 bias 不足或 peter-panning 有关。
-- **现状**：**已随 §1.1/P0 修复并验收**；残余的体表 self-shadow 脏影可用容差增益压掉——帧级 `RenderCommandList::shadow_depth_tol_gain` 或 per-draw `shadow_depth_tol_gain`（实测蓝人 gain 2–5 基本消失，见 `docs/jpov_csm_precision_design.md` §4.2）。
-- **来源**：Danis 2026-10-10 口述。
+> **已归档（2026-12-24）**：原 §1.1 / §1.2 / §1.4（CSM 实心侧三条）见 §14。
+> 编号保留为空号，避免打断外部对 §1.3 / §1.5 / §1.6 的引用。
 
 ### 1.3 远景（解析）雾边界锯齿 —— 已随整条远景雾功能删除（2026-11-23）
 - **原现象**：远景解析雾（空气透视 / 仰角雾）在与几何、天空的**渲染边界**处存在**锯齿**；
@@ -33,49 +19,6 @@
   （2026-11-23 Danis：不值得为这点收益多一层心智负担，尤其是透明物体的各类合成）。
   需要地平线发白时用现成的 `PointFog`（box fog）摆大薄板，属另一条链路，问题性质不同。
 - **来源**：Danis 2026-10-10 口述；2026-11-23 关闭。
-
-### 1.4 CSM 阴影 pass 不按级联剔除 —— 每帧 6 趟全场景几何（性能）
-- **现象**：大场景（典型是植被实例：25 棵 oak 实例）在**软件光栅**（llvmpipe，WSLg/容器里
-  常见）下交互只有 ~0.7 fps；且**每多一级联约 +1.1 s/帧**，与物体数量近似线性。
-  实测（1280×720，容器 llvmpipe，6 帧总时长含 ~1.5 s 初始化；每档跑 3 次取中位数；
-  **测于 #224 合入前**，那时叶卡还是平面 4 顶点/卡 ⇒ 烘焙后约 4.07 万顶点/棵、25 棵 ≈102 万）：
-  - 5×5 25 棵 + **5 级联（默认）**：9.4 s ⇒ ≈**1.4 s/帧**
-  - 5×5 25 棵 + 1 级联：5.1 s ⇒ ≈0.6 s/帧
-  - 3×3 9 棵 + 1 级联：3.9 s ⇒ ≈0.45 s/帧
-  - 单株 + 5 级联：2.5 s ⇒ ≈0.15 s/帧
-- **根因**：`Renderer::DrawShadowPass` 的循环结构是 `for (cascade) { for (cmd) 全量画 }` ——
-  object3d / instanced_object / skinned **每一级都把整个场景重画一遍**，**不按
-  `ShadowConfig::cascade_ranges[c]` 做距离剔除**。默认 `cascade_count = 5` ⇒
-  主 pass + 5 级阴影 = **每帧 6 趟几何**（`kMaxCascades = 5`，见 `render_command.h`）。
-  配合"每顶点沿关节链 texelFetch"的风 VS，顶点着色次数直接 ×6。
-  次要放大器：叶卡双面 + alpha cutout 的 overdraw（实测关叶图几乎不降 ⇒ 不是主要矛盾）。
-- **顶点数已变（2026-10-28，PR #224 合入后）**：叶卡改成解析式弯卡，9 顶点/卡 ⇒
-  `oak_low` 烘焙后 **58 752 顶点/棵**（管 26 199 + 叶 32 553，实测烘出来的数字），
-  25 棵 ≈**147 万**（+44%）。下面那组绝对耗时是在旧几何上测的，量级会更差。
-- **2026-10-28 用新几何复测**（同一台容器 llvmpipe，25 棵 oak，`--capture` 出 3 张图，
-  含初始化；**口径与上表不同，只看相对关系**）：`--shadow-cascades 5` = 11.1 s、
-  `--shadow-cascades 1` = 5.0 s ⇒ **2.2×**。结论与上表一致：级联数是第一旋钮。
-- **现状（2026-10-27）**：**引擎未改**。只在 vegetation v2 查看器加了规避旋钮
-  `--shadow-cascades 1..5`（默认仍是 5）和 `--forest-grid`（降实例数）：
-  `--shadow-cascades 1` 把 25 棵从 ~1.4 s/帧降到 ~0.6 s/帧，代价是阴影距离只有 8 m
-  （2 级 24 m / 5 级 440 m）。另在 `JPOV::Init` 打了 GL 实现日志 —— 第一件要确认的事是
-  "到底是不是 llvmpipe 在跑"（`GL: renderer=llvmpipe …`）。
-- **可能的修法（按性价比排序）**：
-  1. **按级联剔除**：每级只画与 `[cascade_ranges[c-1], cascade_ranges[c]]` 环带相交的物体。
-     **前置工作**：命令上要有世界包围盒 —— `GltfObject` 有 `bounds_*`，但
-     `InstancedObjectCommand` / `Object3DCommand` **只有摆放、没包围盒**，得先从 mesh 包围盒
-     × 摆放推出（每帧一次，可缓存）。
-  2. **交换双层循环**（每命令、级联在内层）：除剔除之外还能让 per-instance 数据每帧**只上传一次**
-     （现状 6 次，见下"陷阱"）。
-  3. **按平台自适应**：软件光栅统一降到 1~2 级、或降 shadow map 分辨率（`cascade_sizes`）。
-- **⚠️ 陷阱（别踩）**：**不能"只在第一级级联上传实例数据"**。级联循环是「每级遍历所有命令」，
-  同一块 `InstanceBuffer` 会被**下一条命令覆盖** ⇒ 在第 2 级跳过后就会画出别的命令的实例
-  （树/道具整体错位）。要省必须换循环结构（见修法 2）或改参数纹理。
-  同一条注释也写在 `UploadInstanceWindAttrs` 上方。
-- **相关**：1.1（阴影过滤/bias 耦合）、7.3（条带不参与阴影生成）。三者都在
-  "阴影 pass/CSM"这块，动其中一个要先想清楚另外两个。
-- **来源**：2026-10-27 逐实例风 PR #237 的卡顿调查（Danis 报「25 棵 oak 交互很卡」）；
-  细节见 `memory/2026-10-27.md` 16:37 那节。
 
 ### 1.5 蒙皮反射体的剪影：属性 pass 与主 pass 覆盖率差 1~3 px（红边已挡住，根因待查）
 - **现象**：夜间/日间都可能出现 —— **镜面人（蒙皮反射体）轮廓上的一圈像素**在开了 SSR 时
@@ -134,8 +77,8 @@
 - **现状（2026-12-18）**：已修 —— `Renderer::Init` 加 `glEnable(GL_TEXTURE_CUBE_MAP_SEAMLESS)`。
   实测上表两列（(994,500) 台阶 ≤1、左侧地面 dx>2 = 0）。
 - **原「CSM 掠射 acne」结论作废**：当时只 A/B 了水皮开/关与太阳角，没关 env_specular，
-  因而误记为 CSM；§1.1（深度贴图 GL_LINEAR 双线性 + bias 耦合）**仍是真实的 CSM bug**，
-  但那与这条线无关。
+  因而误记为 CSM；原 §1.1（深度贴图 GL_LINEAR 双线性 + bias 耦合，已修并归档至 §14.1）
+  **是另一条独立的 CSM bug**，和这条线无关。
 - **复现/验收入口**：`jpov_csm_viewer` 预设「§1.6 海面条纹」→ 输出 `01_ocean_stripe.png`；
   看 (x≈994,y=500) 处 y 行 1px 最大台阶（应 ≤1）和左侧地面 (x 40..560,y 150..650) dx>2 像素数（应 0）。
 - **来源**：Danis 2026-11-24 21:02 报「纯水皮、无波浪时红框里有明暗分界」→ 当时误判为阴影
@@ -955,6 +898,99 @@ a2_eff = a2 + (θ/2)²        // 写 θ² 会过宽 4 倍；写 α+θ 量纲就�
   给 emission 一个随 σ 归一的上限；壳厚限制在盒半宽以内；必要时把火盆改成"发光体"
   单独一条链路而不是 `PointFog`。
 - **来源**：Danis 2026-12-11 口述（release demo 验收）。
+
+---
+
+## 13. 1.0 发版前 TODO（2026-12-24 盘点）
+
+> 用途：把「发版还差什么」记成可查的备份清单；做完一项就删掉该项，全部完成则整节归档。
+> 来源：2026-12-24 发版盘点（Danis 问「JPOV 作为游戏引擎发版，三条腿基本齐活了，还有什么补充」）。
+> 基线：`origin/main` `902e581d`（2026-12-24）。
+
+### 13.1 三条腿收尾
+
+**云（C2 CloudServer）—— 另一 session 在做，M5 未完成**
+- `SkyCommand` / sky pass 还没有云 equirect 入口（`interface/render_command.h` 里 0 处 cloud），
+  `CloudServer::Output()` 的 RGBA32F equirect（RGB=S, A=T）目前没有消费者；无 viewer、无 release demo、
+  无「≤ 一个 SSR」性能验收。详见 `docs/jpov_cloud_server_design.md` §11 / §12。
+- equirect / 状态纹理 16F vs 32F 待实测（2K 输出 160→80 MiB；见设计文档 §11 待定项 6）。
+
+**水**
+- §10.17 剩余项：F_eff 用半球方向反照率而非对反射 lobe 的积分（需先做第 2 条）；
+  反射没有 lobe 平均（探针单方向 + LOD 上限）；各向异性未落（MSS 仍标量，glitter 不沿风向椭圆）；
+  多散射能量补偿未做；透射不模糊；介质仍是平面半空间（§10.5，不认波浪位移）；泡沫 / 白浪未做。
+- water release demo 三档观感都不行（§12.2）：要一组固定配方。
+
+**AO**
+- 已齐（GTAO 默认开 + reversed-Z / D32F；#308 / #309 / #323）。无发版阻塞项。
+
+### 13.2 Release demo / 手册
+
+- 批 3 demo 未做：`skinning` / `canvas2d` / `postfx`（名录 14 个、已落 11 个，见 `docs/reference/index.md` §5.2）。
+- §12.1–§12.4 四个 demo 验收问题未修（12.1 贴地 z-fight 要随 reversed-Z 复验）。
+- 手册第 1–5 章只有目录与写作边界（`docs/reference/index.md`），正文未写；
+  `jpov_reference.html` 汇总脚本未写（`docs/manual/README.md`）。
+- 对外口径：手册 0.3 写「不是游戏引擎：没有场景图 / 物理 / 脚本」；音频目前只有设计稿
+  （PR #336 / `interface/audio.h`），1.0 是否包含待定。
+
+### 13.3 发版工程（对照 `docs/jpov_release_launch_design.md` R1–R14）
+
+- 仓库里目前只有 `tools/jpov/package/export_dist.sh`；缺 `release.sh`、版本单点
+  （无仓库 `VERSION` / `version.h` / `jpov::VersionString()`；`export_dist.sh --version` 靠手传）。
+- 缺 `SHA256SUMS` 流程、`THIRD_PARTY_LICENSES.md`。
+- 缺 `INSTALL-library.md` / `INSTALL-demos.md` / `INSTALL-tools.md`、`docs/reference/api.md`。
+- 缺 `--env-check`。
+- 缺 G4 场景矩阵（gallery + report.json）、G5 跨平台结构一致性、G6 干净机 smoke 记录、G7 soak。
+- CI（`.github/workflows/ci.yml`）只跑 `bazel build //...` / `bazel test //...`，不覆盖 `release_demos/`。
+
+### 13.4 上传切片链路（PR #329 留的一周后待办，原定 2026-12-29 左右）
+
+- 切片链路稳定后把一次性直传的 `UpdateMesh` 切回（旧 `CreateGLMesh` 已保留）；
+  找回一次性 `RegisterTexture` 直传路径（旧 `UploadRgba` 已删，可从 git 历史恢复）；
+  `UpdateTexture` 接口是否存在需 Danis 确认。
+
+### 13.5 open PR 去留（2026-12-24）
+
+- #317 CSM 总闸 `csm_enabled` + csm viewer 阴影 A/B toggle
+- #322 启动耗时打点日志 + 日志落盘失败在 F3 HUD 报警
+- #313 SSR V2（Hi-Z Phase 1）
+- #312 SSR hint 橙色像素测试工具
+- #307 天球 override 设计草案
+- #297 云海设计（实验汇总 + TODO）
+- #292 合成器 V2 + 水皮单次背景折射
+- #293 折射实验（DRAFT，明确不合入）
+
+→ 逐条定「1.0 进 / 推 1.1」。
+
+---
+
+## 14. 已解决（归档）
+
+> 2026-12-24 按 Danis 验收结论归档 CSM 实心侧三条（原 §1.1 / §1.2 / §1.4）。
+> 设计细节见 `docs/jpov_csm_precision_design.md`、`docs/jpov_csm_v2_design.md`。
+
+### 14.1 CSM 阴影贴图过滤 `GL_LINEAR` + acne / bias 耦合（原 §1.1，2026-12-22 已修）
+
+- **现象**：阴影里沿光空间 texel 网格出现「亮缝」（随相机旋转）。
+- **根因**：RGBA32F 颜色纹理 + 无遮挡哨兵 `1e16` + MIN/MAG `GL_LINEAR` ⇒ PCF 逐 tap 沾哨兵出亮缝；
+  同时 `GL_LINEAR` 顺手当模糊糊住 acne，去掉就露 acne + bias 不足（两者强耦合，必须一起设计）。
+- **解决**（2026-12-22，CSM 精化 PR）：`GL_NEAREST` + 有限哨兵 `1e5` + 逐 tap 接收面深度外推 bias +
+  `depth_error.h` eps + PCF 每 tap 2×2 compare-then-filter；per-draw `shadow_depth_tol_gain`（默认 1.0）。
+- **详见**：`docs/jpov_csm_precision_design.md`。
+
+### 14.2 sky light viewer「蓝人」肩膀漏光（原 §1.2，随原 §1.1 修复并验收）
+
+- **现象**：参考人体（蓝人）肩膀处本该被自身遮挡的地方透光。
+- **处理**：随 CSM 精度修复（P0）修复并验收；残余体表 self-shadow 脏影可用 `shadow_depth_tol_gain`
+  （帧级 / per-draw，实测 gain 2–5 基本消失，见 `docs/jpov_csm_precision_design.md` §4.2）。
+
+### 14.3 CSM 阴影 pass 不按级联剔除（原 §1.4，CSM V2 Part 2 已做）
+
+- **现象**：每级联把全场景 caster 重画一遍（N 级联 = N 趟全场景；25 棵 oak + 5 级 ≈1.4 s/帧 llvmpipe）。
+- **解决**：CSM V2 Part 2（#333，2026-12-23）逐级联光空间盒剔除 + uniform location 缓存；
+  csm viewer 实测 N=6 shadow draw 240→168（−30%）、N=4 160→88（−45%）；5 张多尺度 gold diff=0。
+- **残余**：v1 默认链路（`use_csm_v2 = false` 仍为默认）仍不做剔除；V2 已合入（默认参数 fd=12 / N=6），
+  切默认后彻底消失。详见 `docs/jpov_csm_v2_design.md` Part 2。
 
 ---
 
