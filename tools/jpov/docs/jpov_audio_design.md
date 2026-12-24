@@ -35,7 +35,7 @@
 - 模块名：**JPOVAudio**（口头 / 文档 / README 用）。
 - 代码：
   - 用户头文件 `tools/jpov/interface/audio.h`，类 **`jpov::Audio`**，配置 `AudioConfig`，
-    句柄 `AudioClipId` / `AudioChannelId`，参数 `AudioOneShotParams` 等（jpov 命名空间，类型带 `Audio` 前缀）。
+    句柄 `AudioClipId` / `AudioChannelId`，参数 `AudioPlayParams` 等（jpov 命名空间，类型带 `Audio` 前缀）。
   - 实现 `tools/jpov/src/audio/`（无 GL 依赖）。
   - 由 `JPOV::CreateAudio(config)` 创建，`std::unique_ptr<jpov::Audio>` 持有（同 CloudServer 模式）。
   - 文档：本文件 `docs/jpov_audio_design.md`。
@@ -187,7 +187,7 @@ void Play(AudioChannelId ch, AudioClipId clip,
 
 - `AudioConfig`：`sample_rate` (48k) / `block_frames` (256) / `max_channels` (16) /
   `null_device` / `random_seed`。
-- `LoadClip(path, {load})`：`kPreload` 同步解码；`kStream` 登记流式源。
+- `LoadClip(path, load = kPreload)`：`kPreload` 同步解码；`kStream` 登记流式源。
 - `CreateChannel({max_voices, gain, overflow})`：分配槽位。
 - `SetChannelGain(ch, gain, fade)` / `SetChannelMuted(ch, muted, fade)` /
   `SetChannelPaused(ch, paused)` / `StopChannel(ch, fade)`。

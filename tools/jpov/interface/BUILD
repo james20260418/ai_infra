@@ -37,14 +37,11 @@ cc_library(
 )
 
 # JPOVAudio —— 播放/混音/通道级控制（M0：接口头，设计见 docs/jpov_audio_design.md）。
-# 只用 geom 的 Vec3f；miniaudio 是实现细节，不进这个头。
+# 无外部依赖；miniaudio 是实现细节，不进这个头。
 cc_library(
     name = "audio",
     hdrs = ["audio.h"],
     visibility = ["//visibility:public"],
-    deps = [
-        "//tools/jpov/interface:geom",
-    ],
     copts = ["-std=c++20"],
 )
 
