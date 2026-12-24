@@ -224,6 +224,8 @@ void Play(AudioChannelId ch, AudioClipId clip,
 
 **结论：miniaudio（vendoring 进 `third_party/miniaudio-static/`，同 ufbx 模式）**，
 并且我们只让它当「后端」——`interface/audio.h` 是稳定 API（类似 GL API），miniaudio 是实现细节（类似 ANGLE），可替换。
+**具体分工：`ma_device` 设备 I/O + 解码器（wav/ogg → PCM）归 miniaudio；
+槽位/闸门/求和/fade/pitch 重采样归我们自己的 block mixer**（理由：可测试性，见 §12）。
 
 | 候选 | 许可证 | 结论 |
 |---|---|---|
@@ -245,9 +247,9 @@ miniaudio 对本设计的适配点：
   「有标准委员会背书」在音频领域没有 OpenGL 那样统一的东西，OpenAL 是最接近的但上面已否。
 - 我们的槽位 / 闸门 / top-k / 统计 / 无设备后端 **全在 `src/audio/` 这层**，不依赖 miniaudio 的高层策略。
 
-**不做的事**：不在 miniaudio 之上做「自持 mixer」重写；`ma_engine` 负责设备 + 解码 + 重采样 + 求和，
-我们只管准入与通道状态。若撞到 `ma_engine` 的限制（如替换/交叉淡化粒度不够），退路是 `ma_device` 回调 + 自己的
-block mixer（接口不变，§3 的槽位模型本来就按这个写）。
+**不做的事**：不用 `ma_engine` 的高层策略（虚拟化 / 节点图 / 自带 fade / 求和）——
+那些行为不可见、计数不可断言（见 §12）；我们用 `ma_device` 回调自己填 buffer，
+block mixer 就写在 `src/audio/` 里（接口不变，§3 的槽位模型本来就按这个写）。
 
 ---
 
@@ -256,7 +258,7 @@ block mixer（接口不变，§3 的槽位模型本来就按这个写）。
 | 期 | 内容 |
 |---|---|
 | M0 | 本文 + `interface/audio.h`（✅ 本 PR） |
-| M1 | miniaudio vendoring + 设备 + Clip(Preload) + Channel + one-shot 求和 + 通道增益/fade |
+| M1 | miniaudio vendoring + `ma_device` 设备 I/O + 解码器；**自己的 block mixer** + Clip(Preload) + Channel + one-shot 求和 + 通道增益/fade |
 | M2 | 槽位闸门 + top-k + stats；`loop_count`（N / -1）+ 替换/交叉淡化 + Stop/Pause + 静音三态 |
 | M3 | jitter（同 block 同 clip 错开）；距离衰减已移出引擎（用户算 gain） |
 | M4 | Stream（ogg）常驻 voice + 替换/交叉淡化 |
@@ -264,7 +266,43 @@ block mixer（接口不变，§3 的槽位模型本来就按这个写）。
 
 ---
 
-## 12. 待拍板（本草案的开放项）
+## 12. 测试策略（单测覆盖到哪一层）
+
+问题：混音若交给第三方库（`ma_engine`），求和/重采样/淡化都不可见、也难断言，
+「gold 混音结果」成了第三方内部实现的指纹。
+
+**结论：把需要断言的东西全部握在自己手里。**
+
+- miniaudio 只做 **设备 I/O**（`ma_device` 回调，由我们填 buffer）与**解码器**（wav/ogg → PCM）。
+- **槽位 / 闸门 / 求和 / fade / pitch 重采样 / loop 计数是我们自己的 block mixer**（`src/audio/`）：
+  固定槽位顺序 float32 累加、固定公式。→ 可见、可控、跨版本稳定。
+- `null_device + AdvanceFrames` 走同一个 mixer（只是不推给声卡）：
+  同请求时间轴 + 同 seed ⇒ **float 输出逐样本一致**；没有外部噪声源。
+
+分四层，单测覆盖 L1–L3，L4 只做冒烟：
+
+| 层 | 测什么 | 怎么测 |
+|---|---|---|
+| **L1 纯逻辑**（不碰音频数据） | top-k 接纳、槽位/free list、`loop_count` 计数与回收、jitter（seed 决定）、替换/交叉淡化状态、pause/mute/gain 目标、`Stats` | 直接断言状态 / 事件表；不跑 mixer |
+| **L2 引擎 block mixer**（离线） | 同 block 同 clip 叠加、fade 无 click、gain 乘、loop 接缝、pitch 量化边界 | `null_device + AdvanceFrames` → float/WAV：同平台逐样本 hash 或 block RMS/peak gold（容差），配关键事件断言 |
+| **L3 用户业务逻辑**（如 3D 枪声合并） | 「世界状态 → `Play` 请求」的合并 / 去重 / 衰减 / gain | 业务逻辑写成**纯函数**：输出 `PlayRequest` 列表；用 recording/fake `Audio` 断言请求（次数 / channel / clip / gain 范围 / 是否被闸门丢）。不开设备、不赌波形 |
+| **L4 真机** | 不崩、出声、计数对 | 冒烟测试；不做闭环 / 不做 gold（§5.11） |
+
+**「3D 枪声合并」具体怎么测**：
+
+1. 合并逻辑做成不依赖 `Audio` 的纯函数：`(帧事件, 听者, 表) → vector<PlayRequest>`。
+   单测断言「一帧 23 个枪声事件 → 合并成 4 条；channel=gun（16 槽）；gain 按距离降序…」。
+   这是最值钱、全确定性的那层——**不需要音频库、不需要 gold 波形**。
+2. 想端到端：`null_device` 建 `Audio`，把纯函数输出逐条 `Play`，`AdvanceFrames` 跑 N 个 block，
+   断言 `Stats()`（played / dropped_limit / active_voices）与 `ChannelPosition()`。
+3. 需要波形才做 L2 gold。**不要**断言「3D 场景的波形听起来对」——听感靠素材验收。
+
+**为什么不用第三方输出做 gold**：miniaudio 的 pitch/重采样/求和随版本、SIMD、平台变；
+跨平台比波形必炸，同平台同版本也只是偶然。自己 mixer 数学固定（插值/累加顺序写死），gold 才站得住。
+
+---
+
+## 13. 待拍板（本草案的开放项）
 
 1. **scheduled start**（音游 / 踩点）——v1 不做，接口预留。
 2. **距离衰减 / 空间化**：已移出引擎（§1 / §5.13）——用户按自己的世界（2D 或 3D）算好 `gain` 传入。
