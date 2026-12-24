@@ -71,7 +71,7 @@ struct AudioChannelDesc {
 
 struct AudioPlayParams {
     float gain = 1.0f;        // 线性 [0,1]
-    float pitch = 1.0f;       // >0；1.0 = 原速
+    float pitch = 1.0f;       // (0, 8]；1.0 = 原速
     int loop_count = 1;       // 1 一次性；N>1 播 N 遍；-1 无限循环
     float fade_in_seconds = 0.0f;  // 起播淡入；替换时也用作旧 voice 淡出时长
     bool jitter = true;       // 仅一次性（loop_count==1 且 kPreload）：同 block 同 clip 错开起播

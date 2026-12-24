@@ -3,8 +3,6 @@
 #include <glog/logging.h>
 
 #include <algorithm>
-#include <cmath>
-#include <cstring>
 #include <vector>
 
 namespace jpov {
@@ -199,9 +197,10 @@ public:
         slot->fade = Ramp{1.0f, 1.0f, 0.0f, 0};
         slot->fading_out = false;
         slot->seq = req.seq;
+        const float fade_seconds =
+            std::min(std::max(0.0f, req.params.fade_in_seconds), 3600.0f);
         const int fade_in_frames =
-            static_cast<int>(std::max(0.0f, req.params.fade_in_seconds) *
-                             config.sample_rate + 0.5f);
+            static_cast<int>(fade_seconds * config.sample_rate + 0.5f);
         if (fade_in_frames > 0) {
             slot->fade.cur = 0.0f;
             RampSet(&slot->fade, 1.0f, fade_in_frames);
@@ -404,6 +403,7 @@ bool AudioMixer::Play(int channel, const AudioClipData* clip,
     CHECK_GT(clip->frame_count(), 0);
     CHECK(params.loop_count == -1 || params.loop_count >= 1);
     CHECK_GT(params.pitch, 0.0f);
+    CHECK_LE(params.pitch, 8.0f) << "pitch 过大（> 8）会退化成无效循环保护";
     impl_->Channel(channel);
     if (impl_->pending.size() >= kMaxPendingPlays) {
         return false;

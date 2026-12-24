@@ -97,21 +97,18 @@ TEST(AudioTest, QueueOverflowCountedNotSilent) {
     EXPECT_EQ(after.active_voices, 1u);
 }
 
-TEST(AudioTest, UnloadClipInvalidatesPlayback) {
+TEST(AudioTest, UnloadedClipVoiceKeepsPlaying) {
     jpov::Audio audio(MakeConfig());
-    const jpov::AudioClipId clip = audio.LoadClip(WriteConstClip("audio_clip_unload.wav", 4800, 0.5f));
+    const jpov::AudioClipId clip = audio.LoadClip(WriteConstClip("audio_clip_keep.wav", 4800, 0.5f));
     const jpov::AudioChannelId ch =
         audio.CreateChannel(jpov::AudioChannelDesc{1, 1.0f, jpov::AudioOverflow::kKeepLoudest});
-    audio.UnloadClip(clip);
-    // 卸载后 Play 的 CHECK 会 abort（无法在同一进程里直接断言成功路径），
-    // 这里只验证卸载后已有 voice 仍能继续播（无悬空指针）。
-    jpov::AudioClipId clip2 = audio.LoadClip(WriteConstClip("audio_clip_keep.wav", 4800, 0.5f));
     jpov::AudioPlayParams params;
     params.loop_count = -1;
     params.jitter = false;
-    audio.Play(ch, clip2, params);
+    audio.Play(ch, clip, params);
     audio.AdvanceFrames(4800);
-    audio.UnloadClip(clip2);
+    audio.UnloadClip(clip);
+    // 已发声的 voice 仍持有数据引用，继续播（无悬空指针）。
     audio.AdvanceFrames(4800);
     EXPECT_EQ(audio.Stats().active_voices, 1u);
 }

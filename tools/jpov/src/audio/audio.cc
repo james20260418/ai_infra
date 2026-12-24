@@ -209,6 +209,7 @@ public:
 Audio::Audio(const AudioConfig& config) {
     CHECK_GT(config.sample_rate, 0u) << "sample_rate 必须 > 0";
     CHECK_GT(config.block_frames, 0u) << "block_frames 必须 > 0";
+    CHECK_LE(config.block_frames, 65536u) << "block_frames 过大（上限 65536）";
     CHECK_GT(config.max_channels, 0u) << "max_channels 必须 > 0";
     CHECK(config.null_device)
         << "M1 只实现 null_device 后端；设备后端（miniaudio）尚未接入";
@@ -305,6 +306,7 @@ void Audio::Play(AudioChannelId ch, AudioClipId clip,
     const int idx = ChannelIndex(ch);
     CHECK(params.loop_count == -1 || params.loop_count >= 1);
     CHECK_GT(params.pitch, 0.0f);
+    CHECK_LE(params.pitch, 8.0f);
     PlayRing::Cmd cmd;
     cmd.channel = idx;
     {

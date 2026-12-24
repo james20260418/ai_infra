@@ -9,3 +9,7 @@ JPOVAudio 测试素材（2026-12-24）
                         来源 https://freesound.org/s/166707  (CC0)
 - musket_shot.wav     —— 滑膛枪开枪（1.79 s mono，已掐掉 0.61 s 头部静音）
                         来源 https://freesound.org/s/234869  (CC0)
+
+gold（audio_scene_gold_test 用，裸 float32 / 48k stereo / 前 6 秒；由 scene_gold_gen 重新生成）：
+- scene1_gold_6s.f32 + .json  （RenderWavesSeagull）
+- scene2_gold_6s.f32 + .json  （RenderMusketVolley）
