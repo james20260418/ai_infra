@@ -13,14 +13,16 @@
 
 - 播放解码后的 clip（WAV / Ogg Vorbis）
 - **one-shot**：fire-and-forget，播完自动回收
-- **channel**：求和总线 + **槽位闸门**（并发上限）+ 通道级增益 / 静音 / 暂停
-- **循环音**（音乐、环境底噪）：channel-owned、**pin**、不自动回收
-- 3D 距离衰减（可选）
+- **channel**：求和总线 + **槽位闸门**（并发上限）+ 通道级增益 / 静音 / 暂停 / 停止
+- **循环音**（音乐、环境底噪）：同一 `Play` 入口 + `loop_count = -1`（永久）/ `N`（有限次）
+- **常驻 voice** 的替换与交叉淡化（切歌）
 
 **不做**
 
 - **实时合成（DSP）**：振荡器 / 包络 / 物理建模 / modal 等一律不在这里。
   需要程序化音效 → 离线烘成 WAV 再播。
+- **距离衰减 / 空间化 / panning**：引擎**不知道听者、也不知道用户的世界**（2D 游戏压根没有
+  `position` 这个语义）。用户按自己的世界算好一个线性 `gain` 传进来。3D 参考公式见 §5.13。
 - HRTF、遮挡/衍射、混响 zone、自适应音乐 transport（预留，不在 v1）
 - 音频编辑 / 混音工程
 
@@ -47,7 +49,7 @@
 | 对象 | 说明 | 生命周期 |
 |---|---|---|
 | **Clip** | 只读 PCM（解码/重采样到 48k）。按 `AudioClipId` 引用，可被多个 voice 共享 | 资源层持有；`Preload`（常驻）或 `Stream`（流式） |
-| **Voice** | 一次播放实例。固定槽位、预分配、播完回槽 | 池子 / channel 负责 |
+| **Voice** | 一次播放实例。固定槽位、预分配、播完回槽。`loop_count` 决定生命周期 | 池子 / channel 负责 |
 | **Channel** | 求和节点 + 槽位表 + 闸门策略 + 通道级增益/静音/暂停 | 宿主创建、长期存在（无销毁接口） |
 
 **Channel 把「求和总线（bus）」和「并发闸门（polyphony group）」合成了一个对象** ——
@@ -59,7 +61,7 @@ Channel {
   Slot slots[max_voices]          // 定长数组（不是 hash 表）
   float gain; bool muted, paused;
   OverflowPolicy overflow;        // kKeepLoudest | kDropNewest
-  Stats { dropped_limit, dropped_inaudible }
+  Stats { dropped_limit }
 }
 ```
 
@@ -70,31 +72,36 @@ Channel {
 
 ---
 
-## 4. 两类播放入口
+## 4. 播放入口（一个入口 + `loop_count`）
 
 ```cpp
-// 第一类：one-shot —— 槽位自动回收
-void PlayOneShot(AudioChannelId ch, AudioClipId clip, const AudioOneShotParams& p);
-
-// 第二类：channel-owned —— pin，不自动回收，只由 Reset / 替换 / 暂停 / 增益 操作
-void PlayChannelVoice(AudioChannelId ch, AudioClipId clip, const AudioChannelVoiceParams& p);
+void Play(AudioChannelId ch, AudioClipId clip,
+          const AudioPlayParams& p = AudioPlayParams{});   // p.loop_count: 1 / N / -1
 ```
 
-两者走**同一条混音路径**，差别只在「**谁负责结束**」：
+**只有一个入口**（原来的 `PlayOneShot` / `PlayChannelVoice` 合成 `Play`），语义按 `loop_count` 与
+加载策略分两支，差别只在「**谁负责结束**」：
 
-- **one-shot**：播完自动置空槽位。用户拿不到句柄（不能停、不能改）。
-- **channel voice**：`loop=true` 永不"播完"（或长音频），**pin 住，不参与自动回收、不参与 top-k 替换**，
-  只能由 `ResetChannel`（或下一次 `PlayChannelVoice`）释放。
-  > 不 pin 会发生什么：一帧来 20 个脚步，槽位满 → 按 top-k 替换 → **正在放的 BGM 被挤掉**。
+| 路径 | 触发条件 | 生命周期 | 槽位 |
+|---|---|---|---|
+| **一次性 one-shot** | `loop_count == 1` 且 `kPreload` | 播完自动回收，用户拿不到句柄（不能停、不能改） | 参与 top-k 准入（每 block 批量） |
+| **常驻 voice** | `loop_count != 1`（N>1 / -1）或 `kStream` | 每通道最多 1 个；`N>1` 播完 N 遍回收，`-1` 永不结束；只由 `StopChannel` / 下一次常驻请求释放 | 不参与自动回收 / top-k |
 
-所以「音乐 = 特殊形式的 one-shot」在文档上成立，在实现上是**同一个 voice 结构 + `loop/pin` 标志**；
-入口分开只是为了让生命周期显性。
+- 「循环 = 一次性 + 循环次数」成立：两者就是**同一个 voice 结构 + `loop_count`**；
+  `loop_count == -1` 只是永远不触发「播完回收」。
+- **不需要 `pin` 标志**：正在播的 voice 本来就不会被抢占（§5.6 top-k 只在**到达的请求**之间抢空槽），
+  常驻 voice 的唯一特殊性是「每通道 1 个 + 新请求替换旧的」。
+- **替换（切歌）**：通道上已有常驻 voice 时再发常驻请求 → 旧的按 `fade_in_seconds` 淡出、新的淡入；
+  重叠需 `max_voices >= 2`，1 槽通道退化为「先淡出、后起播」。
+- `kStream` 不允许走一次性路径（流式长音频一律是常驻 voice）。
+- 为什么不保留独立的 channel-voice 入口：语义差异只在于「谁负责结束」，拆成两个函数后
+  `loop/pin/替换` 要在两处重复解释；合成 `loop_count` 后接口少一半。
 
 ---
 
 ## 5. 语义细则（已写进 `interface/audio.h` 契约）
 
-1. **请求生效点**：`Play*` 入队，音频线程在下一个 block 边界（256 帧 ≈ 5.33ms @48k）处理 → 延迟 ≤ 1 block。
+1. **请求生效点**：`Play` 入队，音频线程在下一个 block 边界（256 帧 ≈ 5.33ms @48k）处理 → 延迟 ≤ 1 block。
    样本级同步起播（scheduled start）不是 v1。
 2. **静音 / 暂停 / 停止 是三件事**：
 
@@ -102,34 +109,42 @@ void PlayChannelVoice(AudioChannelId ch, AudioClipId clip, const AudioChannelVoi
    |---|---|---|
    | `SetChannelGain(ch, 0, fade)` / `SetChannelMuted` | 继续走 | 还在 |
    | `SetChannelPaused(ch, true)` | 冻结 | 还在 |
-   | `ResetChannel(ch, fade)` | 停 | 释放槽位 |
+   | `StopChannel(ch, fade)` | 停 | 释放槽位 |
 
    「关闭音乐」= 音量清零**不等于**停止；**暂停必须单独有**，否则暂停时音乐还在往前走，恢复就跳了 3 分钟。
-3. **一切增益变更带 fade**：`SetChannelGain / SetChannelMuted / ResetChannel` 都接受 `fade_seconds`
+3. **一切增益变更带 fade**：`SetChannelGain / SetChannelMuted / StopChannel` 都接受 `fade_seconds`
    （默认 0.05，音乐可 0.3）。内部平滑；硬切 = click。`fade = 0` 也至少平滑 ~1ms。
    `SetChannelGain` 的语义是 **target + 时长**，不是瞬时值。
-4. **`ResetChannel` 语义**：释放该 channel 上所有 voice（含 pin 的），**不动 `gain` / `muted` / `paused`**
+4. **`StopChannel` 语义**：释放该 channel 上所有 voice（含循环 / 常驻的），**不动 `gain` / `muted` / `paused`**
    （否则切歌后音量自己跳回 1.0，很意外）。
-5. **loop voice 的 pin**：不参与 auto-recycle、不参与 top-k；只由 `ResetChannel` / 下一次
-   `PlayChannelVoice` 替换。**one-shot 不能挤掉 pin 的 voice**。
+5. **常驻 voice（loop / 流式）**：每通道最多 1 个；不参与 auto-recycle、不参与 top-k；
+   只由 `StopChannel` / 下一次常驻 `Play` 替换。**一次性请求不能挤掉常驻 voice**（正在播的不被抢占）。
 6. **溢出策略（top-k 批量接纳）**：
-   槽位满时，**每 block 批量**收集本 block 到达的请求，按 `(衰减后有效增益, seq)` 降序接纳前 `k` 个
+   槽位满时，**每 block 批量**收集本 block 到达的一次性请求，按 `(增益, seq)` 降序接纳前 `k` 个
    （`k` = 空槽数），其余计入 `dropped_limit`。
-   - **不做先到先得**（会让贴脸枪声被远处枪声挤掉）
+   - **不做先到先得**（会让响的枪声被远处细小声音挤掉；这里只比 `gain`，衰减已在用户侧算完）
    - **不抢占正在播的 voice**（one-shot 中途掐断听感很差）
    - tie-break 固定为到达序号 `seq` → 保证确定性
    - 优先级不设独立字段（v1）：要「谁更该响」就分通道（枪声 / 脚步各自一个 channel）
-7. **同帧同 clip 叠加要错开**：同一 block 到达的多份会**同一样本起播** → 相位叠加（+6dB、发空）。
+7. **同 block 同 clip 叠加要错开**：同一 block 到达的多份会**同一样本起播** → 相位叠加（+6dB、发空）。
    引擎提供**可选 jitter**：pitch ±5%、gain ±2dB（折算为线性增益）、起始偏移 0–20ms；自有 PRNG + `random_seed`，
-   默认开、可关。
-8. **可听性裁剪**：3D 请求先算衰减后增益，`< min_gain`（默认 0.003 ≈ −50dB）**不创建 voice**，
-   计入 `dropped_inaudible`（与 `dropped_limit` 分开统计）。
+   默认开、可关。**仅一次性 one-shot**（`loop_count == 1` 且 `kPreload`）生效；循环 / 长音不做。
+8. **可听性裁剪不做（归用户）**：距离衰减已移出引擎（§1），引擎没有「衰减后增益」这个概念，
+   也不设 `min_gain` / `dropped_inaudible`。用户觉得不值得发就别调 `Play`（或传 `gain = 0`）。
 9. **浮点累加、不 clip**：混音全程 float32，末级到设备才转换；总线上留 headroom，master 挂 limiter
    （v1 可先 soft-clip，标 TODO）。缓冲累加 = HDR，限幅 = tone map。
 10. **线程**：游戏线程只入队（无锁队列、预分配）；音频线程/回调**零 malloc、零锁、零 IO、零日志**。
     结束回调跑在**音频线程** → 只允许写事件/标志，不能直接改 channel 槽位（下一帧主线程处理）。
-11. **确定性**：固定槽位顺序求和；jitter 由 seed 决定；block 大小固定 → 同输入同输出，可出 gold。
+11. **确定性（重要：只限离线路径）**：
+    用户接口一律**秒**（同 OpenAL / Web Audio 的惯例；低层回调才用帧），进引擎后按 `sample_rate`
+    量化成整数帧（舍入规则固定）——同一份「请求时间轴」在 `null_device + AdvanceFrames` 下
+    **逐样本可复现**（固定槽位求和顺序 + 固定 block + seed 决定 jitter）→ 可出 gold。
+    **真机路径不可复现**：输出挂在设备时钟上，缓冲块大小 / 时钟漂移 / 设备端重采样都是外部变量；
+    所以真实声卡路径**不做逐样本闭环测试**（只做冒烟：不崩、能出声、计数对）。
 12. **采样率**：内部统一 48k；设备不是 48k 时在设备端重采样，不改 clip 数据。
+13. **3D 衰减参考公式（用户侧，引擎不实现）**：`gain = clamp(d0 / max(d0, dist), 0, 1) * ...`，
+    `dist = |position - listener|`；2D 游戏直接把「离屏幕中心的距离」套同一个 `gain` 传进来即可。
+    参考实现可以以后当上层 helper（不进口 `interface/audio.h`）。
 
 ---
 
@@ -137,13 +152,13 @@ void PlayChannelVoice(AudioChannelId ch, AudioClipId clip, const AudioChannelVoi
 
 | 事 | 谁 |
 |---|---|
-| 收 one-shot、求和进 channel | 引擎 |
+| 收一次性 / 循环请求、求和进 channel | 引擎 |
 | channel 槽位上限 + top-k 接纳 | 引擎 |
-| 3D 衰减 + 可听性裁剪（给了 spatial 参数时） | 引擎 |
-| 同帧 jitter | 引擎（可关） |
+| 同 block jitter（仅一次性 one-shot，可关） | 引擎 |
+| 距离衰减 / panning（按自己的世界算 `gain`） | 用户 |
 | **不要在多帧重复发射同一事件**（脚步只在触地帧发） | 用户 |
 | 事件语义（该不该发、发多少个） | 用户 |
-| 通道增益 / 静音 / 暂停 / 切歌 | 用户（调引擎接口） |
+| 通道增益 / 静音 / 暂停 / 切歌（`StopChannel` / 替换） | 用户（调引擎接口） |
 | 槽位数与通道划分（枪声 16、音乐 2） | 用户（`CreateChannel`） |
 
 一句话：**用户管「该不该发」，引擎管「发进来的怎么排队、怎么混」。**
@@ -155,10 +170,10 @@ void PlayChannelVoice(AudioChannelId ch, AudioClipId clip, const AudioChannelVoi
 | 用途 | 格式 | 加载 |
 |---|---|---|
 | 短音效 | 16-bit PCM **WAV** | `Preload`（常驻）— 循环点精确、无解码延迟 |
-| 音乐 / 环境长音 | **Ogg Vorbis** | `Stream`（独立解码线程；v1 仅 `PlayChannelVoice`） |
+| 音乐 / 环境长音 | **Ogg Vorbis** | `Stream`（独立解码线程；v1 只能走常驻 voice 路径） |
 
 - **不用 MP3**：编码器 delay/padding 约 1100 样本 → **无缝循环天生做不到**。
-- **3D 音源必须是单声道 clip**（立体声没法空间化）；音乐 / UI 才用立体声。
+- 立体声 / 单声道都行（引擎不做空间化 / panning；要单声道由用户自己选素材）。
 - 采样率统一 48k。
 - 解码：miniaudio 内置（wav/flac/mp3/ogg-vorbis）。
 
@@ -175,10 +190,10 @@ void PlayChannelVoice(AudioChannelId ch, AudioClipId clip, const AudioChannelVoi
 - `LoadClip(path, {load})`：`kPreload` 同步解码；`kStream` 登记流式源。
 - `CreateChannel({max_voices, gain, overflow})`：分配槽位。
 - `SetChannelGain(ch, gain, fade)` / `SetChannelMuted(ch, muted, fade)` /
-  `SetChannelPaused(ch, paused)` / `ResetChannel(ch, fade)`。
-- `PlayOneShot(ch, clip, {gain, pitch, spatial, position, min_gain, jitter})`。
-- `PlayChannelVoice(ch, clip, {gain, fade_in_seconds, loop, spatial, position})`；
-  **替换语义**：已有 voice 时旧的按同长度淡出（交叉淡化需通道 `max_voices >= 2`；
+  `SetChannelPaused(ch, paused)` / `StopChannel(ch, fade)`。
+- `Play(ch, clip, {gain, pitch, loop_count, fade_in_seconds, jitter})`：**唯一入口**。
+  `loop_count = 1` = 一次性；`N > 1` / `-1`（无限循环）= 常驻 voice；`kStream` 只能走常驻路径。
+  替换语义：已有常驻 voice 时旧的按 `fade_in_seconds` 淡出（交叉淡化需 `max_voices >= 2`；
   1 槽通道退化为先淡出后起播）。切歌就走这条。
 - `ChannelPosition(ch)` / `ChannelIsPlaying(ch)` / `Stats()`。
 - `AdvanceFrames(n)`：仅 `null_device`（headless 确定性推进）。
@@ -194,6 +209,10 @@ void PlayChannelVoice(AudioChannelId ch, AudioClipId clip, const AudioChannelVoi
 - 宿主**每帧不需要 tick audio**（音频线程自走）；要跟帧对齐查 `ChannelPosition()` 或本帧发请求。
 - **无设备后端**（`null_device`）：按 block 推进样本时钟、**真跑混音** → headless/CI 可测，
   可出 gold（master 输出写 WAV，比 RMS / 峰值 / dropped 计数）。这是 JPOV「可自测」哲学的直接要求。
+  确定性只存在于这条路径（同请求时间轴 + 同 block + 同 seed ⇒ 逐样本一致）；真机路径不做闭环测试（§5.11）。
+- 时间单位：用户侧一律**秒**（专业底层库的惯例：OpenAL / Web Audio 用秒，Wwise / FMOD 用毫秒；
+  低层设备回调才用 PCM 帧，如 miniaudio 的 `ma_device` 按帧要数据）；
+  引擎内部按 `sample_rate` 量化成整数帧。
 - 时间源：**不接 `FrameTime`**（音频时钟是设备时钟）；Init 后单调向前。
 - 隔离：不做声学 DSP，不碰渲染管线；与现有模块互不影响（GL-free，可脱离 GL context 单测）。
 
@@ -224,10 +243,10 @@ miniaudio 对本设计的适配点：
 - **长期有效性**：单文件 vendoring，源码就在我们仓库里（同 ufbx / stb / glfw-static）。
   上游停止也不会「失效」——你拥有副本，可以只修自己用的那一小段。
   「有标准委员会背书」在音频领域没有 OpenGL 那样统一的东西，OpenAL 是最接近的但上面已否。
-- 我们的槽位 / 闸门 / pin / top-k / 统计 / 无设备后端 **全在 `src/audio/` 这层**，不依赖 miniaudio 的高层策略。
+- 我们的槽位 / 闸门 / top-k / 统计 / 无设备后端 **全在 `src/audio/` 这层**，不依赖 miniaudio 的高层策略。
 
 **不做的事**：不在 miniaudio 之上做「自持 mixer」重写；`ma_engine` 负责设备 + 解码 + 重采样 + 求和，
-我们只管准入与通道状态。若撞到 `ma_engine` 的限制（如 pin/替换粒度不够），退路是 `ma_device` 回调 + 自己的
+我们只管准入与通道状态。若撞到 `ma_engine` 的限制（如替换/交叉淡化粒度不够），退路是 `ma_device` 回调 + 自己的
 block mixer（接口不变，§3 的槽位模型本来就按这个写）。
 
 ---
@@ -238,9 +257,9 @@ block mixer（接口不变，§3 的槽位模型本来就按这个写）。
 |---|---|
 | M0 | 本文 + `interface/audio.h`（✅ 本 PR） |
 | M1 | miniaudio vendoring + 设备 + Clip(Preload) + Channel + one-shot 求和 + 通道增益/fade |
-| M2 | 槽位闸门 + top-k + stats；loop/pin + Reset/Pause + 静音三态 |
-| M3 | 3D 衰减 + 可听性裁剪 + jitter |
-| M4 | Stream（ogg）+ `PlayChannelVoice` 替换/交叉淡化 |
+| M2 | 槽位闸门 + top-k + stats；`loop_count`（N / -1）+ 替换/交叉淡化 + Stop/Pause + 静音三态 |
+| M3 | jitter（同 block 同 clip 错开）；距离衰减已移出引擎（用户算 gain） |
+| M4 | Stream（ogg）常驻 voice + 替换/交叉淡化 |
 | M5 | null_device 后端 + 单测 + gold |
 
 ---
@@ -248,11 +267,13 @@ block mixer（接口不变，§3 的槽位模型本来就按这个写）。
 ## 12. 待拍板（本草案的开放项）
 
 1. **scheduled start**（音游 / 踩点）——v1 不做，接口预留。
-2. **3D 衰减模型**：先做 inverse distance + clamp；min/max 距离由谁定（clip 元数据 or 参数）。
+2. **距离衰减 / 空间化**：已移出引擎（§1 / §5.13）——用户按自己的世界（2D 或 3D）算好 `gain` 传入。
+   以后顶多加不进 `interface/audio.h` 的上层 helper。
 3. **master limiter 形态**：v1 先 soft-clip？
-4. **`min_gain` / `jitter` 的默认值**：头文件暂定 0.003 / ±5%±2dB·0–20ms，待实测调。
+4. **`jitter` 的默认值**：头文件暂定 ±5% pitch / ±2dB / 0–20ms，待实测调。
 5. **采样率**：48k 固定够不够（某些素材 44.1k → 重采样有没有质量投诉）。
 6. **`Audio` 是否需要 `ChannelCount()` / 通道枚举**：v1 先不做，id 由 Create 返回。
 
 **已定**（原开放项）：命名 `JPOVAudio` / 与 JPOV 同包（§2）；无全局池（§3）；通道无销毁接口（§3）；
-切歌 = `PlayChannelVoice` 替换语义 + `max_voices >= 2`（§8）；底层库 miniaudio（§10）。
+单入口 `Play` + `loop_count`（§4）；引擎不做距离衰减 / 空间化（§1）；
+切歌 = 常驻 voice 替换语义 + `max_voices >= 2`（§4/§8）；底层库 miniaudio（§10）。
