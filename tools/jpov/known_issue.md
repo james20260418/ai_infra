@@ -919,7 +919,6 @@ a2_eff = a2 + (θ/2)²        // 写 θ² 会过宽 4 倍；写 α+θ 量纲就�
 - §10.17 剩余项：F_eff 用半球方向反照率而非对反射 lobe 的积分（需先做第 2 条）；
   反射没有 lobe 平均（探针单方向 + LOD 上限）；各向异性未落（MSS 仍标量，glitter 不沿风向椭圆）；
   多散射能量补偿未做；透射不模糊；介质仍是平面半空间（§10.5，不认波浪位移）；泡沫 / 白浪未做。
-- `interface/render_command.h` 的 `WaterMedium` 注释里「本版不做折射」已过期（折射在 `WaterCommand`）。
 - water release demo 三档观感都不行（§12.2）：要一组固定配方。
 
 **AO**
@@ -952,7 +951,6 @@ a2_eff = a2 + (θ/2)²        // 写 θ² 会过宽 4 倍；写 α+θ 量纲就�
 
 ### 13.5 open PR 去留（2026-12-24）
 
-- #316 环境探针 cubemap 面接缝 —— 内容已在 main（`a2865a9e`），可 close。
 - #317 CSM 总闸 `csm_enabled` + csm viewer 阴影 A/B toggle
 - #322 启动耗时打点日志 + 日志落盘失败在 F3 HUD 报警
 - #313 SSR V2（Hi-Z Phase 1）
